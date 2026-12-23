@@ -1,6 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView, positionView, metalness, roughness, specularColorBlended, vec2, smoothstep } from 'three/tsl';
-import { ssr } from 'three/addons/tsl/display/SSRNode.js';
+import { pass, mrt, output, normalView } from 'three/tsl';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
@@ -231,34 +230,18 @@ async function initApp() {
   scene.matrixWorldAutoUpdate = false;
   markInit('culling');
 
-  // 5. TSL RenderPipeline with FSR 1 upscaling, Screen Space Reflections (SSRNode), Bloom & Filmic Toning
-  //    SSR traces the glossy surfaces with metalness (the ones the materials make mirror their surroundings) and fades
-  //    out with distance, so it spends its rays on visible reflections.
+  // 5. TSL RenderPipeline with FSR 1 upscaling, ambient occlusion, Bloom & Filmic Toning. No screen-space reflections: the
+  //    streets are dry, the sea mirrors the skyline by itself (createWaterMaterial) and glass & paint the sky.
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
   const scenePass = pass(scene, cameraSystem.camera);
-  // The multisampled colour attachments (output, normal, ssrRough, specular) only need resolving, never storing:
+  // The multisampled colour attachments (output, normal) only need resolving, never storing:
   // discarding them spares the GPU writing 4 x 4 samples per pixel to memory every frame (transient, memoryless
-  // attachments where the browser supports them). The multisampled depth stays stored: SSR reads it.
+  // attachments where the browser supports them). The multisampled depth stays stored: the AO pass reads it.
   scenePass.renderTarget.storeMultisampledColorBuffer = false;
-  const ssrFade = smoothstep(360.0, 180.0, positionView.z.negate());
-  const maxSSRRoughness = 0.75;
-  const sceneMRT = mrt({
-    output: output,
-    normal: normalView,
-    // Where SSR reflects (fading out with distance) and the roughness that blurs it
-    ssrRough: vec2(metalness.greaterThan(0).and(roughness.lessThan(maxSSRRoughness)).select(ssrFade, 0), roughness),
-    // The material's reflectance at normal incidence (F0): SSR weights its reflections with the same specular albedo
-    // the material gives its environment reflection (tinted on metals, rising to a mirror at grazing angles)
-    specular: specularColorBlended
-  });
-  // Transparent decals blend into these by their alpha, so the surface underneath keeps its own
+  const sceneMRT = mrt({ output: output, normal: normalView });
+  // Transparent decals blend into the normals by their alpha, so the surface underneath keeps its own
   sceneMRT.setBlendMode('normal', new THREE.BlendMode(THREE.MaterialBlending));
-  sceneMRT.setBlendMode('ssrRough', new THREE.BlendMode(THREE.MaterialBlending));
-  sceneMRT.setBlendMode('specular', new THREE.BlendMode(THREE.MaterialBlending));
   scenePass.setMRT(sceneMRT);
-  // 8 bits are plenty for these, which keeps the attachments at 24 bytes a sample
-  scenePass.getTexture('ssrRough').type = THREE.UnsignedByteType;
-  scenePass.getTexture('specular').type = THREE.UnsignedByteType;
   // The scene renders at 3/4 of the resolution (with MSAA) and FidelityFX Super Resolution 1 reconstructs the full
   // resolution, which cuts the GPU frame time by about a third.
   const RENDER_SCALE = 0.75;
@@ -267,28 +250,6 @@ async function initApp() {
   const scenePassColor = scenePass.getTextureNode('output');
   const scenePassDepth = scenePass.getTextureNode('depth');
   const scenePassNormal = scenePass.getTextureNode('normal');
-  const scenePassSSRRough = scenePass.getTextureNode('ssrRough');
-
-  const ssrPass = ssr(scenePassColor, scenePassDepth, scenePassNormal, {
-    metalnessNode: scenePassSSRRough.r, // only skips the pixels SSR doesn't reflect on, since F0 comes from specularNode
-    roughnessNode: scenePassSSRRough.g,
-    specularNode: scenePass.getTextureNode('specular'),
-    camera: cameraSystem.camera
-  });
-  // Reflections at the scene's own resolution, which keeps them sharp (about 3 ms more than half of it on an M1)
-  ssrPass.resolutionScale = RENDER_SCALE;
-  ssrPass.blurQuality = 1;
-  ssrPass.maxDistance.value = 42;
-  ssrPass.thickness.value = 0.85;
-  // Fewer coarse steps, then refine detected hits to keep reflection edges precise.
-  ssrPass.quality.value = 0.25;
-  ssrPass.binaryRefine = true;
-  ssrPass.intensity.value = 0.50;
-  ssrPass.screenEdgeFadeBlack = true;
-
-  // Roughness mip blur must not spread reflections back onto matte or nonreflective surfaces; distant ones fade out.
-  const reflectionMask = scenePassSSRRough.r.mul(smoothstep(maxSSRRoughness, 0.55, scenePassSSRRough.g));
-  const reflections = ssrPass.mul(reflectionMask);
 
   // Ground Truth Ambient Occlusion from the same depth and normals: contact shading under cars and people and along
   // the foot of every wall. Without a depth pre-pass it can only darken the lit image, so it stays short-range.
@@ -298,7 +259,7 @@ async function initApp() {
   // Edge-aware filter for GTAO's per-pixel noise pattern (no TRAA to resolve it over time)
   const occlusion = denoise(aoPass.getTextureNode(), { depth: scenePassDepth, normal: scenePassNormal, camera: cameraSystem.camera });
   const sceneColor = fsr1(scenePassColor).getTextureNode();
-  const colorGrade = createPostProcessing(renderer, sceneColor, reflections, occlusion.r);
+  const colorGrade = createPostProcessing(renderer, sceneColor, null, occlusion.r);
   const renderPipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
 
   // The camera menu lists the presets of cameras.js; the first six have a key of their own
@@ -671,7 +632,7 @@ async function initApp() {
   const COMPILE_POOL = 16;
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   async function precompileShaders() {
-    await showLoadingStage('Preparing reflections and bloom...', 'postFX');
+    await showLoadingStage('Preparing bloom...', 'postFX');
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
     scene.visible = false;
