@@ -789,6 +789,7 @@ test('walkers go down the sand of Marassi to the water, and back; cars and cycli
   for (const [x, z, heading] of [[7095, -7700, Math.PI / 2], [6930, -7480, Math.PI / 2], [6850, -7300, Math.PI / 2]]) {
     for (const mode of ['person', 'car', 'cyclist']) {
       const { controller, ent } = teleportHarness(mode, [], city, {}, beach);
+      delete controller.getGroundHeight; // the real one
       controller.teleportActiveTo(x, z, heading);
       const run = (seconds) => {
         let out = -Infinity, height = 0;
