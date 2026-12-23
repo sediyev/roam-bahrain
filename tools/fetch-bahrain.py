@@ -6,15 +6,15 @@
 
 Sources
   Overture Maps (roads, buildings, land, land use, infrastructure): OpenStreetMap and Microsoft ML Buildings, ODbL
-  GlobalBuildingAtlas LoD1 (TU Munich, building heights), listed as CC BY-NC 4.0: non-commercial use only
+  GlobalBuildingAtlas LoD1 (TU Munich: building heights, and outlines Overture lacks), listed as CC BY-NC 4.0: non-commercial use only
 
 Both are parquet on public S3, read by HTTP range requests using the row groups' bounding boxes. Overture deletes old
 releases, so build-bahrain.py works from the snapshot and this script only has to run again to update it.
 
 Heights: about 1% of Bahrain's buildings have a height or a number of floors on record. Those are kept. The others get an
 estimate from a random forest trained on the recorded ones, from the atlas height, the footprint's size and shape, the
-building's class, how tall its neighbours are and where it stands. --no-atlas leaves the atlas and its licence out: the
-estimates are then learned from the recorded heights alone, and are clearly worse.
+building's class, how tall its neighbours are and where it stands. --no-atlas leaves the atlas and its licence out: its
+extra buildings are then missing, and the estimates are learned from the recorded heights alone, and are clearly worse.
 """
 import argparse
 import concurrent.futures as cf
@@ -32,7 +32,7 @@ import requests
 import shapely
 from scipy.spatial import cKDTree
 
-from bahrain_common import COUNTRY, encode, kind_of, to_world
+from bahrain_common import COUNTRY, encode, kind_of, to_lonlat, to_world
 
 RELEASE = '2026-12-16.0'
 OVERTURE = 'https://overturemaps-us-west-2.s3.amazonaws.com'
@@ -125,18 +125,49 @@ def atlas_heights(P, area, atlas):
     return mean(height), mean(var)
 
 
-def estimate_heights(P, area, tagged, classes, atlas, var):
+def left_out(P, atlas, parking):
+    """Buildings of the atlas (longitude/latitude) that Overture has nothing for: mostly Microsoft's detections in the old
+    town, whose blocks would be half empty without them. Shades over parked cars and shapes without any height are not
+    buildings; what reaches onto a mapped building or a road is cut off here and in build-bahrain.py."""
+    G = shapely.make_valid(shapely.from_wkb(atlas['geometry'].to_numpy(zero_copy_only=False)))
+    Q, height = to_world(G), atlas['height'].to_numpy().astype(float)
+    area = shapely.area(Q)
+    try_ = np.flatnonzero((area > 40) & (height >= 3))
+    tree = shapely.STRtree(P)
+    i, j = tree.query(Q[try_], predicate='intersects')
+    taken = np.bincount(i, shapely.area(shapely.intersection(Q[try_][i], P[j])), len(try_))
+    try_ = try_[taken < 0.2 * area[try_]]
+    box = shapely.get_coordinates(shapely.minimum_rotated_rectangle(Q[try_])).reshape(-1, 5, 2)
+    a, b = np.hypot(*(box[:, 1] - box[:, 0]).T), np.hypot(*(box[:, 2] - box[:, 1]).T)
+    strip = (np.minimum(a, b) < 18) & (np.maximum(a, b) > 3 * np.minimum(a, b)) & (height[try_] < 6)
+    i, j = shapely.STRtree(parking).query(Q[try_], predicate='intersects')
+    parked = np.bincount(i, shapely.area(shapely.intersection(Q[try_][i], parking[j])), len(try_)) > 0.4 * area[try_]
+    out = []
+    for k in try_[~strip & ~parked]:
+        rest = Q[k]
+        near = tree.query(rest, predicate='intersects')
+        if len(near):
+            rest = shapely.make_valid(rest.difference(shapely.union_all(P[near]).buffer(0.2)))
+        rest = max((g for g in shapely.get_parts(rest) if g.geom_type == 'Polygon'), key=lambda g: g.area, default=None)
+        if rest is not None and rest.area > 40:
+            out.append(rest)
+    return np.array(out)
+
+
+def estimate_heights(P, area, tagged, classes, atlas, var, mapped):
+    """Learned from the first `mapped` buildings, and from what stands around them: the others only get an estimate."""
     from sklearn.ensemble import RandomForestRegressor
     c = shapely.get_coordinates(shapely.centroid(P))
     per = shapely.length(P)
     known = np.isfinite(tagged) & (tagged > 2)
     kinds = {k: i for i, k in enumerate(sorted(set(classes)))}
     code = np.array([kinds[k] for k in classes])
-    near = cKDTree(c)
-    filled = np.where(np.isfinite(atlas), atlas, np.nanmedian(atlas) if np.isfinite(atlas).any() else 0)
+    near = cKDTree(c[:mapped])
+    filled = np.where(np.isfinite(atlas), atlas, np.nanmedian(atlas[:mapped]) if np.isfinite(atlas).any() else 0)
     dist, idx = near.query(c, 24, workers=-1)
     ok = dist < 80
     around = np.where(ok, filled[idx], np.nan)
+    around[~ok.any(1), 0] = filled[~ok.any(1)] # nobody around: like itself
     base = np.c_[np.log(area), area / per ** 2, c, ok.sum(1), code, np.nanmedian(around, 1), np.nanmax(around, 1)]
     # One mapper gave a whole neighbourhood a blanket 8 m: true enough, but not worth outvoting everybody else
     weight = np.where(tagged == 8, 0.15, 1.0)
@@ -155,7 +186,7 @@ def estimate_heights(P, area, tagged, classes, atlas, var):
     fit(np.c_[base, atlas, var], known & has, tagged, has, weight)
     # Without an atlas height, learn from every building that now has one: the recorded ones alone are mostly towers
     target = np.where(known, tagged, out)
-    sample = np.flatnonzero(np.isfinite(target))
+    sample = np.flatnonzero(np.isfinite(target[:mapped]))
     sample = np.random.default_rng(0).choice(sample, min(30000, len(sample)), replace=False)
     fit(base, sample, target, ~has, np.ones(len(P)))
     return tidy(out, area)
@@ -197,16 +228,27 @@ def main():
     poly = np.array([g.geom_type in ('Polygon', 'MultiPolygon') for g in G])
     B, G = [b for b, k in zip(B, poly) if k], G[poly]
     P = to_world(G)
+    mapped = len(P)
+    if not args.no_atlas:
+        parking = [shapely.from_wkb(f['geometry']) for f in T['base/infrastructure'] if f['class'] == 'parking']
+        parking = to_world(shapely.make_valid(np.array([g for g in parking if 'Polygon' in g.geom_type])))
+        more = left_out(P, cached(cache, 'gba', lambda: read_bbox(ATLAS)), parking)
+        print(f'[fetch] {len(more):,} buildings of the atlas that Overture lacks')
+        P = np.concatenate([P, more])
+        G = np.concatenate([G, to_lonlat(more)])
+        B += [{'height': None, 'num_floors': None, 'class': '', 'names': None}] * len(more)
     area = shapely.area(P)
     num = lambda k: np.array([b[k] or np.nan for b in B], float)
     tagged = np.where(np.isfinite(num('height')), num('height'), num('num_floors') * STOREY)
     classes = [b['class'] or '' for b in B]
     a, v = (np.full(len(P), np.nan),) * 2 if args.no_atlas else atlas_heights(P, area, cached(cache, 'gba', lambda: read_bbox(ATLAS)))
-    estimate = estimate_heights(P, area, tagged, classes, a, v)
+    estimate = estimate_heights(P, area, tagged, classes, a, v, mapped)
     recorded = np.isfinite(tagged) & (tagged > 2)
     print(f'[fetch] heights: {recorded.sum():,} recorded, {(np.isfinite(a) & ~recorded).sum():,} from the atlas and the model, {(~np.isfinite(a) & ~recorded).sum():,} from the model alone')
+    source = np.where(recorded, 0, np.where(np.isfinite(a), 1, 2))
+    source[mapped:] = 3 # an outline from the atlas: its height is an estimate too
     save(args.out, 'buildings', {**geometry_columns(G), 'height': pa.array(np.where(recorded, tagged, estimate).round(1), pa.float32()),
-                       'source': pa.array(np.where(recorded, 0, np.where(np.isfinite(a), 1, 2)), pa.int8()),
+                       'source': pa.array(source, pa.int8()),
                        'class': pa.array(classes), 'name': pa.array([english(b) for b in B])})
     parts = [p for p in T['buildings/building_part'] if (p['height'] or 0) > 0 and shapely.from_wkb(p['geometry']).geom_type == 'Polygon']
     save(args.out, 'parts', {**geometry_columns([shapely.from_wkb(p['geometry']) for p in parts]), 'height': pa.array([p['height'] for p in parts], pa.float32()),

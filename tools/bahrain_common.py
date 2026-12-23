@@ -22,6 +22,11 @@ def to_world(geoms):
     return shapely.transform(geoms, lambda p: np.c_[(p[:, 0] - ORIGIN_LON) * KX, -(p[:, 1] - ORIGIN_LAT) * KZ])
 
 
+def to_lonlat(geoms):
+    """World metres -> longitude/latitude."""
+    return shapely.transform(geoms, lambda p: np.c_[p[:, 0] / KX + ORIGIN_LON, ORIGIN_LAT - p[:, 1] / KZ])
+
+
 def world_box(bounds):
     w, s, e, n = bounds
     return shapely.box((w - ORIGIN_LON) * KX, -(n - ORIGIN_LAT) * KZ, (e - ORIGIN_LON) * KX, -(s - ORIGIN_LAT) * KZ)

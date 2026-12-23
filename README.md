@@ -1,6 +1,6 @@
 # Slop Bahrain
 
-Central Manama at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. The streets, kerbs, coastline and 5,706 buildings come from open map data, and the rest of Bahrain is there in low detail, so from the air you can see the whole country.
+Central Manama at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. The streets, kerbs, coastline and 6,650 buildings come from open map data, and the rest of Bahrain is there in low detail, so from the air you can see the whole country.
 
 This is a port of [Slop New York](https://github.com/mrdoob/slop-newyork) ([play the original](https://mrdoob.github.io/slop-newyork/)). [BAHRAIN.md](BAHRAIN.md) describes the port: what is done, what comes next, and how the map is made.
 
@@ -31,4 +31,4 @@ Most building heights in Bahrain are estimates. To correct one, add a row to [`t
 The project code is available under the [MIT License](LICENSE). The map data has its own licenses:
 
 - Streets, coastline, land use and buildings: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and Microsoft ML Buildings, both under the [ODbL](https://opendatacommons.org/licenses/odbl/), via [Overture Maps](https://overturemaps.org/).
-- Building heights: estimated with the help of [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) (Technical University of Munich), whose heights are listed as **CC BY-NC 4.0**: this build of the map is for non-commercial use. Without those heights, `tools/fetch-bahrain.py` can estimate them from the other data alone, less accurately.
+- Building heights, and the outlines of buildings the map above lacks (about one in seven in the detailed area): estimated with the help of [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) (Technical University of Munich), whose heights are listed as **CC BY-NC 4.0**: this build of the map is for non-commercial use. Without those heights, `tools/fetch-bahrain.py` can estimate them from the other data alone, less accurately.

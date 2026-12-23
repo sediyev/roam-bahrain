@@ -631,7 +631,8 @@ function storefront(wall, shop, y) {
   return Fn(() => {
     const out = mat3(vec3(0.07, 0.068, 0.064), vec3(0), vec3(0.55, 0, 0)).toVar();
     If(mask.greaterThan(0.001), () => {
-      const id = vec2(shop.x, 0);
+      // Whole again after interpolation: the hashes would turn its rounding errors into noise
+      const id = vec2(floor(shop.x.add(0.5)), 0);
       const lit = shop.z;
       const choice = hash2D(id.add(vec2(3.1, 17.2)));
       const style = hash2D(id.add(vec2(5.3, 71.9)));
@@ -2448,8 +2449,8 @@ function createSidewalkMaterial() {
 }
 
 /**
- * Dressed Curbstone TSL Material (ported from SidewalkGenerator.js `createCurbMaterial`)
- * Dense cool grey stone with joints every 1.5 m across its road-facing vertical face, grimier than the top, and
+ * Curbstone TSL Material (ported from SidewalkGenerator.js `createCurbMaterial`)
+ * Pale cast concrete with joints every 1.5 m across its road-facing vertical face, grimier than the top, and
  * `bumpNormal` grain.
  */
 function createCurbMaterial() {
@@ -2469,14 +2470,14 @@ function createCurbMaterial() {
     const tone = noise2D(vec2(wx.mul(0.6), wz.mul(0.6)));
     const speckle = fadedDetail(camDist.lessThan(180.0), 0.0, () =>
       noise2D(vec2(wx.mul(18.0), wz.mul(18.0))).sub(0.5).mul(0.06).mul(detail));
-    const stone = mix(color(0x4c4c45), color(0x63635a), tone).add(speckle);
+    const stone = mix(color(0x8f8b7f), color(0xaaa598), tone).add(speckle);
 
     const topFace = smoothstep(0.5, 0.85, normalWorldGeometry.y);
     // Measured along the face, which runs at any angle
     const along = wx.mul(normalWorldGeometry.z).sub(wz.mul(normalWorldGeometry.x));
     const joints = gridLine(along, 1.5, 0.005).mul(detail).mul(float(1.0).sub(topFace));
-    const wetFilm = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness); // rain-darkened granite, like the roadway's film
-    return mix(stone.mul(0.68), stone, topFace).mul(float(1.0).sub(joints.mul(0.42))).mul(mix(float(1.0), float(0.78), wetFilm));
+    const wetFilm = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness); // rain-darkened, like the roadway's film
+    return mix(stone.mul(0.8), stone, topFace).mul(float(1.0).sub(joints.mul(0.42))).mul(mix(float(1.0), float(0.78), wetFilm));
   })();
 
   mat.roughnessNode = mix(float(0.72), float(0.5), smoothstep(0.2, 0.8, cityUniforms.uRoadWetness));

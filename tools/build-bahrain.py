@@ -253,7 +253,8 @@ def build_zone(args):
     B, BT = load_buildings()
     hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
     inside = [i for i in shapely.STRtree(B).query(zone, predicate='intersects') if (BT['class'][i] not in hollow or BT['name'][i] == 'Bab Al Bahrain') and zone.contains(B[i].centroid) and B[i].area > 6]
-    walls = [B[i] for i in inside]
+    # Outlines from the atlas (source 3) are detections, some of them across a lane: roads do not make way for them
+    walls = [B[i] for i in inside if BT['source'][i] != 3]
 
     rtree = shapely.STRtree(lines)
     drivable = [i for i in sorted(rtree.query(zone, predicate='intersects')) if R['class'][i] in WIDTH and not R['tunnel'][i] and not R['building'][i]]
@@ -282,7 +283,8 @@ def build_zone(args):
              'cemetery': unary_union(shape(pick('land_use', 'cemetery', 'grave_yard'))), 'plaza': unary_union(shape(pick('land_use', 'pedestrian'))),
              'grass': green, 'sand': unary_union(shape(pick('land', 'sand', 'beach')))}
     service = unary_union([lines[i].buffer(2.4, quad_segs=2, cap_style='flat') for i in rtree.query(zone, predicate='intersects') if R['class'][i] == 'service' and not R['tunnel'][i]])
-    built = shapely.STRtree(walls)
+    standing = [B[i] for i in inside]
+    built = shapely.STRtree(standing)
     free = land.difference(roadway)
     free = free.buffer(-0.6).buffer(0.6, quad_segs=2)
     blocks, grounds = [], []
@@ -291,7 +293,7 @@ def build_zone(args):
         inner = p.buffer(-SIDEWALK, join_style='mitre', mitre_limit=2)
         median = p.buffer(-4.5).is_empty
         ids = built.query(p, predicate='intersects')
-        share = sum(walls[i].intersection(p).area for i in ids) / p.area
+        share = sum(standing[i].intersection(p).area for i in ids) / p.area
         name = ''
         kind = 'pier' if pier else 'median' if median and share < 0.05 else 'block'
         if kind == 'block':
@@ -326,11 +328,18 @@ def build_zone(args):
     parts, PT = load('parts')
     towers = towers_on_podiums(B, BT, inside, parts, PT, zone)
     houses, dropped = [], 0
+    kerbs = roadway.buffer(WALL_GAP, quad_segs=2)
+    shapely.prepare(kerbs)
     for i in inside:
         if i in towers['replaced']:
             continue
         g = B[i]
         under = btree.query(g, predicate='intersects')
+        if BT['source'][i] == 3 and len(under): # kept off the kerbs instead
+            g = unary_union([q for q in polygons(g.difference(kerbs).buffer(-0.6).buffer(0.6, join_style='mitre')) if q.area > 20])
+            if g.area < 0.55 * B[i].area:
+                dropped += 1
+                continue
         on = g if len(under) == 1 and shapes[under[0]].contains(g) else unary_union([g.intersection(shapes[k]) for k in under])
         if on.area < 0.98 * g.area:
             on = unary_union([q for q in polygons(on.buffer(-0.3).buffer(0.3, join_style='mitre')) if q.area > 6]) if on.area > 0.55 * g.area else Polygon()
