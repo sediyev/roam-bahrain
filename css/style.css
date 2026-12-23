@@ -1460,3 +1460,113 @@ body.touch-enabled .pop-item { min-height: 44px; }
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ------------------------------------------------------------------------------------------------------------------
+   Messages of the engine (js/recovery.js), the ?debug readout (js/readout.js) and what a phone's GPU is spared
+   ------------------------------------------------------------------------------------------------------------------ */
+#stop-message {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  background: rgba(8, 9, 11, 0.86);
+  touch-action: manipulation;
+}
+
+.stop-box {
+  width: min(420px, 100%);
+  padding: 26px 24px 24px;
+  border: 1px solid var(--glass-border);
+  border-radius: var(--r-panel);
+  background: #17191d;
+  box-shadow: var(--shadow);
+}
+
+.stop-box h2 { margin-bottom: 10px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }
+.stop-box p { margin-top: 8px; font-size: 15px; line-height: 1.45; color: var(--text-2); user-select: text; -webkit-user-select: text; }
+.stop-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+.stop-actions:empty { display: none; }
+
+.stop-action {
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-size: 15px;
+  font-weight: 600;
+  background: var(--hover);
+}
+
+.stop-first { background: var(--taxi); color: var(--taxi-ink); }
+
+.stop-link {
+  width: 100%;
+  min-height: 46px;
+  padding: 0 12px;
+  border: 1px solid var(--glass-border);
+  border-radius: 12px;
+  font: inherit;
+  font-size: 16px; /* smaller, and an iPhone zooms in on it */
+  color: var(--text);
+  background: #0c0d10;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#start-note {
+  position: fixed;
+  top: calc(64px + env(safe-area-inset-top));
+  left: 50%;
+  z-index: 95;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 9px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  text-align: center;
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  transform: translateX(-50%);
+  transition: opacity 0.5s ease;
+  pointer-events: none;
+}
+
+#start-note.leaving { opacity: 0; }
+
+#debug-readout {
+  position: fixed;
+  top: calc(150px + env(safe-area-inset-top)); /* clear of the bars at the top */
+  inset-inline: 8px;
+  z-index: 94;
+  width: fit-content;
+  max-height: 45vh;
+  margin-inline: auto;
+  overflow: hidden;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font: 10.5px/1.45 ui-monospace, Menlo, Consolas, monospace;
+  color: #d9f7e4;
+  background: rgba(0, 0, 0, 0.66);
+  white-space: pre-wrap;
+  cursor: copy;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+#debug-readout.copied { outline: 2px solid var(--ok); }
+
+/* The container's own size, not that of the screen without the browser's bars, which `100vh` is on an iPhone */
+#canvas-container { width: auto; height: auto; }
+
+/* Glass blurs what is behind it again in every frame the city moves: a phone's GPU has better things to do */
+:root[data-device='phone'] *,
+:root[data-device='tablet'] * {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-device='phone'],
+:root[data-device='tablet'] { --glass: rgba(18, 19, 22, 0.78); }

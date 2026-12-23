@@ -12,14 +12,20 @@ import * as THREE from 'three/webgpu';
 // 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
 // Plain meshes come in chunks from their builders and are never split here. Those with a userData.cullDistance (m) are
 // hidden beyond it like the props: the country's buildings and roads (country.js), whose land is drawn at any distance.
+// 4. Spares the renderer most of the walk through these thousands of objects, which it makes three times a frame (it took
+//    a fifth of the frame's script): what is static and casts nothing is tested here against the view's frustum, by
+//    spheres laid out beforehand, and left out of the shadow passes as a whole, like the stand-ins of the view's.
+//    Everything that casts is on SHADOW_PROXY_LAYER too, the only one the shadow cameras see.
 
 const SHADOW_PROXY_LAYER = 3;
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
 const CULL_PER_METRE = 1100;
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
 const CULL_MAX = 2000; // beyond this the props are kept at any distance
-const PROXY_CELL = 500; // the far cascade spans ~400 m at street level: a cascade sees a few cells
+const PROXY_CELL = 250; // the far cascade spans ~400 m at street level, the near one ~80 m: they see a few cells each
 const STATIC_CELL = 1000;
+const SKYLINE_FROM = 800; // merged meshes drawn further than this are part of the skyline
+const LAND_DISTANCE = 4000; // ...or than this, of the country around (country.js)
 
 const _m = new THREE.Matrix4();
 const _wm = new THREE.Matrix4();
@@ -306,6 +312,9 @@ function setupSceneCulling(scene, roots, shadow = null) {
       o.castShadow = false;
     }
 
+    const proxies = new THREE.Group();
+    proxies.name = 'ShadowProxies';
+    scene.add(proxies);
     const firstProxy = new Map(); // material + kind -> the stand-in that compiles their shared pipeline
     const addProxy = (mesh) => {
       mesh.name = 'ShadowProxy';
@@ -317,7 +326,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
       const kind = mesh.material.uuid + (mesh.isInstancedMesh ? ':i' : ':m');
       if (firstProxy.has(kind)) mesh.userData.sharesPipelineWith = firstProxy.get(kind);
       else firstProxy.set(kind, mesh);
-      scene.add(mesh);
+      proxies.add(mesh);
     };
     for (const entry of instancedBySig.values()) {
       for (const list of entry.cells.values()) {
@@ -336,7 +345,6 @@ function setupSceneCulling(scene, roots, shadow = null) {
         addProxy(new THREE.Mesh(g, proxyMaterial(side)));
       }
     }
-    for (const cam of cams) cam.layers.enable(SHADOW_PROXY_LAYER);
   }
 
   // Preserve the shadow stand-ins above before splitting their visible geometry.
@@ -345,20 +353,157 @@ function setupSceneCulling(scene, roots, shadow = null) {
     if (!mesh.castShadow) replaceWithChunks(mesh, STATIC_CELL);
   }
 
-  state.culled = culled;
+  Object.assign(state, { culled, still: [], all: culled, running: false });
+  if (cams.length) separateCasters(scene, roots, cams);
 }
 
-const state = { culled: [] };
+// culled, still: what updateSceneCulling() hides and shows, by distance only or by the view too ({ mesh, x, y, z, r: its
+// sphere, maxDistSq, d }); running: past the warm-up frame, which draws everything
+const state = { culled: [], still: [], all: [], running: false };
 
-// Per frame (after the warm-up frame, which must see everything): hide the chunks beyond their cull distance
-function updateSceneCulling(cameraPosition) {
-  const { x, y, z } = cameraPosition;
+// Step 4 above: under each root, what is static and casts nothing goes into a group of its own, hidden while the shadow
+// maps are drawn
+function separateCasters(scene, roots, cams) {
+  const casts = (o) => {
+    let found = false;
+    o.traverse((child) => { found ||= child.castShadow; });
+    return found;
+  };
+  scene.traverse((o) => { if (o.castShadow) o.layers.enable(SHADOW_PROXY_LAYER); });
+  for (const cam of cams) cam.layers.set(SHADOW_PROXY_LAYER);
+
+  const distances = new Map(state.culled.map((c) => [c.mesh, c])), shadowless = [];
+  for (const root of roots) {
+    const group = new THREE.Group();
+    group.name = `${root.name}Shadowless`;
+    for (const o of root.children.filter((child) => isStaticMesh(child) && !casts(child))) {
+      let entry = distances.get(o);
+      if (!entry) {
+        const bounded = o.isInstancedMesh ? o : o.geometry;
+        if (!bounded.boundingSphere) bounded.computeBoundingSphere();
+        const { center: { x, y, z }, radius } = bounded.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+        entry = { mesh: o, x, y, z, r: radius, maxDistSq: Infinity };
+      }
+      state.still.push(entry);
+      group.add(o);
+    }
+    if (!group.children.length) continue;
+    root.add(group);
+    group.updateMatrixWorld(true);
+    shadowless.push(group);
+  }
+  const still = new Set(state.still);
+  state.culled = state.culled.filter((c) => !still.has(c));
+  state.all = [...state.culled, ...state.still];
+
+  const proxies = scene.getObjectByName('ShadowProxies');
+  const standIns = proxies.children.map((mesh) => {
+    const { center: { x, y, z }, radius } = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
+    return { mesh, x, y, z, r: radius };
+  });
+  shadowless.push(...scene.children.filter((o) => o !== proxies && o.visible && !casts(o)));
+  const show = (forShadows) => {
+    if (!state.running) return;
+    proxies.visible = forShadows;
+    for (const o of shadowless) o.visible = !forShadows;
+  };
+  // (a shadow pass begins while the view's is under way, whose list of objects is complete by then)
+  scene.onBeforeRender = (_renderer, _scene, camera) => {
+    const forShadows = cams.includes(camera);
+    show(forShadows);
+    if (!forShadows || !state.running) return;
+    const inView = viewTest(camera);
+    for (const s of standIns) s.mesh.visible = inView(s);
+  };
+  scene.onAfterRender = (_renderer, _scene, camera) => { if (cams.includes(camera)) show(false); };
+}
+
+/**
+ * Draws the props and the country's buildings and roads only up to a share of their distances (quality.js). What is made
+ * to be seen from afar, like the parapets and minarets on the roofs and the lines on the roads, gives up less.
+ */
+function setCullingReach({ props = 1, land = 1 }) {
+  for (const c of state.all) {
+    if (!c.d) continue; // drawn at any distance
+    const share = c.d > LAND_DISTANCE ? land : c.d > SKYLINE_FROM && !c.mesh.isInstancedMesh ? Math.sqrt(props) : props;
+    c.maxDistSq = (c.d * share + c.r) ** 2;
+  }
+}
+
+/**
+ * Lets go of the vertex data and indices of the static meshes under `roots` in JavaScript once the GPU has them: nothing
+ * reads them again (whoever needs geometry later, like the colliders, keeps its own), and a lost GPU device means a new
+ * page. Instances keep theirs: they get rewritten or go to the shaders in ways of their own. The large canvases that signs
+ * were lettered on go the same way. Returns the function to call after a frame, when what it uploaded can go.
+ */
+function releaseUploads(renderer, roots) {
+  const { backend } = renderer, done = [], lettered = [], releasable = new WeakSet();
+  const holder = (attribute) => (attribute.isInterleavedBufferAttribute ? attribute.data : attribute);
+  for (const root of roots) {
+    root.traverse((o) => {
+      if (!o.isMesh || !o.geometry) return;
+      for (const attribute of [o.geometry.index, ...Object.values(o.geometry.attributes)]) {
+        if (attribute && !attribute.isInstancedBufferAttribute && attribute.usage !== THREE.DynamicDrawUsage) releasable.add(holder(attribute));
+      }
+    });
+  }
+  for (const method of ['createAttribute', 'createIndexAttribute']) {
+    const create = backend[method].bind(backend);
+    backend[method] = (attribute) => {
+      create(attribute);
+      const held = holder(attribute);
+      if (releasable.delete(held)) done.push(held);
+    };
+  }
+  const updateTexture = backend.updateTexture.bind(backend);
+  backend.updateTexture = (texture, options) => {
+    updateTexture(texture, options);
+    if (texture.isCanvasTexture && texture.image.width * texture.image.height > 1e6) lettered.push(texture);
+  };
+  return () => {
+    // (an empty array of the same kind: the renderer still asks for the type of the numbers)
+    for (const held of done) held.array = new held.array.constructor(0);
+    for (const texture of lettered) {
+      const canvas = texture.image, { width, height } = canvas;
+      texture.image = { width, height };
+      canvas.width = canvas.height = 1; // gives its pixels back at once
+    }
+    done.length = lettered.length = 0;
+  };
+}
+
+// Whether a sphere { x, y, z, r } reaches between the four sides of a camera's view
+function viewTest(camera) {
+  const e = _m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).elements;
+  // The planes left, right, below and above, as rows of the matrix: w + x, w - x, w + y, w - y
+  const plane = (row, sign) => {
+    const a = e[3] + sign * e[row], b = e[7] + sign * e[4 + row], c = e[11] + sign * e[8 + row], l = Math.hypot(a, b, c);
+    return [a / l, b / l, c / l, (e[15] + sign * e[12 + row]) / l];
+  };
+  const [p0, p1, p2, p3] = [plane(0, 1), plane(0, -1), plane(1, 1), plane(1, -1)];
+  const within = (p, s) => p[0] * s.x + p[1] * s.y + p[2] * s.z + p[3] >= -s.r;
+  return (s) => within(p0, s) && within(p1, s) && within(p2, s) && within(p3, s);
+}
+
+// Per frame (after the warm-up frame, which must see everything): hide the chunks beyond their cull distance and, of
+// those that cast no shadows, the ones out of `camera`'s view (its near and far plane aside)
+function updateSceneCulling({ x, y, z }, camera) {
+  state.running = true;
   for (const c of state.culled) {
     const dx = c.x - x;
     const dy = c.y - y;
     const dz = c.z - z;
     c.mesh.visible = dx * dx + dy * dy + dz * dz < c.maxDistSq;
   }
+  if (!camera) return;
+  camera.updateMatrixWorld();
+  const inView = viewTest(camera);
+  for (const s of state.still) {
+    const dx = s.x - x;
+    const dy = s.y - y;
+    const dz = s.z - z;
+    s.mesh.visible = dx * dx + dy * dy + dz * dz < s.maxDistSq && inView(s);
+  }
 }
 
-export { setupSceneCulling, updateSceneCulling, SHADOW_PROXY_LAYER };
+export { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads, SHADOW_PROXY_LAYER };

@@ -160,8 +160,8 @@ function wallAnchor(a) {
 export function createStorefrontDetails(group, scene, maxAwnings) {
   const pool = (name, geometry, material, attributes) => {
     const buffers = Object.entries(attributes).map(([key, size]) => {
+      // (static usage: see roof-details.js)
       const buffer = new THREE.InstancedBufferAttribute(new Float32Array(maxAwnings * size), size);
-      buffer.setUsage(THREE.DynamicDrawUsage);
       geometry.setAttribute(key, buffer);
       return buffer;
     });
@@ -192,11 +192,13 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
     return spot;
   });
   const lightable = [], candidates = [];
+  let lit = SPOT_POOL; // how many of them may shine
 
   const dummy = new THREE.Object3D();
   let count = 0, canopyCount = 0, bladeCount = 0;
 
   return {
+    setLights(share) { lit = Math.round(SPOT_POOL * share); },
     begin() {
       count = canopyCount = bladeCount = 0;
       lightable.length = 0;
@@ -259,9 +261,9 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
         }
         candidates.sort((p, q) => p.effDist - q.effDist);
       }
-      const cutoff = candidates.length > SPOT_POOL ? Math.min(SPOT_MAX_DIST, candidates[SPOT_POOL].effDist) : SPOT_MAX_DIST;
+      const cutoff = candidates.length > lit ? Math.min(SPOT_MAX_DIST, candidates[lit].effDist) : SPOT_MAX_DIST;
       spots.forEach((spot, i) => {
-        if (i >= candidates.length) {
+        if (i >= Math.min(lit, candidates.length)) {
           spot.intensity = 0;
           spot.position.set(0, -1000, 0);
           return;

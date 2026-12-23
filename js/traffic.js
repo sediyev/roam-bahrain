@@ -136,7 +136,8 @@ function createCarAttributes() {
   };
 }
 
-function createTrafficSystem(scene, sidewalks, obstacles) {
+// (`network`: built beforehand if the caller wants to do something in between, both take a while)
+function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNetwork(sidewalks, obstacles)) {
   const group = new THREE.Group();
   group.name = 'TrafficAndPedestrians';
   let collisionListener = null;
@@ -165,7 +166,6 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // =========================================================================
   // 0. ROAD NETWORK
   // =========================================================================
-  const network = buildRoadNetwork(sidewalks, obstacles);
   const { nodes, edges, connector, conflicts, curvePoint, linePoint } = network;
 
   // Everyone crossing a junction, or committed to, is in its `users`; a crossing for people on foot counts the vehicles
@@ -2203,13 +2203,13 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     const beamScale = headlightBeamScale(glow);
     const tailScale = clamp(0.18 + glow * 0.66, 0.24, 1.22);
 
-    const maxDualVehicles = HEADLIGHT_POOL_SIZE >> 1;
+    const maxDualVehicles = Math.round((HEADLIGHT_POOL_SIZE >> 1) * share.lights);
     const vehCutoff = litVehicleCount > maxDualVehicles
       ? Math.min(MAX_LIGHT_DIST, litVehicles[maxDualVehicles]._effDist)
       : MAX_LIGHT_DIST;
     let spotUsed = 0;
     if (beamScale > 0.001) {
-      for (let i = 0; i < litVehicleCount && spotUsed + 2 <= HEADLIGHT_POOL_SIZE; i++) {
+      for (let i = 0; i < litVehicleCount && spotUsed < 2 * maxDualVehicles; i++) {
         const v = litVehicles[i];
         const fade = smoothDistFade(v._effDist, vehCutoff * 0.62, vehCutoff);
         if (fade <= 0.001) continue;
@@ -2302,6 +2302,13 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   let lastFocusX = Infinity;
   let lastFocusZ = Infinity;
   let vehicleCursor = 0;
+  const share = { cars: 1, lights: 1 }; // of the vehicles and of their headlights that may be out (quality.js)
+
+  function setDetail({ cars: vehiclesOut, people, lights }) {
+    share.cars = vehiclesOut;
+    share.lights = lights;
+    pedestrianSystem.setShare(people);
+  }
 
   function update(dt, elapsed, focusPos = null, playerEntity = null, activeMode = 'car', camera = null) {
     clock = elapsed;
@@ -2343,6 +2350,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     // Limit attempted placements, not just successes, and rotate through the pool so an awkward location
     // cannot monopolize a frame. Previous-frame lane lists protect spawn spacing; rebuild before driving.
     let budget = jump ? vehicles.length : 4;
+    const most = Math.round(vehicles.length * share.cars);
     let placed = 0;
     for (const v of vehicles) if (v.edge && Math.hypot(v.x - focusX, v.z - focusZ) <= VEHICLE_RADIUS) placed++;
     for (let scanned = 0; scanned < vehicles.length && budget > 0; scanned++) {
@@ -2351,9 +2359,12 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       const d = v.edge ? Math.hypot(v.x - focusX, v.z - focusZ) : Infinity;
       // (longer standing than any light lasts: jammed. Out of sight, that dissolves)
       const jammed = v.edge && v.wait > JAMMED && !nearView(v.x, v.z, v.half + 4, VEHICLE_SPAWN_DISTANCE);
-      if (d <= (jump ? NEAR_RADIUS : VEHICLE_RADIUS) && !jammed) continue;
+      // (more than quality.js allows by now: they leave where nobody sees them go)
+      const spare = v.edge && placed > most && d > 60 && !visible(v.x, v.z, v.half + 8);
+      if (d <= (jump ? NEAR_RADIUS : VEHICLE_RADIUS) && !jammed && !spare) continue;
       budget--;
-      if (placed >= wanted) {
+      if (spare) placed--;
+      if (placed >= Math.min(wanted, most)) {
         v.edge = null; // enough traffic for the roads here
         continue;
       }
@@ -2453,6 +2464,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   return {
     group,
     update,
+    setDetail,
     setCollisionListener,
     cars,
     buses,

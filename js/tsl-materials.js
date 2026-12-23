@@ -8,6 +8,7 @@ import {
   mat3,
   color,
   uniform,
+  renderGroup,
   uniformArray,
   int,
   attribute,
@@ -63,14 +64,15 @@ import { drawSigns, SIGN_CELL, SIGN_ROWS, BOARDS, GOODS, SHOP_FRONT } from './sh
 
 // Procedural city materials: facades and interiors, vegetation, roads, water and lighting effects.
 
-// Shared live uniforms controlled by lighting / time-of-day presets
+// Shared live uniforms controlled by lighting / time-of-day presets; in the render group, or every object in the city
+// would compare its own copy of them every frame
 const cityUniforms = {
-  uSunColor: uniform(new THREE.Color(0xffca92)),
-  uSkyTopColor: uniform(new THREE.Color(0x2c568c)),
-  uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)),
-  uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
-  uInteriorGlow: uniform(0.78),
-  uCanyonBounce: uniform(0.52)
+  uSunColor: uniform(new THREE.Color(0xffca92)).setGroup(renderGroup),
+  uSkyTopColor: uniform(new THREE.Color(0x2c568c)).setGroup(renderGroup),
+  uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)).setGroup(renderGroup),
+  uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()).setGroup(renderGroup),
+  uInteriorGlow: uniform(0.78).setGroup(renderGroup),
+  uCanyonBounce: uniform(0.52).setGroup(renderGroup)
 };
 
 // The leaf helpers below with a layout (setLayout) are WGSL functions, built once per shader; without one, a Fn's body

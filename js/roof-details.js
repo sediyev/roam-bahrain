@@ -428,11 +428,12 @@ const mixed = new THREE.Color();
 const aged = (age) => mixed.setRGB(0.86, 0.86, 0.84).lerp(new THREE.Color(0.52, 0.48, 0.4), age * age);
 
 // The pools: `list` names the placements, `capacity` how many can be out, `radius` how far (m), `place(item)` the scale
-// [x, y, z] and `look(item, b)` the colour and variant (0..1) of an instance
+// [x, y, z] and `look(item, b)` the colour and variant (0..1) of an instance; what stands `onRoof` casts no shadows where
+// the reach is cut (setReach): they fall on roofs nobody sees from the street
 const POOLS = [
-  { name: 'Tanks', list: 'tanks', capacity: 400, radius: 110, geometry: () => tankGeometry(12), kinds: ['plain', 'tank'],
+  { name: 'Tanks', list: 'tanks', capacity: 400, radius: 110, onRoof: true, geometry: () => tankGeometry(12), kinds: ['plain', 'tank'],
     place: (t) => [t.w, t.h, t.d], look: (t) => [t.ivory ? IVORY : TANK_WHITE, 0] },
-  { name: 'FarTanks', list: 'tanks', capacity: 2600, from: 110, radius: 460, geometry: () => tankGeometry(6), kinds: ['tank'],
+  { name: 'FarTanks', list: 'tanks', capacity: 2600, from: 110, radius: 460, onRoof: true, geometry: () => tankGeometry(6), kinds: ['tank'],
     place: (t) => [t.w, t.h, t.d], look: (t) => [t.ivory ? IVORY : TANK_WHITE, 0] },
   { name: 'Dishes', list: 'dishes', capacity: 900, radius: 270, geometry: dishGeometry, kinds: ['plain'], shadow: false,
     options: { side: THREE.DoubleSide, roughness: 0.6 },
@@ -440,7 +441,7 @@ const POOLS = [
   { name: 'AirConditioners', list: 'units', capacity: 2400, radius: 230, geometry: unitGeometry, kinds: ['plain', 'grille'],
     options: { roughness: 0.6 },
     place: () => [1, 1, 1], look: (t) => [aged(t.age), 0] },
-  { name: 'Chillers', list: 'chillers', capacity: 700, radius: 640, material: chillerMaterial,
+  { name: 'Chillers', list: 'chillers', capacity: 700, radius: 640, onRoof: true, material: chillerMaterial,
     geometry: () => new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
     place: (t) => [t.w, t.h, t.d] },
   { name: 'Balconies', list: 'balconies', capacity: 2400, radius: 440, geometry: balconyGeometry, kinds: ['plain', 'rail'],
@@ -495,9 +496,9 @@ function createRoofDetails(group, records) {
     const material = pool.material?.() ?? fittingMaterial(pool.kinds, { instanced: true, ...pool.options });
     const mesh = new THREE.InstancedMesh(geometry, material, pool.capacity);
     mesh.name = pool.name;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    // Static usage on purpose, as in trees.js: three.js uploads a dynamic buffer again in every pass of every frame, end()
+    // only what changed
     const fitting = new THREE.InstancedBufferAttribute(new Uint8Array(pool.capacity * 4), 4, true);
-    fitting.setUsage(THREE.DynamicDrawUsage);
     if (pool.look) geometry.setAttribute('fitting', fitting);
     mesh.castShadow = pool.shadow !== false;
     mesh.receiveShadow = true;
@@ -508,6 +509,13 @@ function createRoofDetails(group, records) {
   });
 
   return {
+    // The share of their radius within which the fittings show, from the next begin() on
+    setReach(share) {
+      pools.forEach((pool, i) => {
+        pool.radius = POOLS[i].radius * share;
+        pool.mesh.castShadow = pool.shadow !== false && !(pool.onRoof && share < 0.7);
+      });
+    },
     begin() {
       for (const pool of pools) pool.count = 0;
     },

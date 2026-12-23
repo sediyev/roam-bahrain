@@ -1,8 +1,36 @@
 // Geometry on the ground plane: polygons are arrays of { x, z } points, in either winding, not closed
 
+// The outlines of the largest blocks have a thousand points and are asked about a hundred thousand times while the city is
+// built: their edges are kept by bands of z, so that a test looks only at those that can cross its line. Nobody changes
+// an outline once it is made.
+const LONG_RING = 48; // points from which on that pays
+const bandsOf = new WeakMap(); // pts -> { z0, height, edges: per band [ax, az, bx, bz, ...] }
+function layBands(pts) {
+  const { minZ, maxZ } = polygonBounds(pts), n = Math.ceil(pts.length / 4), height = (maxZ - minZ) / n || 1;
+  const edges = Array.from({ length: n + 1 }, () => []);
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if (a.z === b.z) continue; // never crosses
+    const last = Math.floor((Math.max(a.z, b.z) - minZ) / height);
+    for (let k = Math.floor((Math.min(a.z, b.z) - minZ) / height); k <= last; k++) edges[k].push(a.x, a.z, b.x, b.z);
+  }
+  const bands = { z0: minZ, height, edges: edges.map((list) => Float64Array.from(list)) };
+  bandsOf.set(pts, bands);
+  return bands;
+}
+
 /** Is (x, z) inside polygon pts (even-odd rule)? */
 function pointInPolygon(pts, x, z) {
   let inside = false;
+  if (pts.length >= LONG_RING) {
+    const { z0, height, edges } = bandsOf.get(pts) || layBands(pts), band = edges[Math.floor((z - z0) / height)];
+    if (!band) return false; // above or below it all
+    for (let i = 0; i < band.length; i += 4) {
+      const az = band[i + 1], bz = band[i + 3];
+      if ((az > z) !== (bz > z) && x < ((band[i + 2] - band[i]) * (z - az)) / (bz - az) + band[i]) inside = !inside;
+    }
+    return inside;
+  }
   for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
     const a = pts[i], b = pts[j];
     if ((a.z > z) !== (b.z > z) && x < ((b.x - a.x) * (z - a.z)) / (b.z - a.z) + a.x) inside = !inside;

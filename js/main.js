@@ -1,9 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { pass, mrt, output, normalView } from 'three/tsl';
-import { ao } from 'three/addons/tsl/display/GTAONode.js';
-import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
-import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
-import { createPostProcessing } from './post-processing.js';
+import { createRenderPath } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
 import { getLocationLabel, isTypingInField, nearestRoads, ROADS, TELEPORT_LOCATIONS } from './city-config.js';
 import { buildCityGrid } from './city-grid.js';
@@ -11,6 +7,7 @@ import { buildCountry } from './country.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildStreetDetails } from './street-details.js';
+import { buildRoadNetwork } from './road-network.js';
 import { createTrafficSystem } from './traffic.js';
 import { buildTrafficSignals } from './traffic-signals.js';
 import { buildStreetSigns } from './street-signs.js';
@@ -21,8 +18,10 @@ import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { BahrainMapSystem } from './bahrain-map.js';
-import { setupSceneCulling, updateSceneCulling } from './scene-culling.js';
+import { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
+import { createQuality } from './quality.js';
+import { VisitGuard, showNote, showNoWebGPU, showStop } from './recovery.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -38,7 +37,7 @@ async function initApp() {
   // stage's synchronous work blocks the main thread, at the pace the earlier stages ran at on this machine.
   const STAGE_MS = {
     data: 1800, renderer: 50, lighting: 60, cityGrid: 1500, country: 600, blocks: 800, streetDetails: 1750,
-    traffic: 860, signals: 60, roadPaint: 170, controllers: 50, culling: 730, ui: 50, postFX: 60,
+    network: 1700, traffic: 800, signals: 300, roadPaint: 170, controllers: 50, culling: 730, ui: 50, postFX: 60,
     compile: 3900, warmup: 1950, gpu: 300
   };
   const stageNames = Object.keys(STAGE_MS);
@@ -81,6 +80,42 @@ async function initApp() {
 
   await showLoadingStage('Initializing graphics...', 'renderer');
 
+  // 0. What this device can do. WebGPU only: on the WebGL2 fallback the city runs at a fraction of the frame rate and its
+  // people, whose poses are read from a storage buffer, are not drawn
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: 'high-performance', featureLevel: 'compatibility' }).catch(() => null);
+  if (!adapter) return showNoWebGPU();
+  const attempt = (get) => { try { return get(); } catch { return undefined; } }; // storage may be forbidden
+  const quality = createQuality({
+    coarse: matchMedia('(pointer: coarse)').matches,
+    touchPoints: navigator.maxTouchPoints,
+    screen: Math.min(screen.width, screen.height),
+    platform: navigator.platform,
+    memory: navigator.deviceMemory,
+    cores: navigator.hardwareConcurrency,
+    gpu: `${adapter.info?.vendor || ''} ${adapter.info?.architecture || ''}`
+  }, { storage: attempt(() => localStorage), address: location.search, dpr: devicePixelRatio, onChange: onQualityChange });
+  const touchDevice = quality.device.kind !== 'desktop';
+  // A phone ends a page that takes too much memory without a word and starts it again: more carefully, then
+  const visit = new VisitGuard({ local: attempt(() => localStorage), session: attempt(() => sessionStorage) });
+  const brokeDown = visit.begin();
+  if (brokeDown && touchDevice) {
+    quality.memory.brokeDown();
+    quality.begin();
+  }
+  let stopped = false;
+  // The city cannot go on: say so, over whatever is shown, and offer a fresh start
+  function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics' } = {}) {
+    if (stopped) return;
+    stopped = true;
+    visit.end();
+    attempt(savePlace);
+    showStop({ title, lead, actions: [[label, () => {
+      if (careful) quality.memory.brokeDown();
+      location.reload();
+    }]] });
+  }
+  let savePlace = () => {}; // (once there is a player)
+
   // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer.
   // Firefox WebGL2 incurs a heavy renderbufferStorageMultisample + blitFramebuffer stall
   // on multisampled floating-point MRT post-processing render targets, so disable MSAA on Firefox.
@@ -88,13 +123,28 @@ async function initApp() {
   const renderer = new THREE.WebGPURenderer({
     antialias: !isFirefox,
     powerPreference: 'high-performance',
-    reversedDepthBuffer: true
+    reversedDepthBuffer: true,
+    depth: false // the canvas only gets the finished picture; the scene pass has a depth buffer of its own
   });
-  renderer.setPixelRatio(1.0);
-  renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = true;
-  renderer.lighting = new ClusteredLighting(256, 32, 28, 48);
+  renderer.lighting = createLighting();
+  // The canvas fills its container by its style; how many pixels it has is settled below (applySize)
+  Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
   container.appendChild(renderer.domElement);
+
+  // Clustered lights, their grid allocated for the largest scene this screen can come to, either way up: growing it
+  // later would compile every material in the city again
+  function createLighting() {
+    const lighting = new ClusteredLighting(256, 32, 28, 48), createNode = lighting.createNode.bind(lighting);
+    const { resolution } = quality.most, tiles = (px) => Math.ceil(px * resolution / lighting.tileSize);
+    const clusters = tiles(Math.max(screen.width, innerWidth)) * tiles(Math.max(screen.height, innerHeight)) * lighting.zSlices;
+    lighting.createNode = (lights) => {
+      const node = createNode(lights), create = node._create?.bind(node);
+      if (create) node._create = (count) => create(Math.max(count, Math.ceil(clusters / 1.5))); // (it adds half itself)
+      return node;
+    };
+    return lighting;
+  }
 
   // Start-up phase timings (logged once as "[init] ...") to keep load-time regressions traceable
   let initTimings = [];
@@ -106,15 +156,38 @@ async function initApp() {
   };
 
   await renderer.init();
-  // WebGPU only: on the WebGL2 fallback the city runs at a fraction of the frame rate and its people, whose poses are
-  // read from a storage buffer, are not drawn
   if (!renderer.backend.isWebGPUBackend) {
     renderer.dispose();
     renderer.domElement.remove();
-    if (loadingFill) loadingFill.parentElement.style.visibility = 'hidden';
-    if (loadingStatus) loadingStatus.textContent = 'Slop Bahrain needs WebGPU, which this browser does not have. Try a recent Chrome, Edge or Safari.';
-    return;
+    visit.end();
+    return showNoWebGPU();
   }
+  const reportLoss = renderer.onDeviceLost.bind(renderer), reportError = renderer.onError.bind(renderer);
+  renderer.onDeviceLost = (info) => {
+    reportLoss(info);
+    // Phones take the graphics back from a page in the background: that is no reason to draw less
+    const away = document.hidden || performance.now() - shownAt < 3000;
+    stopWith('The graphics stopped', away ? 'Your device took them back while the page was in the background. Your place is saved.'
+      : 'This device could not keep up or ran out of memory. Your place is saved.', away ? { careful: false, label: 'Go on' } : {});
+  };
+  // (three.js keeps quiet about a device that was destroyed, supposing the page did it; this one never does)
+  renderer.backend.device.lost.then(({ reason, message }) => {
+    if (reason === 'destroyed') renderer.onDeviceLost({ api: 'WebGPU', reason, message });
+  });
+  renderer.onError = (info) => {
+    reportError(info);
+    if (info.type === 'GPUOutOfMemoryError') stopWith('Out of graphics memory', 'The city did not fit into this device\'s memory. Your place is saved.');
+  };
+  // A page nobody sees neither draws nor simulates (the loop below), and goes on where it was
+  let shownAt = -Infinity, resumed = false;
+  document.addEventListener('visibilitychange', () => {
+    visit.aside(document.hidden);
+    if (document.hidden) return;
+    shownAt = performance.now();
+    resumed = true;
+    quality.governor.pause();
+  });
+  window.addEventListener('pagehide', () => visit.end());
   markInit('renderer');
 
   // 2. Scene, atmosphere and lighting
@@ -139,13 +212,17 @@ async function initApp() {
   await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
   const streetDetails = buildStreetDetails(scene, allColliders);
   markInit('streetDetails');
-  await showLoadingStage('Creating traffic and pedestrian routes...', 'traffic');
+  await showLoadingStage('Laying lanes and crossings...', 'network');
   // What overhangs the street high enough for a bus to pass doesn't obstruct it
-  const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, [
+  const obstacles = [
     ...cityGrid.footprints,
     ...streetDetails.footprints,
     ...allColliders.filter((c) => (c.minY ?? 0) < 3.5)
-  ]);
+  ];
+  const network = buildRoadNetwork(cityGrid.sidewalks, obstacles);
+  markInit('network');
+  await showLoadingStage('Creating traffic and pedestrian routes...', 'traffic');
+  const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, obstacles, network);
   markInit('traffic');
   // The signals stand where the road network ended up with signalized junctions; the player bumps into their poles too
   await showLoadingStage('Installing traffic signals...', 'signals');
@@ -190,6 +267,8 @@ async function initApp() {
     } catch { /* Storage may be disabled or full. */ }
   }
 
+  savePlace = savePlayerState;
+
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
   const touchControls = new TouchControls(controllerManager);
   const soundButton = document.getElementById('btn-sound');
@@ -221,6 +300,8 @@ async function initApp() {
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  // On phones the city's vertices are kept once, by the GPU, instead of twice
+  const flushUploads = touchDevice ? releaseUploads(renderer, [...cullingRoots, scene.getObjectByName('ShadowProxies')]) : () => {};
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -235,37 +316,72 @@ async function initApp() {
   scene.matrixWorldAutoUpdate = false;
   markInit('culling');
 
-  // 5. TSL RenderPipeline with FSR 1 upscaling, ambient occlusion, Bloom & Filmic Toning. No screen-space reflections: the
-  //    streets are dry, the sea mirrors the skyline by itself (createWaterMaterial) and glass & paint the sky.
+  // 5. The way from the scene to the canvas (post-processing.js): ambient occlusion, FSR 1 upscaling, bloom and filmic
+  //    toning, at the level and the resolution quality.js finds for this device
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
-  const scenePass = pass(scene, cameraSystem.camera);
-  // The multisampled colour attachments (output, normal) only need resolving, never storing:
-  // discarding them spares the GPU writing 4 x 4 samples per pixel to memory every frame (transient, memoryless
-  // attachments where the browser supports them). The multisampled depth stays stored: the AO pass reads it.
-  scenePass.renderTarget.storeMultisampledColorBuffer = false;
-  const sceneMRT = mrt({ output: output, normal: normalView });
-  // Transparent decals blend into the normals by their alpha, so the surface underneath keeps its own
-  sceneMRT.setBlendMode('normal', new THREE.BlendMode(THREE.MaterialBlending));
-  scenePass.setMRT(sceneMRT);
-  // The scene renders at 3/4 of the resolution (with MSAA) and FidelityFX Super Resolution 1 reconstructs the full
-  // resolution, which cuts the GPU frame time by about a third.
-  const RENDER_SCALE = 0.75;
-  scenePass.setResolutionScale(RENDER_SCALE);
+  const renderPath = createRenderPath(renderer, scene, cameraSystem.camera, { occlusion: quality.level.ao || !touchDevice });
+  const { scenePass, sceneMRT, colorGrade } = renderPath;
 
-  const scenePassColor = scenePass.getTextureNode('output');
-  const scenePassDepth = scenePass.getTextureNode('depth');
-  const scenePassNormal = scenePass.getTextureNode('normal');
+  // The size of the canvas's place on the page. The camera follows it at once; the pixels, which mean new textures, wait
+  // until it has stopped changing (a phone turning, its address bar sliding away): until then the picture is stretched
+  // to its place, undistorted because the camera has the right shape already.
+  const view = { width: innerWidth, height: innerHeight, changedAt: -Infinity };
+  function measureView() {
+    const width = container.clientWidth || innerWidth, height = container.clientHeight || innerHeight;
+    if (width === view.width && height === view.height) return;
+    Object.assign(view, { width, height, changedAt: performance.now() });
+    cameraSystem.onResize(width, height);
+  }
+  measureView();
+  cameraSystem.onResize(view.width, view.height);
+  if (typeof ResizeObserver === 'function') new ResizeObserver(measureView).observe(container);
+  window.addEventListener('resize', measureView);
 
-  // Ground Truth Ambient Occlusion from the same depth and normals: contact shading under cars and people and along
-  // the foot of every wall. Without a depth pre-pass it can only darken the lit image, so it stays short-range.
-  const aoPass = ao(scenePassDepth, scenePassNormal, cameraSystem.camera);
-  aoPass.resolutionScale = 0.5 * RENDER_SCALE; // half of the scene's resolution: no sharper at more, and the cost doubles
-  aoPass.radius.value = 2.0;
-  // Edge-aware filter for GTAO's per-pixel noise pattern (no TRAA to resolve it over time)
-  const occlusion = denoise(aoPass.getTextureNode(), { depth: scenePassDepth, normal: scenePassNormal, camera: cameraSystem.camera });
-  const sceneColor = fsr1(scenePassColor).getTextureNode();
-  const colorGrade = createPostProcessing(renderer, sceneColor, null, occlusion.r);
-  const renderPipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
+  const pending = { size: true, level: true };
+  function onQualityChange(state, why) {
+    pending.size = pending.level = true;
+    document.documentElement.dataset.detail = quality.level.id;
+    console.info(`[quality] ${quality.level.id}, ${state.resolution.toFixed(2)} pixels per CSS pixel${state.half ? ', every second frame' : ''}: ${why}`);
+    showChoice();
+  }
+  // Just before a frame is drawn, so that nothing shows in between
+  function applyQuality() {
+    if (view.changedAt > -Infinity && performance.now() - view.changedAt > 180) {
+      view.changedAt = -Infinity;
+      pending.size = true;
+      quality.governor.pause();
+    }
+    if (pending.level) {
+      const { ao, shadow, reach, roofs, trees, props, land, lights, cars, people } = quality.level;
+      renderPath.setOcclusion(ao);
+      lightingSystem.setShadows(shadow, reach);
+      cityBlocks.setDetail({ reach: roofs, lights });
+      streetDetails.setDetail({ trees, lights });
+      trafficSystem.setDetail({ cars, people, lights });
+      setCullingReach({ props, land });
+    }
+    if (pending.size && (view.changedAt === -Infinity || !warmedUp)) {
+      renderPath.setSize(view.width, view.height, quality.canvasRatio, quality.governor.state.resolution);
+      pending.size = false;
+    }
+    pending.level = false;
+  }
+
+  // The buttons that choose between smooth and sharp ([data-quality]), wherever the interface has them
+  function showChoice() {
+    for (const button of document.querySelectorAll('button[data-quality]')) {
+      const active = button.dataset.quality === quality.choice;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+  }
+  document.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest('button[data-quality]') : null;
+    if (button) quality.choose(button.dataset.quality);
+  });
+  document.documentElement.dataset.detail = quality.level.id;
+  document.documentElement.dataset.device = quality.device.kind;
+  showChoice();
 
   // The camera menu lists the presets of cameras.js; the first six have a key of their own
   const CAMERA_KEYS = ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
@@ -615,8 +731,6 @@ async function initApp() {
   });
 
   window.addEventListener('resize', () => {
-    cameraSystem.onResize(window.innerWidth, window.innerHeight);
-    renderer.setSize(window.innerWidth, window.innerHeight);
     placeModeIndicator();
     if (mapSystem.isFullMapOpen) {
       mapSystem.resizeFullCanvas();
@@ -640,8 +754,9 @@ async function initApp() {
     await showLoadingStage('Preparing bloom...', 'postFX');
     // An empty frame first: it sets up the post-processing chain, which configures the scene pass's render target
     // (MSAA samples, depth format), so the pipelines compiled below are the very ones the scene pass asks for
+    applyQuality();
     scene.visible = false;
-    renderPipeline.render();
+    renderPath.render();
     scene.visible = true;
     markInit('postFX');
 
@@ -707,6 +822,7 @@ async function initApp() {
     for (const o of culled) o.frustumCulled = true;
   }
 
+  let warmedUp = false; // see the first frame below
   await precompileShaders();
   markInit('compile');
   await showLoadingStage('Preparing shadows and the first frame...', 'warmup');
@@ -717,11 +833,11 @@ async function initApp() {
   let frameCount = 0;
   let fpsTimer = 0;
   let nextPlayerSave = 0;
-  let warmedUp = false; // see the first frame below
-
   if (elFps) elFps.textContent = '60';
 
-  renderer.setAnimationLoop((now) => {
+  function frame(now) {
+    if (resumed) lastTime = now - 16; // time stood still while the page was hidden
+    resumed = false;
     const rawDt = (now - lastTime) * 0.001;
     lastTime = now;
     const dt = Math.min(Math.max(rawDt, 0.001), 0.05);
@@ -749,14 +865,14 @@ async function initApp() {
     landmarks.update(elapsed, cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
-    colorGrade.update();
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position); // the warm-up frame draws every chunk
+    if (warmedUp) updateSceneCulling(cameraSystem.camera.position, cameraSystem.camera); // the warm-up frame draws every chunk
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
 
     // Render frame via TSL RenderPipeline (ambient occlusion and bloom)
+    applyQuality();
     if (!warmedUp) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
       // map passes): with frustum culling off, every visible material's pipelines compile now instead of stalling the
@@ -772,25 +888,30 @@ async function initApp() {
           o.frustumCulled = false;
         }
       });
-      renderPipeline.render();
+      renderPath.render();
       for (const o of culled) o.frustumCulled = true;
       markInit('warmup');
     }
-    renderPipeline.render();
+    renderPath.render(dt);
+    flushUploads();
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
       // The loading screen stays up until the GPU has got through the first frame (and the pipelines its warm-up
       // compiled), i.e. until the city is actually on screen
-      const device = renderer.backend.device;
       beginLoadingStage('Waiting for graphics to finish the first frame...', 'gpu');
-      Promise.resolve(device && device.queue.onSubmittedWorkDone()).catch(() => {}).then(() => {
+      gpuIdle().then(findResolution).then(() => {
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
         initTimings = null;
         setLoadingProgress(1);
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
         audioSystem.ready = true;
+        if (stopped) return;
+        visit.playing();
+        quality.start();
+        playing = true;
+        if (brokeDown && touchDevice) showNote('The last visit broke off, so this one starts with simpler graphics.');
       });
     }
 
@@ -819,7 +940,93 @@ async function initApp() {
       const where = cameraSystem.getActivePreset().category === 'follow' ? activeEnt.position : cameraSystem.currentPos;
       renderLocation(getLocationLabel(where.x, where.z));
     }
+  }
+
+  // 7. Frame pacing. What a frame takes is measured by the GPU's own clock where the browser lets it be read, else by how
+  //    long after the last command the GPU is done
+  const gpuIdle = () => Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
+  const gpuTimer = renderer.backend.hasTimestamp ? new THREE.GPUTimer(renderer) : null;
+  let timing = false; // one frame at a time
+  function timedFrame(now) {
+    const timed = !timing && warmedUp, start = performance.now();
+    if (timed) gpuTimer?.begin();
+    try {
+      frame(now);
+    } finally {
+      if (timed) timing = gpuTimer ? gpuTimer.end().then((time) => time?.delta) : null;
+    }
+    const cpu = performance.now() - start;
+    if (!timed) return { cpu, gpu: null };
+    const submitted = performance.now();
+    const gpu = (timing || gpuIdle().then(() => performance.now() - submitted)).catch(() => undefined);
+    timing = true;
+    gpu.finally(() => { timing = false; });
+    return { cpu, gpu };
+  }
+
+  let playing = false, turn = null; // turn: what findResolution() waits for
+  // Behind the loading screen a phone draws a few frames at the least and at the most resolution, one after the other:
+  // from what they take follows the resolution to start with
+  async function findResolution() {
+    if (!touchDevice || stopped || quality.known) return;
+    const samples = [], until = performance.now() + 1500;
+    for (const resolution of [quality.range.min, quality.range.max]) {
+      quality.governor.state.resolution = resolution;
+      pending.size = true;
+      for (let i = 0; i < 5 && !stopped && !document.hidden && performance.now() < until; i++) {
+        const now = await new Promise((resolve) => {
+          turn = resolve;
+          setTimeout(() => resolve(null), 500); // (a page just hidden gets no more turns)
+        });
+        if (now === null || stopped) break;
+        const { cpu, gpu } = timedFrame(now), ms = await gpu;
+        if (i && ms > 0) samples.push({ resolution, cpu, gpu: ms }); // (the first one makes new textures)
+      }
+    }
+    quality.measured(samples);
+    pending.size = pending.level = true;
+  }
+
+  // ?debug: what the frames take, to read out or to copy
+  const readout = new URLSearchParams(location.search).has('debug')
+    ? (await import('./readout.js')).createReadout({ quality, renderer, renderPath, brokeDown, adapter, scene }) : null;
+
+  let failures = 0, lastDrawn = 0, lastRemembered = 0;
+  renderer.setAnimationLoop((now) => {
+    if (stopped || document.hidden) return;
+    try {
+      if (!warmedUp) frame(now);
+      else if (!playing) {
+        turn?.(now);
+        turn = null;
+      } else if (readout?.tick(now), quality.governor.due(now)) {
+        const { governor } = quality, { cpu, gpu } = timedFrame(now);
+        governor.drawn({ cpu });
+        readout?.drawn(cpu);
+        gpu?.then((ms) => {
+          governor.gpuTime(ms);
+          readout?.gpu(ms);
+        });
+        if (visit.tick(Math.min(now - lastDrawn, 250))) quality.memory.wentWell();
+        if (touchDevice && !visit.phase && now - lastRemembered > 30000) {
+          lastRemembered = now;
+          quality.remember();
+        }
+        lastDrawn = now;
+      }
+      failures = 0;
+    } catch (error) {
+      console.error(error);
+      // One frame may fail and the next be right again
+      if (++failures > 2 || !warmedUp) stopWith('Something broke', 'The city stopped because of an error in the program. Your place is saved.');
+    }
   });
 }
 
-initApp();
+initApp().catch((error) => {
+  console.error(error);
+  showStop({
+    title: 'The city did not load', lead: 'Something went wrong while it was being built. Check the connection and try again.',
+    actions: [['Try again', () => location.reload()]]
+  });
+});

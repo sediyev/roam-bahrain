@@ -51,6 +51,7 @@ const SKY_SUN_MIN_Y = Math.sin(-1.5 * Math.PI / 180);
 
 // The cascades reach upstream far enough for the shadow of a tower this high (m; Bahrain's tallest is about 270) down
 // to this sun elevation (golden hour is 6°)
+const SHADOW_REACH = 220; // m from the camera, at street level
 const SHADOW_TOWER = 300;
 const SHADOW_MIN_SUN_Y = Math.sin(5 * Math.PI / 180);
 
@@ -264,10 +265,9 @@ class LightingSystem {
     this.sunLight.position.copy(TIME_PRESETS.golden.sunDir);
     this.sunLight.castShadow = true;
     // Two cascades share a 4096x2048 atlas (2048px tiles), cutting shadow-map texel fill by 56% vs 3072px tiles.
-    const tile = 2048;
-    this.sunLight.shadow.mapSize.set(tile, tile);
+    this.setShadows(2048, SHADOW_REACH);
     this.sunLight.shadow.camera.near = 0.5;
-    this.sunLight.shadow.camera.far = 220;
+    this.sunLight.shadow.camera.far = SHADOW_REACH;
     // Suppress shadow acne along the surface normal in world units
     // so short casters like cars, curbs, tree trunks, and pedestrians keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
@@ -304,6 +304,12 @@ class LightingSystem {
     this.uFogDensity = uniform(TIME_PRESETS.golden.fogDensity).setGroup(renderGroup);
     this.uFogHeight = uniform(900.0).setGroup(renderGroup);
     if (this.envRenderTarget) this.scene.fogNode = this.createAerialFogNode();
+  }
+
+  /** Shadow maps of `tile` pixels a side that reach `reach` m from street level (more from above); no shader changes. */
+  setShadows(tile, reach) {
+    this.sunLight.shadow.mapSize.set(tile, tile);
+    this.shadowReach = reach;
   }
 
   createAerialFogNode() {
@@ -431,7 +437,8 @@ class LightingSystem {
     // logarithmic split (the near cascade ends at ~far / 4). Keep far at 300 m at street level so the near cascade
     // stays sharp, and expand it with altitude (helicopter / observatory) so shadows reach all the way down to street level.
     const altitude = focusPos && Number.isFinite(focusPos.y) ? Math.max(0, focusPos.y) : 0;
-    this.sunLight.shadow.camera.far = Math.max(220, Math.min(600, 200 + altitude * 1.5));
+    // On phones they reach less far and grow with the altitude in step (quality.js)
+    this.sunLight.shadow.camera.far = Math.max(SHADOW_REACH, Math.min(600, 200 + altitude * 1.5)) * this.shadowReach / SHADOW_REACH;
   }
 }
 

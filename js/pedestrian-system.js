@@ -243,6 +243,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   const nearSpots = [];
   const spawnWeights = [];
   let spawnTotal = 0, spawnX = Infinity, spawnZ = Infinity;
+  let share = 1; // of the people that may be out (quality.js)
   let pedTarget = PED_BASE; // how many people are out: more where it's busier on the whole, fewer where it's quiet
   function refreshSpawnWeights() {
     if (Math.hypot(focusX - spawnX, focusZ - spawnZ) < 40) return;
@@ -1072,7 +1073,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     for (let scanned = 0; scanned < NUM_PEDS && pedBudget > 0; scanned++) {
       const p = peds[pedCursor];
       pedCursor = (pedCursor + 1) % NUM_PEDS;
-      if (p.index >= pedTarget) {
+      if (p.index >= pedTarget * share) {
         // a quieter area has fewer people out: the spares leave where nobody sees them go
         if (p.placed) {
           const dx = p.x - focusX, dz = p.z - focusZ;
@@ -1283,6 +1284,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   return {
     peds, meshes: pedCrowd.meshes, update, fallen,
     setWorld(w) { world = w; },
+    setShare(s) { share = s; },
     setHitListener(listener) { onHit = listener; }
   };
 }

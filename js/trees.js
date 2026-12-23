@@ -1252,6 +1252,8 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     return mesh;
   });
 
+  const last = new V3(Infinity, Infinity, Infinity); // where update() last looked from
+
   // Repack only cells whose trees changed level; the meshes and their buffer capacities stay fixed.
   const dirtyCells = new Set();
   function rebuild() {
@@ -1313,13 +1315,21 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     dirtyCells.clear();
   }
 
-  // Squared LOD and hysteresis thresholds eliminate per-tree Math.sqrt and temporary array allocations.
-  const NEAR_SQ = LOD_NEAR * LOD_NEAR;
-  const NEAR_LO_SQ = (LOD_NEAR - LOD_HYSTERESIS) * (LOD_NEAR - LOD_HYSTERESIS);
-  const NEAR_HI_SQ = (LOD_NEAR + LOD_HYSTERESIS) * (LOD_NEAR + LOD_HYSTERESIS);
-  const MID_SQ = LOD_MID * LOD_MID;
-  const MID_LO_SQ = (LOD_MID - LOD_HYSTERESIS) * (LOD_MID - LOD_HYSTERESIS);
-  const MID_HI_SQ = (LOD_MID + LOD_HYSTERESIS) * (LOD_MID + LOD_HYSTERESIS);
+  // Squared LOD and hysteresis thresholds eliminate per-tree Math.sqrt and temporary array allocations. setReach() draws
+  // the levels nearer (quality.js); how far away trees are drawn at all stays, or the horizon would lose them
+  let near, mid, NEAR_SQ, NEAR_LO_SQ, NEAR_HI_SQ, MID_SQ, MID_LO_SQ, MID_HI_SQ;
+  function setReach(share) {
+    if (near === LOD_NEAR * share) return;
+    near = LOD_NEAR * share;
+    mid = LOD_MID * share;
+    NEAR_SQ = near * near;
+    NEAR_LO_SQ = (near - LOD_HYSTERESIS) * (near - LOD_HYSTERESIS);
+    NEAR_HI_SQ = (near + LOD_HYSTERESIS) * (near + LOD_HYSTERESIS);
+    MID_SQ = mid * mid;
+    MID_LO_SQ = (mid - LOD_HYSTERESIS) * (mid - LOD_HYSTERESIS);
+    MID_HI_SQ = (mid + LOD_HYSTERESIS) * (mid + LOD_HYSTERESIS);
+    last.set(Infinity, Infinity, Infinity); // the next update() looks at every cell
+  }
   const MAX_DIST_LOW = MAX_DIST.map((d) => Math.min(d, LOW_CUTOFF));
   const MAX_SQ_ALOFT = MAX_DIST.map((d) => d * d);
   const MAX_LO_SQ_ALOFT = MAX_DIST.map((d) => (d - LOD_HYSTERESIS) * (d - LOD_HYSTERESIS));
@@ -1345,7 +1355,6 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
   }
 
   // Cell-hierarchical LOD update (3D distance to mid-crown) with exact hysteresis at every boundary.
-  const last = new V3(Infinity, Infinity, Infinity);
   const cam = new V3();
   function update(position) {
     cam.copy(position);
@@ -1373,16 +1382,16 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
         if (setCellUniformLod(cell, 255)) changed = true;
         continue;
       }
-      if (maxDCell < LOD_NEAR - LOD_HYSTERESIS) {
+      if (maxDCell < near - LOD_HYSTERESIS) {
         if (setCellUniformLod(cell, 0)) changed = true;
         continue;
       }
-      if (minD >= LOD_NEAR + LOD_HYSTERESIS && maxDCell < LOD_MID - LOD_HYSTERESIS) {
+      if (minD >= near + LOD_HYSTERESIS && maxDCell < mid - LOD_HYSTERESIS) {
         if (setCellUniformLod(cell, 1)) changed = true;
         continue;
       }
       const cellMinCutoff = low ? cell.minCutoffLow : cell.minCutoffAloft;
-      if (minD >= LOD_MID + LOD_HYSTERESIS && maxDCell < cellMinCutoff - LOD_HYSTERESIS) {
+      if (minD >= mid + LOD_HYSTERESIS && maxDCell < cellMinCutoff - LOD_HYSTERESIS) {
         if (setCellUniformLod(cell, 2)) changed = true;
         continue;
       }
@@ -1429,6 +1438,7 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
   }
 
   // Levels for the view at the start, so the precompile pass sees the tree meshes
+  setReach(1);
   update(new V3(start.x, 10, start.z));
 
   // Precompile one visible representative per geometry; the other cells use exactly the same pipeline.
@@ -1448,7 +1458,7 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     trees: N,
     triangles: geos.map((v) => v.map((l) => l.map((g) => g.userData.triangles)))
   };
-  return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
+  return { group, material, atlas, update, setReach, meshes: instanced, stats, sites: plantedSites };
 }
 
 export { createTreeField, createClearance, createLeafAtlas, buildTreeGeometries, treeShape, SPECIES as TREE_SPECIES };

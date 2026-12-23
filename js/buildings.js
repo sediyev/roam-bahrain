@@ -220,12 +220,16 @@ function buildCityBlocks(scene) {
     if (dome) tower(dome.x, dome.z, dome.r * 1.7, dome.ry, dome.y, dome.y + dome.r * 1.5);
   }
 
+  buildingReserves.length = 0; // (the functions below would keep them)
+  reserveCells.clear();
+
   // ============================================================================
   // STREAMING AROUND THE PLAYER / CAMERA
   // ============================================================================
   let lastStreamX = Infinity;
   let lastStreamZ = Infinity;
   const STREAM_RADIUS = 640; // High-detail architectural radius around player in meters
+  let streamReach = 1; // the share of it that quality.js allows
 
   function update(focusX, focusZ, force = false) {
     const dx = focusX - lastStreamX;
@@ -237,7 +241,7 @@ function buildCityBlocks(scene) {
     lastStreamX = focusX;
     lastStreamZ = focusZ;
 
-    const nearbyBlocks = quadtree.queryRange(focusX, focusZ, STREAM_RADIUS);
+    const nearbyBlocks = quadtree.queryRange(focusX, focusZ, STREAM_RADIUS * streamReach);
     // Closest blocks first, by their nearest wall, so if any pool hits capacity they always win
     for (const blk of nearbyBlocks) {
       blk.distance = Math.hypot(Math.max(blk.minX - focusX, 0, focusX - blk.maxX),
@@ -267,7 +271,15 @@ function buildCityBlocks(scene) {
     colliders,
     allBlocks,
     update,
-    updateLights: storefrontDetails.updateLights
+    updateLights: storefrontDetails.updateLights,
+    // How far the details reach and how many shop lights there are, as shares of the most; the next update() follows
+    setDetail({ reach, lights }) {
+      storefrontDetails.setLights(lights);
+      if (reach === streamReach) return;
+      streamReach = reach;
+      roofDetails.setReach(reach);
+      lastStreamX = Infinity;
+    }
   };
 }
 

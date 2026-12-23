@@ -90,6 +90,11 @@ function buildStreetDetails(scene, colliders = []) {
       if (!camera) return;
       treeField.update(camera.position);
       updateLights(camera);
+    },
+    // Shares of the distances at which the trees change their level of detail and of the number of lamps that light up
+    setDetail({ trees, lights }) {
+      treeField.setReach(trees);
+      updateLights.share = lights;
     }
   };
 }
@@ -289,10 +294,11 @@ function createLightPools(scene, spotSites, pointSites) {
   // Hands the pool to the nearest lights, faded out towards the first one that gets none
   function assign(pool, cells, camera, range, active, level, set) {
     nearbyLights(cells, camera, range, active);
-    const cutoff = active.length > pool.length ? active[pool.length]._effDist : range;
+    const most = Math.round(pool.length * updateLights.share);
+    const cutoff = active.length > most ? active[most]._effDist : range;
     pool.forEach((light, i) => {
       const s = active[i];
-      if (!s) return rest(light);
+      if (!s || i >= most) return rest(light);
       light.position.set(s.x, s.y, s.z);
       set(light, s, level * (1 - THREE.MathUtils.smoothstep(s._effDist, cutoff * 0.62, cutoff)));
     });
@@ -310,7 +316,7 @@ function createLightPools(scene, spotSites, pointSites) {
   };
 
   const activeSpots = [], activePoints = [];
-  return (camera) => {
+  const updateLights = (camera) => {
     // Brighter towards night
     const level = Math.min(1.25, Math.max(0, (cityUniforms.uInteriorGlow.value - 0.36) * 1.15));
     if (level <= 0.001) {
@@ -321,6 +327,8 @@ function createLightPools(scene, spotSites, pointSites) {
     assign(spots, spotCells, camera, SPOT_DIST, activeSpots, level, setSpot);
     assign(points, pointCells, camera, POINT_DIST, activePoints, level, setPoint);
   };
+  updateLights.share = 1; // of the lights that may shine (quality.js)
+  return updateLights;
 }
 
 export { buildStreetDetails };
