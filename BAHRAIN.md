@@ -115,7 +115,7 @@ Spawn at Bab Al Bahrain and drive, walk, cycle and fly through real streets with
 | Size | 4.9 × 3.7 km, from Reef Island to the Corniche |
 | Buildings | 6,650 |
 | Road graph | 5,850 links, 231 km open to cars |
-| Signals | 109 mapped junctions, which make 56 signalled ones after merging |
+| Signals | 109 mapped junctions, which make 55 signalled ones after merging |
 | Rest of the country | 174,761 buildings at low detail |
 
 How it is made:
@@ -130,12 +130,16 @@ How it is made:
 
 **Checked by simulation**, with traffic, people, street furniture and signal poles in place:
 
-- The drive from Bab Al Bahrain to the Diplomatic Area arrived in all three runs, without touching a wall or leaving the
-  ground. It is 3.3 km the way traffic may go.
+- A simulated driver in full traffic arrived in all nine drives, five to the Diplomatic Area (3.3 km the way traffic may
+  go, 4 to 5 minutes) and four to the Corniche (4.7 km). It never touched a wall or left the ground, but it does need
+  to reverse or steer round a car now and then, in three drives over the kerb, as a person would. A driver who only ever waits gets
+  stuck nose to nose with another car in about half the drives, because traffic cannot reverse.
 - About 1,420 attempts at full speed to get into the sea all failed.
-- Traffic circulates at eight places for three minutes each. Nobody waits longer than 90 s, but cars out of sight are
-  taken away after 75 s at a standstill, and without that a few would stay stuck.
-- 90% of the road length open to cars is connected, and so are all ten places in the teleport menu.
+- Traffic keeps moving at six busy places, in three runs of five minutes each with nothing taken away: one car out
+  of all of them waited over 100 s. In the game, cars out of sight are also taken away after 75 s at a standstill.
+- Still slow: the end of the motorway at (-203, -273), where the single lane after it fills up and a car can wait two
+  minutes, and the roundabout at (2015, 667).
+- Traffic uses 90% of the road length open to cars, and all ten places in the teleport menu can be reached by car.
 
 **Decided along the way:**
 
@@ -179,9 +183,10 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 314 pass.
-- **In the cloud session:** the game logic runs headless, and single pictures can be rendered off screen on the software
-  GPU, at a few minutes each. Frame rate, handling and sound have to be judged in a real browser with WebGPU.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 323 pass.
+- **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
+  off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
+  as well. Frame rate, handling and sound have to be judged in a real browser with WebGPU.
 
 ## 6. Credits to carry
 
