@@ -178,7 +178,7 @@ function populationContext() {
   context.nearView = trafficFunction('nearView', context);
   context.lanePoint = (e, i, s, out) => linePoint(e.line, s, e.lanes[i], out);
   // spawnPed's neighbours: the busyness-weighted sidewalk pick & spot, the crowd check and the neighbour grid
-  Object.assign(context, { spawnSpot: () => ({}), crowdDensity: () => 1, crowdAt: () => 0, gridAdd: () => {} });
+  Object.assign(context, { spawnSpot: () => ({}), crowdDensity: () => 1, crowdAt: () => 0, gridAdd: () => {}, somebodyAt: (x, z) => ({ x, z }) });
   return context;
 }
 
@@ -228,10 +228,11 @@ test('pedestrians replenish visible sidewalks ahead without appearing nearby', (
     return 10;
   };
   const spawnPed = trafficFunction('spawnPed', context);
-  const ped = { crossesStreets: false, speed: 1.4, rig: {} };
+  const ped = { crossesStreets: false, speed: 1.4, rig: { dress(who) { this.who = who; } } };
   assert.equal(spawnPed(ped, 60, 280, true), false);
   z = 220;
   assert.equal(spawnPed(ped, 60, 280, true), true);
+  assert.deepEqual([ped.rig.who.x, ped.rig.who.z], [ped.x, ped.z], 'dressed for the place it appears at');
   assert.equal(ped.z, 220);
   assert.equal(ped.v, ped.speed);
 });

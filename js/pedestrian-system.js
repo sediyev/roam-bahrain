@@ -1,4 +1,4 @@
-import { BLOCKS, blockAt, nearestRoads } from './city-config.js';
+import { BLOCKS, blockAt, districtAt, nearestRoads } from './city-config.js';
 import { createPedestrianRoutes } from './pedestrian-routes.js';
 import { PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
 import { Ragdoll, RAGDOLL_POINTS, moverLocal } from './ragdoll.js';
@@ -49,6 +49,72 @@ function crowdDensity(x, z) {
 // The avenues are busier than the lanes between them; nobody strolls along the highways
 const ROAD_BUSYNESS = [0.15, 0.15, 0.4, 1.3, 1.2, 1, 0.8, 0.8];
 
+// Who is out where: how many of them are women, and what men and women wear (OUTFITS in pedestrians.js), by weight.
+// More men than women in the lanes of the old town, where workers live and shop; thobes and abayas in the souq, by the
+// sea, at the malls and around the mosques; shirts and trousers where the offices are.
+const CROWDS = {
+  souq: {
+    women: 0.25, menWear: [['thobe', 29], ['shirt', 38], ['office', 5], ['casual', 10], ['kameez', 10], ['worker', 8]],
+    womenWear: [['abaya', 50], ['casual', 30], ['office', 4], ['kameez', 16]]
+  },
+  lanes: {
+    women: 0.34, menWear: [['thobe', 13], ['shirt', 46], ['office', 7], ['casual', 13], ['kameez', 9], ['worker', 12]],
+    womenWear: [['abaya', 30], ['casual', 42], ['office', 11], ['kameez', 17]]
+  },
+  offices: {
+    women: 0.4, menWear: [['thobe', 18], ['shirt', 26], ['office', 43], ['casual', 6], ['worker', 7]],
+    womenWear: [['abaya', 26], ['office', 46], ['casual', 26], ['kameez', 2]]
+  },
+  outings: {
+    women: 0.46, menWear: [['thobe', 34], ['shirt', 22], ['office', 5], ['casual', 32], ['kameez', 4], ['worker', 3]],
+    womenWear: [['abaya', 46], ['casual', 40], ['office', 5], ['kameez', 9]]
+  },
+  mosque: {
+    women: 0.14, menWear: [['thobe', 50], ['shirt', 26], ['office', 3], ['casual', 8], ['kameez', 12], ['worker', 1]],
+    womenWear: [['abaya', 80], ['casual', 8], ['kameez', 12]]
+  }
+};
+// By neighbourhood (DISTRICTS in city-config.js; the lanes where nothing is said), and at places within them
+const DISTRICT_CROWD = {
+  souq: 'souq', harbour: 'offices', diplomatic: 'offices', bahrainbay: 'offices',
+  avenues: 'outings', reef: 'outings', corniche: 'outings', museum: 'outings'
+};
+const CROWD_SPOTS = [ // [x, z, reach (m), crowd]
+  [688, -562, 170, 'outings'], // Moda Mall
+  [540, -650, 130, 'offices'], // the World Trade Center
+  [-252, 179, 200, 'souq'], // Gold City
+  [813, 171, 110, 'mosque'], [1259, 1106, 110, 'mosque'], [771, 1303, 90, 'mosque'], [642, 960, 90, 'mosque'],
+  [1046, -358, 90, 'mosque'], [210, 389, 70, 'mosque'], [165, 686, 60, 'mosque'], [1540, 641, 60, 'mosque']
+];
+function crowdOf(x, z) {
+  for (const [sx, sz, reach, crowd] of CROWD_SPOTS) {
+    // (thinning out towards its edge)
+    if (Math.random() < 1.6 * (1 - Math.hypot(x - sx, z - sz) / reach)) return CROWDS[crowd];
+  }
+  return CROWDS[DISTRICT_CROWD[districtAt(x, z)] || 'lanes'];
+}
+function pickWeighted(entries) {
+  let left = Math.random() * entries.reduce((sum, e) => sum + e[1], 0);
+  for (const [name, weight] of entries) if ((left -= weight) < 0) return name;
+  return entries[0][0];
+}
+// Somebody who might be walking at (x, z): what PersonRig needs to look like them
+function somebodyAt(x, z) {
+  const crowd = crowdOf(x, z);
+  const female = Math.random() < crowd.women;
+  const hairRoll = Math.random();
+  return {
+    seed: Math.random() * 1000,
+    outfit: pickWeighted(female ? crowd.womenWear : crowd.menWear),
+    female,
+    scale: (female ? 0.9 : 0.955) + Math.random() * 0.1,
+    girth: 0.9 + Math.random() * 0.24,
+    hair: female ? (hairRoll < 0.68 ? 1 : 0.3 + hairRoll * 0.25) : hairRoll < 0.04 ? 1 : hairRoll * 0.35,
+    armSwing: 0.75 + Math.random() * 0.5,
+    stride: 0.94 + Math.random() * 0.12
+  };
+}
+
 // Falls: how fast a vehicle must be going (against the person) to knock them down, how long they lie before getting up
 // (longer after a harder hit) and how long at most before they do anyway
 const KNOCK_SPEED = 1.8;
@@ -70,12 +136,10 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   }
 
   // One instanced draw per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
-  // sidewalk (no sliding), with their own build, height, sex, hair, clothes and gait
+  // sidewalk (no sliding). Who they are is decided where they appear (somebodyAt)
   const pedCrowd = new PersonCrowd(NUM_PEDS);
   const peds = [];
   for (let i = 0; i < NUM_PEDS; i++) {
-    const female = prand(i, 1) < 0.48;
-    const hairRoll = prand(i, 2);
     peds.push({
       placed: false,
       crossesStreets: i % 6 === 0, // some start near crossings; everyone can use them along their route
@@ -124,15 +188,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       type: 'pedestrian',
       fall: null, // knocked down: see knockDown()
       ragdoll: null,
-      rig: new PersonRig({
-        seed: i * 1.6180339 + 0.13,
-        female,
-        scale: (female ? 0.91 : 0.97) + prand(i, 4) * 0.1,
-        girth: 0.9 + prand(i, 5) * 0.24,
-        hair: female ? (hairRoll < 0.68 ? 1 : 0.3 + hairRoll * 0.25) : hairRoll < 0.08 ? 1 : hairRoll * 0.35,
-        armSwing: 0.75 + prand(i, 6) * 0.5,
-        stride: 0.94 + prand(i, 7) * 0.12
-      })
+      rig: new PersonRig()
     });
   }
 
@@ -294,7 +350,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       p.restTime = clock + (25 + Math.random() * 45) / p.busy;
       p.socialTime = clock + 5 + Math.random() * 15;
       p._curbNode = null;
-      p.rig.placed = false; // stands afresh where it now is
+      p.rig.dress(somebodyAt(x, z)); // somebody else, who stands afresh where it now is
       p.placed = true;
       gridAdd(p); // later spawns this frame must see it
       if (crosswalk) atCurb(p);
@@ -1231,4 +1287,4 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   };
 }
 
-export { createPedestrianSystem };
+export { createPedestrianSystem, somebodyAt };

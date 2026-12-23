@@ -248,8 +248,8 @@ const pedestriansModule = loadModule(pedestriansSource, {
     'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries }
   }
 });
-const { PERSON_BONES, PersonCrowd, PersonRig, buildPersonGeometry } = pedestriansModule;
-const STRIDE = 34; // 15 bones x 2 vec4s, 3 appearance vec4s, the info vec4
+const { OUTFITS, PERSON_BONES, PersonCrowd, PersonRig, buildPersonGeometry } = pedestriansModule;
+const STRIDE = 35; // 15 bones x 2 vec4s, 3 appearance vec4s, the robe, the info vec4
 
 test('PersonCrowd keeps 1 warm-up instance for 2 updates, then hides empty LODs', () => {
   const crowd = new PersonCrowd(8, { farDistance: 34 });
@@ -294,6 +294,81 @@ test('buildPersonGeometry assigns constant partId across every triangle so flat/
       assert.equal(p1, p2);
     }
   }
+});
+
+test('robes, headscarves and bags stay within the vertex budget of both levels of detail', () => {
+  const [near, far] = [1, 0].map((detail) => buildPersonGeometry(detail).getAttribute('position').count);
+  assert.ok(near <= 2740, `near: ${near} vertices`); // 25% over the 2189 of a body in plain clothes
+  assert.ok(far <= 890, `far: ${far} vertices`); // ...and the 713
+});
+
+test('everybody is dressed: packed looks are finite, exact in fp32, and hems hang where they should', () => {
+  const kinds = { thobe: 0, abaya: 0, other: 0 };
+  const total = 3000;
+  for (let i = 0; i < total; i++) {
+    const outfits = [undefined, ...Object.keys(OUTFITS), 'plain', 'cyclist'];
+    for (const outfit of i < 300 ? outfits : [undefined]) {
+      const rig = new PersonRig({ seed: i * 1.618 + 0.13, female: i % 3 === 0, outfit });
+      const look = rig.pose.slice(30 * 4, STRIDE * 4);
+      assert.ok(look.every(Number.isFinite), `${outfit} ${i}: ${look}`);
+      const [hemY, bareBelow, code] = look.slice(8);
+      const [robeHem, robeWidth] = look.slice(12);
+      assert.ok(Number.isInteger(code) && code >= 0 && code < 2 ** 24, `cut ${code}`);
+      for (const c of [...look.slice(0, 8), ...(look[11] < 0 ? [] : [look[11]])]) assert.ok(Number.isInteger(c) && c >= 0 && c < 2 ** 24, `colour ${c}`);
+      assert.ok(hemY === 0 || (hemY > 0.8 && hemY < 1), `hem ${hemY}`);
+      assert.ok(robeHem === 0 || hemY === 0, 'nothing ends at the hips over a robe');
+      if (robeHem > 0) assert.ok(robeWidth > 1 && robeWidth < 1.8, `${robeWidth} m round the hem`);
+      if (rig.look.kind === 'thobe' || rig.look.kind === 'abaya') assert.ok(robeHem > 0.04 && robeHem < 0.15, `ankle-length: ${robeHem}`);
+      if (rig.look.kind === 'kameez') assert.ok(robeHem > 0.4 && robeHem < 0.6, `knee-length: ${robeHem}`);
+      assert.ok(bareBelow < 0.8);
+      if (outfit === undefined) kinds[rig.look.kind in kinds ? rig.look.kind : 'other']++;
+    }
+  }
+  const national = (kinds.thobe + kinds.abaya) / total;
+  assert.ok(national > 0.2 && national < 0.35, `about a quarter in thobe or abaya (${(national * 100).toFixed(0)}%)`);
+});
+
+test('dress() makes a rig somebody else, body and all, who then stands afresh', () => {
+  const rig = new PersonRig({ seed: 1, outfit: 'shirt' });
+  rig.reset(0, 0, 0, () => 0);
+  assert.equal(rig.robed, false);
+  rig.dress({ seed: 2, outfit: 'abaya', female: true, scale: 0.93, hair: 1 });
+  assert.equal(rig.placed, false);
+  assert.equal(rig.robed, true);
+  assert.equal(rig.female, 1);
+  assert.ok(rig.stride < 1, 'an abaya shortens the steps');
+  assert.equal(rig.pose[(STRIDE - 1) * 4 + 3], 0, 'long hair stays under the headscarf');
+  rig.update(1 / 60, 3, 4, 0, () => 0);
+  const head = boneWorldPos(rig, PERSON_BONES.HEAD);
+  assert.ok(Math.abs(head.y - 1.52 * 0.93) < 0.03, `a woman of 1.63 m (neck at ${head.y.toFixed(2)} m)`);
+});
+
+test("a robe's hem hangs back while walking, swings on at a stop, settles, and lies still on somebody fallen", () => {
+  const rig = new PersonRig({ seed: 3, outfit: 'thobe' });
+  const trail = () => [rig.pose[33 * 4 + 2], rig.pose[33 * 4 + 3]];
+  const dt = 1 / 60;
+  let z = 0, farthest = 0;
+  rig.reset(0, 0, 0, () => 0);
+  assert.deepEqual(trail(), [0, 0]);
+  for (let f = 0; f < 240; f++) {
+    z += 1.4 * dt;
+    rig.update(dt, 0, z, 0, () => 0);
+    farthest = Math.max(farthest, Math.abs(trail()[1]));
+  }
+  assert.ok(trail()[1] < -0.02 && trail()[1] > -0.07, `trails a little behind (${trail()[1].toFixed(3)} m)`);
+  let ahead = -Infinity;
+  for (let f = 0; f < 300; f++) {
+    rig.update(dt, 0, z, 0, () => 0);
+    ahead = Math.max(ahead, trail()[1]);
+    farthest = Math.max(farthest, Math.abs(trail()[1]));
+  }
+  assert.ok(ahead > 0.002, `swings on past the legs (${ahead.toFixed(3)} m)`);
+  assert.ok(Math.abs(trail()[1]) < 1e-3 && farthest < 0.12, 'and settles, never far off');
+  // slow frames must not shake it loose
+  for (let f = 0; f < 100; f++) rig.update(0.1, 0, z += 0.8 * (f % 2), 0, () => 0);
+  assert.ok(Math.abs(trail()[1]) < 0.12);
+  rig.fromRagdoll(rig.ragdollPoints(new Float64Array(17 * 3)));
+  assert.deepEqual(trail(), [0, 0]);
 });
 
 test('renderPed skips hidden rig updates beyond 50m while preserving <=50m footstep audio gait', () => {
