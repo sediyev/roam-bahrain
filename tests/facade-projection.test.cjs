@@ -76,7 +76,7 @@ function roundTrip(normal, camera) {
 
 for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
   test(`45-degree facade (${sx}, ${sz}) keeps its windows and room frame across camera rotations`, () => {
-    // Exact normal of One WTC's fitted diagonal glass shaft, including its slight outward slope.
+    // A tower's diagonal glass face that leans outwards a little, its x and z parts equal but for the rounding
     const normal = new Node([sx * 0.7068521976470947, -0.02683299221098423, sz * 0.7068521976470947]);
     const reference = buildFrame(normal, matrix(identity), normal, matrix(identity));
     const room = reference.interior(position, eye);

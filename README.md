@@ -1,6 +1,6 @@
 # Slop Bahrain
 
-Central Manama at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. The streets, kerbs, coastline and 5,593 buildings come from open map data, and the rest of Bahrain is there in low detail, so from the air you can see the whole country.
+Central Manama at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. The streets, kerbs, coastline and 5,706 buildings come from open map data, and the rest of Bahrain is there in low detail, so from the air you can see the whole country.
 
 This is a port of [Slop New York](https://github.com/mrdoob/slop-newyork) ([play the original](https://mrdoob.github.io/slop-newyork/)). [BAHRAIN.md](BAHRAIN.md) describes the port: what is done, what comes next, and how the map is made.
 

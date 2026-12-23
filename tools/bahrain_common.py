@@ -6,8 +6,9 @@ import shapely
 
 # World origin: the gate of Bab Al Bahrain. x = east, z = south, metres; -z is true north.
 ORIGIN_LAT, ORIGIN_LON = 26.2340, 50.5756
-# Full-detail area, degrees (west, south, east, north): Central Manama, Reef Island and Bahrain Bay
-ZONE = (50.5600, 26.2220, 50.6050, 26.2555)
+# Full-detail area, degrees (west, south, east, north): Central Manama, Reef Island and Bahrain Bay. Its edges are where
+# they are so that no part of the road network is cut off (Reef Island's only road leaves to the west)
+ZONE = (50.5560, 26.2220, 50.6050, 26.2555)
 COUNTRY = (50.30, 25.55, 50.85, 26.36)
 
 _A, _E2 = 6378137.0, 6.69437999014e-3

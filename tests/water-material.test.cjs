@@ -4,8 +4,8 @@ const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-// Extract createWaterMaterial + its TSL helpers (hash2D, noise2D, filteredPulse, boxCoverage) directly from
-// js/tsl-materials.js and evaluate emissiveNode numerically across time-of-day presets and water regions.
+// Extract createWaterMaterial and its noise directly from js/tsl-materials.js and evaluate its nodes numerically: what
+// the sea looks like by day from different heights and angles, in the open and in raised ponds.
 const source = readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8');
 const sliceBetween = (startToken, endToken) => {
   const s = source.indexOf(startToken);
@@ -15,20 +15,11 @@ const sliceBetween = (startToken, endToken) => {
   return source.slice(s, e);
 };
 
-const pulseAndBox = sliceBetween('const filteredPulse = Fn(', '// Keep distant lit windows');
-const waterFnSrc = sliceBetween('function createWaterMaterial()', '/**\n * Central Park & Manhattan Park');
+const noiseSrc = sliceBetween('const hash2D = Fn(', 'const filteredPulse = Fn(');
+const waterFnSrc = sliceBetween('function createWaterMaterial()', '/**\n * Park Lawn');
 
-const env = {
-  posWorld: [-1200, -2.2, 500],
-  camPos: [-1350, 18, 500],
-  interiorGlow: 0.48,
-  nonUniformRead: false,
-  branchDepth: 0,
-  nonUniformBranchDepth: 0,
-  fwidthRuns: 0,
-  fwidthInsideBranch: 0,
-  skylineRaycastRuns: 0
-};
+const SEA = -2.2;
+const env = { posWorld: [-450, SEA, -1350], camPos: [-600, 18, -1350], normal: [0, 1, 0], waves: [0.04, -0.03, 0.015, 0.2], time: 1.5 };
 
 const arr = (v) => (v instanceof TNode ? v.eval() : typeof v === 'number' ? [v] : v);
 const broadcast = (a, b, fn) => {
@@ -62,19 +53,10 @@ class TNode {
   greaterThan(b) { return new TNode(() => broadcast(this, b, (x, y) => (x > y ? 1 : 0))); }
   and(b) { return new TNode(() => broadcast(this, b, (x, y) => (x > 0 && y > 0 ? 1 : 0))); }
   toVar() {
-    const prev = env.nonUniformRead;
-    env.nonUniformRead = false;
     let slot = this.eval().slice();
-    const tainted = env.nonUniformRead;
-    env.nonUniformRead = prev || tainted;
-    const variable = new TNode(() => {
-      if (tainted) env.nonUniformRead = true;
-      return slot;
-    });
+    const variable = new TNode(() => slot);
     variable.assign = (rhs) => { slot = arr(rhs).slice(); };
-    variable.addAssign = (rhs) => {
-      slot = broadcast(slot, rhs, (x, y) => x + y);
-    };
+    variable.addAssign = (rhs) => { slot = broadcast(slot, rhs, (x, y) => x + y); };
     return variable;
   }
 }
@@ -88,58 +70,6 @@ function Fn(builder) {
   return fn;
 }
 
-function evalCond(cond) {
-  const prev = env.nonUniformRead;
-  env.nonUniformRead = false;
-  const matched = arr(cond)[0] > 0;
-  const nonUniform = env.nonUniformRead;
-  env.nonUniformRead = prev || nonUniform;
-  return { matched, nonUniform };
-}
-
-function If(cond, body) {
-  let { matched, nonUniform } = evalCond(cond);
-  if (matched) {
-    env.branchDepth++;
-    if (nonUniform) env.nonUniformBranchDepth++;
-    try { body(); } finally {
-      if (nonUniform) env.nonUniformBranchDepth--;
-      env.branchDepth--;
-    }
-  }
-  const api = {
-    ElseIf(c, b) {
-      if (!matched) {
-        const next = evalCond(c);
-        nonUniform = nonUniform || next.nonUniform;
-        if (next.matched) {
-          matched = true;
-          env.branchDepth++;
-          if (nonUniform) env.nonUniformBranchDepth++;
-          try { b(); } finally {
-            if (nonUniform) env.nonUniformBranchDepth--;
-            env.branchDepth--;
-          }
-        }
-      }
-      return api;
-    },
-    Else(b) {
-      if (!matched) {
-        matched = true;
-        env.branchDepth++;
-        if (nonUniform) env.nonUniformBranchDepth++;
-        try { b(); } finally {
-          if (nonUniform) env.nonUniformBranchDepth--;
-          env.branchDepth--;
-        }
-      }
-      return api;
-    }
-  };
-  return api;
-}
-
 const sandbox = {
   Math,
   Infinity,
@@ -148,21 +78,14 @@ const sandbox = {
       constructor(opts) { Object.assign(this, opts); }
     }
   },
-  ISLAND_BOUNDS: { minX: -1100, maxX: 1100, minZ: -5600, maxZ: 6400, waterLevel: -2.2 },
-  CENTRAL_PARK_BOUNDS: { minX: -420, maxX: 420, minZ: -3800, maxZ: -600 },
-  getIslandBoundsAtZ: () => ({ westX: -950, eastX: 950 }),
-  NJ_SHORELINE_POLYGON: [{ x: -2100, z: -7000 }, { x: -2100, z: 8000 }, { x: -4000, z: 8000 }, { x: -4000, z: -7000 }],
-  LONG_ISLAND_POLYGONS: [[{ x: 1900, z: -7000 }, { x: 1900, z: 8000 }, { x: 4000, z: 8000 }, { x: 4000, z: -7000 }]],
-  streetZ: (n) => (42 - n) * 80,
+  WATER_LEVEL: SEA,
   getWaterWaveTexture: () => ({}),
-  cityUniforms: { uInteriorGlow: new TNode(() => [env.interiorGlow]) },
-  positionWorld: new TNode(() => { env.nonUniformRead = true; return env.posWorld; }),
+  positionWorld: new TNode(() => env.posWorld),
   cameraPosition: new TNode(() => env.camPos),
-  normalWorldGeometry: wrap([0, 1, 0]),
+  normalWorldGeometry: new TNode(() => env.normal),
   cameraViewMatrix: { transformDirection: (n) => n },
-  time: wrap([1.5]),
+  time: new TNode(() => [env.time]),
   Fn,
-  If,
   float: (v) => wrap(v),
   vec2: (...args) => new TNode(() => args.flatMap((a) => arr(a)).slice(0, 2)),
   vec3: (...args) => new TNode(() => {
@@ -176,10 +99,6 @@ const sandbox = {
   abs: unary(Math.abs),
   floor: unary(Math.floor),
   fract: unary((x) => x - Math.floor(x)),
-  sqrt: (a) => new TNode(() => {
-    if (env.branchDepth > 0) env.skylineRaycastRuns++;
-    return arr(a).map(Math.sqrt);
-  }),
   min: (a, b) => new TNode(() => broadcast(a, b, Math.min)),
   max: (a, b) => new TNode(() => broadcast(a, b, Math.max)),
   clamp: (v, lo, hi) => new TNode(() => broadcast(broadcast(v, lo, Math.max), hi, Math.min)),
@@ -200,54 +119,64 @@ const sandbox = {
     for (let i = 0; i < va.length; i++) s += va[i] * vb[i];
     return [s];
   }),
-  length: (v) => new TNode(() => [Math.hypot(...arr(v))]),
   normalize: (v) => new TNode(() => {
     const va = arr(v), len = Math.hypot(...va) || 1;
     return va.map((x) => x / len);
   }),
-  reflect: (iNode, nNode) => new TNode(() => {
-    const iv = arr(iNode), nv = arr(nNode);
-    const d2 = 2 * (iv[0] * nv[0] + iv[1] * nv[1] + iv[2] * nv[2]);
-    return [iv[0] - d2 * nv[0], iv[1] - d2 * nv[1], iv[2] - d2 * nv[2]];
-  }),
   pow: (a, b) => new TNode(() => broadcast(a, b, Math.pow)),
-  fwidth: (v) => new TNode(() => {
-    env.fwidthRuns++;
-    if (env.nonUniformBranchDepth > 0) env.fwidthInsideBranch++;
-    return arr(v).map(() => 0.02);
-  }),
-  texture: () => wrap([0.04, -0.03, 0.015, 0.2])
+  texture: () => new TNode(() => env.waves)
 };
+const waterMat = vm.runInNewContext(`${noiseSrc}\n${waterFnSrc}\ncreateWaterMaterial();`, sandbox);
 
-const noiseStart = source.indexOf('const hash2D = Fn(');
-const noiseEnd = source.indexOf('const filteredPulse = Fn(');
-assert.ok(noiseStart >= 0 && noiseEnd > noiseStart);
-const helpersSrc = source.slice(noiseStart, noiseEnd) + '\n' + pulseAndBox;
-const createWaterMaterial = vm.runInNewContext(`${helpersSrc}\n${waterFnSrc}\ncreateWaterMaterial;`, sandbox);
-const waterMat = createWaterMaterial();
+const at = (changes, node) => {
+  const saved = { ...env };
+  Object.assign(env, changes);
+  try { return waterMat[node].eval(); } finally { Object.assign(env, saved); }
+};
+// Places over open water, in the bay, along the corniche and far out
+const PLACES = [[-450, -1350], [330, -1130], [2450, 300], [900, -1050], [-20000, 40000]];
+const above = ([x, z], y = SEA) => ({ posWorld: [x, y, z], camPos: [x, y + 60, z] });
+const across = ([x, z], y = SEA) => ({ posWorld: [x, y, z], camPos: [x - 400, y + 6, z] });
 
-test('water emissiveNode evaluates skyline reflections at twilight/midnight in uniform-safe control flow', () => {
-  // Hudson River looking east toward Midtown Manhattan
-  env.posWorld = [-1150, -2.2, 0];
-  env.camPos = [-1350, 12, 0];
-  env.fwidthInsideBranch = 0;
+test('the sea is a dark blue-green body of water everywhere', () => {
+  for (const place of PLACES) {
+    const [red, green, blue] = at(above(place), 'colorNode');
+    assert.ok(green > red && green >= blue * 0.8, `greenish: ${[red, green, blue]}`);
+    assert.ok(Math.max(red, green, blue) < 0.4 && red > 0, 'dark: what lights it up is the sky it reflects');
+  }
+  const flat = at({ ...above(PLACES[0]), waves: [0, 0, 0, 0] }, 'colorNode');
+  const crest = at({ ...above(PLACES[0]), waves: [0, 0, 0, 6] }, 'colorNode');
+  assert.ok(crest[1] > flat[1], 'sunlit crests let more light through');
+});
 
-  env.interiorGlow = 0.95; // twilight
-  env.skylineRaycastRuns = 0;
-  const twilight = waterMat.emissiveNode.eval();
-  assert.ok(env.skylineRaycastRuns > 0, 'skyline raycast should run at twilight on Hudson River');
-  assert.equal(env.fwidthInsideBranch, 0, 'fwidth must stay outside non-uniform If() for WGSL uniformity');
-  assert.ok(twilight[0] > 0 && twilight[1] > 0 && twilight[2] > 0, `expected lit reflection at twilight: ${twilight}`);
+test('the water mirrors the sky at grazing angles and lets you look in from above', () => {
+  for (const place of PLACES) {
+    const down = at(above(place), 'metalnessNode')[0], low = at(across(place), 'metalnessNode')[0];
+    assert.ok(down < 0.08, `looking down (${down})`);
+    assert.ok(low > 0.4 && low <= 0.9, `looking across (${low})`);
+  }
+});
 
-  env.interiorGlow = 1.38; // midnight
-  const midnight = waterMat.emissiveNode.eval();
-  assert.equal(env.fwidthInsideBranch, 0);
-  assert.ok(midnight[0] > twilight[0], 'midnight reflection is brighter than twilight');
+test('waves tilt the surface and those too small to see make it rougher', () => {
+  for (const place of PLACES) {
+    const normal = at(above(place), 'normalNode');
+    assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-9 && normal[1] > 0.95 && normal[1] < 1, `close to upright: ${normal}`);
+    const calm = at({ ...above(place), waves: [0, 0, 0, 0] }, 'roughnessNode')[0];
+    const rough = at({ ...above(place), waves: [0, 0, 1, 0] }, 'roughnessNode')[0];
+    assert.ok(calm >= 0.08 && rough > calm && rough <= 0.65, `roughness ${calm} to ${rough}`);
+  }
+  // The side of a basin keeps its own normal
+  assert.deepEqual(at({ ...above(PLACES[0]), normal: [1, 0, 0] }, 'normalNode').map((v) => Math.round(v * 1e6) / 1e6 + 0), [1, 0, 0]);
+});
 
-  // Central Park Lake (elevated pond above harbourY) reflects Fifth Ave / CPW towers above the treeline at night
-  env.posWorld = [220, 4.0, -2200];
-  env.camPos = [180, 15.0, -2200];
-  const parkLake = waterMat.emissiveNode.eval();
-  assert.equal(env.fwidthInsideBranch, 0);
-  assert.ok(parkLake[0] > 0 && parkLake[1] > 0 && parkLake[2] > 0, `expected Central Park lake reflection: ${parkLake}`);
+test('ponds above the sea are calmer and murkier than the sea', () => {
+  const steep = (normal) => Math.hypot(normal[0], normal[2]);
+  for (const place of PLACES) {
+    assert.ok(steep(at(above(place, 1), 'normalNode')) < steep(at(above(place), 'normalNode')) * 0.6);
+    assert.notDeepEqual(at(above(place, 1), 'colorNode'), at(above(place), 'colorNode'));
+  }
+});
+
+test('the water gives off no light of its own', () => {
+  assert.equal(waterMat.emissiveNode, undefined);
 });

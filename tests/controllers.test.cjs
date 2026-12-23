@@ -20,13 +20,34 @@ function eventTarget() {
   };
 }
 
-function keyboardHarness(nyc = {}) {
+// A square of ground around the origin that ends in water at +-half, as city-config.js describes its own
+function squareGround(half) {
+  const groundDistance = (x, z) => {
+    const dx = Math.abs(x) - half, dz = Math.abs(z) - half;
+    return dx <= 0 && dz <= 0 ? -Math.max(dx, dz) : -Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
+  };
+  return {
+    ZONE: { minX: -half, maxX: half, minZ: -half, maxZ: half },
+    groundDistance,
+    clampToGround(x, z, margin = 1) {
+      if (groundDistance(x, z) >= margin) return { x, z, moved: false, nx: 0, nz: 0 };
+      const inside = (v) => Math.max(margin - half, Math.min(half - margin, v));
+      const dx = inside(x) - x, dz = inside(z) - z, length = Math.hypot(dx, dz);
+      return { x: x + dx, z: z + dz, moved: true, nx: dx / length, nz: dz / length };
+    }
+  };
+}
+
+function keyboardHarness(city = {}, country = {}) {
   const window = eventTarget();
   const document = { ...eventTarget(), hidden: false };
   const config = {
-    streetZ: () => 0,
+    SIDEWALK_HEIGHT: 0.22,
+    SPAWN: { x: 0, z: 0, heading: 0 },
+    blockAt: () => null,
     isTypingInField: (event) => ['INPUT', 'SELECT'].includes(event.target?.tagName),
-    ...nyc
+    ...squareGround(1000),
+    ...city
   };
   const { ThirdPersonControllerManager } = loadModule(source, {
     globals: { window, document },
@@ -38,7 +59,7 @@ function keyboardHarness(nyc = {}) {
       './helicopter.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': {},
-      './landmarks.js': {},
+      './country.js': { countryRoofAt: () => 0, ...country },
       './building-collision.js': polygonCollision
     }
   });
@@ -149,6 +170,7 @@ function advanceWithTouch(mode, strength, reverse) {
   const entity = { position: { x: 0, y: 0, z: 0 }, heading: 0, speed: 0 };
   if (mode === 'Person') Object.assign(entity, { verticalVel: 0 });
   if (mode === 'Car') Object.assign(entity, {
+    mesh: { rotation: { x: 0, y: 0, z: 0 } },
     vx: 0, vz: 0, angularVel: 0, steerAngle: 0, pitchVel: 0, rollVel: 0, heaveVel: 0, heaveY: 0, wheelSpin: 0,
     chassisPivot: { rotation: { x: 0, z: 0 }, position: { y: 0 } }, wheels: []
   });
@@ -162,6 +184,7 @@ function advanceWithTouch(mode, strength, reverse) {
     tiltPivot: { rotation: { x: 0, z: 0 }, position: { y: 0 } }
   });
   controller.entities = { [mode.toLowerCase()]: entity };
+  controller.colliders = [];
   controller.getGroundHeight = () => 0;
   controller.resolveHorizontalCollision = () => {};
   controller.setTouchInput(reverse ? 'backward' : 'forward', strength);
@@ -197,7 +220,7 @@ function carDynamicsHarness(motion = {}) {
   const car = {
     type: 'car', position: { x: 0, y: 0, z: 0 }, heading: 0, speed: 0,
     vx: 0, vz: 0, angularVel: 0, steerAngle: 0, pitchVel: 0, rollVel: 0, heaveVel: 0, heaveY: 0, wheelSpin: 0,
-    chassisPivot: { rotation: { x: 0, z: 0 }, position: { y: 0 } }, wheels: [],
+    chassisPivot: { rotation: { x: 0, z: 0 }, position: { y: 0 } }, wheels: [], mesh: { rotation: { x: 0, y: 0, z: 0 } },
     carState: { value: { x: 0, w: 0 } },
     ...motion
   };
@@ -392,13 +415,8 @@ test('car turning, handbraking and impact recovery agree across display rates', 
   }
 });
 
-function teleportHarness(mode, colliders = [], shore = () => ({ westX: -500, eastX: 500 })) {
-  const harness = keyboardHarness({
-    ISLAND_BOUNDS: { minX: -500, maxX: 500, minZ: -500, maxZ: 500, sidewalkHeight: 0.22 },
-    CENTRAL_PARK_BOUNDS: { minX: 1000, maxX: 1100, minZ: 1000, maxZ: 1100 },
-    getIslandBoundsAtZ: shore,
-    blockAt: () => null
-  });
+function teleportHarness(mode, colliders = [], city = squareGround(500), country = {}) {
+  const harness = keyboardHarness(city, country);
   const { controller } = harness;
   const position = (x = 0, y = 0, z = 0) => ({ x, y, z, copy(p) { this.x = p.x; this.y = p.y; this.z = p.z; } });
   const pivot = () => ({ position: position(), rotation: { x: 0.1, y: 0, z: -0.2 } });
@@ -422,7 +440,7 @@ function teleportHarness(mode, colliders = [], shore = () => ({ westX: -500, eas
   controller.entities = { [mode]: ent };
   controller.colliders = colliders;
   controller._colliderCells = null;
-  controller.getGroundHeight = (x, z, mode) => mode === 'person' ? (x < 0 ? 1.24 : 0.22) : 0;
+  controller.getGroundHeight = (x) => mode === 'person' ? (x < 0 ? 1.24 : 0.22) : 0;
   return { ...harness, ent };
 }
 
@@ -626,10 +644,9 @@ test('helicopter skids cannot pass through a roof below the body origin', () => 
 });
 
 test('ground arrivals share movement shoreline limits while helicopters may remain above lower buildings', () => {
-  const shore = z => ({ westX: -40 + z * 0.05, eastX: 40 + z * 0.05 });
-  const { controller, ent } = teleportHarness('person', [], shore);
+  const { controller, ent } = teleportHarness('person', [], squareGround(40));
   const result = controller.teleportActiveTo(1000, -1000);
-  assert.deepEqual({ ...result }, { x: 8.5, z: -470 });
+  assert.ok(Math.hypot(result.x - 39.4, result.z + 39.4) < 1e-9, 'the nearest ground, a step in from both shores');
   controller.resolveHorizontalCollision(ent.position, 0.48);
   assert.deepEqual([ent.position.x, ent.position.z], [result.x, result.z]);
 
@@ -637,6 +654,189 @@ test('ground arrivals share movement shoreline limits while helicopters may rema
   heli.ent.position.y = 10;
   assert.deepEqual({ ...heli.controller.teleportActiveTo(0, 0) }, { x: 0, z: 0 });
   assert.equal(heli.ent.position.y, 92);
+});
+
+const update = (controller, mode, dt) => controller[`update${mode[0].toUpperCase()}${mode.slice(1)}`](dt, 0);
+const TOP_SPEED = { person: 8.2, car: 36, cyclist: 19 };
+// The farthest any part of the player's outline is over the edge: negative while all of it is on the ground
+function overEdge(ent, groundDistance) {
+  if (ent.type !== 'car') return -groundDistance(ent.position.x, ent.position.z);
+  const sin = Math.sin(ent.heading), cos = Math.cos(ent.heading);
+  return -Math.min(...[[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [0, -1]].map(([side, end]) => groundDistance(
+    ent.position.x + side * 0.86 * cos + end * 2.18 * sin, ent.position.z - side * 0.86 * sin + end * 2.18 * cos)));
+}
+
+test('players stop or slide at the edge of the ground without jitter and can back away from it', () => {
+  const ground = squareGround(50);
+  for (const mode of ['person', 'car', 'cyclist']) for (const hz of [20, 60]) for (const angle of [0, 0.4, 1.1]) {
+    const { controller, ent } = teleportHarness(mode, [], ground);
+    controller.getGroundHeight = () => 0;
+    controller.teleportActiveTo(0, 20, angle);
+    ent.speed = TOP_SPEED[mode];
+    controller.keys.forward = true;
+    let back = 0;
+    for (let i = 0; i < 6 * hz; i++) {
+      const { x, z } = ent.position;
+      update(controller, mode, 1 / hz);
+      assert.ok(overEdge(ent, ground.groundDistance) < -0.09, `${mode} at ${hz} Hz stays on the ground`);
+      assert.ok(Math.hypot(ent.position.x - x, ent.position.z - z) < TOP_SPEED[mode] / hz + 0.05, `${mode} is not thrown about`);
+      back = Math.min(back, ent.position.x - x);
+    }
+    assert.ok(back > -0.02, `${mode} slides one way along the shore`);
+    if (angle) assert.ok(ent.position.x > 10, `${mode} slides along the shore it meets at an angle`);
+    const { x, z } = ent.position;
+    update(controller, mode, 1 / hz);
+    if (!angle) assert.ok(Math.hypot(ent.position.x - x, ent.position.z - z) < 1e-3, `${mode} stands still against the shore`);
+    controller.keys.forward = false;
+    controller.keys.backward = true;
+    for (let i = 0; i < 4 * hz; i++) update(controller, mode, 1 / hz);
+    assert.ok(Math.hypot(ent.position.x - x, ent.position.z - z) > 3, `${mode} backs away from the shore`);
+  }
+});
+
+test('a quay too narrow for the player stops it on the ground and clear of the wall, free to go back', () => {
+  const ground = squareGround(50);
+  const { controller: probe } = teleportHarness('person');
+  for (const [mode, widths] of [['person', [0.7, 0.95]], ['car', [1.2, 1.8, 2.2]], ['cyclist', [0.9, 1.5]]]) {
+    for (const width of widths) for (const heading of [0, 0.15, -0.15]) for (const hz of [20, 60]) {
+      const wall = { minX: 0, maxX: 50 - width, minZ: 0, maxZ: 40, maxY: 20 };
+      const { controller, ent } = teleportHarness(mode, [wall], ground);
+      controller.getGroundHeight = () => 0;
+      controller.teleportActiveTo(50 - width / 2, -20, heading);
+      controller.keys.forward = true;
+      ent.speed = TOP_SPEED[mode];
+      const contact = { nx: 0, nz: 0, depth: 0 }, name = `${mode}, quay of ${width} m, heading ${heading}, ${hz} Hz`;
+      for (let i = 0; i < 4 * hz; i++) {
+        update(controller, mode, 1 / hz);
+        assert.ok(overEdge(ent, ground.groundDistance) < -0.09, `${name}: on the ground`);
+        // The middle of the player, half its width in radius
+        const r = mode === 'car' ? 0.84 : mode === 'person' ? 0.48 : 0.65;
+        const inWall = probe.sphereContact(wall, ent.position.x, 0.9, ent.position.z, r, contact) ? contact.depth : 0;
+        assert.ok(inWall < 0.11, `${name}: ${inWall.toFixed(2)} m into the wall`);
+      }
+      controller.keys.forward = false;
+      controller.keys.backward = true;
+      let farthest = ent.position.z; // it may still be rolling along a quay it fits on
+      for (let i = 0; i < 5 * hz; i++) {
+        update(controller, mode, 1 / hz);
+        farthest = Math.max(farthest, ent.position.z);
+      }
+      assert.ok(farthest - ent.position.z > 3, `${name}: gets out again`);
+    }
+  }
+});
+
+test('the narrow ends of the real inlets do not throw a cyclist along the shore', async () => {
+  const city = await import('../js/city-config.js');
+  for (const [x, z, heading] of [[661, -1709, 4.26], [2756, -1453, 2.277], [-1198, -1364, 0.887]]) {
+    const { controller, ent } = teleportHarness('cyclist', [], city);
+    controller.getGroundHeight = () => 0;
+    controller.teleportActiveTo(x, z, heading);
+    ent.speed = TOP_SPEED.cyclist;
+    controller.keys.forward = true;
+    for (let i = 0; i < 150; i++) {
+      const before = { x: ent.position.x, z: ent.position.z };
+      controller.updateCyclist(1 / 60);
+      const step = Math.hypot(ent.position.x - before.x, ent.position.z - before.z);
+      assert.ok(step < TOP_SPEED.cyclist / 60 + 0.6, `moved ${step.toFixed(2)} m in a frame near ${x}, ${z}`);
+    }
+  }
+});
+
+test('nobody gets into the sea or out of the zone on the real map, whatever the direction', async () => {
+  const city = await import('../js/city-config.js');
+  const edges = city.GROUND.flatMap((g) => [g.outer, ...g.holes])
+    .flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]))
+    .filter(([a, b]) => Math.hypot(a.x - b.x, a.z - b.z) > 2);
+  let seed = 1;
+  const rand = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const thrown = { person: 0, car: 0, cyclist: 0 }, reached = { person: 0, car: 0, cyclist: 0 };
+  for (const mode of ['person', 'car', 'cyclist']) {
+    const { controller, ent } = teleportHarness(mode, [], city);
+    controller.getGroundHeight = () => 0;
+    while (thrown[mode] < 16) {
+      const [a, b] = edges[Math.floor(rand() * edges.length)], t = rand();
+      const direction = rand() * Math.PI * 2, run = 6 + rand() * 12;
+      const tx = a.x + (b.x - a.x) * t, tz = a.z + (b.z - a.z) * t;
+      const x = tx + Math.sin(direction) * run, z = tz + Math.cos(direction) * run;
+      if (city.groundDistance(x, z) < 4) continue;
+      thrown[mode]++;
+      controller.teleportActiveTo(x, z, direction + Math.PI + (rand() - 0.5) * 0.5);
+      ent.speed = TOP_SPEED[mode];
+      controller.keys.forward = true;
+      controller.keys.left = Math.max(0, rand() - 0.7);
+      const dt = [1 / 60, 1 / 30, 1 / 20][thrown[mode] % 3];
+      let nearest = Infinity;
+      for (let time = 0; time < 2.5; time += dt) {
+        update(controller, mode, dt);
+        const over = overEdge(ent, city.groundDistance);
+        assert.ok(over < -0.09, `${mode} thrown from ${x.toFixed(1)}, ${z.toFixed(1)} is ${over.toFixed(2)} m over the edge`);
+        nearest = Math.min(nearest, -over);
+      }
+      if (nearest < 1.2) reached[mode]++;
+    }
+    assert.ok(reached[mode] > 11, `most throws reach the edge (${mode}: ${reached[mode]})`);
+  }
+});
+
+test('the helicopter lands on roofs in the zone and in the country, whose buildings stop it at their walls', () => {
+  const ground = squareGround(500);
+  const polygon = { outer: [{ x: 0, z: 0 }, { x: 40, z: 0 }, { x: 40, z: 40 }, { x: 0, z: 40 }], holes: [] };
+  const country = { countryRoofAt: (x, z) => (x > 2000 && x < 2060 && Math.abs(z) < 30 ? 30 : 0) };
+  const heli = () => {
+    const harness = teleportHarness('helicopter', [{ minX: 0, maxX: 40, minZ: 0, maxZ: 40, maxY: 25, polygon }], ground, country);
+    harness.controller.getGroundHeight = () => 0;
+    return harness;
+  };
+  for (const [x, z, roof] of [[20, 20, 25], [2030, 0, 30], [2500, 0, 0], [-300, 0, 0]]) {
+    const { controller, ent } = heli();
+    controller.teleportActiveTo(x, z, 0, 60);
+    controller.keys.down = true;
+    for (let i = 0; i < 60 * 12; i++) controller.updateHelicopter(1 / 60, 0);
+    assert.ok(Math.abs(ent.position.y - roof - 0.25) < 1e-6, `skids stand on the ${roof} m roof (y ${ent.position.y})`);
+    assert.deepEqual([ent.position.x, ent.position.z], [x, z]);
+  }
+  const { controller, ent } = heli();
+  controller.teleportActiveTo(1900, 0, Math.PI / 2, 12);
+  controller.keys.forward = true;
+  for (let i = 0; i < 60 * 12; i++) controller.updateHelicopter(1 / 60, 0);
+  assert.ok(ent.position.x > 1990 && ent.position.x < 2000, `stopped short of the wall at 2000 (x ${ent.position.x})`);
+  controller.keys.up = true;
+  for (let i = 0; i < 60 * 12; i++) controller.updateHelicopter(1 / 60, 0);
+  assert.ok(ent.position.x > 2060, 'flies on over the roof once it is above it');
+});
+
+test('the helicopter turns back at the end of the country and under the ceiling', () => {
+  const { controller, ent } = teleportHarness('helicopter');
+  controller.getGroundHeight = () => 0;
+  for (const [x, z, heading, axis, limit] of [[28990, 0, Math.PI / 2, 'x', 29000], [-28990, 0, -Math.PI / 2, 'x', -29000],
+    [0, -14990, Math.PI, 'z', -15000], [0, 76990, 0, 'z', 77000]]) {
+    controller.teleportActiveTo(x, z, heading, 100);
+    controller.keys.forward = controller.keys.up = true;
+    for (let i = 0; i < 600; i++) controller.updateHelicopter(1 / 60, 0);
+    assert.equal(ent.position[axis], limit);
+  }
+  for (let i = 0; i < 1800; i++) controller.updateHelicopter(1 / 60, 0);
+  assert.equal(ent.position.y, 380);
+});
+
+test('the car tilts as its wheels climb a kerb one after another and stands level again on top', () => {
+  const { controller, ent } = teleportHarness('car', [], { ...squareGround(500), blockAt: (x, z) => (z > 10 ? {} : null) });
+  delete controller.getGroundHeight;
+  controller.teleportActiveTo(0, 4, 0);
+  assert.equal(ent.position.y, 0);
+  controller.keys.forward = 0.3;
+  let pitch = 0, last = 0;
+  for (let i = 0; i < 60 * 6 && ent.position.z < 20; i++) {
+    controller.updateCar(1 / 60);
+    pitch = Math.min(pitch, ent.mesh.rotation.x);
+    assert.ok(ent.position.y - last < 0.08, 'rises without a jolt');
+    last = ent.position.y;
+  }
+  assert.ok(pitch < -0.02 && pitch > -0.12, `nose up over the kerb (${pitch})`);
+  assert.ok(Math.abs(ent.position.y - 0.22) < 0.005 && Math.abs(ent.mesh.rotation.x) < 0.005, 'level on the pavement');
+  controller.teleportActiveTo(0, 10, 0);
+  assert.ok(Math.abs(ent.position.y - 0.11) < 1e-9, 'a teleport onto a kerb puts it on its wheels at once');
 });
 
 test('a displaced pedestrian samples ground and resets its feet at the resolved destination', () => {
@@ -647,7 +847,7 @@ test('a displaced pedestrian samples ground and resets its feet at the resolved 
 });
 
 test('failed or invalid teleports keep the current position and stop the player', () => {
-  const { controller, ent } = teleportHarness('car', [{ minX: -300, maxX: 300, minZ: -300, maxZ: 300, maxY: 500 }]);
+  const { controller, ent } = teleportHarness('car', [{ minX: -700, maxX: 700, minZ: -700, maxZ: 700, maxY: 500 }]);
   assert.deepEqual({ ...controller.teleportActiveTo(0, 0) }, { x: 400, z: 400 });
   assert.equal(ent.speed, 0);
   assert.equal(ent.vx, 0);
@@ -697,8 +897,6 @@ test('player clearance respects altitude and permits a ground arrival under an a
 
 test('walk mode keeps curb step-offs grounded while real jumps arc and pin the contact shadow to the pavement', () => {
   const { controller } = keyboardHarness({
-    ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
-    CENTRAL_PARK_BOUNDS: { minX: 9999, maxX: 9999, minZ: 9999, maxZ: 9999 },
     blockAt: (_x, z) => (z < 0 ? {} : null)
   });
   const shadow = {
@@ -748,11 +946,7 @@ test('walk mode keeps curb step-offs grounded while real jumps arc and pin the c
 });
 
 test('walk mode clamps phantom speed when blocked head-on by a building wall', () => {
-  const { controller } = keyboardHarness({
-    ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
-    CENTRAL_PARK_BOUNDS: { minX: 9999, maxX: 9999, minZ: 9999, maxZ: 9999 },
-    blockAt: () => null
-  });
+  const { controller } = keyboardHarness();
   const person = {
     type: 'person',
     position: { x: 0, y: 0, z: -0.5 },
@@ -780,11 +974,7 @@ test('walk mode clamps phantom speed when blocked head-on by a building wall', (
 
 test('cyclist braking stops briskly, pauses at zero before reversing, and supports Space handbrake', () => {
   function bikeHarness(speed = 0, colliders = []) {
-    const { controller } = keyboardHarness({
-      ISLAND_BOUNDS: { minX: -1000, maxX: 1000, minZ: -1000, maxZ: 1000, sidewalkHeight: 0.22 },
-      CENTRAL_PARK_BOUNDS: { minX: 9999, maxX: 9999, minZ: 9999, maxZ: 9999 },
-      blockAt: () => null
-    });
+    const { controller } = keyboardHarness();
     const cyclist = {
       type: 'cyclist',
       position: { x: 0, y: 0, z: 0 },

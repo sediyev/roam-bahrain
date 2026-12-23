@@ -25,7 +25,7 @@ const trees = loadTrees();
 test('mapped tree locations are unique, quantized and on the kerb islands of the full-detail zone', async () => {
   const REAL_TREES = await trees;
   assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 7357 * 2);
+  assert.equal(REAL_TREES.length, 8095 * 2);
   const { ZONE, blockAt } = await import('../js/city-config.js');
   const seen = new Set();
   for (let i = 0; i < REAL_TREES.length; i += 2) {

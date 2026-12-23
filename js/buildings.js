@@ -1,8 +1,4 @@
 import * as THREE from 'three/webgpu';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { createFireEscapes } from './fire-escapes.js';
-import { addBuildingDetails } from './building-details.js';
-import { createStorefrontDetails } from './storefront-details.js';
 import {
   Fn,
   vec2,
@@ -19,30 +15,22 @@ import {
   mix,
   length
 } from 'three/tsl';
-import {
-  ALL_AVENUES,
-  CENTRAL_PARK_BOUNDS,
-  ISLAND_BOUNDS,
-  LANDMARK_SITES,
-  streetZ,
-  avenueX
-} from './city-config.js';
+import { ROADS, SPAWN, ZONE, districtOf } from './city-config.js';
 import {
   createPreWarBuildingMaterial,
   createCurtainWallMaterial,
   createStorefrontMaterial,
-  createBillboardMaterial,
   filteredPulse
 } from './tsl-materials.js';
-import { GEO } from './nyc-geodata.js';
+import { GEO } from './bahrain-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
+import { addBuildingDetails, createStreetIndex, streetWalls } from './building-details.js';
 import { createBuildingFootprints } from './building-footprints.js';
-import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
-import { pavedPlazaRects, parkTreeSites, sidewalkBlocks } from './city-grid.js';
+import { polygonContains } from './building-collision.js';
+import { createStorefrontDetails } from './storefront-details.js';
 import { mulberry32 } from './random.js';
 
-// Surveyed footprints define buildings and collisions; architectural details stream around the player.
-
+// Mapped footprints define buildings and collisions; architectural details stream around the player.
 
 /**
  * Spatial 2D quadtree for range queries around the active player/camera position.
@@ -138,22 +126,22 @@ class Quadtree {
   }
 }
 
-function buildCityBlocks(scene, landmarkColliders = []) {
+function buildCityBlocks(scene) {
   const group = new THREE.Group();
-  group.name = 'ManhattanCityBlocks';
+  group.name = 'CityBlocks';
   const colliders = [];
 
   // Stream nearby architectural details.
   const quadtree = new Quadtree({
-    minX: ISLAND_BOUNDS.minX - 50,
-    maxX: ISLAND_BOUNDS.maxX + 50,
-    minZ: ISLAND_BOUNDS.minZ - 50,
-    maxZ: ISLAND_BOUNDS.maxZ + 50
+    minX: ZONE.minX - 50,
+    maxX: ZONE.maxX + 50,
+    minZ: ZONE.minZ - 50,
+    maxZ: ZONE.maxZ + 50
   }, 6, 9);
   const allBlocks = [];
 
   const facades = [
-    // 0: Pre-War Limestone & Buff Brick (5th Ave / Madison Ave / Upper East Side style)
+    // 0: pale stone and render, the low-rise default
     [createPreWarBuildingMaterial, {
       stoneColor: 0xd8cdb8,
       trimColor: 0x9e937f,
@@ -164,7 +152,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       warmth: 0.80,
       seed: 12.4
     }],
-    // 1: Historic Warm Red/Terracotta Brick (Garment District / Chelsea / SoHo / Upper West Side)
+    // 1: warm terracotta
     [createPreWarBuildingMaterial, {
       stoneColor: 0xa45a45,
       trimColor: 0xcab9a0,
@@ -175,7 +163,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       warmth: 0.86,
       seed: 27.8
     }],
-    // 2: Blue-Teal Curtain-Wall Glass (Park Ave / 6th Ave / Financial District modernism)
+    // 2: blue-teal curtain wall
     [createCurtainWallMaterial, {
       glassTint: 0x1a3a52,
       frameTint: 0x3b4c5b,
@@ -186,7 +174,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       reflectivity: 0.92,
       seed: 63.5
     }],
-    // 3: Dark Bronze / Charcoal Miesian Glass (Avenue of the Americas / Midtown West)
+    // 3: dark bronze curtain wall of the older offices
     [createCurtainWallMaterial, {
       glassTint: 0x242220,
       frameTint: 0x3c3631,
@@ -197,7 +185,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       reflectivity: 0.88,
       seed: 81.9
     }],
-    // 4: Silver / Ice-Blue Contemporary Supertall Glass (Billionaires' Row / Hudson Yards / WTC)
+    // 4: silver curtain wall
     [createCurtainWallMaterial, {
       glassTint: 0x264664,
       frameTint: 0xb0bcc8,
@@ -212,45 +200,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   const materials = facades.map(([create, opts]) => create({ ...opts, footprintLocal: true }));
   const storeys = facades.map(([, opts]) => opts.floorHeight);
 
-  const broadwayBillboards = [];
-
-  // Times Square's billboard-facing walls look onto Broadway and 7th Avenue between 42nd and 47th St.
-  const TS = (() => {
-    const def = (GEO.plazas || []).find((d) => d.name === 'Times Square');
-    const ave7 = ALL_AVENUES.find((a) => a.id === '7');
-    if (!def || !ave7) return null;
-    const [ax, az] = def.a;
-    const [bx, bz] = def.b;
-    return {
-      zN: streetZ(47) - 6,
-      zS: streetZ(42) + 6,
-      x7: ave7.x,
-      half7: ave7.width * 0.5 + 1,
-      halfB: def.w * 0.5 + 1,
-      xAt: (z) => ax + ((z - az) / (bz - az)) * (bx - ax)
-    };
-  })();
-  const inBowtie = (x, z) => !!TS && z > TS.zN && z < TS.zS && (Math.abs(x - TS.xAt(z)) < TS.halfB || Math.abs(x - TS.x7) < TS.half7);
-
-  // Keep authored landmarks clear of surveyed buildings and architectural details.
-  const LANDMARK_RESERVE = [
-    ['Empire State Building'], ['Chrysler Building'], ['One Vanderbilt'], ['Grand Central Terminal'], ['MetLife Building'],
-    ['Stephen A. Schwarzman Building'], ['One Times Square'], ['30 Rockefeller Plaza'], ['Citigroup Center'],
-    ['Seagram Building', { x0: avenueX('park') + 20 }], ['Flatiron Building'], ['One World Trade Center'], ['New York Stock Exchange']
-  ].map(([name, o]) => {
-    const t = LANDMARK_SITES[name];
-    if (!t) return null;
-    return { height: Infinity, x: t.x, z: t.z, x0: t.x - t.w / 2 - 3, x1: t.x + t.w / 2 + 3, z0: t.z - t.d / 2 - 3, z1: t.z + t.d / 2 + 3, ...(o || {}) };
-  }).filter(Boolean);
-  // Keep the authored landmark models; the survey supplies the surrounding buildings.
-  const surveyedBuildings = REAL_BUILDINGS.filter((b) => !LANDMARK_RESERVE.some((h) =>
-    b.polygons.some((p) => polygonContains({ outer: p.outer, holes: [] }, h.x, h.z)))
-    && !landmarkColliders.some((c) => b.minX < c.maxX && b.maxX > c.minX && b.minZ < c.maxZ && b.maxZ > c.minZ
-      && b.polygons.some((p) => polygonBoxOverlaps(p, (c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2,
-        (c.maxX - c.minX) / 2, (c.maxZ - c.minZ) / 2))));
-  const landmarkReserves = [...LANDMARK_RESERVE, ...landmarkColliders.map((c) =>
-    ({ x0: c.minX, x1: c.maxX, z0: c.minZ, z1: c.maxZ, height: c.maxY ?? Infinity }))];
-  const hitR = (a, x0, x1, z0, z1) => a.x0 < x1 && a.x1 > x0 && a.z0 < z1 && a.z1 > z0;
+  // Everything that takes up room, by 128 m cell: the buildings, then the awnings hung on them
   const buildingReserves = [];
   const reserveCells = new Map();
   function addReserve(r) {
@@ -264,7 +214,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       }
     }
   }
-  for (const b of surveyedBuildings) addReserve({
+  for (const b of REAL_BUILDINGS) addReserve({
     x0: b.minX, x1: b.maxX, z0: b.minZ, z1: b.maxZ, height: b.height + 0.22, polygons: b.polygons
   });
   function nearbyReserves(b, padding = 0) {
@@ -274,81 +224,36 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     for (let ix = Math.floor(minX / 128); ix <= Math.floor(maxX / 128); ix++) {
       for (let iz = Math.floor(minZ / 128); iz <= Math.floor(maxZ / 128); iz++) {
         for (const index of reserveCells.get(ix + ',' + iz) || []) {
-          if (hitR(buildingReserves[index], minX, maxX, minZ, maxZ)) found.add(index);
+          const r = buildingReserves[index];
+          if (r.x0 < maxX && r.x1 > minX && r.z0 < maxZ && r.z1 > minZ) found.add(index);
         }
       }
     }
     return Array.from(found, (index) => buildingReserves[index]);
   }
-  function overlapsParkOrLandmark(minX, maxX, minZ, maxZ) {
-    const cp = CENTRAL_PARK_BOUNDS;
-    if (maxX > cp.minX && minX < cp.maxX && maxZ > cp.minZ && minZ < cp.maxZ) return true;
-    return LANDMARK_RESERVE.some((h) => hitR(h, minX, maxX, minZ, maxZ));
-  }
+  const builtAt = (x, z) => (reserveCells.get(Math.floor(x / 128) + ',' + Math.floor(z / 128)) || []).some((index) => {
+    const r = buildingReserves[index];
+    return x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && r.polygons.some((p) => polygonContains(p, x, z));
+  });
 
-  for (const r of landmarkReserves) {
-    addReserve({ ...r, polygons: [{ outer: [
-      { x: r.x0, z: r.z0 }, { x: r.x1, z: r.z0 }, { x: r.x1, z: r.z1 }, { x: r.x0, z: r.z1 }
-    ], holes: [] }] });
-  }
-  function reserveFireEscape(fe) {
-    const cs = Math.cos(fe.facing), sn = Math.sin(fe.facing);
-    const outer = [[-1.7, -0.55], [1.7, -0.55], [1.7, 0.57], [-1.7, 0.57]].map(([x, z]) =>
-      ({ x: fe.x + x * cs + z * sn, z: fe.z - x * sn + z * cs }));
-    const xs = outer.map((p) => p.x), zs = outer.map((p) => p.z);
-    const r = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs),
-      height: 0, polygons: [{ outer, holes: [] }] };
-    addReserve(r);
-    return r;
-  }
-
-  function addSurveyedFireEscapes(b, detail, storey, neighbours) {
-    if (!b.year || b.year >= 1945 || b.height > 30) return;
-    const floors = Math.floor((b.height + 0.22) / storey);
-    if (floors < 3) return;
-    const landings = Math.min(floors - 1, 7), h = (landings - 1) * storey + 1;
-    for (const polygon of b.polygons) {
-      for (const ring of [polygon.outer, ...polygon.holes]) {
-        for (let i = 0; i < ring.length; i++) {
-          const a = ring[i], c = ring[(i + 1) % ring.length];
-          const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
-          if (length < 4.6) continue;
-          const nx = dz / length, nz = -dx / length;
-          const count = length >= 15 ? 2 : 1;
-          for (let k = 0; k < count; k++) {
-            const t = (k + 0.5) / count, x = a.x + dx * t, z = a.z + dz * t;
-            // The clearance box starts just outside the wall, including on concave footprints.
-            if (neighbours.some((r) => r.polygons.some((p) =>
-              polygonBoxOverlaps(p, x + nx * 0.75, z + nz * 0.75, 1.9, 0.65, nz, nx)))) continue;
-            const fe = {
-              x: x + nx * 0.55, y: storey + 0.1, z: z + nz * 0.55, h, storey, landings,
-              facing: Math.atan2(nx, nz)
-            };
-            detail.fireEscapes.push(fe);
-            neighbours.push(reserveFireEscape(fe));
-            if (detail.fireEscapes.length === 4) return;
-          }
-        }
-      }
-    }
-  }
-
+  const faced = createStreetIndex(GEO.roadGraph, ROADS);
   const surveyedBuckets = materials.map(() => []);
   const detailsToPlace = [];
-  for (const b of surveyedBuildings) {
+  for (const b of REAL_BUILDINGS) {
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
+    // The year is a style hint (tools/build-bahrain.py): 0 curtain walls, 1930 rendered low-rise, 1960 mid-rise
     const mat = b.year && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
       : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
         : tone < 0.6 ? 2 : 4;
-    // The survey has no building-use data; choose retail independently of facade style and roof details.
-    const storefronts = b.height >= 6 && mulberry32(seed ^ 0x53544f52)() < 0.55;
-    const record = { ...b, tone, storefronts };
+    const pick = mulberry32(seed ^ 0x53544f52)();
+    const walls = streetWalls(b, { faced, builtAt, pick, district: districtOf(b.cx, b.cz) });
+    const record = { ...b, tone, walls };
     surveyedBuckets[mat].push(record);
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
-      cornices: [], waterTowers: [], hvacUnits: [], fireEscapes: [], awnings: [], scaffoldSheds: [], footprints: []
+      cornices: [], hvacUnits: [], awnings: [], footprints: []
     };
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
@@ -359,12 +264,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
       colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
-    const neighbours = nearbyReserves(b, 6);
-    addSurveyedFireEscapes(b, detail, storeys[mat], neighbours);
     detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
     allBlocks.push(detail);
   }
-  // Reserve every fire escape before placing storefronts on neighbouring buildings.
   for (const { b, detail, masonry, rand, groundFloor } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
     for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
@@ -374,124 +276,16 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
     getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
 
-  // Narrow empty lots become sitting areas with trees.
-  {
-    const plazas = pavedPlazaRects || [];
-    const sites = parkTreeSites;
-    const hit = (r, x0, x1, z0, z1) => r.minX < x1 && r.maxX > x0 && r.minZ < z1 && r.maxZ > z0;
-    for (const s of (sites && sidewalkBlocks) || []) {
-      const x0 = s.cx - s.w / 2;
-      const x1 = s.cx + s.w / 2;
-      const z0 = s.cz - s.d / 2;
-      const z1 = s.cz + s.d / 2;
-      if (s.cover || (s.block && (s.block.median || s.block.park > 0.6))) continue;
-      const narrow = Math.min(s.w, s.d);
-      if (narrow < 8 || narrow > 26 || Math.max(s.w, s.d) < 20) continue;
-      if (allBlocks.some((b) => hit(b, x0 + 2, x1 - 2, z0 + 2, z1 - 2)) || plazas.some((r) => hit(r, x0, x1, z0, z1))) continue;
-      if (overlapsParkOrLandmark(x0, x1, z0, z1)) continue;
-      const alongX = s.w > s.d;
-      const len = alongX ? s.w : s.d;
-      const n = Math.max(1, Math.floor((len - 6) / 8));
-      const lanes = narrow >= 15 ? [-narrow / 4, narrow / 4] : [0];
-      for (let i = 0; i < n; i++) {
-        const t = (i + 0.5) / n - 0.5;
-        for (const [j, o] of lanes.entries()) {
-          const u = (len - 6) * t + (j % 2) * 2;
-          const x = alongX ? s.cx + u : s.cx + o;
-          const z = alongX ? s.cz + o : s.cz + u;
-          const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
-          sites.push({ x, y: 0.22, z, scale: 0.8 + h * 0.3, species: h < 0.55 ? 1 : 0, tier: 1 });
-        }
-      }
-    }
-  }
-
-  // Times Square: tiers of billboards up every street wall that looks onto the bowtie (podiums and the tower
-  //     shafts set back above them alike), from above the storefront marquees to ~62 m, split into screens up to
-  //     ~26 m wide (the odd screen left out)
-  if (TS) {
-    const hash = (a, b) => Math.abs(Math.sin(a * 12.9898 + b * 78.233) * 43758.5453) % 1;
-    function addBillboards(cx, cz, nx, nz, length, base, top) {
-      if (length < 8 || top - base < 8) return;
-      const ax = -nz, az = nx;
-      const seen = [0.2, 0.5, 0.8].some((t) => [6, 12, 20, 30].some((d) => {
-        const u = (t - 0.5) * length;
-        return inBowtie(cx + nx * d + ax * u, cz + nz * d + az * u);
-      }));
-      if (!seen) return;
-      const n = Math.max(1, Math.ceil((length - 2) / 26));
-      const pw = (length - 2 - (n - 1) * 1.2) / n;
-      for (let i = 0; i < n; i++) {
-        const u = -length * 0.5 + 1 + i * (pw + 1.2) + pw * 0.5;
-        let y = base;
-        for (let tier = 0; y < top - 6; tier++) {
-          const h = Math.min(top - y, 8 + 8 * hash(u + tier, cx));
-          if (h < 6) break;
-          if (hash(cz + tier, u) > 0.12) {
-            broadwayBillboards.push({
-              x: cx + nx * 0.35 + ax * u,
-              y: y + h * 0.5,
-              z: cz + nz * 0.35 + az * u,
-              w: pw,
-              h,
-              rotY: Math.atan2(nx, nz),
-              variant: Math.floor(hash(cx + i, cz + tier) * 6)
-            });
-          }
-          y += h + 1.2;
-        }
-      }
-    }
-    for (const b of surveyedBuildings) {
-      if (b.maxZ < TS.zN - 40 || b.minZ > TS.zS + 40 || Math.abs(b.cx - TS.x7) > 280) continue;
-      for (const { outer } of b.polygons) {
-        for (let i = 0; i < outer.length; i++) {
-          const a = outer[i], c = outer[(i + 1) % outer.length];
-          const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
-          if (length < 8) continue;
-          addBillboards((a.x + c.x) / 2, (a.z + c.z) / 2, dz / length, -dx / length,
-            length, 7.5, Math.min(b.height + 0.22 - 2, 62));
-        }
-      }
-    }
-  }
-
-  // ============================================================================
-  // STATIC BILLBOARDS
-  // ============================================================================
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const dummy = new THREE.Object3D();
-
-  // Billboards: one merged mesh per poster theme
-  {
-    const byVariant = new Map();
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    for (const bb of broadwayBillboards) {
-      const g = new THREE.PlaneGeometry(bb.w, bb.h);
-      g.applyMatrix4(m.compose(new THREE.Vector3(bb.x, bb.y, bb.z), q.setFromAxisAngle(up, bb.rotY), new THREE.Vector3(1, 1, 1)));
-      if (!byVariant.has(bb.variant)) byVariant.set(bb.variant, []);
-      byVariant.get(bb.variant).push(g);
-    }
-    for (const [variant, geos] of byVariant) {
-      const mesh = new THREE.Mesh(mergeGeometries(geos), createBillboardMaterial(variant));
-      mesh.name = `TimesSquareBillboards_${variant}`;
-      group.add(mesh);
-      for (const g of geos) g.dispose();
-    }
-  }
-
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS
   // ============================================================================
   const MAX_CORNICES = 7000;
-  const MAX_WATER_TOWERS = 1400;
   const MAX_HVAC = 1600;
   const MAX_AWNINGS = 1800;
-  const MAX_SHEDS = 300;
+  const unitBox = new THREE.BoxGeometry(1, 1, 1);
+  const dummy = new THREE.Object3D();
 
-  // 1. Projecting horizontal stone cornices & parapet ledges
+  // 1. Projecting stone cornices & parapet ledges
   const corniceMat = new THREE.MeshStandardNodeMaterial({ color: 0xc8bca6, roughness: 0.78, metalness: 0.08 });
   const corniceInst = new THREE.InstancedMesh(unitBox, corniceMat, MAX_CORNICES);
   corniceInst.castShadow = true;
@@ -499,68 +293,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   corniceInst.frustumCulled = false;
   group.add(corniceInst);
 
-  // 2. 3-part rooftop cedar water towers with steel hoop bands & open 4-leg steel trestle
-  const woodMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.78 });
-  woodMat.colorNode = Fn(() => {
-    const u = uv();
-    // Preserve the average width of seams and hoops when they become smaller than a pixel.
-    const staveCoord = u.x.mul(28.0);
-    const staveSeam = filteredPulse(fract(staveCoord), 0.46, 0.54, fwidth(staveCoord));
-    const staveTone = mix(color(0x8e6343), color(0x5c3e26), staveSeam.mul(0.55));
-    const bandCoord = u.y.mul(5.0);
-    const isHoop = filteredPulse(fract(bandCoord), 0.42, 0.58, fwidth(bandCoord));
-    return mix(staveTone, color(0x1f2328), isHoop);
-  })();
-  const roofCapMat = new THREE.MeshStandardNodeMaterial({ color: 0x3b4045, roughness: 0.65, metalness: 0.3 });
-  const legMat = new THREE.MeshStandardNodeMaterial({ color: 0x262b30, roughness: 0.45, metalness: 0.68 });
-  const barrelGeo = new THREE.CylinderGeometry(1.65, 1.75, 3.6, 12);
-  const coneGeo = new THREE.ConeGeometry(1.9, 1.5, 12);
-
-  // Open 4-leg structural steel trestle with cross-bracing and top chime deck
-  const trestleParts = [];
-  const legPostGeo = new THREE.BoxGeometry(0.24, 2.75, 0.24);
-  const legPositions = [
-    [-1.05, 0, -1.05],
-    [1.05, 0, -1.05],
-    [-1.05, 0, 1.05],
-    [1.05, 0, 1.05],
-  ];
-  for (const [lx, ly, lz] of legPositions) {
-    const g = legPostGeo.clone();
-    g.rotateZ(lx > 0 ? 0.08 : -0.08);
-    g.rotateX(lz > 0 ? -0.08 : 0.08);
-    g.translate(lx, ly, lz);
-    trestleParts.push(g);
-  }
-  const deckRingGeo = new THREE.CylinderGeometry(1.88, 1.88, 0.22, 12);
-  deckRingGeo.translate(0, 1.22, 0);
-  trestleParts.push(deckRingGeo);
-  const braceX1 = new THREE.BoxGeometry(2.15, 0.14, 0.14);
-  braceX1.translate(0, 0.2, -1.02);
-  trestleParts.push(braceX1);
-  const braceX2 = new THREE.BoxGeometry(2.15, 0.14, 0.14);
-  braceX2.translate(0, 0.2, 1.02);
-  trestleParts.push(braceX2);
-  const braceZ1 = new THREE.BoxGeometry(0.14, 0.14, 2.15);
-  braceZ1.translate(-1.02, -0.45, 0);
-  trestleParts.push(braceZ1);
-  const braceZ2 = new THREE.BoxGeometry(0.14, 0.14, 2.15);
-  braceZ2.translate(1.02, -0.45, 0);
-  trestleParts.push(braceZ2);
-  const riserPipe = new THREE.CylinderGeometry(0.24, 0.24, 2.6, 8);
-  trestleParts.push(riserPipe);
-  const legsGeo = mergeGeometries(trestleParts, false);
-
-  const barrelInst = new THREE.InstancedMesh(barrelGeo, woodMat, MAX_WATER_TOWERS);
-  const coneInst = new THREE.InstancedMesh(coneGeo, roofCapMat, MAX_WATER_TOWERS);
-  const legsInst = new THREE.InstancedMesh(legsGeo, legMat, MAX_WATER_TOWERS);
-  barrelInst.castShadow = barrelInst.receiveShadow = true;
-  coneInst.castShadow = coneInst.receiveShadow = true;
-  legsInst.castShadow = legsInst.receiveShadow = true;
-  barrelInst.frustumCulled = coneInst.frustumCulled = legsInst.frustumCulled = false;
-  group.add(legsInst, barrelInst, coneInst);
-
-  // 3. Rooftop mechanical penthouses & HVAC chillers with top exhaust fans & side louvers
+  // 2. Rooftop mechanical penthouses & HVAC chillers with top exhaust fans & side louvers
   const hvacMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.52, metalness: 0.45 });
   hvacMat.colorNode = Fn(() => {
     const u = uv();
@@ -586,19 +319,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
   hvacInst.frustumCulled = false;
   group.add(hvacInst);
 
-  // 4. Instanced fire escapes: real steps nearby, lightweight silhouettes in the distance.
-  const fireEscapeSystem = createFireEscapes(group);
-
-  // 5. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
+  // 3. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
   //    lights under the nearest awnings
   const storefrontDetails = createStorefrontDetails(group, scene, MAX_AWNINGS);
-
-  // 6. Sidewalk construction scaffolding sheds
-  const shedMat = new THREE.MeshStandardNodeMaterial({ color: 0x214f37, roughness: 0.6, metalness: 0.25 });
-  const shedInst = new THREE.InstancedMesh(unitBox, shedMat, MAX_SHEDS);
-  shedInst.castShadow = shedInst.receiveShadow = true;
-  shedInst.frustumCulled = false;
-  group.add(shedInst);
 
   // ============================================================================
   // STREAMING AROUND THE PLAYER / CAMERA
@@ -634,11 +357,8 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     });
 
     let corniceCount = 0;
-    let wtCount = 0;
     let hvacCount = 0;
-    fireEscapeSystem.begin(focusX, focusZ);
     let awningBlocks = 0;
-    let shedCount = 0;
     storefrontDetails.begin();
 
     for (const blk of nearbyBlocks) {
@@ -655,27 +375,7 @@ function buildCityBlocks(scene, landmarkColliders = []) {
         corniceInst.setMatrixAt(corniceCount++, dummy.matrix);
       }
 
-      // 2. Rooftop cedar water towers
-      for (let i = 0; i < blk.waterTowers.length && wtCount < MAX_WATER_TOWERS; i++) {
-        const wt = blk.waterTowers[i];
-        dummy.rotation.set(0, wt.ry || 0, 0);
-        dummy.scale.set(1, 1, 1);
-
-        dummy.position.set(wt.x, wt.y + 1.3, wt.z);
-        dummy.updateMatrix();
-        legsInst.setMatrixAt(wtCount, dummy.matrix);
-
-        dummy.position.set(wt.x, wt.y + 4.2, wt.z);
-        dummy.updateMatrix();
-        barrelInst.setMatrixAt(wtCount, dummy.matrix);
-
-        dummy.position.set(wt.x, wt.y + 6.7, wt.z);
-        dummy.updateMatrix();
-        coneInst.setMatrixAt(wtCount, dummy.matrix);
-        wtCount++;
-      }
-
-      // 3. Rooftop HVAC & mechanical bulkheads
+      // 2. Rooftop HVAC & mechanical bulkheads
       for (let i = 0; i < blk.hvacUnits.length && hvacCount < MAX_HVAC; i++) {
         const u = blk.hvacUnits[i];
         dummy.rotation.set(0, u.ry || 0, 0);
@@ -685,22 +385,9 @@ function buildCityBlocks(scene, landmarkColliders = []) {
         hvacInst.setMatrixAt(hvacCount++, dummy.matrix);
       }
 
-      // 4. Wrought-iron fire escapes
-      for (const fe of blk.fireEscapes) fireEscapeSystem.add(fe);
-
-      // 5. Shop awnings & blade signs
+      // 3. Shop awnings & blade signs
       for (let i = 0; i < blk.awnings.length; i++) {
         if (!storefrontDetails.add(blk.awnings[i], collectNearLights)) break;
-      }
-
-      // 6. Sidewalk construction sheds
-      for (let i = 0; i < blk.scaffoldSheds.length && shedCount < MAX_SHEDS; i++) {
-        const s = blk.scaffoldSheds[i];
-        dummy.rotation.set(0, s.ry || 0, 0);
-        dummy.position.set(s.x, s.y + 3.6, s.z);
-        dummy.scale.set(s.w, 0.85, s.d);
-        dummy.updateMatrix();
-        shedInst.setMatrixAt(shedCount++, dummy.matrix);
       }
     }
     dummy.rotation.set(0, 0, 0);
@@ -708,26 +395,13 @@ function buildCityBlocks(scene, landmarkColliders = []) {
     corniceInst.count = corniceCount;
     flagRange(corniceInst.instanceMatrix, corniceCount);
 
-    legsInst.count = wtCount;
-    barrelInst.count = wtCount;
-    coneInst.count = wtCount;
-    flagRange(legsInst.instanceMatrix, wtCount);
-    flagRange(barrelInst.instanceMatrix, wtCount);
-    flagRange(coneInst.instanceMatrix, wtCount);
-
     hvacInst.count = hvacCount;
     flagRange(hvacInst.instanceMatrix, hvacCount);
 
-    fireEscapeSystem.end();
-
     storefrontDetails.end();
-
-    shedInst.count = shedCount;
-    flagRange(shedInst.instanceMatrix, shedCount);
   }
 
-  // Initial Quadtree stream centered at Midtown 5th Ave & 42nd St
-  update(0, 62, true);
+  update(SPAWN.x, SPAWN.z, true);
 
   scene.add(group);
   return {

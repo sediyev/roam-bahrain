@@ -1,7 +1,10 @@
 import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
 import { polygonContains } from './building-collision.js';
-import { shopsAlong, shopAt } from './building-details.js';
+import { shopsAlong, shopAt, wallKey } from './building-details.js';
+
+// Side of the square cells the buildings are merged by (m): the size of scene-culling.js's proxies
+const CELL = 500;
 
 function partyWallHeight(record, a, b, neighbours) {
   const dx = b.x - a.x, dz = b.y - a.y, length = Math.hypot(dx, dz);
@@ -22,10 +25,10 @@ function partyWallHeight(record, a, b, neighbours) {
 }
 
 // One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours, groundFloor }) and
-// 1 km cell. Explicit wall coordinates keep window bays metre-sized on any angle. With a `storefrontMaterial`, the
-// ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
-// instead, a quad per shop, so the facade shaders never run the shop fronts. Records list their `awnings`
-// (building-details.js): the shops under them leave their names to the awnings.
+// CELL. Explicit wall coordinates keep window bays metre-sized on any angle. Records carry their `walls` that face a
+// street and their `awnings` (building-details.js). With a `storefrontMaterial`, the ground floor of every shop wall (up
+// to its bucket's `groundFloor` height) goes into one storefront mesh per cell instead, a quad per shop, so the facade
+// shaders never run the shop fronts; the shops under awnings leave their names to those.
 function createBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
@@ -47,7 +50,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     group.add(mesh);
     return mesh;
   };
-  const cellKey = record => Math.floor(record.cx / 1000) + ',' + Math.floor(record.cz / 1000);
+  const cellKey = record => Math.floor(record.cx / CELL) + ',' + Math.floor(record.cz / CELL);
   const shopCells = new Map();
 
   for (const { material, records, getNeighbours, groundFloor = Infinity } of buckets) {
@@ -80,7 +83,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const offset = cell.positions.length / 3;
             const adjacentHeight = !i && neighbours.length ? partyWallHeight(record, a, b, neighbours) : 0;
             const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
-              : record.storefronts ? WALL_KINDS.shop : WALL_KINDS.front;
+              : record.walls?.get(wallKey(a.x, a.y, b.x, b.y))?.kind ?? WALL_KINDS.side;
             const exposedHeight = adjacentHeight ? Math.max(0, top - adjacentHeight) : height;
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;

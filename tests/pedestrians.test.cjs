@@ -344,13 +344,13 @@ test('poseCharacters skips stationary inactive cyclist IK/uploads and culls park
     globals: { window: noopTarget, document: { ...noopTarget, hidden: false } },
     imports: {
       'three/webgpu': {},
-      './city-config.js': { streetZ: () => 0, isTypingInField: () => false },
+      './city-config.js': { SPAWN: {}, isTypingInField: () => false },
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': {},
-      './landmarks.js': {},
+      './country.js': {},
       './building-collision.js': polygonCollision
     }
   });

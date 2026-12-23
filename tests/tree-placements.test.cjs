@@ -29,7 +29,7 @@ const CROWN = 5.1; // m, radius of a crown at scale 1 but for a few stray twigs 
 
 test('nearly every mapped tree is planted, on its block and off the kerb', async () => {
   const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load();
-  assert.equal(points.length, 7357 * 2);
+  assert.equal(points.length, 8095 * 2);
   const sites = placeTrees(points, clear);
   assert.ok(sites.length > 0.97 * points.length / 2, `${sites.length} trees`);
   for (const { x, y, z } of sites) {

@@ -5,15 +5,24 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
-const { addBuildingDetails, shopsAlong, shopAt } = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
-});
+const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
+const { addBuildingDetails, createStreetIndex, streetWalls, wallKey, shopsAlong, shopAt, AWNING_PROJECTION } = loadModule(
+  readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), { imports: {
+    './building-collision.js': collision, './polygon.js': loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8')),
+    './tsl-materials.js': { WALL_KINDS }
+  } });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
-const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, storefronts: true, polygons: [{ outer, holes }] });
+const wallsOf = (outer, wall) => new Map(outer.map((a, i) => {
+  const c = outer[(i + 1) % outer.length];
+  return [wallKey(a.x, a.z, c.x, c.z), wall];
+}));
+// Shops with room for awnings on every side
+const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, year: 1960, polygons: [{ outer, holes }],
+  walls: wallsOf(outer, { kind: WALL_KINDS.shop, awning: true }) });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
-  const result = { cornices: [], waterTowers: [], hvacUnits: [], awnings: [], scaffoldSheds: [] };
+  const result = { cornices: [], hvacUnits: [], awnings: [] };
   addBuildingDetails(b, result, { masonry: true, rand, neighbours, groundFloor: 3.8 });
   return result;
 }
@@ -29,8 +38,7 @@ test('roof accessories remain supported on rotated, concave and courtyard footpr
     let checked = 0;
     for (let seed = 1; seed <= 40; seed++) {
       const d = details(b, seed * 104729);
-      const roofs = [...d.hvacUnits, ...d.waterTowers.map(item => ({ ...item, w: 4, d: 4 }))];
-      for (const item of roofs) {
+      for (const item of d.hvacUnits) {
         for (let i = 0; i <= 16; i++) for (let j = 0; j <= 16; j++) {
           const u = (i / 16 - 0.5) * item.w, v = (j / 16 - 0.5) * item.d;
           const x = item.x + u * Math.cos(item.ry) + v * Math.sin(item.ry);
@@ -48,7 +56,10 @@ test('a small courtyard enclosed by all four accessory corners still blocks plac
   const b = building(square(0, 0, 40), [square(19.9, 19.9, 0.2)]);
   let calls = 0;
   const d = details(b, 0, [b], () => calls++ === 0 ? 0 : 0.5);
-  assert.equal(d.waterTowers.length, 0);
+  assert.equal(d.hvacUnits.length, 0);
+  calls = 0;
+  assert.equal(details(building(square(0, 0, 40)), 0, undefined, () => calls++ === 0 ? 0 : 0.5).hvacUnits.length, 1,
+    'the same spot is taken without the courtyard');
 });
 
 test('party walls block cornices and storefronts while exposed walls keep their details', () => {
@@ -58,10 +69,10 @@ test('party walls block cornices and storefronts while exposed walls keep their 
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729, [b, neighbour]);
     assert.equal(d.cornices.length, 3, 'only the shared wall loses its cornice');
-    for (const item of [...d.cornices, ...d.awnings, ...d.scaffoldSheds]) {
+    for (const item of [...d.cornices, ...d.awnings]) {
       assert.equal(overlaps(neighbour.polygons[0], item), false);
     }
-    storefronts += d.awnings.length + d.scaffoldSheds.length;
+    storefronts += d.awnings.length;
   }
   assert.ok(storefronts > 10, 'exposed storefronts must not all be discarded');
 });
@@ -102,7 +113,7 @@ test('roof accessories avoid a taller overlapping building section', () => {
   let checked = 0;
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729, [b, taller]);
-    for (const item of [...d.hvacUnits, ...d.waterTowers.map(item => ({ ...item, w: 4, d: 4 }))]) {
+    for (const item of d.hvacUnits) {
       assert.equal(overlaps(taller.polygons[0], item), false);
       checked++;
     }
@@ -110,17 +121,19 @@ test('roof accessories avoid a taller overlapping building section', () => {
   assert.ok(checked > 5);
 });
 
-test('non-retail buildings lose shop awnings but retain rooftop details and construction sheds', () => {
+test('walls without shops, or too close to the traffic, have no awnings but the same roof details', () => {
   const b = building(square(0, 0, 40));
-  let sheds = 0;
-  for (let seed = 1; seed <= 40; seed++) {
-    const retail = details(b, seed * 104729);
-    const residential = details({ ...b, storefronts: false }, seed * 104729);
-    assert.equal(residential.awnings.length, 0);
-    for (const key of ['cornices', 'waterTowers', 'hvacUnits']) assert.deepEqual(residential[key], retail[key]);
-    sheds += residential.scaffoldSheds.length;
+  let awnings = 0;
+  for (const wall of [{ kind: WALL_KINDS.front, awning: false }, { kind: WALL_KINDS.shop, awning: false }]) {
+    const bare = { ...b, walls: wallsOf(b.polygons[0].outer, wall) };
+    for (let seed = 1; seed <= 40; seed++) {
+      const retail = details(b, seed * 104729), plain = details(bare, seed * 104729);
+      assert.equal(plain.awnings.length, 0);
+      for (const key of ['cornices', 'hvacUnits']) assert.deepEqual(plain[key], retail[key]);
+      awnings += retail.awnings.length;
+    }
   }
-  assert.ok(sheds > 0);
+  assert.ok(awnings > 0);
 });
 
 test('seeded decoration is deterministic, bounded and leaves surveyed geometry untouched', () => {
@@ -130,9 +143,52 @@ test('seeded decoration is deterministic, bounded and leaves surveyed geometry u
   assert.equal(JSON.stringify(b), original);
   for (let seed = 1; seed <= 40; seed++) {
     const d = details(b, seed * 104729);
-    assert.ok(d.waterTowers.length <= 1 && d.hvacUnits.length <= 1);
-    assert.ok(d.awnings.length + d.scaffoldSheds.length <= 4);
-    assert.ok(d.scaffoldSheds.length <= 1);
+    assert.ok(d.hvacUnits.length <= 1);
+    assert.ok(d.awnings.length <= 4);
     for (const item of Object.values(d).flat()) assert.ok(Number.isFinite(item.x + item.y + item.z + item.ry));
   }
+});
+
+// A road 8 m wide along z = -9 (its kerb 5 m from walls at z = 0), a lane 3 m wide too narrow for two cars to pass
+// along x = 43.5 (2 m from walls at x = 40), both running past the ends of the building
+const roads = [{ name: 'Through Road', rank: 4 }, { name: 'Home Road', rank: 6 }];
+const graph = (name) => ({ nodes: [-100, -9, 100, -9, 43.5, -100, 43.5, 100], names: ['', 'Through Road', 'Home Road'],
+  links: [[0, 1, name, 8, 2, 0, []], [2, 3, 0, 3, 0, 0, [43.5, 0]]] });
+
+test('a wall faces the nearest street in front of it, through its whole width', () => {
+  const faced = createStreetIndex(graph(1), roads);
+  assert.deepEqual({ ...faced(20, 0, 0, -1) }, { gap: 5, kind: 'through' });
+  assert.deepEqual({ ...faced(40, 20, 1, 0) }, { gap: 2, kind: 'lane' });
+  assert.equal(faced(20, 40, 0, 1), null, 'the back of the building');
+  assert.equal(faced(20, 0, 0, 1), null, 'a street behind the wall');
+  assert.equal(faced(20, 9.5, 0, -1), null, 'too far back');
+  assert.equal(createStreetIndex(graph(2), roads)(20, 0, 0, -1).kind, 'residential');
+});
+
+test('shops open on the streets of the old town and through roads, never in villas, halls or towers', () => {
+  const faced = createStreetIndex(graph(1), roads), quiet = createStreetIndex(graph(2), roads);
+  const outer = ring([[10, 0], [40, 0], [40, 20], [10, 20]]);
+  const street = wallKey(10, 0, 40, 0), lane = wallKey(40, 0, 40, 20);
+  const walls = (extra = {}, options = {}) => streetWalls({ height: 12, year: 1960, polygons: [{ outer, holes: [] }], ...extra },
+    { faced, district: { id: 'x', kind: 'midrise' }, pick: 0.1, builtAt: () => false, ...options });
+  const kinds = (map) => Object.fromEntries([...map].map(([key, wall]) => [key, wall.kind]));
+
+  assert.deepEqual(kinds(walls()), { [street]: WALL_KINDS.shop, [lane]: WALL_KINDS.front }, 'the back and far side face no street');
+  assert.equal(walls().get(street).awning, true);
+  assert.deepEqual(kinds(walls({}, { district: { id: 'souq', kind: 'old' } })), { [street]: WALL_KINDS.shop, [lane]: WALL_KINDS.shop });
+  assert.equal(walls({}, { pick: 0.95 }).get(street).kind, WALL_KINDS.front, 'not every building has shops');
+  assert.equal(walls({ height: 7 }, { faced: quiet }).get(street).kind, WALL_KINDS.front, 'villas on residential streets');
+  assert.equal(walls({ height: 90, year: 0 }).get(street).kind, WALL_KINDS.front, 'office towers have a lobby');
+  assert.equal(walls({ height: 8, polygons: [{ outer: ring([[-60, 0], [40, 0], [40, 60], [-60, 60]]), holes: [] }] })
+    .get(wallKey(-60, 0, 40, 0)).kind, WALL_KINDS.front, 'halls');
+  for (const kind of ['towers', 'waterfront', undefined]) {
+    assert.equal(walls({}, { district: { id: 'y', kind } }).get(street).kind, WALL_KINDS.front, `${kind} district`);
+  }
+  // Another building between the wall and the street
+  assert.deepEqual(kinds(walls({}, { builtAt: (x, z) => z < 0 })), { [lane]: WALL_KINDS.front });
+  // Away from all streets the longest wall gets the entrance
+  assert.deepEqual(kinds(walls({}, { faced: () => null })), { [street]: WALL_KINDS.front });
+  // Where the kerb is closer than an awning reaches, the traffic would hit it
+  const tight = walls({}, { faced: () => ({ gap: AWNING_PROJECTION - 0.2, kind: 'through' }) });
+  assert.deepEqual({ ...tight.get(street) }, { kind: WALL_KINDS.shop, awning: false });
 });

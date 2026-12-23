@@ -1,20 +1,26 @@
 import * as THREE from 'three/webgpu';
-import { bryantParkLawn } from './landmarks.js';
 
 // Chase, action, cockpit, fixed-location and aerial cameras, with mouse/touch orbit and zoom.
 
+// The camera menu lists these in this order, and the first six have the keys 5 to 0 (js/main.js). The scenic views stand
+// at `from` and look at `look`, drifting `sway` metres (x, z) either way at `pace` radians a second.
 const CAMERA_PRESETS = [
-  { id: 'chase',       name: '3rd-Person Chase',         category: 'follow', fov: 56 },
-  { id: 'action',      name: 'Low-Angle Action',         category: 'follow', fov: 60 },
-  { id: 'pov',         name: 'First-Person / Cockpit',   category: 'follow', fov: 68 },
-  { id: 'centralPark', name: 'Central Park Oasis',       category: 'scenic', fov: 52 },
-  { id: 'fifthAve',    name: '5th Ave & Empire State',   category: 'scenic', fov: 48 },
-  { id: 'timesSquare', name: 'Times Square Crossroads',  category: 'scenic', fov: 58 },
-  { id: 'chryslerGCT', name: '42nd St · Chrysler & GCT', category: 'scenic', fov: 50 },
-  { id: 'observatory', name: 'Empire State 86th Deck',   category: 'scenic', fov: 52 },
-  { id: 'bryantPark',  name: 'Bryant Park & NYPL',       category: 'scenic', fov: 52 },
-  { id: 'waterfront',  name: 'East River & Skyline',     category: 'scenic', fov: 46 },
-  { id: 'drone',       name: 'Auto-Director Aerial',     category: 'scenic', fov: 50 }
+  { id: 'chase',      name: '3rd-Person Chase',       category: 'follow', fov: 56 },
+  { id: 'action',     name: 'Low-Angle Action',       category: 'follow', fov: 60 },
+  { id: 'pov',        name: 'First-Person / Cockpit', category: 'follow', fov: 68 },
+  // On the green in front of the gate
+  { id: 'bab',        name: 'Bab Al Bahrain',         category: 'scenic', fov: 50,
+    from: [-24, 3.2, -52], look: [4, 5.5, -2], sway: [1.5, 0], pace: 0.25 },
+  // From the north-west, across the King Faisal Highway
+  { id: 'worldTrade', name: 'World Trade Center',     category: 'scenic', fov: 58,
+    from: [380, 14, -840], look: [580, 108, -627], sway: [2.5, 2.5], pace: 0.22 },
+  // Over the creek, towards the Four Seasons on its island
+  { id: 'bahrainBay', name: 'Bahrain Bay',            category: 'scenic', fov: 50,
+    from: [330, 18, -1130], look: [618, 112, -1459], sway: [6, 5], pace: 0.18 },
+  // Over the sea by Reef Island: the Financial Harbour on the right, the World Trade Center ahead, the bay on the left
+  { id: 'skyline',    name: 'Skyline from the Sea',   category: 'scenic', fov: 46,
+    from: [-620, 14, -1180], look: [100, 100, -740], sway: [18, -29], pace: 0.12 },
+  { id: 'drone',      name: 'Auto-Director Aerial',   category: 'scenic', fov: 50 }
 ];
 
 // Degrees the chase & action cameras widen their field of view by per m/s, and at most (reached at 40 m/s, a little
@@ -31,7 +37,7 @@ class CameraSystem {
       56,
       window.innerWidth / window.innerHeight,
       0.35,
-      60000 // at 1:1 the boroughs & harbor run out ~20-40 km to the fogged horizon (reversed float depth keeps precision)
+      60000 // the country runs out 20-40 km to the hazy horizon (reversed float depth keeps the precision up close)
     );
 
     this.activePresetId = 'chase';
@@ -41,8 +47,8 @@ class CameraSystem {
     this.isDragging = false;
     this.userOrbitTimer = 0;
 
-    this.currentPos = new THREE.Vector3(0, 10, 380);
-    this.currentLookAt = new THREE.Vector3(0, 8, 440);
+    this.currentPos = new THREE.Vector3();
+    this.currentLookAt = new THREE.Vector3();
     this.initialized = false;
 
     // Follow cameras (chase / action) are smoothed relative to the followed entity, see update()
@@ -265,75 +271,25 @@ class CameraSystem {
         break;
       }
 
-      case 'centralPark': {
-        // Above the southern canopy, looking across The Pond toward the park and skyline.
-        const sway = Math.sin(elapsed * 0.22) * 3.5;
-        desiredPos.set(-70.0 + sway, 26.0, -1425.0);
-        desiredLook.set(-250.0, 6.5, -1690.0);
-        break;
-      }
-
-      case 'fifthAve': {
-        // 5th Avenue & 42nd St looking South down the 5th Ave canyon toward the Empire State Building
-        const sway = Math.sin(elapsed * 0.25) * 1.8;
-        desiredPos.set(0.0 + sway, 6.5, -20.0);
-        desiredLook.set(-60.0, 150.0, 686.0);
-        break;
-      }
-
-      case 'timesSquare': {
-        // Times Square & Broadway looking across Duffy Square red steps and One Times Square billboards
-        const sway = Math.sin(elapsed * 0.3) * 3.0;
-        desiredPos.set(-603.0 + sway, 5.5, -290.0);
-        desiredLook.set(-566.0, 40.0, -40.0);
-        break;
-      }
-
-      case 'chryslerGCT': {
-        // Park Ave & 42nd St intersection looking straight at Grand Central, MetLife, and Chrysler Building Crown
-        const sway = Math.cos(elapsed * 0.22) * 2.5;
-        desiredPos.set(300.0 + sway, 9.5, 95.0);
-        desiredLook.set(470.0, 120.0, -50.0);
-        break;
-      }
-
-      case 'observatory': {
-        // Empire State Building 86th Floor Deck looking North-East across Midtown skyline
-        const pan = Math.sin(elapsed * 0.18) * 80.0;
-        desiredPos.set(-58.0, 322.0, 660.0);
-        desiredLook.set(420.0 + pan, 150.0, -200.0);
-        break;
-      }
-
-      case 'bryantPark': {
-        // Inside Bryant Park Great Lawn looking East toward NYPL portico, One Vanderbilt & Chrysler Building
-        const sway = Math.sin(elapsed * 0.25) * 1.5;
-        const lawn = bryantParkLawn || { minX: -260, maxX: -150, minZ: 40, maxZ: 120, top: 1.3 };
-        const lz = (lawn.minZ + lawn.maxZ) * 0.5;
-        desiredPos.set(lawn.minX + 18.0, lawn.top + 1.7, lz + sway);
-        desiredLook.set(lawn.maxX + 260.0, 70.0, lz - 60.0);
-        break;
-      }
-
-      case 'waterfront': {
-        // Over the shimmering East River looking across the FDR Drive, Queensboro Bridge & Midtown Skyline
-        const drift = Math.sin(elapsed * 0.15) * 40.0;
-        desiredPos.set(1640.0, 60.0, 60.0 + drift);
-        desiredLook.set(150.0, 150.0, -150.0);
-        break;
-      }
-
       case 'drone': {
+        // Round the towers between the harbour and the World Trade Center, inside the ring it flies
         const angle = elapsed * 0.07 + 0.65;
         const radius = 720.0 + Math.sin(elapsed * 0.23) * 140.0;
         const alt = 330.0 + Math.cos(elapsed * 0.19) * 90.0;
         desiredPos.set(
-          Math.cos(angle) * radius + 60.0,
+          Math.cos(angle) * radius + 200.0,
           alt,
-          Math.sin(angle) * radius + 250.0
+          Math.sin(angle) * radius - 560.0
         );
-        desiredLook.set(60.0, 160.0, 250.0);
+        desiredLook.set(200.0, 110.0, -560.0);
         break;
+      }
+
+      default: {
+        const { from, look, sway, pace } = preset;
+        const drift = Math.sin(elapsed * pace);
+        desiredPos.set(from[0] + sway[0] * drift, from[1], from[2] + sway[1] * drift);
+        desiredLook.set(...look);
       }
     }
 
@@ -347,7 +303,7 @@ class CameraSystem {
       // target by a distance that depends on the frame time (about speed x dt), so with uneven frame times the camera
       // surged back and forth behind an accelerating or fast car. Relative to the entity a steady drive keeps the
       // camera steady, while turns, orbit drags & zoom are still eased. The entity's height is eased in world space
-      // (curbs, park lawns, jumps, the helicopter climbing).
+      // (curbs, jumps, the helicopter climbing).
       if (this.followEntity !== entity) {
         // preset or mode switch: start from where the camera is and glide over to the new framing
         this.followEntity = entity;

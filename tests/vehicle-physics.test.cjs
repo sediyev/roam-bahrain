@@ -301,14 +301,20 @@ test('a car knocked sideways slides to a stop at the tyres\' grip', () => {
 });
 
 test('a shove carries a car up to the curb and no further', () => {
-  const context = { clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)), connector() {}, curvePoint() {},
+  const { linePoint } = loadModule(readFileSync(join(__dirname, '../js/road-network.js'), 'utf8'), { imports: {
+    './bahrain-geodata.js': { GEO: {} }, './city-config.js': {}, './building-collision.js': {}, './polygon.js': {}
+  } });
+  const context = { clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)), connector() {}, curvePoint() {}, linePoint,
     network: { isRoadClear: (x) => x >= -3.1 && x <= 3.1 } };
   vm.runInNewContext(trafficConst('SHOVE_REACH') + '\n' + trafficSource.match(/^  const sidePoint = .*$/m)[0].replace(/^\s*const /, 'var ')
-    + '\n' + trafficSource.match(/^  const at = .*$/m)[0].replace(/^\s*const /, 'var '), context);
-  for (const name of ['shove', 'sideOnRoad', 'pathPoint', 'lanePoint', 'locate']) {
+    + '\n' + trafficSource.match(/^  const at = .*$/m)[0].replace(/^\s*const /, 'var ')
+    + '\n' + trafficSource.match(/^  const lanePoint = .*$/m)[0].replace(/^\s*const /, 'var '), context);
+  for (const name of ['shove', 'sideOnRoad', 'pathPoint', 'locate']) {
     context[name] = vm.runInNewContext(`(${trafficSource.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`))[0]})`, context);
   }
-  const edge = { sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 500, lanes: [0] };
+  // A straight road towards +z, whose right is -x
+  const line = { n: 2, len: 500, s: [0, 500], x: [0, 0], z: [0, 500], tx: [0, 0], tz: [1, 1], nx: [-1, -1], nz: [0, 0] };
+  const edge = { line, len: 500, lanes: [0] };
   const car = { edge, lane: 0, s: 50, conn: null, trail: null, dl: 0, half: 2.25, halfWidth: 0.86, yaw: 0, tx: 0, tz: 1 };
   context.locate(car);
   // pushed 4 m towards +x (its left): stopped with its side at the curb, 3.1 - 0.86 m out

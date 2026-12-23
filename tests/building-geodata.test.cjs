@@ -31,11 +31,11 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 37353);
+  assert.equal(REAL_BUILDINGS.length, 5706);
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
-    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 472);
-    assert.ok(building.year === 0 || (building.year >= 1600 && building.year <= 2100 && building.year % 10 === 0));
+    assert.ok(Number.isInteger(building.height) && building.height >= 4 && building.height <= 270);
+    assert.ok([0, 1930, 1960].includes(building.year), 'The style hints buildings.js knows.');
     const points = [];
     assert.ok(building.polygons.length > 0);
     for (const polygon of building.polygons) {
@@ -59,15 +59,17 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
     assert.equal(building.cx, (building.minX + building.maxX) / 2);
     assert.equal(building.cz, (building.minZ + building.maxZ) / 2);
   }
-  assert.equal(holes, 661);
+  assert.equal(holes, 35);
 });
 
-test('survey buildings align with the existing city coordinate frame', async () => {
+test('known towers stand where the map has them, at their real height', async () => {
   const REAL_BUILDINGS = await buildings;
   for (const [name, x, z, height, year] of [
-    ['Empire State Building', -90.5, 685.5, 378, 1930],
-    ['Chrysler Building', 510, -45.75, 289, 1930],
-    ['One World Trade Center', -203.25, 5253.25, 429, 2010]
+    ['Bahrain World Trade Center, north tower', 551, -609.75, 240, 0],
+    ['Bahrain World Trade Center, south tower', 609.25, -644, 240, 0],
+    ['Bahrain Financial Harbour, west tower', -280, -384.75, 260, 0],
+    ['Bahrain Financial Harbour, east tower', -149.75, -450.5, 260, 0],
+    ['Four Seasons', 631, -1476, 270, 0]
   ]) {
     const building = REAL_BUILDINGS.find(b => b.cx === x && b.cz === z);
     assert.ok(building, `${name} remains in the measured position.`);

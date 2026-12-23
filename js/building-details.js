@@ -1,10 +1,113 @@
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
+import { distToSegment } from './polygon.js';
+import { WALL_KINDS } from './tsl-materials.js';
 
 // Shop walls split into equal shops of about 7.5 m: building-footprints.js draws each with the storefront material,
 // and the awnings hang on the same shops
 const shopsAlong = (wallLength) => Math.max(Math.round(wallLength / 7.5), 1);
 // How far an awning reaches out over the sidewalk
 const AWNING_PROJECTION = 1.4;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Which walls face a street: the map knows no fronts, so they come from the drivable roads around each building
+// ---------------------------------------------------------------------------------------------------------------------
+const STREET_CELL = 32;
+const FRONT_REACH = 14; // farthest a street front stands from its kerb (m): across a forecourt
+const SHOP_REACH = 5; // shops stand at the sidewalk
+const SHOP_WALL = 3; // shortest wall with a shop front (m)
+// Share of the buildings with shops, by the neighbourhood and the street in front: lanes too narrow for traffic to
+// pass, residential streets and through roads (unclassified and up)
+const SHOP_SHARE = {
+  souq: { lane: 0.85, residential: 0.85, through: 0.95 },
+  old: { lane: 0.25, residential: 0.4, through: 0.75 },
+  midrise: { lane: 0, residential: 0.2, through: 0.7 }
+};
+
+/**
+ * Finds the street a wall looks onto. `roadGraph`: GEO.roadGraph, `roads`: city-config.js ROADS (for their ranks).
+ * Returns faced(x, z, nx, nz): the nearest street in front of the wall's middle (x, z) with the outward normal
+ * (nx, nz): { gap, kind }, `gap` the metres from the wall to its kerb, or null beyond FRONT_REACH.
+ */
+function createStreetIndex({ nodes, links, names }, roads) {
+  const ranks = new Map();
+  for (const { name, rank } of roads) if (name) ranks.set(name, Math.min(rank, ranks.get(name) ?? Infinity));
+  const cells = new Map();
+  for (const [a, b, name, width, lanes, , inner] of links) {
+    const rank = ranks.get(names[name]) ?? (width >= 8 ? 5 : 6);
+    const kind = !lanes ? 'lane' : rank <= 5 ? 'through' : 'residential';
+    const line = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
+    const reach = width / 2 + FRONT_REACH;
+    for (let i = 0; i + 3 < line.length; i += 2) {
+      const [ax, az, bx, bz] = line.slice(i, i + 4);
+      const segment = { ax, az, bx, bz, half: width / 2, kind };
+      const x1 = (Math.max(ax, bx) + reach) / STREET_CELL, z1 = (Math.max(az, bz) + reach) / STREET_CELL;
+      for (let ix = Math.floor((Math.min(ax, bx) - reach) / STREET_CELL); ix <= x1; ix++) {
+        for (let iz = Math.floor((Math.min(az, bz) - reach) / STREET_CELL); iz <= z1; iz++) {
+          const key = ix * 100000 + iz;
+          if (!cells.has(key)) cells.set(key, []);
+          cells.get(key).push(segment);
+        }
+      }
+    }
+  }
+  return (x, z, nx, nz) => {
+    let street = null, gap = FRONT_REACH;
+    for (const s of cells.get(Math.floor(x / STREET_CELL) * 100000 + Math.floor(z / STREET_CELL)) || []) {
+      const d = distToSegment(x, z, s.ax, s.az, s.bx, s.bz) - s.half;
+      if (d >= gap) continue;
+      // In front of the wall: from a little way out, the street is closer by most of that way
+      if (distToSegment(x + nx, z + nz, s.ax, s.az, s.bx, s.bz) - s.half > d - 0.7) continue;
+      gap = d;
+      street = s;
+    }
+    return street && { gap: Math.max(0, gap), kind: street.kind };
+  };
+}
+
+const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
+  const c = ring[(i + 1) % ring.length];
+  return n + a.x * c.z - c.x * a.z;
+}, 0)) / 2;
+const footprintArea = (p) => ringArea(p.outer) - p.holes.reduce((n, ring) => n + ringArea(ring), 0);
+
+// Names a wall by its middle: the same from either end, however its ring winds
+const wallKey = (ax, az, bx, bz) => (ax + bx) + ',' + (az + bz);
+
+/**
+ * The outer walls of building b that face a street, by wallKey: { kind, awning }. `kind`: WALL_KINDS.shop where the
+ * ground floor is let, else `front`, with an entrance (a building away from the streets has it on its longest wall);
+ * `awning`: whether one can hang there without reaching over the traffic. `faced`: see createStreetIndex;
+ * `district`: city-config.js districtOf its centre; `pick` (0..1) decides whether the building has shops;
+ * `builtAt(x, z)`: whether another building stands there.
+ */
+function streetWalls(b, { faced, district, pick, builtAt }) {
+  const walls = new Map();
+  let longest = 0, entrance = null;
+  // Shops take the ground floor of ordinary buildings of two storeys and up: no villas (low, off the through roads),
+  // halls, malls or office towers
+  const area = b.polygons.reduce((n, p) => n + footprintArea(p), 0);
+  const share = b.height >= 6 && b.year > 0 && area > 30 && area < (b.height < 12 ? 1200 : 4000)
+    && SHOP_SHARE[district.id === 'souq' ? 'souq' : district.kind];
+  const villa = district.kind !== 'old' && b.height < 9;
+  for (const { outer } of b.polygons) {
+    outer.forEach((a, i) => {
+      const c = outer[(i + 1) % outer.length], dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz);
+      if (length < 1.5) return;
+      const key = wallKey(a.x, a.z, c.x, c.z);
+      if (length > longest) { longest = length; entrance = key; }
+      const x = (a.x + c.x) / 2, z = (a.z + c.z) / 2, nx = dz / length, nz = -dx / length;
+      const street = faced(x, z, nx, nz);
+      if (!street) return;
+      for (let d = 1; d < street.gap; d += 3) if (builtAt(x + nx * d, z + nz * d)) return;
+      const shops = share && street.gap <= SHOP_REACH && length >= SHOP_WALL && pick < share[street.kind]
+        && !(villa && street.kind !== 'through');
+      walls.set(key, { kind: shops ? WALL_KINDS.shop : WALL_KINDS.front,
+        awning: shops && (street.kind === 'lane' || street.gap >= AWNING_PROJECTION) });
+    });
+  }
+  if (!walls.size && entrance) walls.set(entrance, { kind: WALL_KINDS.front, awning: false });
+  return walls;
+}
 
 // Who keeps the shop centred at x, z on its wall, so that its storefront (building-footprints.js) and the awning hung
 // on it (storefront-details.js) agree. `shop` tells shops apart (their middles on a quarter-metre grid), `namePick`
@@ -52,14 +155,16 @@ function containsBox(polygon, x, z, w, d, cs, sn) {
   return true;
 }
 
-// `groundFloor`: the height of the building's shop fronts, the top of its storefronts
+// Roof ledges and air conditioners, and the awnings of the shops on b.walls (streetWalls). `groundFloor`: the height of
+// the building's shop fronts, the top of its storefronts. Returns the space the awnings take up, for the neighbours'.
 function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor }) {
   const roofY = b.height + 0.22;
   const streetReserves = [];
   const edges = b.polygons.flatMap((polygon) => polygon.outer.map((a, i, ring) => {
     const c = ring[(i + 1) % ring.length], dx = c.x - a.x, dz = c.z - a.z;
     const length = Math.hypot(dx, dz);
-    return { x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, nx: dz / length, nz: -dx / length, length, polygon };
+    return { x: (a.x + c.x) / 2, z: (a.z + c.z) / 2, nx: dz / length, nz: -dx / length, length, polygon,
+      awning: b.walls.get(wallKey(a.x, a.z, c.x, c.z))?.awning };
   })).filter((edge) => edge.length >= 4).sort((a, b) => b.length - a.length);
   if (!edges.length || b.height < 6) return streetReserves;
 
@@ -77,12 +182,7 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
     }
   }
 
-  const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
-    const c = ring[(i + 1) % ring.length];
-    return n + a.x * c.z - c.x * a.z;
-  }, 0));
-  const area = (p) => ringArea(p.outer) - p.holes.reduce((n, ring) => n + ringArea(ring), 0);
-  const polygon = b.polygons.reduce((a, c) => area(a) > area(c) ? a : c);
+  const polygon = b.polygons.reduce((a, c) => footprintArea(a) > footprintArea(c) ? a : c);
   const edge = edges.find((e) => e.polygon === polygon);
   if (edge) {
     const cs = -edge.nz, sn = -edge.nx, ry = Math.atan2(sn, cs);
@@ -103,10 +203,6 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
       }
       return null;
     }
-    if (masonry && b.height >= 14 && rand() < 0.25) {
-      const spot = roofSpot(4, 4);
-      if (spot) detail.waterTowers.push(spot);
-    }
     if (rand() < 0.35) {
       const w = 2.4 + rand() * 2.6, d = 2.4 + rand() * 2.6, spot = roofSpot(w, d);
       if (spot) detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
@@ -115,30 +211,23 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
 
   let count = 0;
   for (const e of edges) {
+    if (!e.awning) continue;
     const units = shopsAlong(e.length), unit = e.length / units;
     for (let i = 0; i < units && count < 4; i++) {
       if (rand() > 0.3) continue;
       const u = (i + 0.5) * unit - e.length / 2, d = Math.min(8.5, unit - 0.5);
       const x = e.x - e.nz * u, z = e.z + e.nx * u, cs = e.nx, sn = -e.nz;
-      // Keep storefronts out of courtyards and away from neighbouring walls or fire escapes.
-      if (blocked(x + e.nx * 2.65, z + e.nz * 2.65, 5.2, d + 0.4, cs, sn)) continue;
-      const ry = Math.atan2(sn, cs);
-      let item;
-      if (!detail.scaffoldSheds.length && rand() < 0.06) {
-        item = { x: x + e.nx * 2, y: 0.22, z: z + e.nz * 2, w: 3.8, d, ry };
-        detail.scaffoldSheds.push(item);
-      } else {
-        if (!b.storefronts) continue;
-        // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
-        const w = AWNING_PROJECTION;
-        item = {
-          x: x + e.nx * w / 2, y: groundFloor - 0.05, z: z + e.nz * w / 2, w, d, ry, ...shopAt(x, z),
-          colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
-          // Half of them also hang a projecting blade sign at one end of the shop
-          blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0
-        };
-        detail.awnings.push(item);
-      }
+      // Keep them clear of the walls and awnings across a narrow lane
+      if (blocked(x + e.nx * 1.25, z + e.nz * 1.25, 2.4, d + 0.4, cs, sn)) continue;
+      // A shed awning hung at the top of the shop front, as wide as the shop; x/z is the centre of its footprint
+      const w = AWNING_PROJECTION;
+      const item = {
+        x: x + e.nx * w / 2, y: groundFloor - 0.05, z: z + e.nz * w / 2, w, d, ry: Math.atan2(sn, cs), ...shopAt(x, z),
+        colorIdx: Math.floor(rand() * 8), stripes: rand() < 0.25, backlit: rand() < 0.35,
+        // Half of them also hang a projecting blade sign at one end of the shop
+        blade: rand() < 0.5 ? (rand() < 0.5 ? -1 : 1) : 0
+      };
+      detail.awnings.push(item);
       const outer = boxCorners(item.x, item.z, item.w, item.d, cs, sn);
       const xs = outer.map((p) => p.x), zs = outer.map((p) => p.z);
       const reserve = { x0: Math.min(...xs), x1: Math.max(...xs), z0: Math.min(...zs), z1: Math.max(...zs),
@@ -152,4 +241,4 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
   return streetReserves;
 }
 
-export { addBuildingDetails, shopsAlong, shopAt, AWNING_PROJECTION };
+export { createStreetIndex, streetWalls, wallKey, addBuildingDetails, shopsAlong, shopAt, AWNING_PROJECTION };
