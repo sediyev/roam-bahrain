@@ -11,6 +11,7 @@ const WebGPUCoordinateSystem = 2001;
 
 class Color {
   constructor(hex = 0xffffff) { this.setHex(hex); }
+  setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; }
   setHex(hex) { this.r = ((hex >> 16) & 255) / 255; this.g = ((hex >> 8) & 255) / 255; this.b = (hex & 255) / 255; return this; }
   copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; }
   lerp(c, t) { this.r += (c.r - this.r) * t; this.g += (c.g - this.g) * t; this.b += (c.b - this.b) * t; return this; }
@@ -700,11 +701,9 @@ function loadLighting(globals = {}) {
       this.rayleigh = u();
       this.mieCoefficient = u();
       this.mieDirectionalG = u();
-      this.cloudScale = u();
-      this.cloudSpeed = u();
-      this.cloudCoverage = u();
-      this.cloudDensity = u();
-      this.cloudElevation = u();
+      this.mieColor = u(new Color());
+      this.mieAlbedo = u(new Color());
+      this.cloudCoverage = u(0.4);
       this.showSunDisc = u(1);
       this.sunPosition = u(new Vector3());
       this.material = { colorNode: makeTSLNode(), vertexNode: makeTSLNode() };
@@ -750,7 +749,6 @@ function loadLighting(globals = {}) {
     uSkyHorizonColor: { value: new Color() },
     uSkySunDir: { value: new Vector3() },
     uInteriorGlow: { value: 0 },
-    uRoadWetness: { value: 0 },
     uCanyonBounce: { value: 0 }
   };
 
@@ -913,6 +911,23 @@ test('sun and moon stand where they do over Manama on one spring day', () => {
   assert.ok(Math.abs(seen.midday.x) < 1e-9 && seen.midday.z > 0, 'the noon sun is due south');
   assert.ok(seen.golden.x < -0.98 && seen.twilight.y < 0, 'it sets in the west');
   assert.ok(seen.midnight.z < 0, 'and passes under the north');
+});
+
+test('the air is hazy but clear enough to see the towers from the coast', () => {
+  const { LightingSystem, THREE } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
+  // how much of a tower the haze hides, as in createAerialFogNode
+  const hidden = (metres) => {
+    const tau = metres * lighting.state.fogDensity;
+    return 1 - Math.exp(-tau * tau / (tau + 1));
+  };
+  for (const id of ['golden', 'midday', 'twilight', 'midnight']) {
+    lighting.applyPreset(id, true);
+    assert.ok(hidden(500) < 0.05, `${id}: the street stays clear`);
+    assert.ok(hidden(2000) > 0.12 && hidden(2000) < 0.4, `${id}: softened from about 2 km (${hidden(2000)})`);
+    assert.ok(hidden(12000) > 0.9, `${id}: gone where the country stops being drawn (${hidden(12000)})`);
+    assert.equal(lighting.sky.cloudCoverage.value, 0);
+  }
 });
 
 test('changing the time of day blends: the sun moves across the sky, and between sun and moon the light fades out and in', () => {

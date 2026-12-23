@@ -100,7 +100,8 @@ const tsl = new Proxy({}, {
 const nodes = Object.fromEntries(/import \{([^}]+)\} from 'three\/tsl'/.exec(read('city-grid.js'))[1].split(',').map((k) => [k.trim(), tsl[k]]));
 nodes.Fn = (body) => Object.assign((...args) => { body(args); return node; }, { setLayout() { return this; } });
 
-const MATERIALS = { RoadSurface: 'asphalt', Sidewalk: 'sidewalk', Curb: 'curb', Water: 'water', ParkLawn: 'lawn', ParkPaving: 'plaza' };
+const MATERIALS = { RoadSurface: 'asphalt', Sidewalk: 'sidewalk', Curb: 'curb', Water: 'water', ParkLawn: 'lawn' };
+const PAVING = { red: 0, grey: 1, basket: 2, tiles: 3 }, PAVING_SHIFT = 2048;
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
 /** buildCityGrid on a city (the exports of city-config.js): what it returns, its triangles and the strips it painted */
@@ -112,7 +113,10 @@ function build(city, triangulate) {
   } });
   const { buildCityGrid, getStreetGroundHeight } = loadModule(read('city-grid.js'), { imports: {
     'three/webgpu': THREE, 'three/tsl': nodes, './city-config.js': city, './polygon.js': polygon, './batching.js': batching,
-    './tsl-materials.js': Object.fromEntries(Object.entries(MATERIALS).map(([k, name]) => [`create${k}Material`, () => ({ name })])),
+    './tsl-materials.js': {
+      ...Object.fromEntries(Object.entries(MATERIALS).map(([k, name]) => [`create${k}Material`, () => ({ name })])),
+      ...Object.fromEntries(['tableNoise', 'tableNoiseFiltered', 'tableCell', 'bumpNormal', 'fadedDetail'].map((k) => [k, node])), PAVING, PAVING_SHIFT
+    },
     './road-paint.js': { createRoadPaintChunkBuilder: () => ({ strip3D: (...args) => strips.push(args) }) }
   } });
   const scene = new Group();
@@ -165,7 +169,9 @@ function smallCity() {
     LAND: [{ outer: west, holes: [lagoon] }, { outer: island, holes: [] }], DECKS: [{ outer: deck, holes: [] }], GROUND, BLOCKS, GROUNDS,
     onGround: (x, z, margin = 0) => pointInPolygon(outer, x, z) && !pointInPolygon(lagoon, x, z) ||
       margin < 0 && outer.some((p, i) => distToSegment(x, z, p.x, p.z, outer[(i + 1) % outer.length].x, outer[(i + 1) % outer.length].z) <= -margin),
-    blockAt: (x, z) => BLOCKS.find((b) => pointInPolygon(b.poly, x, z)) ?? null
+    blockAt: (x, z) => BLOCKS.find((b) => pointInPolygon(b.poly, x, z)) ?? null,
+    groundKindAt: (x, z) => GROUNDS.find((g) => pointInPolygon(g.poly, x, z))?.kind ?? null,
+    districtOf: (x) => ({ kind: x > 200 ? 'waterfront' : 'old' })
   };
 }
 
@@ -180,12 +186,12 @@ test('the surfaces of a small city cover its outlines exactly and face up and ou
 
   // the roadway: everything but the lagoon; the slip in it is filled
   near(top('asphalt', 0), polygonArea(city.GROUND[0].outer) - 400, 1e-6, 'asphalt');
-  // kerbs: the ring round each paving, but for the 0.5 m where the two halves of a block meet
+  // kerbs: the ring round each paving; where the two halves of a block meet, paving lies on it
   const paving = city.BLOCKS.slice(0, 4).reduce((sum, b) => sum + polygonArea(b.paving[0]), 0);
   const kerbs = city.BLOCKS.slice(0, 4).reduce((sum, b) => sum + b.area, 0) - paving;
-  const seam = top('sidewalk', 0.22) - paving;
-  near(seam, 0.5 * 60, 0.3, 'paving where the halves meet');
-  near(top('curb', 0.22), kerbs - seam, 1e-6, 'kerbs');
+  near(top('sidewalk', 0.22), paving, 1e-6, 'paving');
+  near(top('sidewalk', 0.226), 2 * 0.26 * 60, 1e-6, 'paving where the halves meet');
+  near(top('curb', 0.22), kerbs, 1e-6, 'kerbs');
   const walls = triangles.filter((t) => t.material === 'curb' && t.n[1] === 0);
   near(walls.reduce((sum, t) => sum + t.area, 0), (380 + (180 - 60) + (200 - 60) + 540) * 0.24, 1e-6, 'kerb faces');
   assert.ok(!walls.some((t) => [t.a, t.b, t.c].every((p) => p[0] === 50)), 'no kerb between the halves');
@@ -219,6 +225,24 @@ test('the surfaces of a small city cover its outlines exactly and face up and ou
       assert.ok(x > 52.8 && x < 87.2 && z > 222.8 && z < 277.2, `a bay outside the lot at ${x}, ${z}`);
     }
   }
+});
+
+test('pavements are laid along their block, in blocks inland and in pale tiles by the water', () => {
+  const { group } = build(smallCity(), triangulateShape);
+  const uvs = new Map(); // 'x,z' -> [u, v] of each corner of the paving
+  for (const mesh of group.children) {
+    if (mesh.material?.name !== 'sidewalk') continue;
+    const { position, uv } = mesh.geometry.attributes;
+    assert.equal(uv.count, position.count, 'every corner has its place in the pattern');
+    for (let i = 0; i < uv.count; i++) uvs.set(`${position.array[i * 3]},${position.array[i * 3 + 2]}`, [uv.array[i * 2], uv.array[i * 2 + 1]]);
+  }
+  const kindAt = (x, z) => Math.floor(uvs.get(`${x},${z}`)[0] / PAVING_SHIFT + 0.5);
+  assert.equal(kindAt(20.25, 20.25), PAVING.red);
+  assert.equal(kindAt(230.25, 50.25), PAVING.tiles, 'a park on the island');
+  // metres stay metres, along the block's longest side (x for the L, z on the island) and across it
+  const step = (a, b) => uvs.get(b).map((v, k) => Math.abs(v - uvs.get(a)[k]));
+  step('20.25,20.25', '139.75,20.25').forEach((v, k) => near(v, [119.5, 0][k], 1e-9));
+  step('230.25,50.25', '230.25,249.75').forEach((v, k) => near(v, [199.5, 0][k], 1e-9));
 });
 
 test('quays stand along the water, under the bridge too, and not where the land goes on', () => {

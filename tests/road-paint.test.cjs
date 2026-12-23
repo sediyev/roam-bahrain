@@ -331,7 +331,7 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
   }
 });
 
-test('road paint stays plain white when dry and far, and fades out before its chunk is culled', () => {
+test('road paint keeps the colour of its vertices and fades out before its chunk is culled', () => {
   const env = {
     posWorld: [0, 0.012, 0],
     camPos: [0, 4, 20]
@@ -421,23 +421,22 @@ test('road paint stays plain white when dry and far, and fades out before its ch
     fwidth: () => wrap([0.01])
   };
 
-  const { createRoadPaintMaterial, cityUniforms } = loadModule(readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8'), {
+  const { createRoadPaintMaterial } = loadModule(readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8'), {
     imports: {
       'three/webgpu': orInert({ MeshStandardNodeMaterial: class { constructor(o) { Object.assign(this, o); } } }),
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
-      './random.js': random
+      './random.js': random,
+      './ground-maps.js': orInert({})
     }
   });
   const m1 = createRoadPaintMaterial();
 
-  // Dry midday at 120 m
-  cityUniforms.uRoadWetness.value = 0.08;
+  // At 120 m
   env.camPos = [0, 8, 120];
   const opMid = m1.opacityNode.eval()[0];
-  const colDry = m1.colorNode.eval();
   assert.ok(opMid > 0, 'visible at 120 m');
-  assert.deepEqual(colDry, [1, 1, 1]);
+  assert.equal(m1.colorNode, undefined, 'the colour of its vertices');
 
   // Smoothly fades to 0 by the 1,650 m chunk cull distance
   env.camPos = [0, 40, 1660];

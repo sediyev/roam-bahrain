@@ -59,7 +59,7 @@ const load = (COUNTRY) => loadModule(source, {
   imports: {
     'three/webgpu': THREE,
     'three/tsl': tsl,
-    './tsl-materials.js': { cityUniforms: node, filteredPulse: node },
+    './tsl-materials.js': { cityUniforms: node, filteredPulse: node, tableNoise: node },
     './country-geodata.js': { COUNTRY },
     './city-config.js': config,
     './polygon.js': polygon

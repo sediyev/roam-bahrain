@@ -36,9 +36,13 @@ function skyDirection(elevation, bearing) {
   return new THREE.Vector3(Math.cos(el) * Math.sin(az), Math.sin(el), -Math.cos(el) * Math.cos(az));
 }
 
-// Earth's atmosphere (SkyMesh's Earth preset); only the aerosol haze changes over the day
+// Earth's atmosphere (SkyMesh's Earth preset) with the Gulf's dust in it: its coarse grains scatter all colours nearly
+// alike, which turns the sky pale and the horizon whitish, and swallow a little of the blue. How much of it hangs in
+// the air changes over the day.
 const RAYLEIGH = 3;
 const MIE_DIRECTIONAL_G = 0.7;
+const DUST_COLOR = [0.72, 0.86, 1.0]; // extinction by channel (clean air's haze: 0.45, 0.68, 1)
+const DUST_ALBEDO = [1.0, 0.97, 0.90];
 
 // SkyMesh's sky fades to black about 2° below the horizon, well before twilight ends. A sun lower than this draws
 // the sky as it looks just after sunset: the last glow in the west, brightened by the preset's skyExposure, over the
@@ -50,54 +54,52 @@ const SKY_SUN_MIN_Y = Math.sin(-1.5 * Math.PI / 180);
 const SHADOW_TOWER = 300;
 const SHADOW_MIN_SUN_Y = Math.sin(5 * Math.PI / 180);
 
+// The skies were fitted to photographs of Manama: a dusty whitish horizon under a light blue zenith by day, a beige one
+// with a dull orange sun in the evening. hemiGround is the light that sunlit sand, paving and rendered walls throw back.
 const TIME_PRESETS = {
   golden: {
     id: 'golden',
-    sunDir: skyDirection(6, 275), // 17:27
-    lightColor: 0xffbb78, // the sun through 9 air masses
-    lightIntensity: 5.0,
-    hemiSky: 0x9abbe6,
-    hemiGround: 0xc88a62, // Warm terracotta / limestone upward canyon bounce
-    hemiIntensity: 1.48,
-    skyTop: 0x2c568c,
-    skyHorizon: 0xebd1b5,
-    fogColor: 0xdcc5ae,
-    fogDensity: 0.00024,
+    sunDir: skyDirection(6, 275), // 17:27, low over the land in the west
+    lightColor: 0xffb469, // the sun through 9 air masses and their dust
+    lightIntensity: 4.6,
+    hemiSky: 0xdcc8b6,
+    hemiGround: 0xd8a878,
+    hemiIntensity: 1.3,
+    skyTop: 0x5f7ba3,
+    skyHorizon: 0xe6c6a2,
+    fogColor: 0xd9bd9c,
+    fogDensity: 0.00037,
     interiorGlow: 0.48,
-    roadWetness: 0.28,
-    envIntensity: 0.54,
+    envIntensity: 0.58,
     canyonBounce: 0.52,
-    mieCoefficient: 0.03, // the evening haze
-    cloudCoverage: 0.36,
-    cloudDensity: 0.38,
-    skyExposure: 0.25,
+    mieCoefficient: 0.006,
+    skyExposure: 0.3,
+    skyTint: 0xffe48a, // what the dust leaves of a low sun's light
     nightFactor: 0.0,
-    glowZenith: 0x46588c, // the low sun's multiply scattered blue, without which the sky away from it turns teal
-    glowHorizon: 0x7c7489
+    glowZenith: 0x646f92, // the light scattered more than once, without which the sky away from a low sun turns teal
+    glowHorizon: 0xb09078
   },
   midday: {
     id: 'midday',
     sunDir: skyDirection(71, 180), // solar noon, 11:40
-    lightColor: 0xfff5e8,
-    lightIntensity: 6.6,
-    hemiSky: 0xaad2ff,
-    hemiGround: 0xb89678, // Warm sunlit masonry & pavement bounce
-    hemiIntensity: 1.58,
-    skyTop: 0x225ea8,
-    skyHorizon: 0xc8dff5,
-    fogColor: 0xc6dcf2,
-    fogDensity: 0.00018,
+    lightColor: 0xfff6ea,
+    lightIntensity: 7.5,
+    hemiSky: 0xfde8d0, // the sky's blue comes from the environment map; this is the glare of the pale city around
+    hemiGround: 0xe8d2b4,
+    hemiIntensity: 1.35,
+    skyTop: 0x6f9fcb,
+    skyHorizon: 0xd6dde0,
+    fogColor: 0xccd4d8,
+    fogDensity: 0.0003,
     interiorGlow: 0.24,
-    roadWetness: 0.08,
-    envIntensity: 0.58,
+    envIntensity: 0.42,
     canyonBounce: 0.58,
-    mieCoefficient: 0.02, // the clearest air of the day
-    cloudCoverage: 0.32,
-    cloudDensity: 0.35,
-    skyExposure: 0.07,
+    mieCoefficient: 0.01,
+    skyExposure: 0.107,
+    skyTint: 0xffffff,
     nightFactor: 0.0,
-    glowZenith: 0x000000,
-    glowHorizon: 0x000000
+    glowZenith: 0x737d82, // the dust's own white veil
+    glowHorizon: 0xaca8a6
   },
   twilight: {
     id: 'twilight',
@@ -105,56 +107,52 @@ const TIME_PRESETS = {
     moonDir: skyDirection(8, 102), // the full moon rising, opposite the sun
     lightColor: 0x8cb0e8,
     lightIntensity: 0.0, // moonlight is lost in the twilight
-    hemiSky: 0x4c6ca8,
-    hemiGround: 0x6e5048,
-    hemiIntensity: 1.3,
-    skyTop: 0x102248,
-    skyHorizon: 0xb86b6c,
-    fogColor: 0x353c58,
-    fogDensity: 0.00032,
+    hemiSky: 0x9a9594,
+    hemiGround: 0x8a7464,
+    hemiIntensity: 1.2,
+    skyTop: 0x2a3a5e,
+    skyHorizon: 0xb07a62,
+    fogColor: 0x5a5058,
+    fogDensity: 0.0004,
     interiorGlow: 1.25,
-    roadWetness: 0.55,
     envIntensity: 0.5,
     canyonBounce: 0.32,
-    mieCoefficient: 0.02, // a narrower glow over the set sun
-    cloudCoverage: 0.40,
-    cloudDensity: 0.42,
-    skyExposure: 6.0,
+    mieCoefficient: 0.0105,
+    skyExposure: 4.5,
+    skyTint: 0xfff3e0,
     nightFactor: 0.0,
-    glowZenith: 0x22386e, // the twilight blue
-    glowHorizon: 0x2e3a5e
+    glowZenith: 0x2c3a53, // the twilight blue
+    glowHorizon: 0x76685d // over the dust, in which the city's lights begin to show
   },
   midnight: {
     id: 'midnight',
     sunDir: skyDirection(-55.2, 342.5), // 23:00
     moonDir: skyDirection(55, 162.5), // the full moon, high in the south
-    lightColor: 0x8cb0e8,
+    lightColor: 0xb9c4da,
     lightIntensity: 0.5, // faint next to the street lights
-    hemiSky: 0x3b3a44, // the light-polluted sky
-    hemiGround: 0x382e36,
-    hemiIntensity: 0.72,
-    skyTop: 0x10131a,
-    skyHorizon: 0x3a3029,
-    fogColor: 0x1a1816,
-    fogDensity: 0.0002, // the city's lights carry for kilometres
+    hemiSky: 0x40392f, // the light-polluted sky
+    hemiGround: 0x46382a,
+    hemiIntensity: 0.8,
+    skyTop: 0x16151a,
+    skyHorizon: 0x4a3a2a,
+    fogColor: 0x2a221a,
+    fogDensity: 0.0003, // the city's lights carry for kilometres
     interiorGlow: 1.55,
-    roadWetness: 0.62,
-    envIntensity: 0.30,
+    envIntensity: 0.4,
     canyonBounce: 0.18,
-    mieCoefficient: 0.025,
-    cloudCoverage: 0.22,
-    cloudDensity: 0.25,
+    mieCoefficient: 0.01,
     skyExposure: 0.022,
-    nightFactor: 1.0, // no sunlit sky at all, only the city's glow
-    glowZenith: 0x15171d,
-    glowHorizon: 0x524840
+    skyTint: 0xffffff,
+    nightFactor: 1.0, // no sunlit sky at all, only the glow of the city's lamps in the dust
+    glowZenith: 0x18181d,
+    glowHorizon: 0x514335
   }
 };
 
 // A preset in a form that blends into another: its colours (linear), directions and amounts
-const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'fogColor', 'glowZenith', 'glowHorizon'];
-const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'roadWetness', 'envIntensity', 'canyonBounce',
-  'mieCoefficient', 'cloudCoverage', 'cloudDensity', 'nightFactor'];
+const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyTop', 'skyHorizon', 'skyTint', 'fogColor', 'glowZenith', 'glowHorizon'];
+const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'interiorGlow', 'envIntensity', 'canyonBounce', 'mieCoefficient',
+  'nightFactor'];
 
 function lightingState() {
   const s = { lightDir: new THREE.Vector3(), sunDir: new THREE.Vector3(), moon: false, lightIntensity: 0, skyExposure: 1 };
@@ -215,28 +213,25 @@ class LightingSystem {
 
     SunLight.registerNode(SunLightNode);
 
-    this.scene.fog = new THREE.FogExp2(0xdcc5ae, 0.00024);
+    this.scene.fog = new THREE.FogExp2(TIME_PRESETS.golden.fogColor, TIME_PRESETS.golden.fogDensity);
     // Leave scene.background = null because SkyMesh renders the 360° sky dome, and setting
     // a THREE.Color on scene.background sets forceClear=true in WebGPURenderer's Background.update,
     // which would otherwise clear Cascade 0 when rendering Cascade 1 in SunShadowNode!
     this.scene.background = null;
 
-    // Physical Preetham SkyMesh + Beer-Powder Clouds (from three/addons/objects/SkyMesh.js). Its unit box must contain
-    // the camera wherever it flies over the country (80 km from the origin to its far end; it renders at the far plane
-    // whatever its size)
+    // Physical Preetham SkyMesh (three/addons/objects/SkyMesh.js), cloudless like most days here, which also spares its
+    // shader the cloud layer. Its unit box must contain the camera wherever it flies over the country (80 km from the
+    // origin to its far end; it renders at the far plane whatever its size)
     this.sky = new SkyMesh();
     this.sky.scale.setScalar(200000);
     this.sky.rayleigh.value = RAYLEIGH;
-    this.sky.mieCoefficient.value = TIME_PRESETS.golden.mieCoefficient;
     this.sky.mieDirectionalG.value = MIE_DIRECTIONAL_G;
-    this.sky.cloudScale.value = 0.00018;
-    this.sky.cloudSpeed.value = 0.000015;
-    this.sky.cloudCoverage.value = 0.36;
-    this.sky.cloudDensity.value = 0.38;
-    this.sky.cloudElevation.value = 0.52;
+    this.sky.mieColor.value.setRGB(...DUST_COLOR);
+    this.sky.mieAlbedo.value.setRGB(...DUST_ALBEDO);
+    this.sky.cloudCoverage.value = 0;
 
-    // Calibrate SkyMesh raw radiance (EE=1000 * 0.04) into standard exposure=1.0 HDR range
-    this.uSkyExposure = uniform(0.148);
+    // Brings SkyMesh's raw radiance into the range of the lights, tinted by the dust the light has come through
+    this.uSkyExposure = uniform(new THREE.Color(0x000000));
     this.uNightFactor = uniform(0.0);
     // The direct light the aerial haze scatters (see createAerialFogNode). The fog's uniforms are in every material: shared
     // (renderGroup) they are uploaded once a render, not into every object's own uniforms whenever they change
@@ -295,9 +290,9 @@ class LightingSystem {
     };
     this.scene.add(this.sunLight);
 
-    // Subtle Hemisphere Sky + Warm Terracotta/Limestone Ground Bounce Fill
-    // (Kept intentionally lower than sunLight so urban canyon shadows remain deep and crisp)
-    this.hemiLight = new THREE.HemisphereLight(0x9abbe6, 0xc88a62, 1.05);
+    // The light that pale walls, paving and sand throw into the shade, from above and from below, over the sky's own
+    // (the environment map). Low enough beside the sun to leave the shadows crisp.
+    this.hemiLight = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
     this.hemiLight.position.set(0, 300, 0);
     this.scene.add(this.hemiLight);
 
@@ -326,7 +321,8 @@ class LightingSystem {
     const eb = exp(yb.div(H).negate());
     const meanDensity = select(abs(dy).greaterThan(1.0), ea.sub(eb).mul(H).div(dy), ea);
     const tau = this.uFogDensity.mul(dist).mul(meanDensity);
-    const factor = float(1.0).sub(exp(tau.mul(tau).negate()));
+    // Clear nearby, then thickening like real haze: tau 1 (3.3 km at midday) leaves 60% of a tower, 2 a quarter of it
+    const factor = float(1.0).sub(exp(tau.mul(tau).div(tau.add(1.0)).negate()));
     // Sunlight the haze along the view ray scatters toward the eye, with the sky's own forward-peaked Mie phase
     // (Henyey-Greenstein): the air glows down a street that faces a low sun, from a few hundred metres on
     const g = MIE_DIRECTIONAL_G;
@@ -383,8 +379,8 @@ class LightingSystem {
     this.sunLight.position.copy(s.lightDir);
     this.sunLight.updateMatrixWorld();
     this.uHazeSunDir.value.copy(s.lightDir);
-    // halved: the term can't tell sunlit air from the air in the towers' shadow, which is much of a low view ray
-    this.uHazeSunColor.value.copy(s.lightColor).multiplyScalar(s.lightIntensity * 0.5);
+    // a third: the term can't tell sunlit air from the air in the towers' shadow, which is much of a low view ray
+    this.uHazeSunColor.value.copy(s.lightColor).multiplyScalar(s.lightIntensity * 0.35);
 
     this.hemiLight.color.copy(s.hemiSky);
     this.hemiLight.groundColor.copy(s.hemiGround);
@@ -396,14 +392,12 @@ class LightingSystem {
 
     // Update physical Preetham SkyMesh uniforms
     this.sky.mieCoefficient.value = s.mieCoefficient;
-    this.sky.cloudCoverage.value = s.cloudCoverage;
-    this.sky.cloudDensity.value = s.cloudDensity;
     const skySun = this.sky.sunPosition.value.copy(s.sunDir);
     if (skySun.y < SKY_SUN_MIN_Y) {
       const k = Math.sqrt(1 - SKY_SUN_MIN_Y * SKY_SUN_MIN_Y) / Math.hypot(skySun.x, skySun.z);
       skySun.set(skySun.x * k, SKY_SUN_MIN_Y, skySun.z * k);
     }
-    this.uSkyExposure.value = s.skyExposure;
+    this.uSkyExposure.value.copy(s.skyTint).multiplyScalar(s.skyExposure);
     this.uNightFactor.value = s.nightFactor;
     this.uGlowZenith.value.copy(s.glowZenith);
     this.uGlowHorizon.value.copy(s.glowHorizon);
@@ -414,7 +408,6 @@ class LightingSystem {
     cityUniforms.uSkyHorizonColor.value.copy(s.skyHorizon);
     cityUniforms.uSkySunDir.value.copy(s.lightDir);
     cityUniforms.uInteriorGlow.value = s.interiorGlow;
-    cityUniforms.uRoadWetness.value = s.roadWetness;
     cityUniforms.uCanyonBounce.value = s.canyonBounce;
 
     this.scene.environmentIntensity = s.envIntensity;

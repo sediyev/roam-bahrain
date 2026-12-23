@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, float, vec2, color, uv, positionWorld, positionView, normalView, abs, dot, floor, fract, fwidth, length,
-  min, mix, mod, sin, smoothstep
+  Fn, float, vec2, vec3, vec4, cameraViewMatrix, normalView, color, uv, positionWorld, abs, floor, fract,
+  fwidth, length, max, min, mix, select, smoothstep
 } from 'three/tsl';
 import {
   SIDEWALK_HEIGHT,
@@ -13,15 +13,23 @@ import {
   BLOCKS,
   GROUNDS,
   onGround,
-  blockAt
+  blockAt,
+  groundKindAt,
+  districtOf
 } from './city-config.js';
 import {
+  PAVING,
+  PAVING_SHIFT,
+  bumpNormal,
   createCurbMaterial,
   createParkLawnMaterial,
-  createParkPavingMaterial,
   createRoadSurfaceMaterial,
   createSidewalkMaterial,
-  createWaterMaterial
+  createWaterMaterial,
+  fadedDetail,
+  tableCell,
+  tableNoise,
+  tableNoiseFiltered
 } from './tsl-materials.js';
 import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { createSurfaceChunks } from './batching.js';
@@ -40,6 +48,10 @@ const SEA = { minX: -60000, maxX: 60000, minZ: -45000, maxZ: 107000 }; // the co
 const COPING = SIDEWALK_HEIGHT + 0.12;
 const QUAY = [[0.6, SEABED], [0.4, COPING], [-0.4, COPING], [-0.4, -0.02]];
 const QUAY_CAP = [[0.6, SEABED], [0.4, COPING], [-0.4, COPING], [-0.4, SEABED]];
+// Where the land behind is bare or planted, a bank of rubble slopes into the water instead
+const ROCKS = [[5.2, SEABED], [0.9, SIDEWALK_HEIGHT + 0.1], [-0.8, SIDEWALK_HEIGHT + 0.1], [-1.1, -0.02]];
+const ROCKS_CAP = [[5.2, SEABED], [0.9, SIDEWALK_HEIGHT + 0.1], [-0.8, SIDEWALK_HEIGHT + 0.1], [-0.8, SEABED]];
+const ROCKY = new Set(['dirt', 'sand', 'grass']);
 const PIER_BOTTOM = -0.55;
 const PIER_EDGE = [[-0.5, PIER_BOTTOM], [0.1, PIER_BOTTOM], [0.1, COPING], [-0.5, COPING], [-0.5, 0]];
 const PIER_CAP = PIER_EDGE.slice(1, 4).concat([[-0.5, PIER_BOTTOM]]);
@@ -49,6 +61,7 @@ const PARAPET_EDGE = [[-0.5, DECK_BOTTOM], [PARAPET.outer, DECK_BOTTOM], [PARAPE
   [PARAPET.inner, PARAPET.height], [PARAPET.inner, -0.02]];
 const PARAPET_CAP = [[PARAPET.outer, -0.02], ...PARAPET_EDGE.slice(2)];
 
+const KERB_TOP = 0.26; // m: how wide the kerbstones are, from the outlines of the blocks to those of their paving
 const PAINT = new THREE.Color(0xe6e2d6);
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -57,71 +70,144 @@ const PAINT = new THREE.Color(0xe6e2d6);
 
 const OPEN_SKY = 0.86; // the share of the sky the ground sees, as for the streets and sidewalks (tsl-materials.js)
 
-// Smooth value noise, 0 .. 1; its lattice wraps every 512 cells, so that sin keeps its precision far from the origin
-const latticeHash = (cell) => fract(sin(dot(mod(cell, 512.0), vec2(12.9898, 78.233))).mul(43758.5453));
-const groundNoise = Fn(([p]) => {
-  const q = vec2(p).toVar();
-  const i = floor(q).toVar();
-  const f = fract(q).toVar();
-  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0))).toVar();
-  return mix(
-    mix(latticeHash(i), latticeHash(i.add(vec2(1.0, 0.0))), u.x),
-    mix(latticeHash(i.add(vec2(0.0, 1.0))), latticeHash(i.add(vec2(1.0, 1.0))), u.x),
-    u.y
-  );
-}).setLayout({ name: 'groundNoise', type: 'float', inputs: [{ name: 'p', type: 'vec2' }] });
-// The noise with `frequency` cells a metre at the world's xz, its lattice turned by `angle`: every layer another way, so
-// that no axis shows
-const layer = (frequency, angle) => {
+// The noise table at world xz with `frequency` cells a metre, its lattice turned by `angle`: every layer another way, so
+// that no axis shows. `turned` does the same to a vector, for the gradients across a pixel.
+const turned = (v, frequency, angle) => {
   const c = Math.cos(angle) * frequency, s = Math.sin(angle) * frequency;
-  const { x, z } = positionWorld;
-  return groundNoise(vec2(x.mul(c).sub(z.mul(s)), x.mul(s).add(z.mul(c))).add(angle * 37.0));
+  return vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c)));
 };
+const layer = (frequency, angle) => tableNoise(turned(positionWorld.xz, frequency, angle).add(angle * 37.0));
+// The same, settling to its mean where its cells get too small for the pixel (gx, gy: the gradients of xz across it), and
+// at grazing angles keeping what can still be seen across the view
+const filteredLayer = (frequency, angle, gx, gy) =>
+  tableNoiseFiltered(turned(positionWorld.xz, frequency, angle).add(angle * 37.0), turned(gx, frequency, angle), turned(gy, frequency, angle));
 
 /**
- * Compacted sandy ground, as on vacant lots, yards and cemeteries: warm beige in drifts tens of metres across, blotches
- * and grit, darker where it is dirty and paler and smoother where cars keep crossing it. uv.x: 0 (grey-beige dirt with
- * dust and gravel) .. 1 (clean pale sand).
+ * Metres to the nearest of the winding lines along which people drive across open ground: a level line of a slow noise,
+ * `size` metres a cell, whose height and slope come from the four corners of the cell (two such lines, xy).
+ */
+const drivenLines = Fn(([p]) => {
+  const q = vec2(p).toVar();
+  const i = floor(q).toVar();
+  const f = q.sub(i).toVar();
+  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0))).toVar();
+  const du = f.mul(float(1.0).sub(f)).mul(6.0).toVar();
+  const a = tableCell(i).xy.toVar(), b = tableCell(i.add(vec2(1.0, 0.0))).xy.toVar();
+  const c = tableCell(i.add(vec2(0.0, 1.0))).xy.toVar(), d = tableCell(i.add(vec2(1.0, 1.0))).xy.toVar();
+  const height = mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  const slopeX = mix(b.sub(a), d.sub(c), u.y).mul(du.x);
+  const slopeZ = mix(c.sub(a), d.sub(b), u.x).mul(du.y);
+  const slope = max(slopeX.mul(slopeX).add(slopeZ.mul(slopeZ)).sqrt(), 0.05);
+  return height.sub(0.5).div(slope);
+});
+const DRIVEN = 46.0; // m a cell
+
+/**
+ * Bare plots, yards and cemeteries: compacted sand, pale and greyish, in drifts tens of metres across, with blotches,
+ * gravel, the ruts of cars that cut across and, on the wilder ones, a little scrub. uv.x: 0 (dirt with gravel and weeds)
+ * .. 1 (clean pale sand).
  */
 function createSoilMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.95 });
-  const pixel = length(fwidth(positionWorld.xz));
-  const grit = layer(4.7, 0.6);
-  const gravel = layer(29.0, 2.2).mul(0.55).add(layer(71.0, 1.1).mul(0.45));
-  // Each layer fades out before its cells shrink below a pixel
-  const gritShows = smoothstep(0.14, 0.04, pixel);
-  const gravelShows = smoothstep(0.026, 0.008, pixel);
-  // Where cars cross: winding bands along the level lines of a slow noise
-  const crossed = smoothstep(0.075, 0.02, abs(layer(0.031, 1.2).sub(0.5)));
+  const { xz } = positionWorld;
+  const pixel = length(fwidth(xz));
   const pale = uv().x;
+  const drift = layer(0.019, 0.5), blotch = layer(0.37, 1.9);
+  const gx = xz.dFdx(), gy = xz.dFdy();
+  const clods = filteredLayer(1.3, 2.7, gx, gy).x;
+  const grit = filteredLayer(4.7, 0.6, gx, gy).x;
+  // Stones a hand across, in drifts of their own
+  const pebbles = smoothstep(0.58, 0.8, filteredLayer(13.0, 2.9, gx, gy).y).mul(smoothstep(0.35, 0.65, blotch.z));
+  const gravel = filteredLayer(29.0, 2.2, gx, gy).y.mul(0.55).add(filteredLayer(71.0, 1.1, gx, gy).z.mul(0.45));
+
+  // Ruts: two bands 1.7 m apart along each driven line, broken up where the ground is hard
+  const ruts = Fn(() => {
+    const px = float(pixel).toVar();
+    const line = abs(drivenLines(turned(xz, 1 / DRIVEN, 1.2)).mul(DRIVEN)).toVar();
+    const band = (d) => smoothstep(px.add(0.3), 0.06, abs(d.sub(0.85)));
+    return max(band(line.x).mul(smoothstep(0.35, 0.6, drift.z)), band(line.y).mul(smoothstep(0.6, 0.35, drift.z)))
+      .mul(smoothstep(0.25, 0.6, blotch.w).mul(0.6).add(0.4));
+  })().toVar();
+
+  // Scrub: grey-green tufts a hand to a metre across, in some corners only
+  const weeds = Fn(() => {
+    const q = turned(xz, 1 / 1.9, 0.9).toVar();
+    const dice = tableCell(floor(q)).toVar();
+    const show = dice.x.greaterThan(float(1.04).sub(smoothstep(0.5, 0.75, drift.w).mul(0.3))).and(pale.lessThan(0.3));
+    return fadedDetail(show, 0.0, () => {
+      const r = length(fract(q).sub(dice.yz.mul(0.5).add(0.25))).mul(layer(6.0, 0.3).x.mul(1.2).add(0.4)).mul(1.9);
+      const size = dice.w.mul(0.3).add(0.12);
+      return smoothstep(size.add(pixel), size.mul(0.5), r);
+    });
+  })();
 
   mat.colorNode = Fn(() => {
-    const drift = layer(0.017, 0.5);
-    const patch = layer(0.13, 1.9);
-    const blotch = layer(0.83, 2.7);
-    const tone = smoothstep(0.15, 0.85, drift.mul(0.45).add(patch.mul(0.3)).add(blotch.mul(0.25)));
-    const dirt = mix(color(0x99876c), color(0xc6b394), tone); // meets the sand of country.js at the zone's border
-    const sand = mix(color(0xb9a27d), color(0xd9c8a5), tone);
-    const dirty = smoothstep(0.5, 0.8, patch.mul(0.55).add(blotch.mul(0.45))).mul(float(1.0).sub(pale.mul(0.7))).mul(0.2);
-    const base = mix(dirt, sand, pale).mul(float(1.0).sub(dirty)).mul(crossed.mul(0.1).add(1.0));
-    const smooth = float(1.0).sub(crossed.mul(0.6)).mul(float(1.0).sub(pale.mul(0.5)));
-    const mottled = grit.sub(0.5).mul(0.3).mul(gritShows);
-    const stones = gravel.sub(0.5).mul(0.55).mul(gravelShows);
-    return base.mul(mottled.add(stones).mul(smooth).add(1.0));
+    // (summed over the scales, so that the edges of the patches are frayed)
+    const frayed = clods.mul(0.17).add(grit.mul(0.12)).add(gravel.mul(0.09));
+    const tone = smoothstep(0.34, 0.66, drift.x.mul(0.42).add(blotch.x.mul(0.2)).add(frayed));
+    const dirt = mix(color(0xa99c86), color(0xc9bda6), tone); // meets the sand of country.js at the zone's border
+    const sand = mix(color(0xc6b594), color(0xded0b2), tone);
+    const dirty = smoothstep(0.52, 0.7, drift.y.mul(0.4).add(blotch.y.mul(0.22)).add(frayed))
+      .mul(float(1.0).sub(pale.mul(0.7))).mul(0.2);
+    const base = mix(dirt, sand, pale).mul(float(1.0).sub(dirty)).mul(float(1.0).sub(ruts.mul(0.2)));
+    const smooth = float(1.0).sub(ruts.mul(0.6)).mul(float(1.0).sub(pale.mul(0.5)));
+    const rough = grit.sub(0.5).mul(0.12).sub(pebbles.mul(0.16)).add(gravel.sub(0.5).mul(0.6));
+    const ground = base.mul(rough.mul(smooth).add(1.0));
+    return mix(ground, mix(color(0x6b6b46), color(0x8f8a5f), grit), weeds.mul(0.85));
   })();
 
-  // The grit's relief, from its screen-space derivatives (Mikkelsen's surface gradient)
   mat.normalNode = Fn(() => {
-    const height = grit.mul(0.011).mul(gritShows).add(gravel.mul(0.003).mul(gravelShows))
-      .mul(float(1.0).sub(crossed.mul(0.5))).toVar();
-    const dx = positionView.dFdx();
-    const dy = positionView.dFdy();
-    const r1 = dy.cross(normalView);
-    const r2 = normalView.cross(dx);
-    const det = dx.dot(r1);
-    const gradient = det.sign().mul(height.dFdx().mul(r1).add(height.dFdy().mul(r2)));
-    return det.abs().mul(normalView).sub(gradient).normalize();
+    // (only what is several pixels wide: nearer to one, the derivatives would turn it into sparkling noise)
+    const coarse = grit.mul(0.009).add(pebbles.mul(0.008)).sub(ruts.mul(0.012)).mul(smoothstep(0.14, 0.04, pixel));
+    return bumpNormal(coarse.add(gravel.mul(0.003).mul(smoothstep(0.026, 0.008, pixel))));
   })();
+  mat.aoNode = float(OPEN_SKY);
+  return mat;
+}
+
+/** The marks of the sea on what stands in it: a pale crust of salt, weed and wet below, up to where the tide comes */
+function tideMarks(col, ragged) {
+  const y = positionWorld.y.add(ragged.mul(0.3));
+  const salt = smoothstep(WATER_LEVEL + 1.7, WATER_LEVEL + 1.0, y);
+  const wet = smoothstep(WATER_LEVEL + 0.95, WATER_LEVEL + 0.45, y);
+  return mix(mix(col, color(0xc9c3b6), salt.mul(0.5)), color(0x57584a), wet.mul(0.85));
+}
+
+/** A bank of quarried limestone, blocks of half a metre to a metre and the dark gaps between them */
+function createRockMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.92 });
+  const { xz } = positionWorld;
+  const pixel = length(fwidth(xz));
+  const shows = smoothstep(0.35, 0.1, pixel);
+
+  // The stone under the pixel, the nearest of the four scattered around it: x = how far inside its edge (cells), y = its
+  // shade, zw = which way its surface leans here: it is domed, and lies as it was dumped
+  const stone = Fn(() => {
+    const q = xz.div(vec2(0.95, 0.8)).toVar();
+    const corner = floor(q.sub(0.5)).toVar();
+    const nearest = float(9.0).toVar(), second = float(9.0).toVar(), look = vec3(0.0).toVar();
+    for (const [i, j] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+      const cell = corner.add(vec2(i, j));
+      const dice = tableCell(cell).toVar();
+      const from = q.sub(cell.add(dice.xy.mul(0.6).add(0.2))).toVar();
+      const d = length(from).sub(dice.z.mul(0.25)).toVar();
+      const closer = d.lessThan(nearest);
+      second.assign(select(closer, nearest, min(second, d)));
+      look.assign(select(closer, vec3(dice.w, from.mul(1.1).add(dice.yz.sub(0.5).mul(0.8))), look));
+      nearest.assign(min(nearest, d));
+    }
+    return vec4(second.sub(nearest), look);
+  })().toVar();
+
+  mat.colorNode = Fn(() => {
+    const rough = layer(3.1, 0.8), grain = layer(23.0, 1.7);
+    const tone = mix(float(0.5), stone.y, shows).mul(0.6).add(rough.x.mul(0.25)).add(mix(float(0.5), grain.x, shows).mul(0.15));
+    const face = mix(color(0xa0967f), color(0xcfc6b2), tone);
+    const gap = mix(float(0.2), smoothstep(0.2, 0.03, stone.x.add(rough.z.sub(0.5).mul(0.12))), shows);
+    return tideMarks(face.mul(float(1.0).sub(gap.mul(0.75))), rough.y);
+  })();
+  const lean = cameraViewMatrix.transformDirection(vec3(stone.z, 0.0, stone.w)).mul(length(stone.zw));
+  mat.normalNode = normalView.add(lean.mul(shows)).normalize();
   mat.aoNode = float(OPEN_SKY);
   return mat;
 }
@@ -130,9 +216,8 @@ function createSoilMaterial() {
 function createQuayMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.88 });
   mat.colorNode = Fn(() => {
-    const concrete = mix(color(0x8f887b), color(0xb3aa9a), layer(0.21, 0.9).mul(0.6).add(layer(1.7, 2.1).mul(0.4)));
-    const tide = smoothstep(WATER_LEVEL + 0.95, WATER_LEVEL + 0.35, positionWorld.y.add(layer(0.6, 1.4).mul(0.3)));
-    return mix(concrete, color(0x3d4034), tide.mul(0.85));
+    const stain = layer(0.21, 0.9), rough = layer(1.7, 2.1);
+    return tideMarks(mix(color(0xa39c8e), color(0xcac2b3), stain.x.mul(0.6).add(rough.x.mul(0.4))), rough.y);
   })();
   mat.aoNode = float(OPEN_SKY);
   return mat;
@@ -146,8 +231,8 @@ function createJettyMaterial() {
     const along = uv().x.div(PLANK).toVar();
     const blur = fwidth(along).toVar();
     const plank = floor(along);
-    const board = latticeHash(vec2(plank, floor(uv().y.div(2.7).add(latticeHash(vec2(plank, 3.0))))));
-    const wood = mix(color(0x7d6a52), color(0xa8957a), board).mul(layer(2.3, 0.7).mul(0.2).add(0.9));
+    const board = tableCell(vec2(plank, floor(uv().y.div(2.7).add(tableCell(vec2(plank, 3.0)).y)))).x;
+    const wood = mix(color(0x8a7a63), color(0xb3a48c), board).mul(layer(2.3, 0.7).x.mul(0.2).add(0.9));
     const toGap = min(fract(along), fract(along).oneMinus());
     const gap = float(1.0).sub(smoothstep(0.03, blur.add(0.06), toGap)).mul(smoothstep(0.7, 0.15, blur));
     return wood.mul(float(1.0).sub(gap.mul(0.7)));
@@ -216,13 +301,13 @@ function stretches(ring, kindAt) {
   return out.filter((s) => s.kind);
 }
 
-/** The edge of GROUND along the water, as stretches of kind 'land', 'deck' (the sides of the bridges) and 'pier' */
+/** The edge of GROUND along the water, as stretches of kind 'land', 'rocks', 'deck' (the sides of the bridges) and 'pier' */
 function shoreline() {
-  const kindAt = (x, z) => {
+  const kindAt = (x, z, outX, outZ) => {
     const onDeck = decks.some((d) => inBounds(d.bounds, x, z, 0.6) && besideRing(d.outer, x, z, 0.6));
     if (onDeck && !besideLand(x, z, 0.6)) return 'deck';
     if (piers.some((p) => inBounds(p, x, z, 1) && besideRing(p.poly, x, z, 1)) && !besideLand(x, z, 0.4)) return 'pier';
-    return 'land';
+    return ROCKY.has(groundKindAt(x - outX * 5, z - outZ * 5)) ? 'rocks' : 'land';
   };
   // The outside of a hole is the water inside it
   return ground.flatMap((p) => [p.outer, ...p.holes.map((h) => [...h].reverse())]).flatMap((ring) => stretches(ring, kindAt));
@@ -254,7 +339,7 @@ function pointsAlong(pts, spacing) {
 }
 
 /** Quays, bridge parapets, jetty edges and what holds them up. Returns the parapets' colliders */
-function buildShore(surfaces, quay) {
+function buildShore(surfaces, { quay, rock }) {
   const colliders = [];
   const pile = (x, z, r, top) => {
     const square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(([dx, dz]) => ({ x: x + dx, z: z + dz }));
@@ -264,6 +349,8 @@ function buildShore(surfaces, quay) {
   for (const { kind, pts, closed } of shoreline()) {
     if (kind === 'land') {
       surfaces.sweep(quay, pts, closed, QUAY, { cap: QUAY_CAP });
+    } else if (kind === 'rocks') {
+      surfaces.sweep(rock, pts, closed, ROCKS, { cap: ROCKS_CAP });
     } else if (kind === 'pier') {
       surfaces.sweep(quay, pts, closed, PIER_EDGE, { cap: PIER_CAP });
       const line = offsetOutline(pts, -0.5, closed);
@@ -295,6 +382,21 @@ function longestDirection(pts) {
   return { dx, dz };
 }
 
+/** The uv of paving of a kind (see createSidewalkMaterial) on the outline `poly`: metres along its longest edge and across */
+function laidAlong(poly, kind) {
+  const { dx, dz } = longestDirection(poly);
+  const o = poly[0];
+  return (p) => [(p.x - o.x) * dx + (p.z - o.z) * dz + PAVING[kind] * PAVING_SHIFT, (p.z - o.z) * dx - (p.x - o.x) * dz];
+}
+
+/** What a block's pavements are laid with: pale tiles by the towers and along the corniches, else blocks, red or grey */
+function pavingOf({ id, kind, poly }) {
+  const quarter = districtOf(poly[0].x, poly[0].z).kind;
+  if (kind === 'median') return id % 3 ? 'red' : 'grey';
+  if (kind === 'park' || quarter === 'towers' || quarter === 'waterfront') return 'tiles';
+  return ['red', 'red', 'basket', 'grey', 'red'][id % 5];
+}
+
 /** Kerbs and paving of every raised block, and the decks of the piers */
 function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
   for (const b of BLOCKS) {
@@ -308,14 +410,17 @@ function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
       const outX = (q.z - p.z) / l, outZ = (p.x - q.x) / l;
       if (l > 0.5 && blockAt((p.x + q.x) / 2 + outX * 0.15, (p.z + q.z) / 2 + outZ * 0.15)) joins.add(i);
     });
-    const joined = (x, z) => [...joins].some((i) => {
-      const p = b.poly[i], q = b.poly[(i + 1) % n];
-      return distToSegment(x, z, p.x, p.z, q.x, q.z) < 0.3;
-    });
     surfaces.sweep(curb, b.poly, true, [[0, -0.02], [0, SIDEWALK_HEIGHT]], { skip: (i) => joins.has(i) });
-    const edging = joins.size ? (x, z) => (joined(x, z) ? sidewalk : curb) : curb;
-    surfaces.flat(edging, { outer: b.poly, holes: b.paving }, SIDEWALK_HEIGHT);
-    for (const outer of b.paving) surfaces.flat(sidewalk, { outer }, SIDEWALK_HEIGHT);
+    surfaces.flat(curb, { outer: b.poly, holes: b.paving }, SIDEWALK_HEIGHT);
+    const laid = laidAlong(b.poly, pavingOf(b));
+    for (const outer of b.paving) surfaces.flat(sidewalk, { outer }, SIDEWALK_HEIGHT, { uv: laid });
+    // The kerb's top goes all the way round: where halves meet, the paving covers it
+    for (const i of joins) {
+      const p = b.poly[i], q = b.poly[(i + 1) % n];
+      const l = Math.hypot(q.x - p.x, q.z - p.z), inX = ((p.z - q.z) / l) * KERB_TOP, inZ = ((q.x - p.x) / l) * KERB_TOP;
+      const strip = [p, q, { x: q.x + inX, z: q.z + inZ }, { x: p.x + inX, z: p.z + inZ }];
+      surfaces.flat(sidewalk, { outer: strip }, SIDEWALK_HEIGHT + 0.006, { uv: laid });
+    }
   }
 
   for (const { poly, area } of piers) {
@@ -325,7 +430,7 @@ function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
       return sum + Math.hypot(q.x - p.x, q.z - p.z);
     }, 0);
     if ((2 * area) / perimeter >= 5) {
-      surfaces.flat(sidewalk, { outer: poly }, SIDEWALK_HEIGHT);
+      surfaces.flat(sidewalk, { outer: poly }, SIDEWALK_HEIGHT, { uv: laidAlong(poly, 'tiles') });
       continue;
     }
     const { dx, dz } = longestDirection(poly);
@@ -381,7 +486,7 @@ function paintBays(roadPaint, lot, y) {
 // ---------------------------------------------------------------------------------------------------------------------
 /** The open water, in cells that grow with the distance from the city: a single huge quad would interpolate the
  * waves' coordinates too coarsely where the player is */
-function buildSea() {
+function buildSea(sky) {
   const lines = (lo, hi) => {
     const out = [0];
     for (let at = 0, size = 1500; at < hi; size *= 1.5) out.push((at = Math.min(hi, at + size)));
@@ -391,7 +496,7 @@ function buildSea() {
   const xs = lines(SEA.minX, SEA.maxX), zs = lines(SEA.minZ, SEA.maxZ);
   const geometry = new THREE.PlaneGeometry(1, 1, xs.length - 1, zs.length - 1).rotateX(-Math.PI / 2);
   zs.forEach((z, j) => xs.forEach((x, i) => geometry.attributes.position.setXYZ(j * xs.length + i, x, 0, z)));
-  const sea = new THREE.Mesh(geometry, createWaterMaterial());
+  const sea = new THREE.Mesh(geometry, createWaterMaterial(sky));
   sea.name = 'Sea';
   sea.position.y = WATER_LEVEL;
   sea.renderOrder = 1; // after the land, which hides most of it
@@ -406,33 +511,33 @@ function buildSea() {
 function buildCityGrid(scene) {
   const group = new THREE.Group();
   group.name = 'CityGrid';
-  group.add(buildSea());
+  group.add(buildSea(scene.environment));
 
   const asphalt = createRoadSurfaceMaterial();
   const sidewalk = createSidewalkMaterial();
   const curb = createCurbMaterial();
   const soil = createSoilMaterial();
   const lawn = createParkLawnMaterial();
-  const plaza = createParkPavingMaterial();
-  const pitch = new THREE.MeshStandardNodeMaterial({ color: 0x47805a, roughness: 0.9 });
+  const pitch = new THREE.MeshStandardNodeMaterial({ color: 0x5c7f58, roughness: 0.92 });
   pitch.aoNode = float(OPEN_SKY);
   const quay = createQuayMaterial();
+  const rock = createRockMaterial();
   const jetty = createJettyMaterial();
   // From the top down: what a chunk draws first hides the rest
-  const surfaces = createSurfaceChunks([quay, soil, lawn, plaza, pitch, jetty, sidewalk, curb, asphalt]);
+  const surfaces = createSurfaceChunks([quay, rock, soil, lawn, pitch, jetty, sidewalk, curb, asphalt]);
 
   for (const polygon of ground) surfaces.flat(asphalt, polygon, 0);
-  const colliders = buildShore(surfaces, quay);
+  const colliders = buildShore(surfaces, { quay, rock });
   buildBlocks(surfaces, { curb, sidewalk, jetty });
 
-  // What lies on the paving, [material, metres above it, uv]: above by enough not to flicker from afar, by less than
+  // What lies on the paving, [material, metres above it, uv or the kind of paving]: above by enough not to flicker from afar, by less than
   // the shadows under people and cars (2 cm), and each a little higher than the last, as neighbours may overlap by a
   // decimetre. The sidewalk's own paving goes on under the 'paved' ones: nothing to add.
   const cover = {
     dirt: [soil, 0.008, [0, 0]],
     cemetery: [soil, 0.009, [0.45, 0]],
     sand: [soil, 0.009, [1, 0]],
-    plaza: [plaza, 0.01, [1, 0]],
+    plaza: [sidewalk, 0.01, 'tiles'],
     parking: [asphalt, 0.01],
     service: [asphalt, 0.011],
     grass: [lawn, 0.013],
@@ -442,7 +547,8 @@ function buildCityGrid(scene) {
   for (const { kind, poly } of GROUNDS) {
     if (!cover[kind]) continue;
     const [material, above, uvs] = cover[kind];
-    surfaces.flat(material, { outer: poly }, SIDEWALK_HEIGHT + above, { uv: uvs });
+    const uv = typeof uvs === 'string' ? laidAlong(poly, uvs) : uvs;
+    surfaces.flat(material, { outer: poly }, SIDEWALK_HEIGHT + above, { uv });
     if (kind === 'parking') paintBays(roadPaint, poly, SIDEWALK_HEIGHT + above + 0.01);
   }
 

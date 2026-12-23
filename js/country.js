@@ -28,7 +28,7 @@ import {
   fwidth,
   select
 } from 'three/tsl';
-import { cityUniforms, filteredPulse } from './tsl-materials.js';
+import { cityUniforms, filteredPulse, tableNoise } from './tsl-materials.js';
 import { COUNTRY } from './country-geodata.js';
 import { ZONE, WATER_LEVEL, rasterize, toPolygon } from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
@@ -45,17 +45,18 @@ const NEAR = 400; // up to here from the zone the buildings cast shadows into it
 const DETAIL_CUT = 1500; // m from the zone where the data's land polygons change from fine to coarse
 
 // Buildings by apparent size, sqrt(height x longer side): how far they are drawn, and how big their chunks are.
-// Most are villas of 6 to 8 m, a pixel and a half tall 5 km away and half lost in the haze there. The ground takes over
-// the colour and the night lights of those not drawn (createLandMaterial).
+// Most are villas of 6 to 8 m, a pixel and a half tall 5 km away and mostly lost in the haze there; of a tower 15 km away
+// the haze leaves a hundredth. The ground takes over the colour and the night lights of those not drawn
+// (createLandMaterial).
 const SIZE_CLASSES = [
   { upTo: 14, cullDistance: 5500, chunk: 2000 },
-  { upTo: 30, cullDistance: 11000, chunk: 3000 },
-  { upTo: Infinity, cullDistance: 22000, chunk: 6000 }
+  { upTo: 30, cullDistance: 9500, chunk: 3000 },
+  { upTo: Infinity, cullDistance: 15000, chunk: 6000 }
 ];
 const LAND_TILE = 1000;
 const NEAR_CHUNK = 500;
 const ROAD_CHUNK = 3000;
-const ROAD_CULL = { main: 12000, minor: 5000 }; // rank up to 3 (secondary) and the others
+const ROAD_CULL = { main: 9500, minor: 5000 }; // rank up to 3 (secondary) and the others
 
 /** Metres from (x, z) to the zone's rectangle, 0 in it */
 const zoneDistance = (x, z) =>
@@ -240,19 +241,8 @@ function countryRoofAt(x, z) {
 const toLinear = (c) => Math.pow(c, 2.2);
 const srgb = (r, g, b) => vec3(toLinear(r), toLinear(g), toLinear(b));
 
-// Hash and value noise on a lattice that wraps every 1024 cells, which keeps sin's argument small tens of km out
+// Hash on a lattice that wraps every 1024 cells, which keeps sin's argument small tens of km out
 const hash = Fn(([p]) => fract(sin(dot(fract(vec2(p).mul(1 / 1024)).mul(1024), vec2(12.9898, 78.233))).mul(43758.5453)));
-const valueNoise = Fn(([p]) => {
-  const pv = vec2(p).toVar();
-  const i = floor(pv).toVar();
-  const f = fract(pv).toVar();
-  const u = f.mul(f).mul(float(3).sub(f.mul(2))).toVar();
-  return mix(
-    mix(hash(i), hash(i.add(vec2(1, 0))), u.x),
-    mix(hash(i.add(vec2(0, 1))), hash(i.add(vec2(1, 1))), u.x),
-    u.y
-  );
-});
 
 // 0 by day, about 0.75 at dusk, 1 at night
 const nightFactor = () => smoothstep(0.7, 1.45, cityUniforms.uInteriorGlow);
@@ -262,8 +252,9 @@ const flat = (node, name) =>
   varying(vertexStage(node), name).setInterpolation(THREE.InterpolationSamplingType.FLAT, THREE.InterpolationSamplingMode.EITHER);
 
 /**
- * Pale sand, greyer and trodden between the houses, down to the wet foot of the shores. From where the villas are no
- * longer drawn, built-up land takes the tone of their roofs. Its street lights and windows glow at night.
+ * Pale sand in the tones of the zone's bare plots (city-grid.js), greyer and trodden between the houses, down to the wet
+ * foot of the shores. From where the villas are no longer drawn, built-up land takes the tone of their roofs. Its street
+ * lights and windows glow at night.
  */
 function createLandMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.95, metalness: 0 });
@@ -275,22 +266,25 @@ function createLandMaterial() {
   const wp = positionWorld;
   const built = texture(builtTexture, vec2(wp.x.sub(x0).div(cols * cell), wp.z.sub(z0).div(rows * cell))).r.toVar();
   const dist = length(wp.sub(cameraPosition)).toVar();
-  const broad = valueNoise(wp.xz.mul(0.0017)).mul(0.6).add(valueNoise(wp.xz.mul(0.011)).mul(0.4)).toVar();
-  const patches = valueNoise(wp.xz.mul(0.13));
+  const wide = tableNoise(wp.xz.mul(0.0017)).toVar(), drift = tableNoise(wp.xz.mul(0.019)).toVar();
+  const patches = tableNoise(wp.xz.mul(0.13)).toVar();
   const near = smoothstep(900, 200, dist);
 
-  const sand = mix(srgb(0.71, 0.62, 0.50), srgb(0.84, 0.78, 0.68), smoothstep(0.2, 0.8, broad));
-  const lots = mix(srgb(0.62, 0.58, 0.52), srgb(0.72, 0.68, 0.61), broad);
+  const tone = smoothstep(0.2, 0.8, mix(wide.x, drift.x, near.mul(0.6).add(0.25)));
+  // Bare rock and gravel flats show darker through the sand in the open desert
+  const flats = smoothstep(0.55, 0.8, wide.y.mul(0.7).add(drift.y.mul(0.3))).mul(0.25);
+  const sand = mix(srgb(0.665, 0.61, 0.525), srgb(0.80, 0.745, 0.65), tone).mul(float(1).sub(flats));
+  const lots = mix(srgb(0.62, 0.59, 0.53), srgb(0.72, 0.685, 0.62), tone);
   let col = mix(sand, lots, smoothstep(0.02, 0.2, built).mul(0.8));
-  col = col.mul(mix(float(1), patches.mul(0.22).add(0.89), near));
+  col = col.mul(mix(float(1), patches.x.mul(0.22).add(0.89), near));
   const undrawn = smoothstep(SIZE_CLASSES[0].cullDistance - 500, SIZE_CLASSES[0].cullDistance + 1500, dist);
   col = mix(col, srgb(0.78, 0.74, 0.67), undrawn.mul(min(built.mul(2), 0.8)));
   const wet = smoothstep(WATER_LEVEL + 0.9, WATER_LEVEL + 0.1, wp.y);
-  mat.colorNode = mix(col, srgb(0.36, 0.33, 0.27), wet.mul(0.8));
+  mat.colorNode = mix(col, srgb(0.56, 0.52, 0.42), wet.mul(0.8));
   mat.roughnessNode = mix(float(0.95), float(0.5), wet);
 
   // Lamps along the side streets, which have no ribbons of their own: pools of light close by, their mean farther off
-  const pools = smoothstep(0.35, 1, valueNoise(wp.xz.mul(1 / 21)));
+  const pools = smoothstep(0.35, 1, tableNoise(wp.xz.mul(1 / 21)).z);
   const lamps = mix(pools, float(0.22), smoothstep(500, 1600, dist)).add(undrawn.mul(0.25));
   mat.emissiveNode = vec3(1, 0.68, 0.36).mul(smoothstep(0.05, 0.35, built)).mul(lamps).mul(nightFactor().mul(0.14));
   return mat;
@@ -314,9 +308,11 @@ function createRoadMaterial() {
   const dashes = filteredPulse(along.div(9), 0, 0.35, fwAlong.div(9));
   const inner = filteredPulse(lane.add(0.5), float(0.5).sub(lineHalf), float(0.5).add(lineHalf), fwidth(lane)).mul(isInner).mul(dashes);
   const edge = smoothstep(fwAcross.add(0.07), 0.07, abs(abs(across).sub(half.sub(0.5)))).mul(min(float(0.14).div(max(fwAcross, 0.001)), 1));
-  const dust = valueNoise(positionWorld.xz.mul(0.045));
-  const verge = smoothstep(0.55, 1, abs(across).div(half)); // sand blown along the sides
-  const asphalt = mix(srgb(0.33, 0.325, 0.32), srgb(0.45, 0.43, 0.40), dust.mul(0.5).add(verge.mul(0.35)));
+  const dust = tableNoise(positionWorld.xz.mul(0.045)).x;
+  const verge = smoothstep(0.7, 1, abs(across).div(half)); // sand blown along the sides
+  // The wide roads are resurfaced more often, the others bleached by the sun
+  const bleached = mix(srgb(0.49, 0.485, 0.47), srgb(0.345, 0.345, 0.35), smoothstep(3.6, 5.1, half));
+  const asphalt = mix(bleached, srgb(0.70, 0.65, 0.56), dust.mul(0.22).add(verge.mul(0.45)));
   mat.colorNode = mix(asphalt, srgb(0.86, 0.85, 0.82), max(inner, edge).mul(0.65));
 
   const t = fract(along.div(36)).sub(0.5);

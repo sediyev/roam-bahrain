@@ -4,8 +4,8 @@ const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
 
-// Extract createWaterMaterial and its noise directly from js/tsl-materials.js and evaluate its nodes numerically: what
-// the sea looks like by day from different heights and angles, in the open and in raised ponds.
+// Extract createWaterMaterial directly from js/tsl-materials.js and evaluate its nodes numerically: what the sea looks
+// like by day and at night from different heights and angles, close to a shore and far out.
 const source = readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8');
 const sliceBetween = (startToken, endToken) => {
   const s = source.indexOf(startToken);
@@ -15,11 +15,16 @@ const sliceBetween = (startToken, endToken) => {
   return source.slice(s, e);
 };
 
-const noiseSrc = sliceBetween('const hash2D = Fn(', 'const filteredPulse = Fn(');
-const waterFnSrc = sliceBetween('function createWaterMaterial()', '/**\n * Park Lawn');
+const mapSrc = sliceBetween('const mapUV = ', 'const fromByte');
+const waterFnSrc = sliceBetween('const WAVE_LAYERS = [', '/**\n * Lawns');
 
 const SEA = -2.2;
-const env = { posWorld: [-450, SEA, -1350], camPos: [-600, 18, -1350], normal: [0, 1, 0], waves: [0.04, -0.03, 0.015, 0.2], time: 1.5 };
+const env = {
+  posWorld: [-450, SEA, -1350], camPos: [-600, 18, -1350], waves: [0.04, -0.03, 0.015, 0.2], time: 1.5, glow: 0.24,
+  noise: [0.5, 0.5, 0.5, 0.5], // what every layer of the noise table says
+  shore: 300, // m to the nearest shore
+  city: [0, 0, 0] // of what stands along the reflected ray: height and light, times the share built over; that share
+};
 
 const arr = (v) => (v instanceof TNode ? v.eval() : typeof v === 'number' ? [v] : v);
 const broadcast = (a, b, fn) => {
@@ -44,19 +49,24 @@ class TNode {
   get z() { return new TNode(() => [this.eval()[2]]); }
   get w() { return new TNode(() => [this.eval()[3]]); }
   get xy() { return new TNode(() => this.eval().slice(0, 2)); }
+  get xyz() { return new TNode(() => this.eval().slice(0, 3)); }
   get xz() { return new TNode(() => { const v = this.eval(); return [v[0], v[2]]; }); }
   add(b) { return new TNode(() => broadcast(this, b, (x, y) => x + y)); }
   sub(b) { return new TNode(() => broadcast(this, b, (x, y) => x - y)); }
   mul(b) { return new TNode(() => broadcast(this, b, (x, y) => x * y)); }
   div(b) { return new TNode(() => broadcast(this, b, (x, y) => x / y)); }
   negate() { return new TNode(() => this.eval().map((x) => -x)); }
+  lessThan(b) { return new TNode(() => broadcast(this, b, (x, y) => (x < y ? 1 : 0))); }
+  level() { return this; }
   greaterThan(b) { return new TNode(() => broadcast(this, b, (x, y) => (x > y ? 1 : 0))); }
   and(b) { return new TNode(() => broadcast(this, b, (x, y) => (x > 0 && y > 0 ? 1 : 0))); }
   toVar() {
+    if (!inside) return this; // of the whole material: worked out anew for every question
     let slot = this.eval().slice();
     const variable = new TNode(() => slot);
     variable.assign = (rhs) => { slot = arr(rhs).slice(); };
     variable.addAssign = (rhs) => { slot = broadcast(slot, rhs, (x, y) => x + y); };
+    variable.mulAssign = (rhs) => { slot = broadcast(slot, rhs, (x, y) => x * y); };
     return variable;
   }
 }
@@ -64,8 +74,12 @@ class TNode {
 const wrap = (v) => (v instanceof TNode ? v : new TNode(Array.isArray(v) ? v : [v]));
 const unary = (fn) => (a) => new TNode(() => arr(a).map(fn));
 
+let inside = 0;
 function Fn(builder) {
-  const fn = (...args) => new TNode(() => arr(args.length ? builder(args) : builder()));
+  const fn = (...args) => new TNode(() => {
+    inside++;
+    try { return arr(args.length ? builder(args) : builder()); } finally { inside--; }
+  });
   fn.setLayout = () => fn;
   return fn;
 }
@@ -78,11 +92,17 @@ const sandbox = {
       constructor(opts) { Object.assign(this, opts); }
     }
   },
-  WATER_LEVEL: SEA,
-  getWaterWaveTexture: () => ({}),
+  cityUniforms: { uInteriorGlow: new TNode(() => [env.glow]), uSkyHorizonColor: new TNode(() => [0.67, 0.72, 0.74]) },
+  getWaterWaveTexture: () => 'waves',
+  shoreMap: () => ({ texture: 'shore', x0: -5000, z0: -5000, width: 10000, depth: 10000 }),
+  coastMap: () => ({ texture: 'coast', x0: -30000, z0: -30000, width: 90000, depth: 90000 }),
+  tableNoise: () => new TNode(() => env.noise),
+  specularColor: { assign: (v) => { env.f0 = arr(v); } },
+  specularColorBlended: { assign() {} },
+  specularF90: { assign: (v) => { env.f90 = arr(v); } },
+  If: (condition, body) => { if (arr(condition)[0]) body(); },
   positionWorld: new TNode(() => env.posWorld),
   cameraPosition: new TNode(() => env.camPos),
-  normalWorldGeometry: new TNode(() => env.normal),
   cameraViewMatrix: { transformDirection: (n) => n },
   time: new TNode(() => [env.time]),
   Fn,
@@ -92,7 +112,18 @@ const sandbox = {
     const flat = args.flatMap((a) => arr(a));
     return flat.length === 1 ? [flat[0], flat[0], flat[0]] : flat.slice(0, 3);
   }),
-  vec4: (...args) => new TNode(() => args.flatMap((a) => arr(a)).slice(0, 4)),
+  vec4: (...args) => new TNode(() => {
+    const flat = args.flatMap((a) => arr(a));
+    return flat.length === 1 ? [flat[0], flat[0], flat[0], flat[0]] : flat.slice(0, 4);
+  }),
+  reflect: (i, n) => new TNode(() => {
+    const vi = arr(i), vn = arr(n), d = vi.reduce((sum, v, k) => sum + v * vn[k], 0);
+    return vi.map((v, k) => v - 2 * d * vn[k]);
+  }),
+  length: (v) => new TNode(() => [Math.hypot(...arr(v))]),
+  sqrt: (v) => new TNode(() => arr(v).map(Math.sqrt)),
+  exp2: (v) => new TNode(() => arr(v).map((x) => 2 ** x)),
+  log2: (v) => new TNode(() => arr(v).map(Math.log2)),
   color: (hex) => wrap([((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255]),
   sin: unary(Math.sin),
   cos: unary(Math.cos),
@@ -124,59 +155,58 @@ const sandbox = {
     return va.map((x) => x / len);
   }),
   pow: (a, b) => new TNode(() => broadcast(a, b, Math.pow)),
-  texture: () => new TNode(() => env.waves)
+  texture: (map) => new TNode(() => (map === 'waves' ? env.waves : map === 'coast' ? [env.shore] : [env.shore, ...env.city]))
 };
-const waterMat = vm.runInNewContext(`${noiseSrc}\n${waterFnSrc}\ncreateWaterMaterial();`, sandbox);
+const waterMat = vm.runInNewContext(`${mapSrc}\n${waterFnSrc}\ncreateWaterMaterial('sky');`, sandbox);
 
 const at = (changes, node) => {
   const saved = { ...env };
   Object.assign(env, changes);
   try { return waterMat[node].eval(); } finally { Object.assign(env, saved); }
 };
-// Places over open water, in the bay, along the corniche and far out
-const PLACES = [[-450, -1350], [330, -1130], [2450, 300], [900, -1050], [-20000, 40000]];
-const above = ([x, z], y = SEA) => ({ posWorld: [x, y, z], camPos: [x, y + 60, z] });
-const across = ([x, z], y = SEA) => ({ posWorld: [x, y, z], camPos: [x - 400, y + 6, z] });
+const above = (changes) => ({ camPos: [env.posWorld[0], SEA + 60, env.posWorld[2]], ...changes });
+const across = (changes) => ({ camPos: [env.posWorld[0] - 400, SEA + 6, env.posWorld[2]], ...changes });
+const brightness = ([red, green, blue]) => 0.21 * red + 0.72 * green + 0.07 * blue;
+const NIGHT = 1.55;
 
-test('the sea is a dark blue-green body of water everywhere', () => {
-  for (const place of PLACES) {
-    const [red, green, blue] = at(above(place), 'colorNode');
-    assert.ok(green > red && green >= blue * 0.8, `greenish: ${[red, green, blue]}`);
-    assert.ok(Math.max(red, green, blue) < 0.4 && red > 0, 'dark: what lights it up is the sky it reflects');
-  }
-  const flat = at({ ...above(PLACES[0]), waves: [0, 0, 0, 0] }, 'colorNode');
-  const crest = at({ ...above(PLACES[0]), waves: [0, 0, 0, 6] }, 'colorNode');
+test('the shallows are turquoise, the open sea is a deep blue-green', () => {
+  const at30 = at(above({ shore: 30 }), 'colorNode'), at300 = at(above({ shore: 300 }), 'colorNode'), at5000 = at(above({ shore: 5000 }), 'colorNode');
+  assert.ok(brightness(at30) > brightness(at300) * 1.2 && brightness(at300) > brightness(at5000) * 1.2, 'darker the farther out');
+  for (const [red, green, blue] of [at30, at300, at5000]) assert.ok(green > red && blue > red && green < blue * 1.2, `blue-green: ${[red, green, blue]}`);
+  assert.ok(Math.max(...at5000) < 0.35, 'dark: what lights the open sea up is the sky it reflects');
+  const [red, , blue] = at(above({ shore: 1 }), 'colorNode');
+  assert.ok(red / blue > (at30[0] / at30[2]) * 1.15, 'sand shows through at the very edge');
+  const flat = at(above({ waves: [0, 0, 0, 0] }), 'colorNode'), crest = at(above({ waves: [0, 0, 0, 6] }), 'colorNode');
   assert.ok(crest[1] > flat[1], 'sunlit crests let more light through');
 });
 
-test('the water mirrors the sky at grazing angles and lets you look in from above', () => {
-  for (const place of PLACES) {
-    const down = at(above(place), 'metalnessNode')[0], low = at(across(place), 'metalnessNode')[0];
-    assert.ok(down < 0.08, `looking down (${down})`);
-    assert.ok(low > 0.4 && low <= 0.9, `looking across (${low})`);
+test('no seam where the fine map of the shore ends and the coarse one of the country goes on', () => {
+  let previous = null;
+  for (let x = 4000; x < 5400; x += 20) {
+    const now = at({ posWorld: [x, SEA, 0], camPos: [x, 60, 0] }, 'colorNode');
+    if (previous) now.forEach((v, k) => assert.ok(Math.abs(v - previous[k]) < 0.01));
+    previous = now;
   }
 });
 
 test('waves tilt the surface and those too small to see make it rougher', () => {
-  for (const place of PLACES) {
-    const normal = at(above(place), 'normalNode');
-    assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-9 && normal[1] > 0.95 && normal[1] < 1, `close to upright: ${normal}`);
-    const calm = at({ ...above(place), waves: [0, 0, 0, 0] }, 'roughnessNode')[0];
-    const rough = at({ ...above(place), waves: [0, 0, 1, 0] }, 'roughnessNode')[0];
-    assert.ok(calm >= 0.08 && rough > calm && rough <= 0.65, `roughness ${calm} to ${rough}`);
-  }
-  // The side of a basin keeps its own normal
-  assert.deepEqual(at({ ...above(PLACES[0]), normal: [1, 0, 0] }, 'normalNode').map((v) => Math.round(v * 1e6) / 1e6 + 0), [1, 0, 0]);
+  const normal = at(above(), 'normalNode');
+  assert.ok(Math.abs(Math.hypot(...normal) - 1) < 1e-9 && normal[1] > 0.95 && normal[1] < 1, `close to upright: ${normal}`);
+  const calm = at(above({ waves: [0, 0, 0, 0] }), 'roughnessNode')[0], rough = at(above({ waves: [0, 0, 1, 0] }), 'roughnessNode')[0];
+  assert.ok(calm >= 0.08 && rough > calm && rough <= 0.65, `roughness ${calm} to ${rough}`);
+  const steep = (n) => Math.hypot(n[0], n[2]);
+  assert.ok(steep(at(above({ shore: 5 }), 'normalNode')) < steep(at(above({ shore: 2000 }), 'normalNode')) * 0.8, 'calmer by the shore');
 });
 
-test('ponds above the sea are calmer and murkier than the sea', () => {
-  const steep = (normal) => Math.hypot(normal[0], normal[2]);
-  for (const place of PLACES) {
-    assert.ok(steep(at(above(place, 1), 'normalNode')) < steep(at(above(place), 'normalNode')) * 0.6);
-    assert.notDeepEqual(at(above(place, 1), 'colorNode'), at(above(place), 'colorNode'));
-  }
-});
-
-test('the water gives off no light of its own', () => {
-  assert.equal(waterMat.emissiveNode, undefined);
+test('the lights of the shore stand in the water at night, brighter by the towers, and nothing glows by day or far out', () => {
+  const light = (changes) => brightness(at(across({ glow: NIGHT, noise: [0.8, 0.5, 0.5, 0.5], ...changes }), 'emissiveNode'));
+  const houses = light({ city: [8 * 0.5, 0.2 * 0.5, 0.5] }), towers = light({ city: [180 * 0.5, 2 * 0.5, 0.5] });
+  assert.ok(houses > 0.002 && towers > houses * 4, `houses ${houses}, towers ${towers}`);
+  assert.equal(light({ city: [0, 0, 0] }), 0, 'an empty shore is dark');
+  assert.ok(brightness(at({ ...above({ glow: NIGHT, city: [90, 1, 0.5] }) }, 'emissiveNode')) < towers * 0.05, 'not looking straight down');
+  assert.equal(light({ city: [90, 1, 0.5], posWorld: [20000, SEA, 0], camPos: [19600, SEA + 6, 0] }), 0, 'beyond the map of the shore');
+  // By day the skyline only hides some of the mirrored sky
+  const mirrored = (city) => { at(across({ city }), 'emissiveNode'); Object.assign(env, { city }); waterMat.setupSpecular(); Object.assign(env, { city: [0, 0, 0] }); return env.f90[0]; };
+  assert.equal(mirrored([0, 0, 0]), 1);
+  assert.ok(mirrored([90, 1, 0.5]) < 0.6);
 });
