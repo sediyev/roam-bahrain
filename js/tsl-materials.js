@@ -1467,8 +1467,8 @@ function createFacadeBoxes(material, boxes) {
 
 const _carPaintCache = new Map();
 
-// Vehicle paint with Fresnel reflections and a sharp sun highlight.
-function createCarPaintMaterial(baseHex = 0xffc218) {
+// Gloss paint (the bicycle's frame) with Fresnel reflections and a sharp sun highlight.
+function createCarPaintMaterial(baseHex) {
   if (_carPaintCache.has(baseHex)) return _carPaintCache.get(baseHex);
   const mat = new THREE.MeshStandardNodeMaterial({
     metalness: 0.56,
@@ -2819,34 +2819,6 @@ function createContactShadowMaterial() {
   return mat;
 }
 
-/**
- * Car lamp flares for distant traffic (instanced sprites on a unit quad): a soft round glow with a hot core per lamp,
- * placed and sized per instance (`flarePos` = x, y, z, world size) and tinted (`flareCol` = rgb (+ an unused w, so
- * the attribute needs no padding on upload), already including the lamp's visibility from the camera), lit only at
- * dusk & night. Additive, so no fog (it would add fog colour).
- */
-function createCarFlareMaterial() {
-  const mat = new THREE.SpriteNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    blending: THREE.AdditiveBlending
-  });
-  mat.mrtNode = _transparentEffectMRT;
-  const p = attribute('flarePos', 'vec4');
-  mat.positionNode = p.xyz;
-  mat.scaleNode = vec2(p.w, p.w);
-  mat.colorNode = Fn(() => {
-    const night = smoothstep(0.35, 1.3, cityUniforms.uInteriorGlow);
-    const r = length(uv().sub(0.5)).mul(2.0);
-    const halo = pow(smoothstep(1.0, 0.0, r), 1.5);
-    const core = smoothstep(0.5, 0.0, r);
-    return attribute('flareCol', 'vec4').rgb.mul(halo.add(core.mul(2.0))).mul(night);
-  })();
-  mat.opacityNode = float(1.0);
-  return mat;
-}
-
 export {
   cityUniforms,
   WALL_KINDS,
@@ -2873,6 +2845,5 @@ export {
   createWaterMaterial,
   createParkLawnMaterial,
   createContactShadowMaterial,
-  createCarFlareMaterial,
   _transparentEffectMRT as transparentEffectMRT
 };

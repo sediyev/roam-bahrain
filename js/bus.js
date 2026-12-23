@@ -16,6 +16,7 @@ import {
   abs,
   fract,
   floor,
+  mod,
   min,
   max,
   clamp,
@@ -28,6 +29,10 @@ import {
   pow,
   length,
   fwidth,
+  dFdx,
+  dFdy,
+  texture,
+  uv,
   normalView,
   positionViewDirection,
   instanceIndex
@@ -35,22 +40,31 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part, mirrorSection, roundedBox } from './vehicles.js';
+import {
+  PLATE,
+  PLATES,
+  PLATE_RECT,
+  REGIONS,
+  atlasRect,
+  graphicUV,
+  plateUV,
+  vehicleGraphicsTexture
+} from './vehicle-graphics.js';
 import { CAR_PARTS, buildBodyLoft, carBodyHalfWidthAt, viewRayDerivatives, objectViewRay, throughGlass } from './cars.js';
 
-// A 40-ft low-floor MTA bus lofted with the car body machinery: rounded plan-view corners, a raked windshield, a
-// tight roof radius and arches over the wheels; bumpers, the folded front bike rack, stalk mirrors and the roof AC &
-// battery pods are separate pieces of the same mesh (partId). Windows, doors, livery & lamps are painted by
+// A 12 m low-floor city bus (after the MAN buses of Bahrain's network) lofted with the car body machinery: rounded
+// plan-view corners, a raked windshield, a tight roof radius and arches over the wheels; bumpers, mirrors and the roof's
+// air conditioning are separate pieces of the same mesh (partId). Windows, doors, livery & lamps are painted by
 // createLoftedBusMaterial(); destination signs are textured panels (buildBusSignGeometry).
 const BUS_PARTS = {
   BODY: 0,
   TRIM: 1,
-  POD: 2,
-  FAIRING: 3
+  FAIRING: 2 // painted like the body: the bumpers & the roof unit
 };
 
 const BUS_SPEC = {
   name: 'bus',
-  headlight: [0.89, 0.78], // midpoint of each swept Xcelsior LED headlamp cluster
+  headlight: [0.89, 0.78], // midpoint of each headlamp cluster
   zFront: 5.9,
   zRear: -6.22,
   wheelRadius: 0.5,
@@ -102,49 +116,18 @@ function buildLoftedBusBodyGeometry() {
   body.computeVertexNormals();
   const parts = [part(body, BUS_PARTS.BODY)];
 
-  // Sculpted New Flyer Xcelsior full-length roof fairing (shroud): aerodynamic sloped nose behind the front sign,
-  // raised battery/cooling fairing over the front half, stepped rear HVAC shroud, painted in upper-body livery
+  // The air conditioning on the roof, in a low rounded housing over the middle
   const roofY = s.edge[0][1] + s.crown[0][1] - 0.03;
-  const fairingStations = [
-    [4.68, 0.92, 0.01, 0.005],
-    [4.12, 1.08, 0.22, 0.035],
-    [3.35, 1.13, 0.26, 0.04],
-    [-0.35, 1.13, 0.26, 0.04],
-    [-0.85, 1.12, 0.2, 0.035],
-    [-5.55, 1.11, 0.19, 0.035],
-    [-5.95, 0.98, 0.02, 0.008]
-  ];
-  const fairingSections = fairingStations.map(([z, hw, h, cr]) =>
-    mirrorSection(
-      [
-        [hw, roofY],
-        [hw - 0.035, roofY + h * 0.68],
-        [hw - 0.12, roofY + h],
-        [hw * 0.45, roofY + h + cr * 0.8]
-      ],
-      [0, roofY + h + cr],
-      z
-    )
-  );
-  parts.push(part(new LoftGeometry(fairingSections, { closed: false }), BUS_PARTS.FAIRING));
+  const housing = [[2.7, 0.72, 0.02], [2.35, 0.86, 0.2], [-1.35, 0.86, 0.2], [-1.7, 0.72, 0.02]].map(([z, hw, h]) =>
+    mirrorSection([[hw, roofY], [hw - 0.03, roofY + h * 0.62], [hw - 0.14, roofY + h], [hw * 0.45, roofY + h + 0.02]], [0, roofY + h + 0.025], z));
+  parts.push(part(new LoftGeometry(housing, { closed: false }), BUS_PARTS.FAIRING));
 
-  // Recessed roof HVAC & battery cooling modules nested inside the roof shroud
-  parts.push(part(roundedBox(0.88, 0.065, 2.5, 0.08, 0.025).translate(0, roofY + 0.22, -3.35), BUS_PARTS.POD));
-  parts.push(part(roundedBox(0.84, 0.06, 2.7, 0.08, 0.025).translate(0, roofY + 0.27, 1.45), BUS_PARTS.POD));
-
-  // Wraparound 3-piece energy-absorbing front & rear bumpers + folded Sportworks front bike rack
+  // Bumpers wrapping round the front & the rear
   const zNose = s.zFront - busRake(0.48, s.zFront, 0);
-  parts.push(part(roundedBox(1.27, 0.13, 0.26, 0.075, 0.028).translate(0, 0.47, zNose - 0.02), BUS_PARTS.TRIM));
-  parts.push(part(roundedBox(1.26, 0.125, 0.24, 0.065, 0.028).translate(0, 0.46, s.zRear + 0.03), BUS_PARTS.TRIM));
-  const rackZ = zNose + 0.14;
-  parts.push(part(roundedBox(0.54, 0.022, 0.045, 0.018, 0.007).translate(0, 0.96, rackZ + 0.03), BUS_PARTS.TRIM));
-  parts.push(part(roundedBox(0.5, 0.02, 0.045, 0.016, 0.007).translate(0, 0.68, rackZ), BUS_PARTS.TRIM));
-  for (const side of [-1, 1]) {
-    parts.push(part(new THREE.BoxGeometry(0.032, 0.34, 0.032).rotateX(-0.1).translate(side * 0.49, 0.81, rackZ + 0.015), BUS_PARTS.TRIM));
-    parts.push(part(new THREE.BoxGeometry(0.024, 0.28, 0.024).rotateX(-0.1).translate(side * 0.18, 0.81, rackZ + 0.015), BUS_PARTS.TRIM));
-  }
+  parts.push(part(roundedBox(1.27, 0.13, 0.26, 0.075, 0.028).translate(0, 0.47, zNose - 0.02), BUS_PARTS.FAIRING));
+  parts.push(part(roundedBox(1.26, 0.125, 0.24, 0.065, 0.028).translate(0, 0.46, s.zRear + 0.03), BUS_PARTS.FAIRING));
 
-  // Asymmetric Xcelsior transit mirrors: high-mount curb arm (-x) clearing boarding passengers, mid-mount driver arm (+x)
+  // Mirrors: high-mount curb arm (-x) clearing boarding passengers, mid-mount driver arm (+x)
   for (const side of [-1, 1]) {
     const mountY = side < 0 ? 2.48 : 2.16;
     const headY = side < 0 ? 2.28 : 1.98;
@@ -178,7 +161,7 @@ function buildLoftedBusBodyGeometry() {
 }
 
 /**
- * Destination sign panels for the bus's sign texture (route badge + destination): above the windshield, on the curb
+ * Destination sign panels for the bus's sign texture (route number + destination): above the windshield, on the curb
  * side behind the front door, and the route number box on the upper-right rear cap. Same object space as the bus body.
  */
 function buildBusSignGeometry() {
@@ -209,7 +192,58 @@ function buildBusSignGeometry() {
   return mergeGeometries(panels);
 }
 
-// Heavy-duty 22.5" transit bus wheel: tall 305/70R22.5 tyre sidewall with deep-dish white/silver steel wheel,
+// The buses' LED destination signs, one row each: the route's number, and where it goes in Arabic over English. Numbers &
+// ends follow the published route lists of Bahrain's public buses.
+const BUS_ROUTES = [
+  ['A1', 'مطار البحرين', 'AIRPORT'],
+  ['10', 'المحرق', 'MUHARRAQ'],
+  ['11', 'المنامة', 'MANAMA'],
+  ['12', 'جزر أمواج', 'AMWAJ ISLANDS'],
+  ['43', 'الجفير', 'JUFFAIR'],
+  ['A1', 'مدينة عيسى', 'ISA TOWN'],
+  ['15', 'البديع', 'BUDAIYA'],
+  ['16', 'جامعة البحرين', 'UNIVERSITY']
+];
+const SIGN_ROW = 80; // px
+function createBusDestinationTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = SIGN_ROW * BUS_ROUTES.length;
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#090b10';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.fillStyle = '#ffab2e';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  BUS_ROUTES.forEach(([route, arabic, english], row) => {
+    const y = row * SIGN_ROW;
+    ctx.direction = 'ltr';
+    ctx.font = 'bold 64px Arial, sans-serif';
+    ctx.fillText(route, 74, y + 43, 130);
+    ctx.font = 'bold 28px Arial, sans-serif';
+    ctx.fillText(english, 328, y + 61, 350);
+    ctx.direction = 'rtl'; // whole strings, so the letters join
+    ctx.font = 'bold 40px "Geeza Pro", "Segoe UI", "Noto Sans Arabic", Tahoma, Arial, sans-serif';
+    ctx.fillText(arabic, 328, y + 23, 350);
+  });
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 16;
+  return tex;
+}
+
+// The signs' material: each bus (busState.w, its number + 1) shows its row of the texture above
+function createBusSignMaterial() {
+  const mat = new THREE.MeshBasicNodeMaterial();
+  const state = attribute('busState', 'vec4');
+  const rows = BUS_ROUTES.length;
+  const row = varying(vertexStage(mod(floor(max(float(0.0), state.w.sub(1.0)).add(0.5)), rows)));
+  const at = uv();
+  mat.colorNode = texture(createBusDestinationTexture(), vec2(at.x, at.y.mul(0.92).add(0.04).add(float(rows - 1).sub(row)).div(rows))).rgb.mul(1.25);
+  return mat;
+}
+
+// Heavy-duty bus wheel: a tall tyre sidewall with a deep-dish white/silver steel wheel,
 // 10 lug nuts, 5 hand-hole cutouts, and a protruding cast-iron axle hub (spins about x, centred on the origin)
 function buildBusWheelGeo(side) {
   const r = BUS_SPEC.wheelRadius;
@@ -312,7 +346,7 @@ function createBusWheelMaterial() {
 
 let _busLoftedMat = null;
 
-// The saloon of a 40-ft low-floor bus (metres, bus space): a low floor from the front door to the rear door, then
+// The saloon of a 12 m low-floor bus (metres, bus space): a low floor from the front door to the rear door, then
 // two steps up to the raised rear section over the drive axle; side-facing seats behind the front wheels (where the
 // wheelchair bays & flip-up seats are), forward-facing pairs either side of the aisle, a bench across the back
 const SALOON = {
@@ -327,8 +361,8 @@ const SALOON = {
   bench: -5.5,
   wheelArch: [3.0, 4.2] // front wheel housings (z range)
 };
-const RIDER_SKIN = [0xe0b090, 0xc68863, 0xa96f4c, 0x8a5535, 0x5a3424];
-const RIDER_CLOTHES = [0x1a1c22, 0x4a5060, 0x2a3a5a, 0x8a8478, 0x5a2a2a, 0x2f4a3a, 0xb8b2a6, 0x6b2f3e];
+const RIDER_SKIN = [0xc68863, 0xa96f4c, 0x8a5535, 0x74452c, 0x5a3424];
+const RIDER_CLOTHES = [0x15161a, 0xd9d8d2, 0x4a5060, 0x2a3a5a, 0x8a8478, 0x5a2a2a, 0xd9d8d2, 0x6b7f96];
 const AD_CARDS = [0xd8432f, 0x2a64b0, 0xf0c419, 0x3b8f55, 0xe6e2da, 0x7a3c8c];
 
 function pickHex(hexArray, t) {
@@ -529,16 +563,13 @@ function busInterior(o, d, hash) {
 }
 
 /**
- * Creates the TSL procedural material for MTA New Flyer Xcelsior XD40/XE40 buses:
- * - Black wraparound front windshield & destination-sign mask with 5 amber roof brow marker LEDs, wipers & MTA badge
- * - Swept Xcelsior LED projector headlamp clusters, front/rear NY plates, 4-lamp vertical circular rear LED columns,
- *   stamped upper-rear air intake louvers & rear ad frame
- * - Framed side window band with upper transom bar, interior passenger seats, yellow vertical grab stanchions & ceiling
- *   lighting (illuminated at night), plus glazed dual-leaf curb-side front & rear doors
- * - Per-instance livery variety (zero extra draw calls via `busState.w` or `instanceIndex`):
- *   0/default: Current MTA NYC Transit Blue/Gold livery (deep royal blue, yellow-gold rear cap, gold/cyan upper swoop & speed lines)
- *   1: MTA +Select Bus Service+ (SBS) livery (vivid turquoise/cyan lower body & front fascia, royal blue upper, gold swoop)
- *   2: Classic MTA White & Blue Stripe livery (pearl white body, vivid blue belt stripe & cyan ribbon)
+ * Creates the TSL procedural material for the city buses:
+ * - Black wraparound front windshield & destination-sign mask with wipers, headlamp clusters low at the corners, columns
+ *   of round lamps at the rear corners, air intake louvers, number plates front & rear
+ * - Framed side window band with upper transom bar over the traced saloon (illuminated at night), plus glazed dual-leaf
+ *   kerb-side front & rear doors
+ * - Red livery, the operator's name in both scripts along the sides; two in three buses are white above the windows,
+ *   roof included, the others red all over (`busState.w`)
  */
 function createLoftedBusMaterial() {
   if (_busLoftedMat) return _busLoftedMat;
@@ -549,7 +580,6 @@ function createLoftedBusMaterial() {
   const state = attribute('busState', 'vec4');
   const isBody = step(abs(partId.sub(BUS_PARTS.BODY)), 0.25);
   const isTrim = step(abs(partId.sub(BUS_PARTS.TRIM)), 0.25);
-  const isPod = step(abs(partId.sub(BUS_PARTS.POD)), 0.25);
   const isFairing = step(abs(partId.sub(BUS_PARTS.FAIRING)), 0.25);
   const isSkin = max(isBody, isFairing);
   const ax = abs(p.x);
@@ -599,46 +629,27 @@ function createLoftedBusMaterial() {
     };
   };
 
-  // Decode per-instance variant once in the vertex stage: state.w - 1 when provided by traffic.js (> 0.5), else instanceIndex
+  // Per-instance variant (state.w - 1 when provided by traffic.js, else instanceIndex), decoded in the vertex stage
   const rawIdx = mix(float(instanceIndex), max(float(0.0), state.w.sub(1.0)), step(0.5, state.w));
-  const slot4 = fract(rawIdx.mul(0.25)).mul(4.0);
-  const vVariant = varying(
-    vertexStage(
-      vec2(
-        step(0.5, slot4).mul(step(slot4, 1.5)), // x = isSBS (slot 1, 25%)
-        step(2.5, slot4) // y = isLegacy (slot 3, 25%); slots 0 & 2 (50%) = Current MTA Blue/Gold
-      )
-    )
-  );
-  const isSBS = vVariant.x;
-  const isLegacy = vVariant.y;
+  const whiteTop = varying(vertexStage(step(0.5, mod(rawIdx.add(1.0), 3.0))));
 
   const front = smoothstep(0.15, 0.42, n.z).mul(smoothstep(s.zFront - 0.98, s.zFront - 0.9, p.z)).mul(isBody);
   const rear = smoothstep(0.15, 0.42, n.z.negate()).mul(smoothstep(s.zRear + 0.98, s.zRear + 0.9, p.z)).mul(isBody);
   const side = smoothstep(0.45, 0.72, abs(n.x)).mul(isSkin);
   const curb = step(p.x, 0.0);
 
-  // 1. Front mask: unified black Xcelsior windshield + destination sign surround, split windshield glass & wipers
+  // 1. Front mask: one black surround for the windshield & the destination sign, wipers
   const frontMaskEdge = rBoxEdge(p.x, p.y.sub(1.97), 1.22, 0.8, 0.15, invX, invY);
   const frontMask = cov(frontMaskEdge.d, frontMaskEdge.inv).mul(front);
   const frontGlassOuter = boxMask(p.x, p.y.sub(1.8), 1.15, 0.56, invX, invY).mul(frontMask);
-  const centerDivider = one.sub(band(p.x, 0.015, invX));
   const inWiperY = smoothstep(1.23, 1.25, p.y).mul(smoothstep(1.97, 1.95, p.y));
   const wiperTilt = p.y.sub(1.24).mul(0.36);
   const wipers = max(band(p.x.sub(0.38).add(wiperTilt), 0.015, invX), band(p.x.add(0.14).sub(wiperTilt), 0.015, invX))
     .mul(inWiperY);
-  const frontGlass = frontGlassOuter.mul(centerDivider).mul(one.sub(wipers.mul(0.85)));
+  const frontGlass = frontGlassOuter.mul(one.sub(wipers.mul(0.85)));
   const signBand = boxMask(p.x, p.y.sub(2.56), 1.02, 0.16, invX, invY).mul(front);
 
-  // 5 amber roof brow marker LEDs folded into 2 distance checks
-  const browCenterX = min(ax, abs(ax.sub(0.13)));
-  const browMarker = max(
-    covAt(0.022, length(vec2(browCenterX.mul(0.7), p.y.sub(2.81).mul(1.4))), invXY),
-    covAt(0.025, length(vec2(ax.sub(0.98).mul(0.65), p.y.sub(2.79).mul(1.4))), invXY)
-  ).mul(front);
-
-  // 2. Xcelsior Rear Face: solid engine/cooling hood, upper-left (+x) 2x3 air louvers, upper-right (-x) route sign bezel,
-  // 3 centered red ID lamps, transit ad frame, engine door seam & 4-lamp circular corner stacks
+  // 2. Rear face: engine hood, upper-left (+x) 2x3 air louvers, upper-right (-x) route sign bezel, engine door seam
   const rearSignBox = boxMask(p.x.add(0.45), p.y.sub(2.58), 0.31, 0.14, invX, invY).mul(rear);
   const rearLouverArea = boxMask(p.x.sub(0.42), p.y.sub(2.58), 0.44, 0.14, invX, invY)
     .mul(covUp(0.024, abs(p.x.sub(0.42)), invX))
@@ -648,13 +659,6 @@ function createLoftedBusMaterial() {
     smoothstep(0.32, 0.46, fract(p.y.mul(22.0))).mul(0.55).add(0.25),
     fineFade(fwY)
   );
-  const rearIdLamps = max(
-    covAt(0.02, length(vec2(min(ax, abs(ax.sub(0.14))).mul(0.7), p.y.sub(2.79).mul(1.4))), invXY),
-    covAt(0.023, length(vec2(ax.sub(0.96).mul(0.65), p.y.sub(2.74).mul(1.4))), invXY)
-  ).mul(rear);
-  const rearAd = boxEdge(p.x, p.y.sub(1.82), 0.63, 0.21, invX, invY);
-  const rearAdInner = cov(rearAd.d, rearAd.inv).mul(rear);
-  const rearAdFrame = covAt(0.03, rearAd.d, rearAd.inv).mul(rear);
   const rearSeam = max(
     band(p.y.sub(1.42), 0.008, invY).mul(smoothstep(0.95, 0.93, ax)),
     band(ax.sub(0.92), 0.008, invX).mul(smoothstep(0.58, 0.62, p.y)).mul(smoothstep(2.77, 2.73, p.y))
@@ -712,89 +716,40 @@ function createLoftedBusMaterial() {
     .mul(covUp(0.35, p.y, invY))
     .mul(side);
 
-  // 4. Three Authentic MTA Liveries (Current Blue/Gold, Select Bus Service Cyan/Blue, Legacy White/Blue)
+  // 4. Livery
   const shadeY = smoothstep(0.34, 1.25, p.y).mul(0.16).add(0.84);
-  const mtaRoyalBlue = color(0x16358a);
-  const mtaSkyBlue = color(0x1a88e0);
-  const sbsCyan = color(0x1fb8d0);
-  const mtaGold = color(0xf0b21a);
-  const mtaWhite = color(0xedf1f6);
+  const skirt = covAt(0.415, p.y, invY).mul(isBody);
+  // (white from just over the side windows up, round the front & rear, and the unit on the roof)
+  const white = covUp(2.5, p.y, invY).mul(whiteTop);
+  const livery = mix(mix(color(0xb5121b), color(0xeff1f2), white), color(0x181c22), skirt).mul(shadeY);
 
-  // Upper-front gold & sky-blue swoop arc (from z = 0.8..4.55 above the windows); filtered across its slope
-  const uArc = p.z.sub(2.65).div(1.95);
-  const arcTopY = float(2.86).sub(uArc.mul(uArc).mul(0.38));
-  const invArc = float(1.0).div(fwY.add(abs(uArc).mul(0.39).mul(fwZ)));
-  const inUpperArcZ = smoothstep(0.65, 0.85, p.z).mul(smoothstep(4.65, 4.45, p.z)).mul(covUp(2.42, p.y, invY)).mul(side);
-  const upperGoldArc = band(p.y.sub(arcTopY).add(0.0375), 0.0375, invArc).mul(inUpperArcZ);
-  const upperSkyFill = covAt(-0.075, p.y.sub(arcTopY), invArc).mul(inUpperArcZ);
+  // Number plates front & rear and the operator's name along the sides, from the vehicles' atlas (vehicle-graphics.js):
+  // one sample with each place's own gradients, read left to right from where it faces
+  const along = select(n.x.greaterThan(0.0), p.z.negate(), p.z);
+  const across = select(n.z.greaterThan(0.0), p.x, p.x.negate());
+  const plateY = [0.47, 0.8]; // front (on the bumper), rear
+  const [nameW, nameH, nameZ, nameY] = [3.6, 0.394, 0.95, 0.86];
+  const isName = step(0.5, abs(n.x));
+  const nameU = along.sub(select(n.x.greaterThan(0.0), float(-nameZ), float(nameZ)));
+  const nameUV = graphicUV('bus', nameU.div(nameW).add(0.5), p.y.sub(nameY).div(nameH).add(0.5));
+  const plateV = p.y.sub(select(n.z.greaterThan(0.0), float(plateY[0]), float(plateY[1])));
+  const graphicAt = select(isName.greaterThan(0.5), nameUV, plateUV(float(PLATES.public[0]), across.div(PLATE.metres[0]).add(0.5), plateV.div(PLATE.metres[1]).add(0.5)));
+  const slope = (d) => {
+    const [, , nw, nh] = atlasRect(REGIONS.bus);
+    const [, , pw, ph] = PLATE_RECT;
+    return select(isName.greaterThan(0.5),
+      vec2(d(along).mul(nw / nameW), d(p.y).mul(nh / nameH)),
+      vec2(d(across).mul(pw / PLATE.metres[0]), d(p.y).mul(ph / PLATE.metres[1])));
+  };
+  const graphics = texture(vehicleGraphicsTexture(), graphicAt).grad(slope(dFdx), slope(dFdy)).toVar();
+  const name = graphics.w.mul(step(abs(nameU), nameW / 2)).mul(step(abs(p.y.sub(nameY)), nameH / 2)).mul(side);
+  const plateEdge = boxEdge(p.x, plateV, PLATE.metres[0] / 2, PLATE.metres[1] / 2, invX, invY);
+  const plateFace = smoothstep(0.5, 0.8, abs(n.z)).mul(isSkin);
+  const plate = cov(plateEdge.d, plateEdge.inv).mul(plateFace);
+  const plateRecess = covAt(0.02, plateEdge.d, plateEdge.inv).mul(plateFace);
 
-  // Lower-mid gold & sky-blue diagonal ribbon (rising cleanly between the rear door z = -1.02 and front speed lines z = 0.8)
-  const diagY = p.y.sub(p.z.add(0.9).mul(0.28));
-  const invDiag = float(1.0).div(fwY.add(fwZ.mul(0.28)));
-  const inMidDiag = smoothstep(0.38, 0.42, p.y)
-    .mul(smoothstep(1.22, 1.18, p.y))
-    .mul(smoothstep(-1.06, -1.02, p.z))
-    .mul(side)
-    .mul(one.sub(doorFrame));
-  const midGoldBand = band(diagY.sub(0.8), 0.11, invDiag).mul(inMidDiag);
-  const midSkyBand = band(diagY.sub(0.6), 0.09, invDiag).mul(inMidDiag);
-
-  // Front lower speed-line stripes (sky blue) & rear corner speed-line stripes (gold) — faded to average once the
-  // footprint across the stripes (mostly vertical) exceeds them
-  const frontWave = smoothstep(0.36, 0.56, fract(p.y.add(float(5.5).sub(p.z).mul(0.11)).mul(13.0)));
-  const frontSpeedLines = mix(float(0.55), frontWave, detailFade(fwY.add(fwZ.mul(0.11))))
-    .mul(smoothstep(0.8, 2.4, p.z))
-    .mul(smoothstep(5.55, 5.35, p.z))
-    .mul(smoothstep(0.4, 0.43, p.y))
-    .mul(smoothstep(1.2, 1.16, p.y))
-    .mul(side)
-    .mul(one.sub(isSBS));
-  const rearWave = smoothstep(0.38, 0.58, fract(p.y.sub(p.z.sub(s.zRear).mul(0.26)).mul(10.5)));
-  const rearSpeedLines = mix(float(0.52), rearWave, detailFade(fwY.add(fwZ.mul(0.26))))
-    .mul(smoothstep(-3.3, -4.3, p.z))
-    .mul(smoothstep(0.4, 0.43, p.y))
-    .mul(smoothstep(2.4, 2.2, p.y))
-    .mul(side);
-
-  // Assemble Current (2016+) & SBS livery
-  const lowerBelt = covAt(1.2, p.y, invY).mul(max(side, front));
-  let modernLivery = mix(mtaRoyalBlue, sbsCyan, isSBS.mul(lowerBelt));
-  modernLivery = mix(modernLivery, mix(mtaSkyBlue, sbsCyan, isSBS), max(upperSkyFill, max(midSkyBand, frontSpeedLines)));
-  modernLivery = mix(modernLivery, mtaGold, max(max(upperGoldArc, midGoldBand), rearSpeedLines));
-  modernLivery = mix(modernLivery, color(0xeaa818), rear);
-
-  // Assemble Classic / Legacy White & Blue Stripe livery
-  const blueStripe = band(p.y.sub(1.04), 0.145, invY);
-  const cyanRibbon = band(p.y.sub(0.8325), 0.0125, invY);
-  const legacyLivery = mix(mix(mtaWhite, color(0x0055b3), blueStripe), color(0x00a4e4), cyanRibbon);
-
-  const skirt = covAt(0.415, p.y, invY);
-  const livery = mix(mix(modernLivery, legacyLivery, isLegacy), color(0x181c22), skirt).mul(shadeY);
-
-  // Front MTA circular badge, SBS front lettering band, wheelchair icon & front/rear NY license plates
-  const dMta = length(vec2(p.x, p.y.sub(0.95)));
-  const mtaOuter = covAt(0.102, dMta, invXY).mul(front);
-  const mtaBlueCut = smoothstep(-0.015, -0.035, p.x.add(p.y.sub(0.95).mul(0.22))).add(
-    mix(float(0.48), smoothstep(0.42, 0.62, fract(p.x.add(p.y.mul(0.25)).mul(16.0))), fineFade(fwX))
-      .mul(band(p.y.sub(0.95), 0.042, invY))
-      .mul(smoothstep(-0.03, -0.01, p.x))
-  );
-  const mtaDisc = mtaOuter.mul(one.sub(clamp(mtaBlueCut, 0.0, 1.0).mul(0.88)));
-  const sbsFrontBand = boxMask(p.x, p.y.sub(0.78), 0.48, 0.032, invX, invY)
-    .mul(mix(float(0.65), smoothstep(0.28, 0.45, fract(p.x.mul(14.0))), fineFade(fwX)))
-    .mul(front)
-    .mul(isSBS);
   const wheelchairBadge = boxMask(p.z.sub(5.52), p.y.sub(0.98), 0.065, 0.075, invZ, invY).mul(doorSide);
-  const frontPlate = boxMask(p.x.sub(0.88), p.y.sub(1.02), 0.14, 0.065, invX, invY).mul(front);
-  const rearPlateEdge = boxEdge(p.x, p.y.sub(0.76), 0.155, 0.07, invX, invY);
-  const rearPlate = cov(rearPlateEdge.d, rearPlateEdge.inv).mul(rear);
-  const rearPlateRecess = covAt(0.036, rearPlateEdge.d, rearPlateEdge.inv).mul(rear);
-  const plate = max(frontPlate, rearPlate);
-  const plateText = mix(float(0.55), smoothstep(0.35, 0.55, fract(p.x.mul(22.0))), fineFade(fwX))
-    .mul(max(band(p.y.sub(0.76), 0.035, invY), band(p.y.sub(1.02), 0.03, invY)));
-  const rearBumperStickers = boxMask(ax.sub(0.61), p.y.sub(0.68), 0.19, 0.055, invX, invY).mul(rear);
-
-  // 5. Lamps: swept Xcelsior wedge headlamps (folded pair) + lower amber turn; 4-lamp vertical circular rear stack (folded)
+  // 5. Lamps: headlamps (folded pair) + lower amber turn; 4-lamp vertical circular rear stack (folded)
   const lampTiltY = p.y.sub(float(0.74).add(ax.sub(0.76).mul(0.14)));
   const pod = boxMask(ax.sub(0.93), lampTiltY, 0.21, 0.064, invX, invY).mul(front);
   const headLamp = covAt(0.041, length(vec2(abs(ax.sub(0.91)).sub(0.07), lampTiltY)), invXY).mul(pod);
@@ -827,37 +782,30 @@ function createLoftedBusMaterial() {
   const glassTint = saloon.xyz.mul(mix(float(0.85), float(0.5), saloon.w)).mul(glassTransmit);
 
   // Composite body surface
-  let body = mix(livery, color(0x12161b), max(seal, max(archFlareMask, max(rearSeam, rearPlateRecess))));
+  let body = mix(livery, color(0x12161b), max(seal, max(archFlareMask, max(rearSeam, plateRecess))));
   body = mix(body, color(0x181c22).mul(slats), sideRearGrille);
   body = mix(body, color(0x282418).mul(rearUpperSlats), rearLouverArea);
-  body = mix(body, color(0x1c222b), rearAdFrame);
-  body = mix(body, color(0x162e48), rearAdInner);
-  body = mix(body, color(0xf2f6fa), max(mtaDisc, sbsFrontBand));
+  body = mix(body, color(0xf4f5f6), name);
   body = mix(body, color(0x1258b8), wheelchairBadge);
-  body = mix(body, color(0x143884), rearBumperStickers);
   body = mix(body, color(0x12151a), max(pod, rearBezel));
   body = mix(body, color(0xf2f8ff), max(headLamp, drlStrip));
-  body = mix(body, color(0xff9d14), max(turnFront, max(browMarker, sideMarkers)));
-  body = mix(body, color(0x9e0e16), max(tailLamp, max(highBrake, rearIdLamps)));
+  body = mix(body, color(0xff9d14), max(turnFront, sideMarkers));
+  body = mix(body, color(0x9e0e16), max(tailLamp, highBrake));
   body = mix(body, color(0xd86e18), turnRear);
   body = mix(body, color(0xe8eef4), reverse);
-  body = mix(body, mix(color(0xf2b518), color(0x182648), plateText.mul(0.65)), plate);
+  body = mix(body, graphics.rgb, plate);
   body = mix(body, glassTint, glass);
 
-  const col = mix(mix(body, color(0x191d22), isTrim), color(0xd0d5dc), isPod);
+  const col = mix(body, color(0x191d22), isTrim);
 
   const mat = new THREE.MeshStandardNodeMaterial();
   mat.colorNode = col;
   mat.roughnessNode = mix(
-    mix(
-      mix(float(0.16), float(0.06), max(glass, max(headLamp, rearLens))),
-      float(0.68),
-      max(isTrim, max(archFlareMask, seal.mul(one.sub(glass))))
-    ),
-    float(0.36),
-    isPod
+    mix(float(0.16), float(0.06), max(glass, max(headLamp, rearLens))),
+    float(0.68),
+    max(isTrim, max(archFlareMask, seal.mul(one.sub(glass))))
   );
-  mat.metalnessNode = mix(mix(float(0.24), mix(float(0.16), float(0.36), fresnel), glass), float(0.06), max(isTrim, isPod));
+  mat.metalnessNode = mix(mix(float(0.24), mix(float(0.16), float(0.36), fresnel), glass), float(0.06), isTrim);
 
   const brake = state.x;
   const blink = max(state.y.mul(step(0.0, p.x)), state.z.mul(step(p.x, 0.0)));
@@ -872,9 +820,9 @@ function createLoftedBusMaterial() {
   mat.emissiveNode = color(0xe8f4ff)
     .mul(headEmit)
     .add(color(0xfff6ea).mul(cabinGlow))
-    .add(color(0xff9210).mul(max(browMarker, sideMarkers).mul(mix(float(0.65), float(1.15), night))))
+    .add(color(0xff9210).mul(sideMarkers.mul(mix(float(0.65), float(1.15), night))))
     .add(color(0xff9a14).mul(max(turnFront, turnRear).mul(blink).mul(2.2)))
-    .add(color(0xff0c14).mul(tailLamp.mul(brake.mul(1.6).add(0.75)).add(highBrake.mul(brake.mul(1.8))).add(rearIdLamps.mul(night))));
+    .add(color(0xff0c14).mul(tailLamp.mul(brake.mul(1.6).add(0.75)).add(highBrake.mul(brake.mul(1.8)))));
 
   _busLoftedMat = mat;
   return mat;
@@ -885,6 +833,7 @@ export {
   buildLoftedBusBodyGeometry,
   buildBusSignGeometry,
   buildBusWheelGeo,
+  createBusSignMaterial,
   createBusWheelMaterial,
   createLoftedBusMaterial
 };

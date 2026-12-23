@@ -30,6 +30,7 @@ import {
   buildLoftedBusBodyGeometry,
   buildBusSignGeometry,
   buildBusWheelGeo,
+  createBusSignMaterial,
   createBusWheelMaterial,
   createLoftedBusMaterial
 } from './bus.js';
@@ -73,12 +74,12 @@ const SHOVE_REACH = 6; // m: the furthest a knock carries a vehicle off its path
 // Car body kinds (BODY_SPECS keys) in traffic: half-length for spacing, half-width & axle for the
 // path, collision half-length & mass, and the engine voice (audio-sources.js)
 const CAR_KINDS = {
-  taxi: { half: 2.25, halfWidth: 0.86, axle: 1.38, halfL: 2.18, mass: 1600, engine: 'sedan' },
+  taxi: { half: 2.27, halfWidth: 0.85, axle: 1.35, halfL: 2.2, mass: 1450, engine: 'sedan' },
   sedan: { half: 2.25, halfWidth: 0.86, axle: 1.38, halfL: 2.18, mass: 1600, engine: 'sedan' },
-  suv: { half: 2.3, halfWidth: 0.92, axle: 1.4, halfL: 2.22, mass: 2100, engine: 'suv' },
-  minivan: { half: 2.6, halfWidth: 0.92, axle: 1.52, halfL: 2.52, mass: 2000, engine: 'sedan' },
-  pickup: { half: 2.86, halfWidth: 0.96, axle: 1.92, halfL: 2.78, mass: 2400, engine: 'suv' },
-  van: { half: 2.96, halfWidth: 0.95, axle: 1.8, halfL: 2.88, mass: 2700, engine: 'suv' }
+  suv: { half: 2.35, halfWidth: 0.92, axle: 1.42, halfL: 2.27, mass: 2000, engine: 'suv' },
+  offroader: { half: 2.48, halfWidth: 0.92, axle: 1.42, halfL: 2.4, mass: 2600, engine: 'suv' },
+  pickup: { half: 2.66, halfWidth: 0.87, axle: 1.55, halfL: 2.58, mass: 2100, engine: 'suv' },
+  van: { half: 2.68, halfWidth: 0.9, axle: 1.55, halfL: 2.6, mass: 2300, engine: 'suv' }
 };
 
 // Retire distant actors even when looking their way: keeping them indefinitely starves upcoming streets.
@@ -86,46 +87,6 @@ const CAR_KINDS = {
 const VEHICLE_RADIUS = 380;
 const NEAR_RADIUS = 350;
 const VEHICLE_SPAWN_DISTANCE = 250;
-
-// 8-row LED destination sign atlas (route badge + destination) aligned with the 4-slot bus livery cycle
-function createBusDestinationTexture() {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 512;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(0, 0, 512, 512);
-  const routes = [
-    ['1', 'MANAMA / BAB AL BAHRAIN', '#0058b8', '#ff9d1c'],
-    ['10', 'MUHARRAQ', '#009ad6', '#46d8ff'],
-    ['11', 'SEEF', '#0058b8', '#ff9d1c'],
-    ['12', 'JUFFAIR', '#0058b8', '#ff9d1c'],
-    ['15', 'ISA TOWN', '#0058b8', '#ff9d1c'],
-    ['A1', 'AIRPORT', '#009ad6', '#46d8ff'],
-    ['19', 'SITRA', '#0058b8', '#ff9d1c'],
-    ['41', 'RIFFA', '#0058b8', '#ff9d1c']
-  ];
-  routes.forEach(([route, dest, badgeBg, textCol], idx) => {
-    const y0 = idx * 64;
-    ctx.fillStyle = '#0b0e14';
-    ctx.fillRect(6, y0 + 8, 500, 48);
-    ctx.fillStyle = badgeBg;
-    ctx.fillRect(12, y0 + 11, 126, 42);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 32px Inter, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(route, 75, y0 + 33);
-    ctx.fillStyle = textCol;
-    ctx.font = '800 25px JetBrains Mono, monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(dest, 152, y0 + 33);
-  });
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
-  return tex;
-}
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -241,82 +202,71 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   carWheelRightGeo.setAttribute('wheelStyle', carWheelStyles);
   const carWheelMat = createCarWheelMaterial({ instanced: true });
 
-  const taxiYellow = new THREE.Color(0xffbe14);
-  const cabGreen = new THREE.Color(0x5cae3e);
+  const taxiWhite = new THREE.Color(0xeceef0);
   const policeWhite = new THREE.Color(0xf6f9fc);
-  // Street fleet palettes: white/black/grey/silver dominate with blue/red/green accents,
-  // metallic vs solid clearcoat, chrome/blackout trim & multi-spoke wheel styles encoded in carState.w.
+  // The cars people drive here: about half of them white, then silver, grey, black & beige, a colour now and then. Solid
+  // or metallic paint, chrome or black trim & the wheels' spokes are encoded in carState.w.
   const fleetStyles = {
     sedan: [
-      { col: new THREE.Color(0x12151a), style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) }, // TLC / Uber Black Car
-      { col: new THREE.Color(0x161a20), style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 2 }) }, // TLC Obsidian Blackout
-      { col: new THREE.Color(0xf2f4f7), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // Alpine White Sedan
-      { col: new THREE.Color(0xe6eaef), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Pearl White Sport (black roof)
-      { col: new THREE.Color(0xc8d0d8), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Liquid Silver Metallic
-      { col: new THREE.Color(0x9aa2ac), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // Tungsten Silver Metallic
-      { col: new THREE.Color(0x52575e), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Graphite Grey Metallic
-      { col: new THREE.Color(0x363b42), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Charcoal Dark Grey
-      { col: new THREE.Color(0x1c2026), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Jet Black Metallic
-      { col: new THREE.Color(0x1d3b6c), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Deep Navy Metallic
-      { col: new THREE.Color(0x285086), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Atlantic Blue Sport (black roof)
-      { col: new THREE.Color(0x741d22), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }  // Crimson Red Metallic
+      { col: new THREE.Color(0xf2f4f7), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // white
+      { col: new THREE.Color(0xc8d0d8), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // silver
+      { col: new THREE.Color(0xf0f1f1), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // pearl white
+      { col: new THREE.Color(0x12151a), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // black
+      { col: new THREE.Color(0x9aa2ac), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // grey silver
+      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // white, dark trim
+      { col: new THREE.Color(0xc2b59b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // beige
+      { col: new THREE.Color(0x52575e), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // graphite
+      { col: new THREE.Color(0xeef0f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 2 }) }, // white
+      { col: new THREE.Color(0xb9bfc5), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) }, // silver
+      { col: new THREE.Color(0x6e2026), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // dark red
+      { col: new THREE.Color(0xe6eaef), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // white with a black roof
+      { col: new THREE.Color(0x363b42), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // charcoal
+      { col: new THREE.Color(0x27405f), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) } // navy
     ],
     suv: [
-      { col: new THREE.Color(0x101318), style: carStyleCode({ livery: 3, metallic: 0, trim: 1, wheel: 1 }) }, // Executive Black Escalade / Suburban TLC
-      { col: new THREE.Color(0x171b22), style: carStyleCode({ livery: 3, metallic: 1, trim: 2, wheel: 3 }) }, // Uber Black SUV (blackout)
-      { col: new THREE.Color(0xf0f3f7), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Pearl White Luxury SUV
-      { col: new THREE.Color(0xe4e8ed), style: carStyleCode({ livery: 4, metallic: 0, trim: 2, wheel: 2 }) }, // Glacier White SUV (black roof)
-      { col: new THREE.Color(0x3a434d), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Slate Grey Metallic SUV
-      { col: new THREE.Color(0x5c636b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Gunmetal Grey SUV
-      { col: new THREE.Color(0xbec6cf), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Silver Metallic Crossover
-      { col: new THREE.Color(0x181c22), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 3 }) }, // Onyx Black SUV
-      { col: new THREE.Color(0x20385c), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Midnight Blue SUV
-      { col: new THREE.Color(0x28382e), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) }, // Forest Green Metallic SUV
-      { col: new THREE.Color(0x682024), style: carStyleCode({ livery: 4, metallic: 1, trim: 2, wheel: 2 }) }, // Burgundy Crossover (black roof)
-      { col: new THREE.Color(0x787670), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }  // Urban Putty Grey Crossover
+      { col: new THREE.Color(0xf0f3f7), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // pearl white
+      { col: new THREE.Color(0xbec6cf), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // silver
+      { col: new THREE.Color(0xf3f4f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 2 }) }, // white
+      { col: new THREE.Color(0x3a434d), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // slate grey
+      { col: new THREE.Color(0xe4e8ed), style: carStyleCode({ livery: 4, metallic: 0, trim: 2, wheel: 2 }) }, // white with a black roof
+      { col: new THREE.Color(0x181c22), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 3 }) }, // black
+      { col: new THREE.Color(0xb8ab92), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // beige
+      { col: new THREE.Color(0x8d949b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // grey
+      { col: new THREE.Color(0xf2f3f4), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 1 }) }, // white
+      { col: new THREE.Color(0x6d5a48), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) } // bronze
     ],
-    // Minivans: family colours plus TLC / Uber XL black
-    minivan: [
-      { col: new THREE.Color(0x111419), style: carStyleCode({ livery: 3, metallic: 1, trim: 1, wheel: 1 }) }, // TLC / Uber XL Black
-      { col: new THREE.Color(0xf0f2f5), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Blizzard Pearl
-      { col: new THREE.Color(0xaab2bb), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 1 }) }, // Celestial Silver
-      { col: new THREE.Color(0x4a5058), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Modern Steel Grey
-      { col: new THREE.Color(0x1a1d22), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Midnight Black
-      { col: new THREE.Color(0x26354f), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // Obsidian Blue
-      { col: new THREE.Color(0xe9ecef), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }, // Super White
-      { col: new THREE.Color(0x5a1f24), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }  // Velvet Red
+    offroader: [
+      { col: new THREE.Color(0xf4f5f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) }, // white
+      { col: new THREE.Color(0xf0f1f0), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // pearl white
+      { col: new THREE.Color(0xc9b998), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // desert beige
+      { col: new THREE.Color(0xf4f5f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 2 }) }, // white
+      { col: new THREE.Color(0x15181c), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // black
+      { col: new THREE.Color(0xb4bac0), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // silver
+      { col: new THREE.Color(0xf1f2f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // white
+      { col: new THREE.Color(0x55585b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) } // grey
     ],
-    // Pickups: black, white & silver with chrome or blackout grilles
     pickup: [
-      { col: new THREE.Color(0x14171b), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Agate Black (chrome)
-      { col: new THREE.Color(0xf2f3f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) }, // Oxford White (chrome)
-      { col: new THREE.Color(0x9da4ab), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 2 }) }, // Iconic Silver
-      { col: new THREE.Color(0x3d434a), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Carbonized Grey (blackout)
-      { col: new THREE.Color(0x1e2f4f), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 1 }) }, // Antimatter Blue
-      { col: new THREE.Color(0x8f1a1d), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Race Red (blackout)
-      { col: new THREE.Color(0xf2f3f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Oxford White (blackout)
-      { col: new THREE.Color(0x2c3a30), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) }  // Forest Green
+      { col: new THREE.Color(0xf4f5f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) }, // white
+      { col: new THREE.Color(0xf2f3f3), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }, // white, plain trim
+      { col: new THREE.Color(0xb6bcc1), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 0 }) }, // silver
+      { col: new THREE.Color(0xf4f5f5), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // white
+      { col: new THREE.Color(0xc0b496), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 0 }) }, // beige
+      { col: new THREE.Color(0xf1f2f3), style: carStyleCode({ livery: 0, metallic: 0, trim: 1, wheel: 1 }) }, // white
+      { col: new THREE.Color(0x4b5057), style: carStyleCode({ livery: 0, metallic: 1, trim: 1, wheel: 2 }) } // grey
     ],
-    // Delivery vans: mostly fleet white, black plastic trim; never two-tone, whose black roof would cover the van's
-    // cargo box (part of its glasshouse loft)
+    // Minibuses that carry staff & pupils, and panel vans; never two-tone, whose black roof would cover the van's box
     van: [
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Fleet White
-      { col: new THREE.Color(0xeef0f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Arctic White (dark wheels)
-      { col: new THREE.Color(0xb9c0c7), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 0 }) }, // Brilliant Silver
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 1 }) }, // Fleet White
-      { col: new THREE.Color(0x8e959c), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Pebble Grey
-      { col: new THREE.Color(0xf0f1f2), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 3 }) }, // Fleet White (dark wheels)
-      { col: new THREE.Color(0x15181c), style: carStyleCode({ livery: 0, metallic: 1, trim: 2, wheel: 3 }) }, // Obsidian Black
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Fleet White
-      { col: new THREE.Color(0x1f3354), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }, // Navy Blue
-      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 1 }) }, // Fleet White
-      { col: new THREE.Color(0x9b1c1f), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 0 }) }  // Flame Red
+      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // white minibus
+      { col: new THREE.Color(0xf1f2f2), style: carStyleCode({ livery: 2, metallic: 0, trim: 2, wheel: 0 }) }, // white panel van
+      { col: new THREE.Color(0xf4f5f6), style: carStyleCode({ livery: 0, metallic: 0, trim: 2, wheel: 1 }) }, // white minibus
+      { col: new THREE.Color(0xefefec), style: carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: 0 }) }, // white minibus
+      { col: new THREE.Color(0xf3f4f4), style: carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 1 }) }, // white panel van
+      { col: new THREE.Color(0xc6cacd), style: carStyleCode({ livery: 0, metallic: 1, trim: 0, wheel: 0 }) } // silver minibus
     ]
   };
-  // Of every 20 cars: 4 yellow cabs, 5 sedans, 6 SUVs, 2 delivery vans, 2 minivans & a pickup. Police cruisers are sedans
-  // or Interceptor SUVs, green Boro cabs sedans or SUVs.
-  const FLEET_MIX = ['taxi', 'sedan', 'van', 'sedan', 'suv', 'taxi', 'suv', 'minivan', 'suv', 'pickup',
-    'taxi', 'sedan', 'suv', 'van', 'suv', 'taxi', 'minivan', 'sedan', 'suv', 'sedan'];
+  // Of every 24 cars: 2 taxis, 8 saloons, 5 SUVs, 4 big off-roaders, 3 pickups & 2 vans. Police cars are saloons or SUVs.
+  const FLEET_MIX = ['sedan', 'suv', 'taxi', 'offroader', 'sedan', 'pickup', 'sedan', 'suv', 'sedan', 'van', 'offroader', 'suv',
+    'sedan', 'pickup', 'taxi', 'sedan', 'offroader', 'suv', 'sedan', 'van', 'suv', 'pickup', 'sedan', 'offroader'];
 
   const cars = [];
   const counts = Object.fromEntries(Object.keys(CAR_KINDS).map((kind) => [kind, 0]));
@@ -324,23 +274,18 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
 
   for (let i = 0; i < NUM_CARS; i++) {
     const isPolice = (i % 50) === 6 || (i % 100) === 56;
-    const isGreenCab = !isPolice && (i % 25) === 3;
     let bodyType = FLEET_MIX[i % FLEET_MIX.length];
     if (isPolice) bodyType = (i % 100) === 56 ? 'suv' : 'sedan';
-    else if (isGreenCab) bodyType = i % 2 === 0 ? 'suv' : 'sedan';
 
     let col;
     let style;
     if (bodyType === 'taxi') {
-      col = taxiYellow;
+      col = taxiWhite;
       style = carStyleCode({ livery: 0, metallic: 0, trim: 0, wheel: i % 2 });
     } else if (isPolice) {
       col = policeWhite;
       style = carStyleCode({ livery: 1, metallic: 0, trim: 2, wheel: 3 });
       policeCounts[bodyType]++;
-    } else if (isGreenCab) {
-      col = cabGreen;
-      style = carStyleCode({ livery: 2, metallic: 0, trim: 0, wheel: 0 });
     } else {
       const palette = fleetStyles[bodyType];
       ({ col, style } = palette[counts[bodyType] % palette.length]);
@@ -351,7 +296,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     const car = createVehicle(false, kind.half, kind.halfWidth, kind.axle, CAR_DRIVER, 0.86 + (i % 5) * 0.06);
     // paint as float32 values, so renderCar() can tell whether an instance slot's paint changes by comparing
     const paint = [Math.fround(col.r), Math.fround(col.g), Math.fround(col.b)];
-    // (each car's own seed in the style code dresses its cabin & occupants)
+    // (each car's own seed in the style code dresses its cabin & occupants and picks its number plate)
     style = withCarSeed(style, i * 97 + 13);
     Object.assign(car, { isPolice, bodyType, paint, style, halfL: kind.halfL, mass: kind.mass, engine: kind.engine });
     cars.push(car);
@@ -416,7 +361,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     }
   }
 
-  // Police roof light bars per police-capable body kind (sedan & Interceptor SUV have different roof heights)
+  // Police roof light bars per police-capable body kind (saloon & SUV have different roof heights)
   const lightbarMat = createLightbarMaterial();
   const policeLightbars = {
     sedan: new THREE.InstancedMesh(buildLightbarGeometry(BODY_SPECS.sedan), lightbarMat, Math.max(1, policeCounts.sedan)),
@@ -443,7 +388,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // 2. CITY BUSES
   // =========================================================================
   const busBodyGeo = buildLoftedBusBodyGeometry();
-  // Per-instance lamp & variant state the bus material and sign atlas read: brake, left (+x) & right (-x) turn, variant+1
+  // Per-instance lamp & variant state the bus's materials read: brake, left (+x) & right (-x) turn, variant + 1 (livery & route)
   const busStates = new THREE.InstancedBufferAttribute(new Float32Array(NUM_BUSES * 4), 4);
   busBodyGeo.setAttribute('busState', busStates);
   // Destination signs above the windshield, by the front door & on the upper-right rear cap
@@ -451,15 +396,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   busHeaderGeo.setAttribute('busState', busStates);
 
   const busBodyMat = createLoftedBusMaterial();
-  const busDestTex = createBusDestinationTexture();
-  const busDestMat = new THREE.MeshBasicNodeMaterial();
-  {
-    const { attribute, float, floor, max, mod, texture, uv, varying, vec2, vertexStage } = THREE.TSL;
-    const state = attribute('busState', 'vec4');
-    const vRow = varying(vertexStage(mod(floor(max(float(0.0), state.w.sub(1.0)).add(0.5)), 8.0)));
-    const signUV = vec2(uv().x, uv().y.mul(0.095).add(0.015).add(float(7.0).sub(vRow).mul(0.125)));
-    busDestMat.colorNode = texture(busDestTex, signUV).rgb.mul(1.25);
-  }
+  const busDestMat = createBusSignMaterial();
 
   const busWheelMat = createBusWheelMaterial();
   const busBodyInst = new THREE.InstancedMesh(busBodyGeo, busBodyMat, NUM_BUSES);
