@@ -31,7 +31,6 @@ import {
   uv,
   time,
   sin,
-  cos,
   abs,
   floor,
   fract,

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, color, float, fract, max, mix, mod, step, uniform } from 'three/tsl';
+import { Fn, attribute, float, fract, max, mix, mod, step, uniform } from 'three/tsl';
 import { SIDEWALK_HEIGHT, SIGNAL_TIMING } from './city-config.js';
 import { linePoint } from './road-network.js';
 import {
