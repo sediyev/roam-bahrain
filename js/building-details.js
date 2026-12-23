@@ -1,5 +1,6 @@
 import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
 import { distToSegment } from './polygon.js';
+import { STYLE } from './building-styles.js';
 import { WALL_KINDS } from './tsl-materials.js';
 
 // Shop walls split into equal shops of about 7.5 m: building-footprints.js draws each with the storefront material,
@@ -64,6 +65,8 @@ function createStreetIndex({ nodes, links, names }, roads) {
   };
 }
 
+const OFFICE_TOWERS = new Set([STYLE.glass, STYLE.dark, STYLE.silver, STYLE.hall, STYLE.mosque, STYLE.landmark]);
+
 const ringArea = (ring) => Math.abs(ring.reduce((n, a, i) => {
   const c = ring[(i + 1) % ring.length];
   return n + a.x * c.z - c.x * a.z;
@@ -86,7 +89,7 @@ function streetWalls(b, { faced, district, pick, builtAt }) {
   // Shops take the ground floor of ordinary buildings of two storeys and up: no villas (low, off the through roads),
   // halls, malls or office towers
   const area = b.polygons.reduce((n, p) => n + footprintArea(p), 0);
-  const share = b.height >= 6 && b.year > 0 && area > 30 && area < (b.height < 12 ? 1200 : 4000)
+  const share = b.height >= 6 && !OFFICE_TOWERS.has(b.style) && area > 30 && area < (b.height < 12 ? 1200 : 4000)
     && SHOP_SHARE[district.id === 'souq' ? 'souq' : district.kind];
   const villa = district.kind !== 'old' && b.height < 9;
   for (const { outer } of b.polygons) {

@@ -149,10 +149,13 @@ test('packed data decodes through the generated loaders exactly', async () => {
 });
 
 test('the generated modules carry the same loaders as the Python generators', () => {
-  // The runtime treats both sources alike: everything below the header comments must match the NYC modules
+  // Everything below the header comments must match, but for Bahrain's looks in place of the construction decade
+  // (tools/pack-bahrain.mjs, js/building-styles.js)
+  const looks = (text) => text.replace('decade = uint(),', 'look = uint() - 1,')
+    .replace('year: decade ? (decade + 159) * 10 : 0,', 'style: look & 15, tint: look >> 4,');
   const body = (text) => text.split('\n').filter((l) => !l.startsWith('//')).join('\n');
   const repo = (f) => fs.readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
-  assert.equal(body(buildingModule(1, 'building-geodata.bin.gz', 'x')), body(repo('building-geodata.js')));
+  assert.equal(looks(body(buildingModule(1, 'building-geodata.bin.gz', 'x'))), body(repo('building-geodata.js')));
   assert.equal(body(treeModule(1, 'tree-geodata.bin.gz', 'x')), body(repo('tree-geodata.js')));
 });
 

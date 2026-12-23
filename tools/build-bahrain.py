@@ -34,6 +34,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
+from bahrain_looks import known, look
 from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, ZONE, decode, to_world, world_box
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -349,10 +350,10 @@ def build_zone(args):
             dropped += 1
             continue
         h = towers['podium'].get(i, BT['height'][i])
-        houses.append((on, h, facade(h, BT['class'][i])))
+        houses.append((on, h, look(on, h, BT['class'][i])))
     if args.list_tall:
         list_tall(args.list_tall, B, BT, [i for i in inside if i not in towers['replaced'] and i not in towers['podium']], links)
-    houses = no_overlaps(houses + [(g, h, 0 if h > 20 else 1960) for g, h in towers['standing']])
+    houses = known_looks(no_overlaps(houses + [(g, h, look(g, h, 'commercial')) for g, h in towers['standing']]))
     print(f'[build] {len(houses):,} buildings ({dropped} left out: on a road or in the water)')
 
     # The road graph
@@ -477,11 +478,17 @@ def list_tall(path, B, BT, ids, links, least=40):
     print(f'[build] {len(rows)} estimated heights of {least} m or more listed in {path}')
 
 
-def facade(h, cls):
-    """The construction decade the facade shaders go by (Bahrain's is not mapped): 0 = curtain wall, 1930 = rendered."""
-    if h >= 34 or (h >= 18 and cls in ('commercial', 'office', 'hotel', 'retail')):
-        return 0
-    return 1960 if h >= 16 else 1930
+def known_looks(houses):
+    """The looks of building-looks.csv, for the building at each point."""
+    tree = shapely.STRtree([h[0] for h in houses])
+    for lon, lat, style, tint in known(os.path.join(DATA, 'building-looks.csv')):
+        at = to_world(np.array([Point(lon, lat)]))[0]
+        hit = tree.query(at, predicate='within')
+        if not len(hit):
+            raise SystemExit(f'building-looks.csv: no building at {lat}, {lon}')
+        for i in hit:
+            houses[i] = (*houses[i][:2], (style, tint))
+    return houses
 
 
 def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off, green, land):
@@ -655,7 +662,7 @@ def write_zone(geo, out):
 
 
 def pack(houses, trees, out):
-    items = [{'height': max(1, round(float(h))), 'year': y, 'polygons': [{'outer': np.asarray(p.exterior.coords).round(2).tolist(), 'holes': [np.asarray(q.coords).round(2).tolist() for q in p.interiors]} for p in polygons(g)]} for g, h, y in houses]
+    items = [{'height': max(1, round(float(h))), 'style': y[0], 'tint': y[1], 'polygons': [{'outer': np.asarray(p.exterior.coords).round(2).tolist(), 'holes': [np.asarray(q.coords).round(2).tolist() for q in p.interiors]} for p in polygons(g)]} for g, h, y in houses]
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
         json.dump({'credit': CREDIT, 'buildings': items, 'trees': trees}, f)
     try:

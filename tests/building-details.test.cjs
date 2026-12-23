@@ -5,11 +5,13 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
+const { STYLE } = styles;
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 const { addBuildingDetails, createStreetIndex, streetWalls, wallKey, shopsAlong, shopAt, AWNING_PROJECTION } = loadModule(
   readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), { imports: {
     './building-collision.js': collision, './polygon.js': loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8')),
-    './tsl-materials.js': { WALL_KINDS }
+    './building-styles.js': styles, './tsl-materials.js': { WALL_KINDS }
   } });
 const ring = points => points.map(([x, z]) => ({ x, z }));
 const square = (x, z, size) => ring([[x, z], [x + size, z], [x + size, z + size], [x, z + size]]);
@@ -18,7 +20,7 @@ const wallsOf = (outer, wall) => new Map(outer.map((a, i) => {
   return [wallKey(a.x, a.z, c.x, c.z), wall];
 }));
 // Shops with room for awnings on every side
-const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, year: 1960, polygons: [{ outer, holes }],
+const building = (outer, holes = []) => ({ cx: 20, cz: 20, height: 24, style: STYLE.old, polygons: [{ outer, holes }],
   walls: wallsOf(outer, { kind: WALL_KINDS.shop, awning: true }) });
 const random = seed => () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
 function details(b, seed = 1, neighbours = [b], rand = random(seed)) {
@@ -169,7 +171,7 @@ test('shops open on the streets of the old town and through roads, never in vill
   const faced = createStreetIndex(graph(1), roads), quiet = createStreetIndex(graph(2), roads);
   const outer = ring([[10, 0], [40, 0], [40, 20], [10, 20]]);
   const street = wallKey(10, 0, 40, 0), lane = wallKey(40, 0, 40, 20);
-  const walls = (extra = {}, options = {}) => streetWalls({ height: 12, year: 1960, polygons: [{ outer, holes: [] }], ...extra },
+  const walls = (extra = {}, options = {}) => streetWalls({ height: 12, style: STYLE.old, polygons: [{ outer, holes: [] }], ...extra },
     { faced, district: { id: 'x', kind: 'midrise' }, pick: 0.1, builtAt: () => false, ...options });
   const kinds = (map) => Object.fromEntries([...map].map(([key, wall]) => [key, wall.kind]));
 
@@ -178,7 +180,7 @@ test('shops open on the streets of the old town and through roads, never in vill
   assert.deepEqual(kinds(walls({}, { district: { id: 'souq', kind: 'old' } })), { [street]: WALL_KINDS.shop, [lane]: WALL_KINDS.shop });
   assert.equal(walls({}, { pick: 0.95 }).get(street).kind, WALL_KINDS.front, 'not every building has shops');
   assert.equal(walls({ height: 7 }, { faced: quiet }).get(street).kind, WALL_KINDS.front, 'villas on residential streets');
-  assert.equal(walls({ height: 90, year: 0 }).get(street).kind, WALL_KINDS.front, 'office towers have a lobby');
+  assert.equal(walls({ height: 90, style: STYLE.glass }).get(street).kind, WALL_KINDS.front, 'office towers have a lobby');
   assert.equal(walls({ height: 8, polygons: [{ outer: ring([[-60, 0], [40, 0], [40, 60], [-60, 60]]), holes: [] }] })
     .get(wallKey(-60, 0, 40, 0)).kind, WALL_KINDS.front, 'halls');
   for (const kind of ['towers', 'waterfront', undefined]) {

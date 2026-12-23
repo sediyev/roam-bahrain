@@ -38,10 +38,12 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 const polygons = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision, './polygon.js': polygons, './tsl-materials.js': { WALL_KINDS } }
+  imports: { './building-collision.js': collision, './building-styles.js': styles, './polygon.js': polygons,
+    './tsl-materials.js': { WALL_KINDS } }
 });
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS },

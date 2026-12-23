@@ -22,6 +22,7 @@ import {
   createStorefrontMaterial,
   filteredPulse
 } from './tsl-materials.js';
+import { STYLES } from './building-styles.js';
 import { GEO } from './bahrain-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { addBuildingDetails, createStreetIndex, streetWalls } from './building-details.js';
@@ -243,10 +244,7 @@ function buildCityBlocks(scene) {
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
-    // The year is a style hint (tools/build-bahrain.py): 0 curtain walls, 1930 rendered low-rise, 1960 mid-rise
-    const mat = b.year && b.year < 1945 ? (tone < 0.8 ? 0 : 1)
-      : b.year && b.year < 1980 ? (tone < 0.55 ? 0 : 3)
-        : tone < 0.6 ? 2 : 4;
+    const mat = { glass: 2, office: 3, dark: 3, silver: 4 }[STYLES[b.style]] ?? 0;
     const pick = mulberry32(seed ^ 0x53544f52)();
     const walls = streetWalls(b, { faced, builtAt, pick, district: districtOf(b.cx, b.cz) });
     const record = { ...b, tone, walls };
