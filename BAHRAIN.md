@@ -230,7 +230,7 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 453 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 454 pass.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to

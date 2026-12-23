@@ -674,6 +674,7 @@ function buildWorldTradeCenter(group, colliders) {
   const near = mesh((f) => { for (const t of towers) wtcSteps(f, t); }, 'WorldTradeCenterNear');
   const far = mesh((f) => { for (const t of towers) wtcSlopes(f, t); }, 'WorldTradeCenterFar');
   far.visible = false;
+  near.userData.ownVisibility = far.userData.ownVisibility = true; // (scene-culling.js)
 
   // Shadows: the sails and slopes, with the bridges
   const shade = new Faces();

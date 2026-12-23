@@ -370,6 +370,7 @@ class Nearby {
     mesh.name = name;
     mesh.castShadow = !!casts;
     mesh.receiveShadow = receives;
+    mesh.userData.ownVisibility = true; // (scene-culling.js)
     if (casts) mesh.userData.shadowStandIn = casts; // the shape that throws the shadows, everywhere at once (scene-culling.js)
     const c = new THREE.Color();
     this.colours = items.map((i) => (i.hex === null ? [1, 1, 1] : c.setHex(i.hex).toArray()));

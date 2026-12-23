@@ -62,6 +62,7 @@ function buildMarassi(scene) {
     body.userData.shadowStandIn = solid;
     near.userData.shadowStandIn = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
     far.visible = false;
+    near.userData.ownVisibility = far.userData.ownVisibility = true; // (scene-culling.js)
     return { near, far, box: new THREE.Box3().copy(near.geometry.boundingBox) };
   });
 
@@ -69,6 +70,7 @@ function buildMarassi(scene) {
   const beach = buildBeach();
   colliders.push(...beach.colliders);
   beach.things.userData.shadowStandIn = true;
+  beach.things.userData.ownVisibility = true;
   group.add(names, beach.sand, beach.things, ...beach.near.map((n) => n.mesh));
   scene.add(group);
 

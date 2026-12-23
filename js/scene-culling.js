@@ -15,7 +15,8 @@ import * as THREE from 'three/webgpu';
 // 4. Spares the renderer most of the walk through these thousands of objects, which it makes three times a frame (it took
 //    a fifth of the frame's script): what is static and casts nothing is tested here against the view's frustum, by
 //    spheres laid out beforehand, and left out of the shadow passes as a whole, like the stand-ins of the view's.
-//    Everything that casts is on SHADOW_PROXY_LAYER too, the only one the shadow cameras see.
+//    Everything that casts is on SHADOW_PROXY_LAYER too, the only one the shadow cameras see. A mesh that its builder shows
+//    and hides itself (userData.ownVisibility), like the near and far fronts of the landmarks, is left to it.
 // 5. The ground and the buildings of a full-detail zone (userData.zone) give way to its low-detail stand-in from country.js
 //    once the camera is so far from it that the haze leaves a sixth of them.
 
@@ -390,6 +391,8 @@ function separateCasters(scene, roots, cams) {
     const group = new THREE.Group();
     group.name = `${root.name}Shadowless`;
     for (const o of root.children.filter((child) => isStaticMesh(child) && !casts(child))) {
+      group.add(o);
+      if (o.userData.ownVisibility) continue;
       let entry = distances.get(o);
       if (!entry) {
         const bounded = o.isInstancedMesh ? o : o.geometry;
@@ -398,7 +401,6 @@ function separateCasters(scene, roots, cams) {
         entry = { mesh: o, x, y, z, r: radius, maxDistSq: Infinity };
       }
       state.still.push(entry);
-      group.add(o);
     }
     if (!group.children.length) continue;
     root.add(group);
@@ -415,10 +417,17 @@ function separateCasters(scene, roots, cams) {
     return { mesh, x, y, z, r: radius };
   });
   shadowless.push(...scene.children.filter((o) => o !== proxies && o.visible && !casts(o)));
+  let hidden = null; // those of them that a shadow pass has hidden: what was hidden before it stays so
   const show = (forShadows) => {
     if (!state.running) return;
     proxies.visible = forShadows;
-    for (const o of shadowless) o.visible = !forShadows;
+    if (forShadows && !hidden) {
+      hidden = shadowless.filter((o) => o.visible);
+      for (const o of hidden) o.visible = false;
+    } else if (!forShadows && hidden) {
+      for (const o of hidden) o.visible = true;
+      hidden = null;
+    }
   };
   // (a shadow pass begins while the view's is under way, whose list of objects is complete by then)
   scene.onBeforeRender = (_renderer, _scene, camera) => {

@@ -123,6 +123,29 @@ test('a shadow pass sees what casts and nothing else, and leaves the view as it 
   assert.ok(shown(m.ahead) && !shown(m.behind) && !shown(proxies) && shown(lamps));
 });
 
+test('what builders show and hide themselves stays as they left it, through shadow passes too', () => {
+  const C = load(), scene = new Object3D(), root = new Object3D(), district = new Object3D(), cascade = camera(0, 0, 0, { ortho: true });
+  const fronts = lump(0, -50), other = lump(0, -60);
+  fronts.userData.ownVisibility = true;
+  root.name = 'City';
+  for (const o of [fronts, other]) root.add(o);
+  for (const o of [root, district]) scene.add(o);
+  C.setupSceneCulling(scene, [root], { getViewportCount: () => 1, getCamera: () => cascade });
+  const view = camera(0, 2, 0);
+  for (const visible of [true, false, true]) {
+    fronts.visible = district.visible = visible;
+    look(C, view);
+    scene.onBeforeRender(null, scene, view);
+    assert.deepEqual([fronts.visible, district.visible, other.visible], [visible, visible, true]);
+    for (let pass = 0; pass < 2; pass++) {
+      scene.onBeforeRender(null, scene, cascade);
+      assert.ok(!fronts.parent.visible && !district.visible);
+      scene.onAfterRender(null, scene, cascade);
+    }
+    assert.deepEqual([fronts.visible, fronts.parent.visible, district.visible], [visible, true, visible]);
+  }
+});
+
 test('the reach of props shrinks with the level, what is drawn at any distance stays', () => {
   const { C, m } = city(), view = camera(0, 2, -620);
   look(C, view);
