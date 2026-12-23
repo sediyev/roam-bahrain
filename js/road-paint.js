@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { CROSSWALK, linePoint } from './road-network.js';
 import { createRoadPaintMaterial } from './tsl-materials.js';
+import { paintKerbs } from './kerb-paint.js';
 
 // Road markings generated from the drivable road network (js/road-network.js), so the paint matches where traffic
-// actually drives and stops: white lane and centre lines, stop lines at the lights and broken ones where traffic gives
-// way, zebra crossings, arrows on the approaches with a lane for each way on, and the yellow edge lines of the
-// highways. Streets too narrow for two cars to pass have none.
+// actually drives and stops: white lane and centre lines, stop lines at the lights and stop signs and broken ones where
+// traffic gives way, zebra crossings, arrows on the approaches with a lane for each way on, and the yellow lines along
+// the edges of the main roads. The residential streets and the lanes of the old town have none. The painted kerbs beside
+// the roads (kerb-paint.js) are drawn with the same strips.
 
 const WHITE = new THREE.Color(0xe6e2d6);
 const YELLOW = new THREE.Color(0xe8ad22);
@@ -13,6 +15,7 @@ const HEIGHT = 0.012; // above the asphalt
 const PAINT_CELL_SIZE = 1200;
 const PAINT_CULL_DISTANCE = 1650;
 const PAINT_MAX_SEGMENT = 200;
+const BLACK_GAPS = 2; // added to the duty of a strip whose gaps are painted too, in black (createRoadPaintMaterial)
 const WIDEN_SPHERE_PAD = 16; // createRoadPaintMaterial widens thin distant strips up to 16x in screen space
 
 // Spatial chunk builder shared by the streets' markings and those of the parking lots (js/city-grid.js), so off-screen
@@ -20,18 +23,20 @@ const WIDEN_SPHERE_PAD = 16; // createRoadPaintMaterial widens thin distant stri
 function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDistance = PAINT_CULL_DISTANCE } = {}) {
   const cells = new Map();
 
-  function pushQuad(ax, ay, az, bx, by, bz, sx, sz, taper, col, period, duty, u0, u1) {
+  // From a to b, reaching (sx, sy, sz) to both sides, facing along (nx, ny, nz)
+  function pushQuad(ax, ay, az, bx, by, bz, sx, sy, sz, taper, col, period, duty, u0, u1, nx = 0, ny = 1, nz = 0) {
     const mx = (ax + bx) * 0.5;
     const mz = (az + bz) * 0.5;
     const key = (Math.floor(mx / cellSize) << 16) ^ (Math.floor(mz / cellSize) & 0xffff);
     let cell = cells.get(key);
-    if (!cell) cells.set(key, (cell = { position: [], side: [], paint: [], colors: [], index: [] }));
+    if (!cell) cells.set(key, (cell = { position: [], normal: [], side: [], paint: [], colors: [], index: [] }));
     const i = cell.position.length / 3;
     for (const [x, y, z, s, u] of [[ax, ay, az, -1, u0], [ax, ay, az, 1, u0], [bx, by, bz, taper, u1], [bx, by, bz, -taper, u1]]) {
-      cell.position.push(x + sx * s, y, z + sz * s);
-      cell.side.push(sx * s, sz * s);
+      cell.position.push(x + sx * s, y + sy * s, z + sz * s);
+      cell.normal.push(nx * 127, ny * 127, nz * 127, 0);
+      cell.side.push(sx * s, sy * s, sz * s);
       cell.paint.push(u, period, duty);
-      cell.colors.push(col.r, col.g, col.b);
+      cell.colors.push(Math.round(col.r * 255), Math.round(col.g * 255), Math.round(col.b * 255), 255);
     }
     cell.index.push(i, i + 1, i + 2, i, i + 2, i + 3);
   }
@@ -54,6 +59,7 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
         ay + (by - ay) * t1,
         az + (bz - az) * t1,
         sx,
+        0,
         sz,
         taper,
         col,
@@ -74,14 +80,11 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
     for (const cell of cells.values()) {
       if (!cell.index.length) continue;
       const vertCount = cell.position.length / 3;
-      const normal = new Float32Array(cell.position.length);
-      for (let i = 1; i < normal.length; i += 3) normal[i] = 1;
-
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(cell.position, 3));
-      geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
-      geometry.setAttribute('color', new THREE.Float32BufferAttribute(cell.colors, 3));
-      geometry.setAttribute('side', new THREE.Float32BufferAttribute(cell.side, 2));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(new Int8Array(cell.normal), 4, true));
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(cell.colors), 4, true));
+      geometry.setAttribute('side', new THREE.Float32BufferAttribute(cell.side, 3));
       geometry.setAttribute('paint', new THREE.Float32BufferAttribute(cell.paint, 3));
       geometry.setIndex(
         vertCount <= 65535
@@ -105,28 +108,46 @@ function createRoadPaintChunkBuilder(name, { cellSize = PAINT_CELL_SIZE, cullDis
     return group;
   }
 
-  return { strip3D, build };
+  return { strip3D, quad: pushQuad, build };
 }
 
 const LINE = 0.13; // m wide
+const EDGE_LINE = 0.16;
 const LANE_DASH = [9, 1 / 3]; // 3 m of line, 6 m of gap
+const FAST_DASH = [12, 1 / 4]; // ...and 9 m of gap on the highways
 const SOLID_BEFORE = 22; // m before the lights: no more changing lanes
-const HIGHWAY = 2; // the lowest rank with edge lines (js/road-network.js: 0 motorway .. 7 living street)
-const MAIN = 4; // ...and with an unbroken centre line
+// The lowest ranks (js/road-network.js: 0 motorway .. 7 living street) with ...
+const HIGHWAY = 1;
+const EDGED = 3; // yellow edge lines
+const MAIN = 4; // an unbroken centre line
+const MARKED = 5; // any markings at all
 const STEP = 3; // m between the places a line is checked for a kerb
+
+/**
+ * Who goes first where edge e ends, as its sign and its line on the road tell: 'signal'; 'stop', out of a side street onto
+ * a main road; 'giveway', on other roads and at roundabouts; or null, on the main road and among side streets.
+ */
+function yieldRule(e) {
+  if (e.signal) return 'signal';
+  if (!(e.priority > 0)) return null;
+  if (e.to.ring >= 0) return 'giveway';
+  const main = Math.min(...e.to.in.map((f) => (f.priority > 0 ? Infinity : f.rank)));
+  if (main > MAIN) return e.rank < main ? 'giveway' : null;
+  return e.rank >= MARKED && main <= EDGED ? 'stop' : 'giveway';
+}
 
 function buildRoadPaint(scene, network, sharedBuilder = null) {
   const builder = sharedBuilder || createRoadPaintChunkBuilder('RoadMarkings');
   const { isRoadClear } = network;
-  const p = { x: 0, z: 0, dx: 0, dz: 1 };
+  const p = { x: 0, z: 0, dx: 0, dz: 1 }, q = { ...p };
 
   function strip(ax, az, bx, bz, w, col, period = 1, duty = 1, phase = 0, taper = 1) {
     builder.strip3D(ax, HEIGHT, az, bx, HEIGHT, bz, w, col, period, duty, phase, 1, taper);
   }
 
   // Along line L from s0 to s1, `o` metres to the right of it, in as few straight pieces as follow its bends (the
-  // dashes run on through them); not over a kerb
-  function trace(L, s0, s1, o, col, [period, duty] = [1, 1]) {
+  // dashes run on through them); not over a kerb, and only where s suits
+  function trace(L, s0, s1, o, col, [period, duty] = [1, 1], { width = LINE, step = STEP, suits = null } = {}) {
     const places = [s0];
     for (let i = 0; i < L.n; i++) if (L.s[i] > s0 + 0.05 && L.s[i] < s1 - 0.05) places.push(L.s[i]);
     places.push(s1);
@@ -142,17 +163,17 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
           if (off > 0.04) break;
           to = j;
         }
-        strip(a.x, a.z, run[to].x, run[to].z, LINE, col, period, duty, a.s % period);
+        strip(a.x, a.z, run[to].x, run[to].z, width, col, period, duty, a.s % period);
         i = to;
       }
       run = [];
     };
     for (let i = 0; i + 1 < places.length; i++) {
-      const n = Math.max(1, Math.ceil((places[i + 1] - places[i]) / STEP));
+      const n = Math.max(1, Math.ceil((places[i + 1] - places[i]) / step));
       for (let k = i ? 1 : 0; k <= n; k++) {
         const s = places[i] + ((places[i + 1] - places[i]) * k) / n;
         linePoint(L, s, o, p);
-        if (isRoadClear(p.x, p.z, 0.12)) run.push({ x: p.x, z: p.z, s });
+        if ((!suits || suits(s)) && isRoadClear(p.x, p.z, 0.12)) run.push({ x: p.x, z: p.z, s });
         else draw();
       }
     }
@@ -191,13 +212,13 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
   // Where edge e's traffic stops (or gives way), and what its lanes are for
   function approach(e, left) {
     const L = e.line, s = e.len + 0.2, right = e.lanes[e.lanes.length - 1];
-    const marked = !!e.crossIn?.marked;
-    if (e.signal || e.priority > 0 || marked) {
+    const marked = !!e.crossIn?.marked, rule = yieldRule(e);
+    if (rule || marked) {
       // (a turning lane runs beside others on the same roadway: across just that)
       const from = left ?? reach(L, s, e.lanes[0], -1, e.slip ? 1.8 - e.lanes[0] : e.half + 1);
       const to = reach(L, s, right, 1, e.slip ? right + 1.8 : e.half + 1);
       const a = linePoint(L, s, from + 0.1, {}), b = linePoint(L, s, to, {});
-      if (e.signal) strip(a.x, a.z, b.x, b.z, 0.4, WHITE);
+      if (rule === 'signal' || rule === 'stop') strip(a.x, a.z, b.x, b.z, 0.4, WHITE);
       else strip(a.x, a.z, b.x, b.z, 0.3, WHITE, 0.9, 0.6);
     }
     if (e.lanes.length < 2 || e.len < 24 || !e.moves.some((m) => m.turn !== 'S')) return;
@@ -208,24 +229,33 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
   }
 
   for (const s of network.paintEdges) {
-    const [n0, n1] = s.lanes;
-    if (!(n0 + n1) || s.ring >= 0) continue;
+    const [n0, n1] = s.lanes, [ahead, against] = s.edges || [];
+    // (at the lights even a side street has its stop line)
+    const lights = [ahead, against].some((e) => e?.signal);
+    if (!(n0 + n1) || s.ring >= 0 || (s.rank > MARKED && !lights)) continue;
     const L = s.line, s0 = s.stops[0], s1 = L.len - s.stops[1];
-    const [ahead, against] = s.edges;
     // the gap between the lanes either way: where the centre line runs
     const middle = n0 && n1 ? (Math.min(...s.offsets[0]) + Math.max(...s.offsets[1].map((o) => -o))) / 2 : null;
-    if (s1 - s0 > 4) {
+    const dash = s.rank <= HIGHWAY ? FAST_DASH : LANE_DASH;
+    if (s1 - s0 > 4 && s.rank <= MARKED) {
       if (middle !== null && s.w >= 5.8) trace(L, s0, s1, middle, WHITE, s.rank <= MAIN ? undefined : LANE_DASH);
       // between lanes going the same way
       for (const [offsets, sign, edge] of [[s.offsets[0], 1, ahead], [s.offsets[1], -1, against]]) {
         for (let k = 0; k + 1 < offsets.length; k++) {
           const o = (sign * (offsets[k] + offsets[k + 1])) / 2;
           const solid = edge?.signal ? Math.min(SOLID_BEFORE, (s1 - s0) / 2) : 0;
-          trace(L, sign > 0 ? s0 : s0 + solid, sign > 0 ? s1 - solid : s1, o, WHITE, LANE_DASH);
+          trace(L, sign > 0 ? s0 : s0 + solid, sign > 0 ? s1 - solid : s1, o, WHITE, dash);
           if (solid) trace(L, sign > 0 ? s1 - solid : s0, sign > 0 ? s1 : s0 + solid, o, WHITE);
         }
       }
-      if (s.rank <= HIGHWAY && !s.slip) for (const side of [-1, 1]) trace(L, s0, s1, side * (s.half - 0.35), YELLOW);
+      // Yellow along the kerbs; where the opposite carriageway runs beside this one without a kerb between them, white
+      if (s.rank <= EDGED && !s.slip) {
+        for (const side of [-1, 1]) {
+          const kerb = (at) => !isRoadClear(linePoint(L, at, side * (s.half + 0.9), q).x, q.z, 0.1);
+          trace(L, s0, s1, side * (s.half - 0.35), YELLOW, undefined, { width: EDGE_LINE, step: 2 * STEP, suits: kerb });
+          if (side < 0 && !(n0 && n1)) trace(L, s0, s1, -(s.half - 0.2), WHITE, undefined, { step: 2 * STEP, suits: (at) => !kerb(at) });
+        }
+      }
     }
     if (ahead?.moves.length) approach(ahead, middle);
     if (against?.moves.length) approach(against, middle === null ? null : -middle);
@@ -236,9 +266,11 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
     if (c.marked) strip(c.ax, c.az, c.bx, c.bz, CROSSWALK - 0.2, WHITE, c.len / Math.round(c.len / 1.1), 0.5);
   }
 
+  paintKerbs(builder, network, BLACK_GAPS);
+
   const group = builder.build();
   scene.add(group);
   return group;
 }
 
-export { buildRoadPaint, createRoadPaintChunkBuilder };
+export { buildRoadPaint, createRoadPaintChunkBuilder, yieldRule };

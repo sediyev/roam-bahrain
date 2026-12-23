@@ -1,11 +1,14 @@
 import * as THREE from 'three/webgpu';
-import { Fn, color, float, fract, mix, mod, positionGeometry, step, uniform } from 'three/tsl';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { Fn, attribute, color, float, fract, max, mix, mod, step, uniform } from 'three/tsl';
 import { SIDEWALK_HEIGHT, SIGNAL_TIMING } from './city-config.js';
 import { linePoint } from './road-network.js';
+import {
+  PALE_STEEL, STEEL, beam, box, colored, createPropChunks, createStreetMaterial, merged, ngon, plate, shadowOf, tube
+} from './street-props.js';
+import { hashPos } from './random.js';
 
 // The traffic lights: for every approach that stops for them (edges with `signal`, see js/road-network.js) a pole on the
-// kerb beside its stop line, with an arm over the lanes of a wider road, and one across the junction, both facing the
+// kerb beside its stop line, with a mast arm over the lanes of a wider road, and one across the junction, both facing the
 // traffic; and a pedestrian signal at either end of the crossings there. They show what the cars and people obey: the
 // phases of SIGNAL_TIMING, on the shared clock, by the same axisIndex (0 the main road's phase, 1 the other's).
 
@@ -13,68 +16,133 @@ const INSET = 0.55; // m from the kerb to a pole
 const ROOM = 0.24; // half width of the place it takes
 const KERB_REACH = 4.6; // m from the middle of the nearest lane: a kerb further off is not beside it
 const ARM = 7.5; // m, the longest
-const ARM_Y = 6.1;
-const HEAD_Y = 5.42; // hanging from the arm
-const LOW_HEAD_Y = 3.95; // on the pole
-const WALK_Y = 3.15;
+const ARM_Y = 6.35;
+const HEAD_Y = 6.05; // on the arm
+const LOW_HEAD_Y = 3.6; // on the pole
+const WALK_Y = 2.55;
 const FAR = 60; // m from the stop line to the lights across the junction
 const SHARED = 1.6; // m: poles closer together are one
 const DECK = SIDEWALK_HEIGHT;
 
-// Signal head (origin at its centre): a black housing, a tunnel visor over each lens and a hanger, facing +z
-const HEAD_W = 0.4, HEAD_H = 1.12, HEAD_D = 0.28;
-const LENS_R = 0.145;
-const LENS_Y = [0.36, 0, -0.36]; // red, amber, green
+const LENS_R = 0.15;
+const LENS_Y = [0.4, 0, -0.4]; // red, amber, green
+const LENS_Z = 0.13;
+const WALK_LENS_Y = [0.15, -0.15]; // the red man standing, the green one walking
+const WALK_LENS_Z = 0.112;
+const UNLIT = 0.045; // of its colour, a dark lens
 
-/** Red, amber and green lenses, told apart by their height on the head; `main`: on the main road's phase */
-function createTrafficSignalLensMaterial(main, clock) {
-  const { cycle, avenueAmber, avenueRed, streetAmber } = SIGNAL_TIMING;
-  const mat = new THREE.MeshBasicNodeMaterial();
-  mat.colorNode = Fn(() => {
-    const t = mod(clock, cycle);
-    const y = positionGeometry.y;
-    const isRed = step(0.18, y);
-    const isGreen = float(1.0).sub(step(-0.18, y));
-    const isAmber = float(1.0).sub(isRed).mul(float(1.0).sub(isGreen));
-
-    // Main road: green, then amber from avenueAmber, red from avenueRed. The other: red until avenueRed, then green,
-    // amber from streetAmber
-    const green = main ? float(1.0).sub(step(avenueAmber, t)) : step(avenueRed, t).mul(float(1.0).sub(step(streetAmber, t)));
-    const amber = main ? step(avenueAmber, t).mul(float(1.0).sub(step(avenueRed, t))) : step(streetAmber, t);
-    const red = main ? step(avenueRed, t) : float(1.0).sub(step(avenueRed, t));
-
-    const lit = isRed.mul(red).add(isAmber.mul(amber)).add(isGreen.mul(green));
-    const hue = mix(mix(color(0x18ff68), color(0xffaa10), isAmber), color(0xff2424), isRed);
-    return mix(color(0x14181e), hue.mul(1.35), lit);
+/**
+ * Every lamp of the signals in one material: its colour, and in `phase` when it burns, [from, steady, until]: seconds into
+ * the cycle, and for how long after that steadily and then blinking.
+ */
+function createLampMaterial(clock) {
+  const material = new THREE.MeshBasicNodeMaterial();
+  const phase = attribute('phase', 'vec3');
+  material.colorNode = Fn(() => {
+    const t = mod(clock.sub(phase.x).add(SIGNAL_TIMING.cycle), SIGNAL_TIMING.cycle);
+    const steady = float(1.0).sub(step(phase.y, t));
+    const blinking = float(1.0).sub(step(phase.z, t)).mul(step(0.5, fract(clock)));
+    return attribute('color', 'vec4').rgb.mul(mix(UNLIT, 1.4, max(steady, blinking)));
   })();
-  return mat;
+  return material;
 }
 
-/** Pedestrian signal for walking alongside the main road's traffic (or the other's): WALK, a flashing hand, a steady hand */
-function createWalkSignalMaterial(main, clock) {
+/** `phase` as above of the red, amber and green lamps, and of the red and green man beside the traffic on `axis` */
+function phasesOf(axis) {
   const { cycle, avenueAmber, avenueRed, streetAmber, walk } = SIGNAL_TIMING;
-  const from = main ? 0 : avenueRed, until = (main ? avenueAmber : streetAmber) - from;
-  const mat = new THREE.MeshBasicNodeMaterial();
-  mat.colorNode = Fn(() => {
-    const t = mod(clock.add(cycle - from), cycle);
-    const isWalk = float(1.0).sub(step(walk, t));
-    const isFlashing = step(walk, t).mul(float(1.0).sub(step(until, t)));
-    const handLit = float(1.0).sub(isFlashing.mul(step(0.5, fract(t))));
-    const hand = mix(color(0x14181e), color(0xff5518), handLit);
-    return mix(hand, color(0xf4f9ff), isWalk);
-  })();
-  return mat;
+  const [from, amber, red] = axis ? [avenueRed, streetAmber, cycle] : [0, avenueAmber, avenueRed];
+  const steady = (start, end) => [start, end - start, 0];
+  return {
+    traffic: [steady(red % cycle, (red % cycle) + cycle - (red - from)), steady(amber, red), steady(from, amber)],
+    walk: [steady(amber, amber + cycle - (amber - from)), [from, walk, amber - from]]
+  };
+}
+
+/** A figure about 0.24 m tall, standing or walking, as flat outlines */
+function person(walking) {
+  const limb = (x0, y0, x1, y1, w) => {
+    const l = Math.hypot(x1 - x0, y1 - y0), nx = ((y1 - y0) / l) * w, ny = (-(x1 - x0) / l) * w;
+    return [[x0 - nx, y0 - ny], [x0 + nx, y0 + ny], [x1 + nx, y1 + ny], [x1 - nx, y1 - ny]].reverse();
+  };
+  const head = ngon(8, 0.024).map(([x, y]) => [x, y + 0.092]);
+  if (!walking) {
+    return [head, limb(0, 0.062, 0, -0.03, 0.027), limb(-0.016, -0.02, -0.016, -0.115, 0.011), limb(0.016, -0.02, 0.016, -0.115, 0.011),
+      limb(-0.038, 0.058, -0.04, -0.03, 0.008), limb(0.038, 0.058, 0.04, -0.03, 0.008)];
+  }
+  return [head, limb(-0.002, 0.062, 0.004, -0.03, 0.021), limb(0.002, -0.02, -0.045, -0.112, 0.012), limb(0.006, -0.02, 0.03, -0.066, 0.012),
+    limb(0.03, -0.062, 0.034, -0.115, 0.01), limb(-0.004, 0.055, -0.05, 0.0, 0.009), limb(0.004, 0.055, 0.05, 0.01, 0.009)];
+}
+
+/** The pieces, facing +z: `head` (origin at its centre) and its lamps per axis, `walk` and its figures per axis */
+function createSignalModels() {
+  const black = 0x15171a, white = 0xe9e9e4, hood = [];
+  for (const y of LENS_Y) { // open below
+    const visor = new THREE.CylinderGeometry(LENS_R + 0.03, LENS_R + 0.03, 0.22, 10, 1, true, Math.PI / 2 - 0.35, Math.PI + 0.7);
+    const inside = visor.clone().scale(0.97, 1, 0.97);
+    inside.index.array.reverse();
+    inside.attributes.normal.array.forEach((v, i, a) => { a[i] = -v; });
+    for (const g of [visor, inside]) hood.push(colored(g.rotateX(Math.PI / 2).translate(0, y, LENS_Z + 0.1), black));
+  }
+  const lamps = (shapes, phases) => {
+    const parts = shapes.map(([geometry, hex], i) => {
+      const n = geometry.attributes.position.count, phase = new Float32Array(n * 3);
+      for (let k = 0; k < n; k++) phase.set(phases[i], k * 3);
+      geometry.setAttribute('phase', new THREE.BufferAttribute(phase, 3));
+      return colored(geometry, hex);
+    });
+    for (const g of parts) g.deleteAttribute('normal');
+    return merged(parts);
+  };
+  const sheet = (w, h) => [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]];
+  const disc = (y) => new THREE.CircleGeometry(LENS_R, 14).translate(0, y, LENS_Z);
+  const man = (walking, y) => merged(person(walking).map((outline) => plate(outline, WALK_LENS_Z, 0).translate(0, y, 0)));
+  const axes = [0, 1].map(phasesOf);
+  return {
+    // A black board with a white border on its front behind the three lamps
+    head: merged([
+      box(0.74, 1.5, 0.02, 0, 0, 0, black), plate(sheet(0.74, 1.5), 0.012, white), plate(sheet(0.66, 1.42), 0.017, black),
+      box(0.4, 1.24, 0.13, 0, 0, 0.055, black), ...hood
+    ]),
+    lamps: axes.map(({ traffic }) => lamps([[disc(LENS_Y[0]), 0xff2a22], [disc(LENS_Y[1]), 0xffa512], [disc(LENS_Y[2]), 0x19f07a]], traffic)),
+    walk: merged([
+      box(0.32, 0.64, 0.2, 0, 0, 0, black), box(0.34, 0.02, 0.12, 0, 0.32, 0.15, black), box(0.34, 0.02, 0.12, 0, 0.01, 0.15, black)
+    ]),
+    men: axes.map(({ walk }) => lamps([[man(false, WALK_LENS_Y[0]), 0xff2a22], [man(true, WALK_LENS_Y[1]), 0x19f07a]], walk))
+  };
+}
+
+/**
+ * Finds places for poles on the kerbs of `network`: { standsAt(x, z): is there room for one, beside(e, s, o, side, most,
+ * inset) } , the latter a place on the kerb to the right (side 1) or left of lane offset `o` of edge e, near s metres
+ * along it: { x, z, dx, dz (e's direction there), out (m from the middle of the lane) }, or null.
+ */
+function createKerbside({ onSidewalk, kerbDistance, walkable }) {
+  const p = { x: 0, z: 0, dx: 0, dz: 1 };
+  const standsAt = (x, z) => onSidewalk(x, z) && kerbDistance(x, z, 0.4) > 0.35 && walkable(x - ROOM, x + ROOM, z - ROOM, z + ROOM);
+  function beside(e, s, o, side, most = KERB_REACH, insets = [INSET, INSET + 0.5, INSET + 1], accept = standsAt) {
+    for (const back of [0, 1, 2, 3, 4.5, 6, -5.5, -7]) { // (or beyond the crossing)
+      linePoint(e.line, s - back * Math.sign(s - e.len / 2 || 1), o, p);
+      const rx = -p.dz * side, rz = p.dx * side;
+      let out = 1;
+      while (out < most && !onSidewalk(p.x + rx * out, p.z + rz * out)) out += 0.15;
+      if (out >= most) continue;
+      for (const inset of insets) {
+        const x = p.x + rx * (out + inset), z = p.z + rz * (out + inset);
+        if (accept(x, z, p.dx, p.dz)) return { x, z, dx: p.dx, dz: p.dz, out: out + inset };
+      }
+    }
+    return null;
+  }
+  return { standsAt, beside };
 }
 
 /**
  * Where everything goes, from the network alone: { poles: [{ x, z, height, arm }], heads: [{ x, y, z, nx, nz (the way it
  * faces), axis, edge }], walks: [{ x, y, z, nx, nz, axis }] (axis: of the traffic people walk alongside) }
  */
-function placeSignals({ edges, crossings, onSidewalk, kerbDistance, walkable }) {
+function placeSignals(network) {
+  const { edges, crossings } = network, { standsAt, beside } = createKerbside(network);
   const poles = [], heads = [], walks = [];
-  const p = { x: 0, z: 0, dx: 0, dz: 1 };
-
-  const standsAt = (x, z) => onSidewalk(x, z) && kerbDistance(x, z, 0.4) > 0.35 && walkable(x - ROOM, x + ROOM, z - ROOM, z + ROOM);
   const near = (x, z, r) => poles.find((q) => Math.hypot(q.x - x, q.z - z) < r);
   function pole(x, z, height) {
     let q = near(x, z, SHARED);
@@ -83,28 +151,11 @@ function placeSignals({ edges, crossings, onSidewalk, kerbDistance, walkable }) 
     return q;
   }
 
-  // A place on the kerb to the right (side 1) or left of lane `o` of edge e, near s: { x, z, dx, dz (e's direction there),
-  // out (m from the middle of the lane) }, or null
-  function beside(e, s, o, side, most = KERB_REACH) {
-    for (const back of [0, 1, 2, 3, 4.5, 6, -5.5, -7]) { // (or beyond the crossing)
-      linePoint(e.line, s - back * Math.sign(s - e.len / 2 || 1), o, p);
-      const rx = -p.dz * side, rz = p.dx * side;
-      let out = 1;
-      while (out < most && !onSidewalk(p.x + rx * out, p.z + rz * out)) out += 0.15;
-      if (out >= most) continue;
-      for (const extra of [INSET, INSET + 0.5, INSET + 1]) {
-        const x = p.x + rx * (out + extra), z = p.z + rz * (out + extra);
-        if (standsAt(x, z)) return { x, z, dx: p.dx, dz: p.dz, out: out + extra };
-      }
-    }
-    return null;
-  }
-
   // A head on the pole itself, in front of it as the traffic sees it, unless one there already tells them the same
   function lowHead(q, nx, nz, edge) {
     const axis = edge.axisIndex;
     if (heads.some((h) => h.pole === q && h.y === LOW_HEAD_Y && h.axis === axis && h.nx * nx + h.nz * nz > 0.85)) return;
-    heads.push({ x: q.x + nx * 0.3, y: LOW_HEAD_Y, z: q.z + nz * 0.3, nx, nz, axis, edge, pole: q });
+    heads.push({ x: q.x + nx * 0.1, y: LOW_HEAD_Y, z: q.z + nz * 0.1, nx, nz, axis, edge, pole: q });
   }
 
   const approaches = edges.filter((e) => e.signal && e.moves.length);
@@ -125,7 +176,10 @@ function placeSignals({ edges, crossings, onSidewalk, kerbDistance, walkable }) 
     const ax = at.dz * side, az = -at.dx * side;
     q.arm = { ax, az, len: reach + 0.3 };
     q.height = ARM_Y + 0.4;
-    heads.push({ x: q.x + ax * reach, y: HEAD_Y, z: q.z + az * reach, nx: -at.dx, nz: -at.dz, axis: e.axisIndex, edge: e, pole: q });
+    heads.push({
+      x: q.x + ax * reach - at.dx * 0.08, y: HEAD_Y, z: q.z + az * reach - at.dz * 0.08,
+      nx: -at.dx, nz: -at.dz, axis: e.axisIndex, edge: e, pole: q
+    });
   }
 
   // Across the junction, where the traffic going straight on (or most nearly so) leaves it
@@ -157,79 +211,61 @@ function placeSignals({ edges, crossings, onSidewalk, kerbDistance, walkable }) 
         const px = x + ox * INSET - oz * along, pz = z + oz * INSET + ox * along;
         if (!q && standsAt(px, pz)) q = pole(px, pz, WALK_Y + 0.35);
       }
-      if (q) walks.push({ x: q.x - ox * 0.24, y: WALK_Y, z: q.z - oz * 0.24, nx: -ox, nz: -oz, axis: 1 - c.axisIndex, pole: q, crossing: c });
+      if (q) walks.push({ x: q.x - ox * 0.17, y: WALK_Y, z: q.z - oz * 0.17, nx: -ox, nz: -oz, axis: 1 - c.axisIndex, pole: q, crossing: c });
     }
   }
   return { poles, heads, walks };
 }
 
+/** A pole `height` tall, its foot 0.1 m in the ground: plain grey, or `striped` black and white as high as people reach */
+function createPole(height, striped) {
+  const parts = [box(0.34, 0.12, 0.34, 0, 0.02, 0, STEEL, 0.8)], STRIPE = 0.4, stripes = striped ? 6 : 0;
+  for (let i = 0; i < stripes; i++) parts.push(tube(0.075, 0.075, STRIPE, 0, i * STRIPE, 0, i % 2 ? 0xe6e5df : 0x1d1f21, 0, 10, true));
+  parts.push(tube(0.055, 0.075, height - stripes * STRIPE + 0.1, 0, stripes * STRIPE - (striped ? 0 : 0.1), 0, PALE_STEEL, 0.8, 10, true));
+  parts.push(tube(0.02, 0.06, 0.05, 0, height, 0, STEEL, 0.8));
+  return merged(parts);
+}
+
+/** The signals of `network`: see drawSignals */
+const buildTrafficSignals = (scene, network) => drawSignals(scene, placeSignals(network));
+
 /**
- * Builds them. Returns { group, colliders (one per pole), clock } : set clock.value to the traffic's time every frame.
+ * Builds what placeSignals() gives. Returns { group, colliders (one per pole), clock } : set clock.value to the traffic's
+ * time every frame.
  */
-function buildTrafficSignals(scene, network) {
-  const { poles, heads, walks } = placeSignals(network);
+function drawSignals(scene, { poles, heads, walks }) {
   const group = new THREE.Group();
   group.name = 'TrafficSignals';
   const clock = uniform(0);
+  const models = createSignalModels();
+  const bodies = createPropChunks('SignalPosts', createStreetMaterial(), { cell: 480, cullDistance: 700 });
+  // (lit, they read from farther away)
+  const lamps = createPropChunks('SignalLamps', createLampMaterial(clock), { cell: 480, cullDistance: 1000, castShadow: false });
 
-  const metal = new THREE.MeshStandardNodeMaterial({ color: 0x3b4046, roughness: 0.45, metalness: 0.78 });
-  const housing = new THREE.MeshStandardNodeMaterial({
-    color: 0x16181a, roughness: 0.5, metalness: 0.2,
-    side: THREE.DoubleSide // the tunnel visors are open half-tubes
-  });
-  const lenses = [true, false].map((main) => createTrafficSignalLensMaterial(main, clock));
-  const panels = [true, false].map((main) => createWalkSignalMaterial(main, clock));
-
-  const poleGeo = new THREE.CylinderGeometry(0.8, 1, 1, 12).translate(0, 0.5, 0);
-  const armGeo = new THREE.BoxGeometry(1, 1, 1).translate(0.5, 0, 0);
-  const headGeo = mergeGeometries([
-    new THREE.BoxGeometry(HEAD_W, HEAD_H, HEAD_D),
-    new THREE.BoxGeometry(0.07, 0.2, 0.07).translate(0, HEAD_H / 2 + 0.1, 0),
-    ...LENS_Y.map((y) => new THREE.CylinderGeometry(LENS_R + 0.03, LENS_R + 0.03, 0.24, 14, 1, true, Math.PI / 2, Math.PI)
-      .rotateX(Math.PI / 2).translate(0, y, HEAD_D / 2 + 0.12))
-  ]);
-  const lensGeo = mergeGeometries(LENS_Y.map((y) => new THREE.CircleGeometry(LENS_R, 18).translate(0, y, HEAD_D / 2 + 0.004)));
-  const walkGeo = new THREE.BoxGeometry(0.34, 0.4, 0.24);
-  const panelGeo = new THREE.PlaneGeometry(0.27, 0.31).translate(0, 0, 0.125);
-
-  const dummy = new THREE.Object3D();
-  function instances(name, geometry, material, items, place) {
-    if (!items.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
-    mesh.name = name;
-    items.forEach((item, i) => {
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      place(item);
-      dummy.updateMatrix();
-      mesh.setMatrixAt(i, dummy.matrix);
-    });
-    mesh.castShadow = mesh.receiveShadow = !material.isMeshBasicNodeMaterial;
-    group.add(mesh);
+  const poleModels = new Map();
+  for (const { x, z, height, arm } of poles) {
+    // The poles of one junction are all of a kind
+    const striped = hashPos(Math.round(x / 90), 7, Math.round(z / 90)) < 0.4, key = `${height.toFixed(2)},${striped}`;
+    if (!poleModels.has(key)) poleModels.set(key, [createPole(height - DECK, striped), shadowOf([[0.13, height, 0.13, 0, height / 2, 0]])]);
+    const [model, shadow] = poleModels.get(key);
+    bodies.add(model, x, DECK, z, 0, shadow);
+    if (arm) bodies.add(beam([0, 0, 0], [arm.len, 0.12, 0], 0.06, 0.04, PALE_STEEL, 0.8, 8), x, ARM_Y, z, Math.atan2(-arm.az, arm.ax));
   }
-  const facing = ({ x, y, z, nx, nz }) => {
-    dummy.position.set(x, y, z);
-    dummy.rotation.y = Math.atan2(nx, nz);
+  const place = (items, body, faces, shadow) => {
+    for (const { x, y, z, nx, nz, axis } of items) {
+      const yaw = Math.atan2(nx, nz);
+      bodies.add(body, x, y, z, yaw, shadow);
+      lamps.add(faces[axis], x, y, z, yaw);
+    }
   };
-  instances('SignalPoles', poleGeo, metal, poles, ({ x, z, height }) => {
-    dummy.position.set(x, DECK - 0.1, z);
-    dummy.scale.set(0.1, height - DECK + 0.1, 0.1);
-  });
-  instances('SignalArms', armGeo, metal, poles.filter((q) => q.arm), ({ x, z, arm }) => {
-    dummy.position.set(x, ARM_Y, z);
-    dummy.rotation.y = Math.atan2(-arm.az, arm.ax);
-    dummy.scale.set(arm.len, 0.11, 0.11);
-  });
-  instances('SignalHeads', headGeo, housing, heads, facing);
-  instances('WalkSignals', walkGeo, housing, walks, facing);
-  for (const axis of [0, 1]) {
-    instances('SignalLenses', lensGeo, lenses[axis], heads.filter((h) => h.axis === axis), facing);
-    instances('WalkPanels', panelGeo, panels[axis], walks.filter((w) => w.axis === axis), facing);
-  }
+  place(heads, models.head, models.lamps, shadowOf([[0.74, 1.5, 0.05, 0, 0, 0]]));
+  place(walks, models.walk, models.men, shadowOf([[0.32, 0.64, 0.2, 0, 0, 0]]));
+  bodies.build(group);
+  lamps.build(group);
 
   const colliders = poles.map(({ x, z, height }) => ({ minX: x - 0.12, maxX: x + 0.12, minZ: z - 0.12, maxZ: z + 0.12, minY: 0, maxY: height }));
   scene.add(group);
   return { group, colliders, clock };
 }
 
-export { buildTrafficSignals, placeSignals };
+export { buildTrafficSignals, createKerbside, drawSignals, placeSignals };

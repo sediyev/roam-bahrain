@@ -5,19 +5,23 @@ import {
 } from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
+import { BUS_STOPS } from './street-geodata.js';
 
-// Where the street lamps, benches and other furniture stand, worked out from the kerb outlines (BLOCKS), the roads and
+// Where the street lamps, benches, skips, bus shelters and railings stand, worked out from the kerb outlines (BLOCKS), the roads and
 // the ground cover. Pure geometry: street-details.js builds the meshes, tree-placements.js uses the kerb lookups.
 
 const LAMP_INSET = 0.6; // pole centre to kerb
 const POLE_ROOM = 0.25; // half width a pole needs clear of buildings
 const MAIN_RANK = 4; // tertiary roads and up are lit as main roads
 const LAMPS = {
-  main: { height: 8.4, arm: 2.4, spacing: 32 },
-  street: { height: 6.2, arm: 1.5, spacing: 40 }, // narrow streets: lower, with a short arm
-  twin: { height: 9.2, overRoad: 1.5 } // on medians, an arm over each carriageway
+  main: { height: 9.9, arm: 2.2, spacing: 32 },
+  street: { height: 7.5, arm: 1.65, spacing: 40 }, // narrow streets: lower, with a short arm
+  twin: { height: 11.4, arms: [2.3, 3.4] }, // on medians, an arm towards each carriageway, as long as it takes up to that
+  quad: { height: 14, arm: 1.2 } // on wide medians, a mast with a cross of four lamps
 };
-const MEDIAN_WIDTH = [1.6, 8]; // m: narrower has no room for a pole, on wider ones each carriageway has its own lamps
+const MEDIAN_WIDTH = [1.6, 8, 14]; // m: narrower has no room for a pole, twins up to the second, masts up to the last
+const LIGHT = { led: 0xfff4e2, sodium: 0xffb765 }; // the newer white lamps and the older orange ones
+const SODIUM_SHARE = [0.1, 0.1, 0.15, 0.2, 0.3, 0.45, 0.5, 0.5]; // of the roads, by rank
 const DOORWAY = 1.2; // kept clear beyond the rounded corners (3 m) of a junction
 const SLIDES = [0, 3, -3, 6, -6, 9, -9]; // a lamp moves this far along its road when its place is taken
 
@@ -161,65 +165,76 @@ function measure(pts) {
   };
 }
 
+/** The colour of the lamps along a road, the same for all of it */
+function lightOf({ name, rank, pts }) {
+  let hash = name ? 0 : Math.round(pts[0].x * 7 + pts[0].z);
+  for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) % 65521;
+  return hashPos(hash, 3, rank) < SODIUM_SHARE[rank] ? LIGHT.sodium : LIGHT.led;
+}
+
 /**
  * Street lamps, first where they are mapped, then along the kerbs of every road, main roads first: both sides of wide
- * roads, alternate sides of narrow ones, twin-armed on the medians. `room(x, z, r, height)`: is a square of half width r
- * free of buildings up to that height? Returns [{ kind, x, y, z, height, arms: [{ dx, dz, length }] }], (dx, dz) pointing
- * over the road.
+ * roads, alternate sides of narrow ones, twin-armed or with four heads on the medians. `room(x, z, r, height)`: is a
+ * square of half width r free of buildings up to that height? Returns [{ kind, x, y, z, height, color, arms: [{ dx, dz,
+ * length, aim }] }], (dx, dz) pointing over the road, `length` metres to the lamp and `aim` to the middle of its light.
  */
 function placeLamps(room) {
   const lamps = [], spots = createSpots();
-  const add = (kind, x, y, z, arms) => {
-    lamps.push({ kind, x, y, z, height: LAMPS[kind].height, arms });
+  const add = (kind, road, x, y, z, arms) => {
+    for (const arm of arms) arm.aim ??= arm.length + 0.8; // a little farther out, at the middle of the carriageway
+    lamps.push({ kind, x, y, z, height: LAMPS[kind].height, color: lightOf(road), arms });
     spots.add(x, z);
     return true;
   };
+  const kindOn = (road) => (road.rank <= MAIN_RANK ? 'main' : 'street');
   const overRoad = (x, z) => !blockAt(x, z) && onGround(x, z, 0.5);
   // A pole 0.6 m inside the kerb with its arm square to it; `spare`: with this much room round it
-  const besideKerb = (kind, edge, kx, kz, apart, spare = 0) => {
-    const x = kx + edge.nx * LAMP_INSET, z = kz + edge.nz * LAMP_INSET, { arm, height } = LAMPS[kind];
+  const besideKerb = (road, edge, kx, kz, apart, spare = 0) => {
+    const x = kx + edge.nx * LAMP_INSET, z = kz + edge.nz * LAMP_INSET, kind = kindOn(road), { arm, height } = LAMPS[kind];
     const kerb = kerbs.nearest(x, z, 2);
     if (!kerb || kerb.distance < LAMP_INSET - 0.05 || blockAt(x, z) !== edge.block) return false;
     if (spots.near(x, z, apart).length || !room(x, z, POLE_ROOM + spare, height)) return false;
     if (!overRoad(x - edge.nx * (arm + 0.4), z - edge.nz * (arm + 0.4))) return false;
-    return add(kind, x, SIDEWALK_HEIGHT, z, [{ dx: -edge.nx, dz: -edge.nz, length: arm }]);
+    return add(kind, road, x, SIDEWALK_HEIGHT, z, [{ dx: -edge.nx, dz: -edge.nz, length: arm }]);
   };
-  const kindOn = (road) => (road.rank <= MAIN_RANK ? 'main' : 'street');
 
   for (const [x, z] of GEO.lamps) {
     const kerb = kerbs.nearest(x, z, 5), near = kerb && roadNear(kerb.x, kerb.z);
-    if (near && near.distance < 2) besideKerb(kindOn(near.road), kerb.edge, kerb.x, kerb.z, 8);
+    if (near && near.distance < 2) besideKerb(near.road, kerb.edge, kerb.x, kerb.z, 8);
   }
 
   const besideRoad = (road, p, side, spare) => {
     const nx = -p.dz * side, nz = p.dx * side, kind = kindOn(road), apart = LAMPS[kind].spacing * 0.55;
     if (atCorner(p.x, p.z) || crossings.near(p.x, p.z, 4).length) return false;
-    const [kerb, far] = kerbs.cast(p.x, p.z, nx, nz, road.w / 2 + 3 + MEDIAN_WIDTH[1]);
+    const [kerb, far] = kerbs.cast(p.x, p.z, nx, nz, road.w / 2 + 3 + MEDIAN_WIDTH[2]);
     if (!kerb || kerb.t > road.w / 2 + 3) {
       // A bridge has no kerbs: on the edge of its deck, a metre wider than the roadway
       const out = road.w / 2 + 0.55, x = p.x + nx * out, z = p.z + nz * out;
       if (blockAt(x, z) || !onGround(x, z, 0.2) || onGround(x, z, 1.6) || spots.near(x, z, apart).length) return false;
       if (roadNear(x, z)?.distance < 0.25) return false;
-      return add(kind, x, 0, z, [{ dx: -nx, dz: -nz, length: LAMPS[kind].arm }]);
+      return add(kind, road, x, 0, z, [{ dx: -nx, dz: -nz, length: LAMPS[kind].arm }]);
     }
     const { edge } = kerb;
     if (edge.nx * nx + edge.nz * nz < 0.85) return false; // a corner or a bay, not a kerb along this road
     const width = far && far.edge.block === edge.block ? far.t - kerb.t : Infinity;
-    if (width <= MEDIAN_WIDTH[1]) {
+    if (width <= MEDIAN_WIDTH[road.rank <= 3 ? 2 : 1]) {
       const parallel = (s) => s.road !== road && Math.abs(s.dx * p.dx + s.dz * p.dz) > 0.9;
       const beyond = roadNear(p.x + nx * (far.t + 2), p.z + nz * (far.t + 2), 16, parallel);
       if (beyond && beyond.distance < 0.5 && Math.min(road.w, beyond.road.w) >= 6) {
         if (width < MEDIAN_WIDTH[0]) return false;
-        const t = kerb.t + width / 2, x = p.x + nx * t, z = p.z + nz * t, length = width / 2 + LAMPS.twin.overRoad;
+        const t = kerb.t + width / 2, x = p.x + nx * t, z = p.z + nz * t, median = width > MEDIAN_WIDTH[1] ? 'quad' : 'twin';
         if (kerbs.nearest(x, z, width / 2 - 0.3)) return false; // at a pointed end
-        if (spots.near(x, z, apart).length || !room(x, z, POLE_ROOM, LAMPS.twin.height)) return false;
-        if (!overRoad(x + nx * length, z + nz * length) || !overRoad(x - nx * length, z - nz * length)) return false;
-        return add('twin', x, SIDEWALK_HEIGHT, z, [{ dx: nx, dz: nz, length }, { dx: -nx, dz: -nz, length }]);
+        if (spots.near(x, z, apart).length || !room(x, z, POLE_ROOM, LAMPS[median].height)) return false;
+        const [least, most] = LAMPS.twin.arms;
+        const length = median === 'quad' ? LAMPS.quad.arm : Math.min(most, Math.max(least, width / 2 + 1.3));
+        const aims = [beyond.road.w, road.w].map((w) => width / 2 + Math.min(w / 2, 4));
+        if (!overRoad(x + nx * aims[0], z + nz * aims[0]) || !overRoad(x - nx * aims[1], z - nz * aims[1])) return false;
+        return add(median, road, x, SIDEWALK_HEIGHT, z, [{ dx: nx, dz: nz, length, aim: aims[0] }, { dx: -nx, dz: -nz, length, aim: aims[1] }]);
       }
     }
     const kx = p.x + nx * kerb.t, kz = p.z + nz * kerb.t;
     if (groundKindAt(kx + edge.nx * 3, kz + edge.nz * 3) === 'service') return false; // a driveway
-    return besideKerb(kind, edge, kx, kz, apart, spare);
+    return besideKerb(road, edge, kx, kz, apart, spare);
   };
 
   for (const road of [...ROADS].sort((a, b) => a.rank - b.rank)) {
@@ -243,11 +258,13 @@ function placeLamps(room) {
 // Half extents of the furniture's footprints: across (x) and deep (z), facing +z
 const FURNITURE = {
   bench: { hx: 0.9, hz: 0.35 },
+  shade: { hx: 1.45, hz: 0.9, height: 3 }, // a bench under a canopy
   bin: { hx: 0.25, hz: 0.25 },
-  planter: { hx: 0.65, hz: 0.65 },
+  planter: { hx: 0.62, hz: 0.62 },
   bollard: { hx: 0.08, hz: 0.08 },
-  hydrant: { hx: 0.18, hz: 0.18 },
-  post: { hx: 0.2, hz: 0.2 } // globe lamp
+  post: { hx: 0.2, hz: 0.2, height: 4.2 }, // globe lamp
+  skip: { hx: 0.7, hz: 0.52 },
+  shelter: { hx: 2.42, hz: 0.92, height: 3 } // at a bus stop
 };
 const BOLLARD_STEP = 1.8;
 const SQUARE_STEP = 13; // grid of the plazas and lawns
@@ -255,7 +272,8 @@ const SQUARE_STEP = 13; // grid of the plazas and lawns
 const onBorder = (x, z) => x < ZONE.minX + 1 || x > ZONE.maxX - 1 || z < ZONE.minZ + 1 || z > ZONE.maxZ - 1;
 
 /**
- * Furniture of the parks, the plazas and the waterfront, bollards where a plaza meets a road and a few hydrants.
+ * Furniture of the parks, the plazas and the waterfront, bollards where a plaza meets a road, shelters at the bus stops
+ * and waste skips along the residential streets.
  * `room` as for placeLamps(); `taken`: things to stay clear of, [{ x, z, r }]. Returns [{ kind, x, y, z, yaw }], facing
  * (sin yaw, cos yaw).
  */
@@ -263,7 +281,7 @@ function placeFurniture(room, taken = []) {
   const items = [], spots = createSpots();
   for (const t of taken) spots.add(t.x, t.z, t.r);
   const add = (kind, x, z, fx, fz) => {
-    const { hx, hz } = FURNITURE[kind], r = Math.hypot(hx, hz), block = blockAt(x, z);
+    const { hx, hz, height = 1.5 } = FURNITURE[kind], r = Math.hypot(hx, hz), block = blockAt(x, z);
     if (!block) return false;
     const kerb = kerbs.nearest(x, z, r + 0.3);
     if (kerb && kerb.distance < Math.min(r, 0.3) + 0.15) return false;
@@ -271,7 +289,7 @@ function placeFurniture(room, taken = []) {
       if (blockAt(x + u * fz + v * fx, z - u * fx + v * fz) !== block) return false;
     }
     if (spots.near(x, z, r + 2).some((s) => Math.hypot(s.x - x, s.z - z) < s.item + r)) return false;
-    if (!room(x, z, r + 0.2, kind === 'post' ? 4.2 : 1.5)) return false;
+    if (!room(x, z, r + 0.2, height)) return false;
     items.push({ kind, x, y: SIDEWALK_HEIGHT, z, yaw: Math.atan2(fx, fz) });
     spots.add(x, z, r + (kind === 'bollard' ? 0.1 : 0.5));
     return true;
@@ -280,15 +298,17 @@ function placeFurniture(room, taken = []) {
   const bench = (x, z, fx, fz) => {
     if (add('bench', x, z, fx, fz) && hashPos(x, 2, z) < 0.4) add('bin', x + fz * 1.9, z - fx * 1.9, fx, fz);
   };
+  placeShelters(add);
   furnishWaterfront(add, bench);
   furnishParks(bench);
   furnishSquares(add, bench);
   placeBollards(add);
-  placeHydrants(add);
+  placeSkips(add);
   return items;
 }
 
-// Where the ground ends in water in front of paving, a plaza or a lawn: lamps and benches looking out to sea
+// Where the ground ends in water in front of paving, a plaza or a lawn: lamps and benches looking out to sea, every
+// other one in the shade
 function furnishWaterfront(add, bench) {
   const inviting = (x, z) => ['plaza', 'paved', 'grass'].includes(groundKindAt(x, z));
   for (const ring of GROUND.flatMap((p) => [p.outer, ...p.holes])) {
@@ -303,7 +323,7 @@ function furnishWaterfront(add, bench) {
       const x = p.x + nx * 1.9, z = p.z + nz * 1.9;
       if (k % 3 === 0) add('post', x, z, nx, nz);
       else if (k % 6 === 4) add('planter', x, z, nx, nz);
-      else bench(x, z, -nx, -nz);
+      else if (k % 3 !== 2 || !add('shade', x + nx * 0.3, z + nz * 0.3, -nx, -nz)) bench(x, z, -nx, -nz);
     }
   }
 }
@@ -383,18 +403,86 @@ function placeBollards(add) {
   }
 }
 
-// Hydrants: a few along the main roads through built-up blocks
-function placeHydrants(add) {
+// Shelters at the mapped bus stops, on the kerb beside them, looking onto the road
+function placeShelters(add) {
+  for (const [sx, sz] of BUS_STOPS) {
+    const kerb = kerbs.nearest(sx, sz, 16);
+    if (!kerb) continue;
+    const { dx, dz, nx, nz } = kerb.edge, back = FURNITURE.shelter.hz + 0.45;
+    [0, 3, -3, 6, -6, 10, -10, 15, -15].some((slide) => {
+      const x = kerb.x + dx * slide + nx * back, z = kerb.z + dz * slide + nz * back, road = roadNear(kerb.x + dx * slide, kerb.z + dz * slide);
+      return road?.distance < 2 && !atCorner(x, z) && !crossings.near(x, z, 6).length && add('shelter', x, z, -nx, -nz);
+    });
+  }
+}
+
+// Waste skips at the kerb of the residential streets
+function placeSkips(add) {
   for (const road of ROADS) {
-    if (road.rank < 2 || road.rank > MAIN_RANK) continue;
+    if (road.rank < 5 || road.w < 4.5) continue;
     const line = measure(road.pts);
-    for (let s = 40; s < line.length; s += 240) {
-      const p = line.at(s), [kerb] = kerbs.cast(p.x, p.z, -p.dz, p.dx, road.w / 2 + 2);
-      if (!kerb || atCorner(p.x, p.z)) continue;
-      const { nx, nz } = kerb.edge, x = p.x - p.dz * kerb.t, z = p.z + p.dx * kerb.t;
-      if (groundKindAt(x + nx * 3, z + nz * 3) === 'paved') add('hydrant', x + nx * 0.5, z + nz * 0.5, -nx, -nz);
+    for (let s = 20 + 30 * hashPos(road.pts[0].x, 5, road.pts[0].z), k = 0; s < line.length - 8; s += 95, k++) {
+      const p = line.at(s), first = hashPos(p.x, 6, p.z) < 0.5 ? 1 : -1;
+      if (atCorner(p.x, p.z) || crossings.near(p.x, p.z, 6).length) continue;
+      [first, -first].some((side) => {
+        const [kerb] = kerbs.cast(p.x, p.z, -p.dz * side, p.dx * side, road.w / 2 + 3);
+        if (!kerb) return false;
+        const { nx, nz } = kerb.edge, x = p.x - p.dz * side * kerb.t, z = p.z + p.dx * side * kerb.t;
+        return add('skip', x + nx * 0.95, z + nz * 0.95, -nx, -nz);
+      });
     }
   }
 }
 
-export { FURNITURE, MAIN_RANK, createSpots, createKerbs, kerbs, roadNear, placeLamps, placeFurniture };
+const RAILING = 2; // m, a panel
+const RAILED = 55; // m from a junction or crossing: how far people would else walk over the road
+
+/**
+ * Railings on the medians of the main roads, near the junctions and crossings, with gaps at those: panels RAILING m long
+ * as [{ x, z, dx, dz, length }], (x, z) their middle and (dx, dz) the way they run. `taken` as for placeFurniture().
+ */
+function placeRailings(taken = []) {
+  const panels = [], spots = createSpots(), things = createSpots();
+  for (const t of taken) things.add(t.x, t.z, t.r);
+  for (const road of ROADS) {
+    if (road.rank > 3 || road.w < 6) continue;
+    const line = measure(road.pts);
+    const laid = [];
+    let last = null;
+    for (let s = 0; s <= line.length; s += RAILING) {
+      const at = medianAt(road, line.at(s));
+      if (at && last) {
+        const length = Math.hypot(at.x - last.x, at.z - last.z), x = (at.x + last.x) / 2, z = (at.z + last.z) / 2;
+        // (no second one along the median's other side)
+        const apart = ({ item }) => (item.nx * at.nx + item.nz * at.nz < 0 ? 12 : 1.5);
+        const free = !spots.near(x, z, 12).some((q) => Math.hypot(q.x - x, q.z - z) < apart(q))
+          && !things.near(x, z, 2.4).some((t) => Math.hypot(t.x - x, t.z - z) < t.item + 1);
+        if (length > 1.5 && length < 2.5 && free) {
+          panels.push({ x, z, dx: (at.x - last.x) / length, dz: (at.z - last.z) / length, length });
+          laid.push([x, z, at]);
+        }
+      }
+      last = at;
+    }
+    for (const spot of laid) spots.add(...spot);
+  }
+  return panels;
+
+  // The place for a railing along the edge of the median to the left of p: its middle is the lamps' and the palms'
+  function medianAt(road, p) {
+    const nx = p.dz, nz = -p.dx;
+    if (atCorner(p.x, p.z) || (!junctions.near(p.x, p.z, RAILED).length && !crossings.near(p.x, p.z, RAILED).length)) return null;
+    const [kerb, far] = kerbs.cast(p.x, p.z, nx, nz, road.w / 2 + 2 + 9);
+    if (!kerb || kerb.t > road.w / 2 + 2 || far?.edge.block !== kerb.edge.block) return null;
+    const width = far.t - kerb.t;
+    if (width < 1 || width > 9) return null;
+    const beyond = roadNear(p.x + nx * (far.t + 1), p.z + nz * (far.t + 1), 16, (s) => s.road !== road);
+    if (!beyond || beyond.distance > 0.5 || beyond.road.rank > MAIN_RANK) return null;
+    const t = kerb.t + Math.min(0.6, width / 2), x = p.x + nx * t, z = p.z + nz * t;
+    // (a crossing is mapped in the middle of a road, whose way over leads across this median too)
+    const crossed = crossings.near(x, z, 18).some((c) => Math.abs((c.x - x) * p.dx + (c.z - z) * p.dz) < 4.5);
+    return crossed || kerbs.nearest(x, z, 0.35) ? null : { x, z, nx, nz };
+  }
+}
+
+export { FURNITURE, MAIN_RANK, createSpots, createKerbs, kerbs, roadNear, placeLamps, placeFurniture, placeRailings };

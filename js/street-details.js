@@ -1,20 +1,23 @@
 import * as THREE from 'three/webgpu';
-import { color, smoothstep, mix } from 'three/tsl';
-import { SPAWN } from './city-config.js';
+import { attribute, color, smoothstep, mix } from 'three/tsl';
+import { SIDEWALK_HEIGHT, SPAWN } from './city-config.js';
 import { cityUniforms, createTreeGrateMaterial } from './tsl-materials.js';
 import { createTreeField, createClearance } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeTrees, PIT } from './tree-placements.js';
-import { FURNITURE, createSpots, placeLamps, placeFurniture } from './street-placements.js';
-import { createLampParts, createFurnitureParts } from './street-props.js';
+import { FURNITURE, createSpots, placeLamps, placeFurniture, placeRailings } from './street-placements.js';
+import {
+  createFurnitureParts, createGlobeLamp, createLampModels, createPropChunks, createRailingMaterial, createRailingPanel, createStreetMaterial
+} from './street-props.js';
+import { hashPos } from './random.js';
 
-// Street lamps with their pools of light, the furniture of the parks, plazas and waterfront, and the trees: instanced
-// where street-placements.js and tree-placements.js put them. (Traffic signals: traffic-signals.js.)
+// Street lamps with their pools of light, the furniture of the streets, parks, plazas and the waterfront, and the trees,
+// where street-placements.js and tree-placements.js put them. (Traffic signals: traffic-signals.js, signs: street-signs.js)
 
 const POLE_RADIUS = 0.13; // at the foot
 const TREE_CLEARANCE = 2.2; // m between a lamp post and a trunk
 // Luminaires light the road as spotlights, the globe lamps of the parks and promenades as point lights
-const SPOT_POWER = { main: 88, street: 60, twin: 98 };
+const SPOT_POWER = { main: 113, street: 77, twin: 140, quad: 210 };
 const GLOBE = { y: 4.02, color: 0xffe0aa, intensity: 30, dist: 14.5 };
 
 // The lights nearest to and ahead of the camera, out of thousands, share these (ClusteredLighting in main.js holds 256)
@@ -60,11 +63,22 @@ function buildStreetDetails(scene, colliders = []) {
     ...[...treeField.sites].map(({ x, z }) => ({ x, z, r: 0.8 }))
   ]);
   for (const { kind, x, z, yaw } of furniture) {
-    const { hx, hz } = FURNITURE[kind], cs = Math.abs(Math.cos(yaw)), sn = Math.abs(Math.sin(yaw));
-    addFootprint(x, z, cs * hx + sn * hz, sn * hx + cs * hz);
+    // (long ones in several pieces, so that what lies slantwise doesn't take up a whole square)
+    const { hx, hz } = FURNITURE[kind], n = Math.ceil(hx / hz - 0.5);
+    const cs = Math.cos(yaw), sn = Math.sin(yaw), ax = Math.abs(cs), az = Math.abs(sn);
+    for (let k = 0; k < n; k++) {
+      const u = ((2 * k + 1) / n - 1) * hx;
+      addFootprint(x + u * cs, z - u * sn, (ax * hx) / n + az * hz, (az * hx) / n + ax * hz);
+    }
   }
+  const railings = placeRailings([
+    ...lamps.map(({ x, z }) => ({ x, z, r: 0.2 })),
+    ...[...treeField.sites].map(({ x, z }) => ({ x, z, r: 0.3 }))
+  ]);
+  for (const { x, z, dx, dz, length } of railings) addFootprint(x, z, (Math.abs(dx) * length) / 2 + 0.05, (Math.abs(dz) * length) / 2 + 0.05);
 
   const { spotSites, pointSites } = buildFurniture(group, lamps, furniture);
+  buildRailings(group, railings);
   const updateLights = createLightPools(scene, spotSites, pointSites);
   console.info(`[streetDetails] ${lamps.length} street lamps, ${furniture.length} pieces of furniture, ` +
     `${treeField.stats.trees} trees`);
@@ -80,15 +94,15 @@ function buildStreetDetails(scene, colliders = []) {
   };
 }
 
-// One instanced mesh per kind of part (scene-culling.js cuts them into chunks). Returns where the lights hang.
+// The lamps, an instanced mesh per kind of column and one for all their lenses (scene-culling.js cuts them into chunks),
+// and the furniture, merged by place. Returns where the lights hang.
 function buildFurniture(group, lamps, furniture) {
-  const poleMetal = new THREE.MeshStandardNodeMaterial({ color: 0x3b4046, roughness: 0.45, metalness: 0.78 });
-  const furnitureMaterial = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.68, metalness: 0.12 });
-  // Luminaire lens and globe: pale diffuser by day, warm white after dusk
-  const glow = (day, night, level) => {
-    const material = new THREE.MeshBasicNodeMaterial();
-    material.colorNode = mix(color(day), color(night).mul(level), smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
-    return material;
+  const material = createStreetMaterial();
+  // Lens and globe: pale diffusers by day, alight after dusk
+  const glow = (day, night) => {
+    const lit = new THREE.MeshBasicNodeMaterial();
+    lit.colorNode = mix(color(day), night, smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
+    return lit;
   };
 
   const dummy = new THREE.Object3D();
@@ -99,46 +113,62 @@ function buildFurniture(group, lamps, furniture) {
     dummy.updateMatrix();
     return dummy.matrix.clone();
   };
-  const addInstances = (name, geometry, material, matrices) => {
+  const addInstances = (name, geometry, itsMaterial, matrices, cullDistance, shadow = null) => {
     if (!matrices.length) return;
-    const mesh = new THREE.InstancedMesh(geometry, material, matrices.length);
+    const mesh = new THREE.InstancedMesh(geometry, itsMaterial, matrices.length);
     mesh.name = name;
-    mesh.castShadow = mesh.receiveShadow = !material.isMeshBasicNodeMaterial;
+    mesh.userData.cullDistance = cullDistance;
+    mesh.castShadow = mesh.receiveShadow = !!shadow;
+    if (shadow) mesh.userData.shadowStandIn = shadow;
     matrices.forEach((m, i) => mesh.setMatrixAt(i, m));
     group.add(mesh);
   };
 
-  const poles = [], arms = [], heads = [], spotSites = [], pointSites = [];
-  for (const lamp of lamps) {
-    const { x, y, z, height } = lamp;
-    poles.push(matrix(x, y, z, 0, POLE_RADIUS, height, POLE_RADIUS));
-    for (const { dx, dz, length } of lamp.arms) {
-      const yaw = Math.atan2(-dz, dx), hx = x + dx * (length + 0.3), hz = z + dz * (length + 0.3), hy = y + height - 0.3;
-      arms.push(matrix(x, hy + 0.12, z, yaw, length, 0.09, 0.09));
-      heads.push(matrix(hx, hy, hz, yaw));
-      // Aimed a little farther out, at the middle of the carriageway
-      spotSites.push({ x: hx, y: hy - 0.06, z: hz, tx: hx + dx * 0.8, tz: hz + dz * 0.8, power: SPOT_POWER[lamp.kind] });
+  const models = createLampModels();
+  const columns = { single: [], twin: [], quad: [] }, lenses = [], tints = [], spotSites = [], pointSites = [];
+  const reach = (model) => model.heads[0].x, tint = new THREE.Color();
+  for (const { kind, x, y, z, height, color: hex, arms } of lamps) {
+    // The model's arms run along +x; all of a street lamp is smaller, a twin's arms are as long as the median asks for
+    const shape = columns[kind] ? kind : 'single', model = models[shape], [{ dx, dz, length }] = arms, yaw = Math.atan2(-dz, dx);
+    const size = shape === 'single' ? length / reach(model) : 1, sx = shape === 'twin' ? length / reach(model) : size;
+    columns[shape].push(matrix(x, y, z, yaw, sx, size, size));
+    const cs = Math.cos(yaw), sn = Math.sin(yaw);
+    for (const head of model.heads) {
+      const hx = head.x * sx, hz = head.z * size;
+      lenses.push(matrix(x + hx * cs + hz * sn, y + head.y * size, z - hx * sn + hz * cs, yaw + head.yaw, size, size, size));
+      tint.setHex(hex).toArray(tints, tints.length);
+    }
+    for (const arm of arms) {
+      spotSites.push({
+        x: x + arm.dx * arm.length, y: y + height - 0.1, z: z + arm.dz * arm.length,
+        tx: x + arm.dx * arm.aim, tz: z + arm.dz * arm.aim, power: SPOT_POWER[kind], color: hex
+      });
     }
   }
-  const byKind = new Map();
-  for (const { kind, x, y, z, yaw } of furniture) {
-    if (!byKind.has(kind)) byKind.set(kind, []);
-    byKind.get(kind).push(matrix(x, y, z, yaw));
-    if (kind === 'post') pointSites.push({ ...GLOBE, x, y: y + GLOBE.y - 0.2, z });
-  }
+  addInstances('LampColumns', models.single.body, material, columns.single, 900, models.single.shadow);
+  addInstances('LampTwins', models.twin.body, material, columns.twin, 1200, models.twin.shadow);
+  addInstances('LampMasts', models.quad.body, material, columns.quad, 1200, models.quad.shadow);
+  models.lens.setAttribute('tint', new THREE.InstancedBufferAttribute(new Float32Array(tints), 3));
+  addInstances('LampLenses', models.lens, glow(0xa9aaa4, attribute('tint', 'vec3').mul(2.6)), lenses, 1900);
 
-  const lampParts = createLampParts();
-  addInstances('LampPoles', lampParts.pole, poleMetal, poles);
-  addInstances('LampArms', lampParts.arm, poleMetal, arms);
-  addInstances('LampHeads', lampParts.housing, poleMetal, heads);
-  addInstances('LampLenses', lampParts.lens, glow(0x8f918c, 0xfff1d6, 2.1), heads);
-  const globes = byKind.get('post') || [];
-  addInstances('GlobeLampPosts', lampParts.post, poleMetal, globes);
-  addInstances('GlobeLamps', lampParts.globe, glow(0xd4d2c8, 0xffe4b0, 1.95), globes);
-  for (const [kind, geometry] of Object.entries(createFurnitureParts())) {
-    addInstances(`Furniture_${kind}`, geometry, furnitureMaterial, byKind.get(kind) || []);
+  const parts = createFurnitureParts(), chunks = createPropChunks('Furniture', material), globes = [];
+  for (const { kind, x, y, z, yaw } of furniture) {
+    const pick = hashPos(x, 9, z);
+    const { geometry, shadow } = parts[kind !== 'skip' ? kind : pick < 0.6 ? 'skipSteel' : pick < 0.8 ? 'skipBlue' : 'skipGreen'];
+    chunks.add(geometry, x, y, z, yaw, shadow);
+    if (kind !== 'post') continue;
+    globes.push(matrix(x, y, z));
+    pointSites.push({ ...GLOBE, x, y: y + GLOBE.y - 0.2, z });
   }
+  chunks.build(group);
+  addInstances('GlobeLamps', createGlobeLamp().globe, glow(0xd4d2c8, color(0xffe4b0).mul(1.95)), globes, 1200);
   return { spotSites, pointSites };
+}
+
+function buildRailings(group, railings) {
+  const chunks = createPropChunks('Railings', createRailingMaterial(), { cullDistance: 350, castShadow: false }), panel = createRailingPanel();
+  for (const { x, z, dx, dz } of railings) chunks.add(panel, x, SIDEWALK_HEIGHT, z, Math.atan2(-dz, dx));
+  chunks.build(group);
 }
 
 // Kerbed beds with cast-iron grates round the trees that stand in paving, turned along the kerb
@@ -248,6 +278,7 @@ function createLightPools(scene, spotSites, pointSites) {
   const setSpot = (spot, s, level) => {
     spot.target.position.set(s.tx, 0, s.tz);
     spot.target.updateMatrixWorld();
+    spot.color.setHex(s.color);
     spot.intensity = s.power * level;
   };
   const setPoint = (point, s, level) => {

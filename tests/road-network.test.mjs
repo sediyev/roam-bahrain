@@ -9,7 +9,7 @@ import { buildRoadNetwork, linePoint } from '../js/road-network.js';
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
 const { placeSignals } = loadModule(readFileSync(new URL('../js/traffic-signals.js', import.meta.url), 'utf8'), {
   imports: {
-    'three/webgpu': {}, 'three/tsl': {}, 'three/addons/utils/BufferGeometryUtils.js': {},
+    'three/webgpu': {}, 'three/tsl': {}, './street-props.js': {}, './random.js': {},
     './city-config.js': { SIDEWALK_HEIGHT, SIGNAL_TIMING }, './road-network.js': { linePoint }
   }
 });

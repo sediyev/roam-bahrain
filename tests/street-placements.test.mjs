@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { GEO } from '../js/bahrain-geodata.js';
 import { ROADS, SIDEWALK_HEIGHT, blockAt, groundKindAt, onGround } from '../js/city-config.js';
-import { FURNITURE, createKerbs, createSpots, kerbs, placeFurniture, placeLamps, roadNear } from '../js/street-placements.js';
+import { FURNITURE, createKerbs, createSpots, kerbs, placeFurniture, placeLamps, placeRailings, roadNear } from '../js/street-placements.js';
+import { BUS_STOPS } from '../js/street-geodata.js';
 import { distToSegment } from '../js/polygon.js';
 
 const open = () => true; // nothing built anywhere
 const lamps = placeLamps(open);
 const furniture = placeFurniture(open, lamps.map(({ x, z }) => ({ x, z, r: 0.4 })));
+const railings = placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 })));
 
 // The roadways as the traffic knows them: centrelines and widths of the road graph
 const segments = createSpots(64);
@@ -57,20 +59,47 @@ test('street lamps stand inside the kerb or on the edge of a bridge, never on a 
   assert.ok(bridges > 30);
 });
 
-test('their arms reach over the road, both ways on the medians', () => {
-  const kinds = { main: 0, street: 0, twin: 0 };
-  for (const { kind, x, z, arms } of lamps) {
+test('their light falls on the road, on that either side of the medians', () => {
+  const kinds = { main: 0, street: 0, twin: 0, quad: 0 };
+  for (const { kind, x, z, height, arms } of lamps) {
     kinds[kind]++;
-    assert.equal(arms.length, kind === 'twin' ? 2 : 1);
-    for (const { dx, dz, length } of arms) {
-      assert.ok(Math.abs(Math.hypot(dx, dz) - 1) < 1e-9);
-      assert.equal(blockAt(x + dx * length, z + dz * length), null, `the ${kind} lamp at ${x}, ${z}`);
+    const onMedian = kind === 'twin' || kind === 'quad';
+    assert.equal(arms.length, onMedian ? 2 : 1);
+    for (const { dx, dz, length, aim } of arms) {
+      assert.ok(Math.abs(Math.hypot(dx, dz) - 1) < 1e-9 && aim >= length);
+      assert.equal(blockAt(x + dx * aim, z + dz * aim), null, `the ${kind} lamp at ${x}, ${z}`);
+      // The lamps at the kerb hang over the road themselves; the others' light reaches it
+      if (!onMedian) assert.equal(blockAt(x + dx * length, z + dz * length), null, `the ${kind} lamp at ${x}, ${z}`);
+      assert.ok(aim - length < height, 'in a cone of less than 45 degrees');
     }
-    if (kind !== 'twin') continue;
+    if (!onMedian) continue;
     assert.ok(arms[0].dx === -arms[1].dx && arms[0].dz === -arms[1].dz);
-    assert.ok(kerbs.nearest(x, z, 0.75) === null, 'in the middle of a median wide enough for it');
+    assert.ok(kerbs.nearest(x, z, kind === 'quad' ? 3.9 : 0.75) === null, 'in the middle of a median wide enough for it');
   }
-  assert.ok(kinds.main > 2000 && kinds.street > 2000 && kinds.twin > 80, JSON.stringify(kinds));
+  assert.ok(kinds.main > 2000 && kinds.street > 2000 && kinds.twin > 80 && kinds.quad > 80, JSON.stringify(kinds));
+});
+
+test('white lamps and older orange ones, one kind to a street', () => {
+  const colors = {};
+  for (const { color } of lamps) colors[color] = (colors[color] || 0) + 1;
+  const [older, newer] = Object.values(colors).sort((a, b) => a - b);
+  assert.ok(Object.keys(colors).length === 2 && older > lamps.length * 0.15 && newer > older);
+  const byStreet = new Map();
+  for (const { kind, x, z, color } of lamps) {
+    if (kind !== 'main') continue;
+    const near = roadNear(x, z);
+    if (!near.road.name || near.distance > 1) continue;
+    const of = byStreet.get(near.road.name) || new Map();
+    byStreet.set(near.road.name, of.set(color, (of.get(color) || 0) + 1));
+  }
+  // (at a corner a lamp may be the other street's)
+  let odd = 0, all = 0;
+  for (const of of byStreet.values()) {
+    const counts = [...of.values()];
+    all += counts.reduce((a, b) => a + b);
+    odd += counts.reduce((a, b) => a + b) - Math.max(...counts);
+  }
+  assert.ok(odd < all * 0.06, `${odd} of ${all}`);
 });
 
 test('lamps are spread along every road', () => {
@@ -111,7 +140,7 @@ test('furniture stands whole on its block, clear of the kerbs, the roads and eac
     assert.equal(spots.near(x, z, 0.5).length, 0, `the ${kind} at ${x}, ${z} is inside something else`);
     spots.add(x, z, kind);
   }
-  const least = { bench: 800, bin: 300, planter: 150, bollard: 200, hydrant: 80, post: 350 };
+  const least = { bench: 700, shade: 100, bin: 250, planter: 150, bollard: 200, post: 350, skip: 300, shelter: 12 };
   assert.deepEqual(Object.keys(least).sort(), Object.keys(FURNITURE).sort());
   for (const kind in least) assert.ok(count[kind] > least[kind] && count[kind] < 2000, JSON.stringify(count));
   // In the parks and squares too, not only along the water
@@ -119,15 +148,36 @@ test('furniture stands whole on its block, clear of the kerbs, the roads and eac
   assert.ok(inPark > 20, `${inPark} benches in the parks`);
 });
 
-test('bollards line the plazas and hydrants the main roads', () => {
+test('bollards line the plazas, skips the residential streets, shelters the bus stops, and these face the road', () => {
   for (const { kind, x, z, yaw } of furniture) {
-    const inland = (d) => groundKindAt(x + Math.sin(yaw) * d, z + Math.cos(yaw) * d);
-    if (kind === 'bollard') assert.equal(inland(3.4 - 0.45), 'plaza');
-    if (kind === 'hydrant') assert.ok(roadNear(x, z).road.rank <= 4);
+    const ahead = (d) => [x + Math.sin(yaw) * d, z + Math.cos(yaw) * d];
+    if (kind === 'bollard') assert.equal(groundKindAt(...ahead(3.4 - 0.45)), 'plaza');
+    if (kind === 'skip') assert.ok(roadNear(x, z).road.rank >= 5);
+    if (kind === 'shelter') assert.ok(BUS_STOPS.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 24));
+    if (kind === 'shelter' || kind === 'skip') assert.equal(blockAt(...ahead(2.4)), null, `the ${kind} at ${x}, ${z}`);
+  }
+});
+
+test('railings run along the medians of main roads, with gaps for whoever crosses', () => {
+  assert.ok(railings.length > 800 && railings.length < 3000, `${railings.length} panels`);
+  const spots = createSpots();
+  for (const { x, z, dx, dz, length } of railings) {
+    assert.ok(length > 1.5 && length < 2.5 && Math.abs(Math.hypot(dx, dz) - 1) < 1e-9);
+    const block = blockAt(x, z);
+    for (const u of [-1, 1]) assert.equal(blockAt(x + (dx * length * u) / 2, z + (dz * length * u) / 2), block, `at ${x}, ${z}`);
+    assert.ok(block && toRoadway(x, z) > 0.1);
+    assert.equal(spots.near(x, z, 1.2).length, 0, 'one row only');
+    spots.add(x, z);
+    for (const [cx, cz] of GEO.crossings) {
+      const along = Math.abs((cx - x) * dx + (cz - z) * dz), off = Math.abs((cx - x) * dz - (cz - z) * dx);
+      assert.ok(along > 3 || off > 14, `across the way over at ${cx}, ${cz}`);
+    }
+    for (const lamp of lamps) assert.ok(Math.abs(lamp.x - x) > 1 || Math.abs(lamp.z - z) > 1 || Math.hypot(lamp.x - x, lamp.z - z) > 1);
   }
 });
 
 test('placement is deterministic', () => {
   assert.deepEqual(placeLamps(open), lamps);
   assert.deepEqual(placeFurniture(open, lamps.map(({ x, z }) => ({ x, z, r: 0.4 }))), furniture);
+  assert.deepEqual(placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 }))), railings);
 });

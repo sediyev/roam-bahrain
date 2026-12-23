@@ -12,6 +12,7 @@ import { buildCityBlocks } from './buildings.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem } from './traffic.js';
 import { buildTrafficSignals } from './traffic-signals.js';
+import { buildStreetSigns } from './street-signs.js';
 import { buildRoadPaint } from './road-paint.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
@@ -148,6 +149,8 @@ async function initApp() {
   await showLoadingStage('Installing traffic signals...', 'signals');
   const trafficSignals = buildTrafficSignals(scene, trafficSystem.network);
   allColliders.push(...trafficSignals.colliders);
+  const streetSigns = buildStreetSigns(scene, trafficSystem.network, { poles: trafficSignals.colliders, trees: [...streetDetails.treeField.sites] });
+  allColliders.push(...streetSigns.colliders);
   markInit('signals');
   await showLoadingStage('Adding road markings...', 'roadPaint');
   buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
@@ -212,7 +215,7 @@ async function initApp() {
   // City-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['CityGrid', 'CityBlocks', 'StreetDetails', 'TrafficSignals', 'Country', 'RoadMarkings']
+  const cullingRoots = ['CityGrid', 'CityBlocks', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);

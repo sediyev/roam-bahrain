@@ -1070,8 +1070,7 @@ function createRoadPaintMaterial() {
   mat.mrtNode = _transparentEffectMRT; // the passes behind the picture keep seeing the asphalt underneath
 
   const paint = attribute('paint', 'vec3');
-  const side = attribute('side', 'vec2');
-  const sideOffset = vec3(side.x, 0.0, side.y);
+  const sideOffset = attribute('side', 'vec3');
 
   // How much to widen the strip so it is at least 1.5 px wide on screen (1 when it already is)
   const widen = Fn(() => {
@@ -1087,14 +1086,17 @@ function createRoadPaintMaterial() {
   // Exact box filter of the dashes (on for `duty` of each period) over the pixel footprint
   const t = paint.x.div(paint.y);
   const footprint = max(fwidth(t), 0.0001);
-  const duty = paint.z;
+  // A duty of 2 and more: the gaps are painted too, in black (kerb-paint.js)
+  const twoColored = step(1.5, paint.z);
+  const duty = paint.z.sub(twoColored.mul(2.0));
   const onSoFar = (x) => floor(x).mul(duty).add(clamp(fract(x).sub(float(1.0).sub(duty).mul(0.5)), 0.0, duty));
   const dashes = onSoFar(t.add(footprint.mul(0.5))).sub(onSoFar(t.sub(footprint.mul(0.5)))).div(footprint);
 
   const xz = positionWorld.xz;
   const camDist = length(positionWorld.sub(cameraPosition));
   const detail = smoothstep(70.0, 15.0, camDist);
-  const distFade = smoothstep(1650.0, 1300.0, camDist);
+  // (an evenly grey kerb long before that)
+  const distFade = smoothstep(mix(float(1650.0), float(560.0), twoColored), mix(float(1300.0), float(380.0), twoColored), camDist);
   const wear = Fn(() => {
     const w = float(0.5).toVar();
     If(detail.greaterThan(0.001), () => {
@@ -1102,8 +1104,10 @@ function createRoadPaintMaterial() {
     });
     return w;
   })();
-  mat.opacityNode = dashes.mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade);
+  mat.opacityNode = mix(dashes, float(1.0), twoColored).mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade);
 
+  // The dark stones between the white ones of a painted kerb
+  mat.colorNode = vec3(mix(float(1.0), mix(float(0.035), float(1.0), dashes), twoColored));
   mat.roughnessNode = float(0.7);
   mat.aoNode = canyonSkyAONode();
 
