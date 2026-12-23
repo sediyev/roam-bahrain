@@ -87,7 +87,8 @@ corrected by a model trained on the 1,760 heights and floor counts on record. Te
 seen, the estimate is within 30% for 67% of them, with a typical error of 2.5 m. The atlas on its own manages 42% and
 4.4 m. Towers without a record remain the weak spot: above 60 m the estimate is typically 23 m too low.
 [`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the 124 tallest estimates with a map link each, and
-`tools/data/bahrain/height-overrides.csv` takes corrections. The atlas lists its heights as CC BY-NC 4.0, so this map is
+`tools/data/bahrain/height-overrides.csv` takes corrections. Six are there already, measured in photographs whose camera
+positions could be worked out: the NBB tower for one is 118 m, not 101. The atlas lists its heights as CC BY-NC 4.0, so this map is
 for non-commercial use as long as it relies on them.
 
 The atlas also has outlines that Overture leaves out, mostly in the old town, whose blocks would stand half empty without
@@ -144,7 +145,8 @@ How it is made:
 **Decided along the way:**
 
 - The western edge moved 400 m out, to 50.5560° E, because the only road to Reef Island leaves just outside it.
-- The ground is flat, so 40 flyovers cross other roads at grade, with a junction where they meet. Three of those are
+- The ground is flat, so flyovers cross other roads at grade, with a junction where they meet. The one that carries the
+  road to Reef Island over the motorway got traffic lights, or nobody would ever get across. Three of those are
   crossings of three roads that two signal phases cannot part: (-18, -297), (1709, -1061) and (1436, -1383).
 - The generators of New York, its data and `js/nyc-geodata.js` are still in the repository, for reference and for their
   test. The game loads none of it.

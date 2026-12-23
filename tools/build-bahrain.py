@@ -204,10 +204,24 @@ def polylines(g):
 
 
 def meet_at_grade(links, pos):
-    """The ground is flat: where a flyover crosses a road without a junction, give them one."""
+    """The ground is flat: where a flyover crosses a road without a junction, give them one. Returns the links and the new
+    crossings: {node: whether two main roads cross there}"""
     tree = shapely.STRtree([l['line'] for l in links])
     cuts = collections.defaultdict(list)
-    made = 0
+    made = {}
+
+    def through(l, x):
+        """Heading of l at x if it is a main road that goes on: not a ramp, which has no name, nor one lane of an
+        interchange on several levels, where lights on the ground hold up more than they let through"""
+        c, d = l['line'].coords, l['line'].project(x)
+        if RANK[l['cls']] > RANK['secondary'] or not l['name'] or l['line'].length < 100:
+            return None
+        a, b = l['line'].interpolate(max(0, d - 5)), l['line'].interpolate(d + 5)
+        return math.atan2(b.y - a.y, b.x - a.x)
+
+    def crossed(A, B, x):
+        a, b = through(A, x), through(B, x)
+        return a is not None and b is not None and abs(math.sin(a - b)) > 0.7
     i, j = tree.query([l['line'] for l in links], predicate='crosses')
     for p, q in zip(i, j):
         if p >= q:
@@ -222,7 +236,7 @@ def meet_at_grade(links, pos):
             if node is None:
                 node = ('x', round(x.x, 1), round(x.y, 1))
                 pos[node] = (x.x, x.y)
-                made += 1
+            made[node] = made.get(node, False) or crossed(A, B, x)
             for n, l in ((p, A), (q, B)):
                 if node not in (l['a'], l['b']):
                     cuts[n].append((l['line'].project(x), node))
@@ -275,7 +289,7 @@ def build_zone(args):
     links, pos = build_links(lines, R, drivable, zone)
     links, crossings = meet_at_grade(links, pos)
     fit_widths(links, walls)
-    print(f'[build] {len(links):,} road links, {crossings} flyover crossings brought to grade')
+    print(f'[build] {len(links):,} road links, {len(crossings)} flyover crossings brought to grade')
 
     strips = [l['line'].buffer(l['w'] / 2, quad_segs=4) for l in links]
     roadway = unary_union(strips).buffer(CORNER, quad_segs=4).buffer(-CORNER, quad_segs=4)
@@ -389,6 +403,12 @@ def build_zone(args):
         d = np.hypot(*(P[busy] - [F[i].x, F[i].y]).T)
         if d.min() < 32:
             signals[int(busy[d.argmin()])] = 1
+    # Two main roads that cross on a flyover have no lights; on the flat ground here nobody would ever get across without
+    mapped = np.array([P[i] for i in signals])
+    flat_ones = [number[k] for k, both in crossings.items() if both and k in number and np.hypot(*(mapped - pos[k]).T).min() > 45
+                 and zone.boundary.distance(Point(pos[k])) > 100]
+    signals.update(dict.fromkeys(flat_ones, 1))
+    print(f'[build] {len(flat_ones)} of the nodes where a flyover came down got traffic lights')
     crossing = [[round(F[i].x, 1), round(F[i].y, 1)] for i in pick('infrastructure', 'crossing')]
 
     # Named roads for labels and the maps
