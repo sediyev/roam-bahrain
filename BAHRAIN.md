@@ -3,9 +3,9 @@
 How this repository is being turned into an explorable 1:1 Bahrain. The plan is based on reading the generators and the
 runtime of Slop New York, and on measuring the real Bahrain data (Overture Maps release 2026-12-16.0).
 
-**Status:** Phase 1 is done on this branch: central Manama can be driven, walked, cycled and flown. What it turned out to
-be, and where it differs from the plan, is in [section 4](#phase-1-drivable-central-manama-done). Phases 2 to 5 have not
-been started, so the facades, the trees and the vehicles are still New York's.
+**Status:** Phases 1 and 2 are done on this branch: central Manama can be driven, walked, cycled and flown, and it looks
+like Bahrain. Of Phase 3, the World Trade Center, Bab Al Bahrain and the Financial Harbour towers are done. What each
+phase turned out to be is in [section 4](#4-phases).
 
 ![Proposed zones](docs/bahrain-zones.png)
 
@@ -149,26 +149,45 @@ How it is made:
 - The generators of New York, its data and `js/nyc-geodata.js` are still in the repository, for reference and for their
   test. The game loads none of it.
 
-**Left for later:** cars, buses and plates are New York's; only about two thirds of the mapped crossings are usable, since
-walls stand too close to the others; the water does not reflect the city at night; nine bridge lamps stand within 12 cm of
-a parapet.
+**Left for later:** only about two thirds of the mapped crossings are usable, since walls stand too close to the others.
 
-### Phase 2: Make it look like Bahrain
+### Phase 2: Make it look like Bahrain (done)
 
-- **Facades:** cream and white rendered villas, plain mid-rise apartments, old Manama shopfronts, and the existing glass
-  for towers.
-- **Roofs:** flat with parapets, water tanks, satellite dishes and AC units in place of cedar water towers and fire escapes.
-- **Trees:** a date palm species, which `trees.js` does not have.
-- **Light:** sun positions for 26° N, dustier haze, and dry roads (New York's are wet at night).
-- **Water:** shallow turquoise near the shore in place of river grey. The night reflections need rebuilding because they
-  are hard-wired to Manhattan's shores.
-- **Street life:** thobes and abayas among the clothing, local taxi, bus and plate designs, bilingual street signs.
+| Part | What it is now | Where |
+|---|---|---|
+| Looks | A style and a wall colour for every building, from its class, size, height and neighbourhood | `tools/bahrain_looks.py`, `js/building-styles.js` |
+| Walls | 27 rendered and 8 glass designs in two materials | `js/facade-materials.js` |
+| Roofs | Parapets, water tanks, dishes, AC units, balconies, clotheslines; dome and minaret for the 11 mosques | `js/roof-*.js`, `js/mosque-details.js` |
+| Shops | 425 real shops by name on 8,431 fronts, bilingual trade signs on the others | `js/shop-signs.js`, `js/shop-geodata.js` |
+| Streets | About 2,080 bilingual signs whose arrows follow the road network, painted kerbs, Gulf signals and lamps | `js/street-signs.js`, `js/kerb-paint.js` |
+| Trees | Date palm, Washingtonia, ficus, conocarpus, ghaf | `js/trees.js` |
+| Light and ground | Sun for 26° N in April, dusty haze, dry asphalt, interlocking pavements, sand | `js/lighting.js`, `js/ground-maps.js` |
+| Sea | Turquoise by its distance to the shore, the skyline's lights on it at night | `js/tsl-materials.js` |
+| Traffic | Taxis, police, buses, plates, pickups and staff minibuses | `js/cars.js`, `js/bus.js`, `js/vehicle-graphics.js` |
+| People | Thobes, abayas, shirts, shalwar kameez, overalls, by neighbourhood | `js/pedestrians.js`, `js/pedestrian-system.js` |
 
-### Phase 3: Landmarks
+**What it rests on.** Hardly any facade in Bahrain is mapped, so a building's look is typical for its kind and
+neighbourhood, not a copy of the real one. 25 photographs from Wikimedia Commons served as reference and are not part of
+the project. Shop names come from Overture's places: only shops, restaurants, banks and the like, with a confidence of 0.6
+or more, and nothing that could be a private person. Google Maps was not used: its terms do not allow taking its content
+into another map. No photograph or reliable source was found for the buses' livery, the traffic signals' exact type and
+the shares of clothes and trees, which are judgement.
 
-Modelled by hand on their real footprints, in this order: Bahrain World Trade Center with its turbines, Bahrain Financial
-Harbour, Bab Al Bahrain, Four Seasons, United Tower, National Museum, National Theatre, Al Fateh Grand Mosque, Bahrain
-Fort. Add a reusable mosque with minaret for the mapped mosques (152 buildings are tagged as mosques nationwide).
+**To correct a building's look**, add a row to `tools/data/bahrain/building-looks.csv` and run `tools/build-bahrain.py`,
+then `tools/build-bahrain-shops.py`.
+
+**Left out:** garden walls round the villas (only 115 of 1,985 have the room on the map), tarpaulins across the lanes of
+the souq, overhead gantries for the direction signs.
+
+### Phase 3: Landmarks (three of nine done)
+
+Done, modelled by hand from photographs in `js/landmarks.js`:
+
+- **Bahrain World Trade Center:** both sail towers, the three bridges at 60, 98 and 136 m, and the 29 m rotors, which turn.
+- **Bab Al Bahrain:** the arch is open to walk and drive through.
+- **Bahrain Financial Harbour:** the twin towers.
+
+Still to come: Four Seasons, United Tower, National Museum, National Theatre, Al Fateh Grand Mosque, Bahrain Fort.
 
 ### Phase 4: All of Manama, then Muharraq
 
@@ -183,7 +202,7 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 323 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 379 pass.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well. Frame rate, handling and sound have to be judged in a real browser with WebGPU.
@@ -191,5 +210,6 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 ## 6. Credits to carry
 
 Map data © OpenStreetMap contributors and Microsoft building footprints, both under the ODbL, via Overture Maps. Building
-heights from GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0. If the canopy raster is used, credit Meta and WRI after
-confirming its licence. The MIT licence of this project stays.
+heights from GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0. Shop names from Overture's places (CDLA-Permissive-2.0,
+Apache-2.0 and CC0-1.0 records). If the canopy raster is used, credit Meta and WRI after confirming its licence. The MIT
+licence of this project stays.
