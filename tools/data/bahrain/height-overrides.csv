@@ -1,0 +1,2 @@
+# Corrections to building heights, applied by tools/build-bahrain.py. lat, lon: a point inside the building
+lat,lon,height,name

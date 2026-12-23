@@ -26,10 +26,9 @@ const LAND = GEO.land.map(toPolygon);
 const DECKS = GEO.decks.map(toPolygon);
 const GROUND = GEO.ground.map(toPolygon);
 
-// Signed distance to the edge of GROUND: exact near the edge, from a coarse grid farther in or out
-const EDGE_CELL = 32;
+// Signed distance to the edge of GROUND: exact near the edge, from a coarse grid (blind to narrow jetties) farther away
+const EDGE_CELL = 32; // also how near every edge is sure to be found
 const FIELD_CELL = 8;
-const EXACT_WITHIN = 24;
 const groundRings = GROUND.flatMap((p) => [p.outer, ...p.holes]);
 const EDGES = new Map(); // cell -> edges [ax, az, bx, bz] reaching into it
 for (const ring of groundRings) {
@@ -130,55 +129,76 @@ function signedDistance(mask, cols, rows, cell) {
 
 /**
  * Metres from (x, z) to the edge of the ground one can stand on: positive on it, negative over water or outside the
- * full-detail zone (whose border counts as an edge). Exact within about 24 m of the edge.
+ * full-detail zone (whose border counts as an edge). Exact within 32 m of the edge.
  */
 function groundDistance(x, z) {
   const i = Math.floor((x - FIELD.x0) / FIELD_CELL), j = Math.floor((z - FIELD.z0) / FIELD_CELL);
   if (i < 0 || j < 0 || i >= FIELD.cols || j >= FIELD.rows) return -Infinity;
-  const coarse = FIELD.d[j * FIELD.cols + i];
-  if (Math.abs(coarse) > EXACT_WITHIN) return coarse;
   const { d } = nearestEdge(x, z);
-  if (d === Infinity) return coarse;
-  return insideGround(x, z) ? d : -d;
+  if (d <= EDGE_CELL) return insideGround(x, z) ? d : -d;
+  const coarse = FIELD.d[j * FIELD.cols + i];
+  return coarse < 0 ? Math.min(coarse, -EDGE_CELL) : Math.max(coarse, EDGE_CELL);
 }
 /** Is (x, z) on ground, at least `margin` metres from its edge? */
 const onGround = (x, z, margin = 0) => groundDistance(x, z) >= margin;
 
+const closestEdge = (x, z) => {
+  const { edge } = nearestEdge(x, z);
+  if (edge) return edge;
+  let best = Infinity, far = null; // more than a cell away: search them all
+  for (const ring of groundRings) {
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const d = distToSegment(x, z, ring[j].x, ring[j].z, ring[i].x, ring[i].z);
+      if (d < best) { best = d; far = [ring[j].x, ring[j].z, ring[i].x, ring[i].z]; }
+    }
+  }
+  return far;
+};
+
 /**
- * The nearest place to (x, z) at least about `margin` metres inside the ground: (x, z) itself if it already is.
- * Returns { x, z, moved, nx, nz } with (nx, nz) the unit normal pointing inland at the edge that pushed it back.
+ * The nearest place to (x, z) at least `margin` metres inside the ground: (x, z) itself if it already is. On spits and
+ * jetties narrower than that, about their middle. Returns { x, z, moved, nx, nz } with (nx, nz) the unit normal
+ * pointing inland at the edge that pushed it back.
  */
 function clampToGround(x, z, margin = 1) {
-  const out = { x, z, moved: false, nx: 0, nz: 0 };
-  for (let k = 0; k < 6; k++) {
-    const d = groundDistance(out.x, out.z);
-    if (d >= margin) return out;
-    let { edge } = nearestEdge(out.x, out.z);
-    if (!edge) { // far out: any edge
-      let best = Infinity;
-      for (const ring of groundRings) for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        const e = [ring[j].x, ring[j].z, ring[i].x, ring[i].z];
-        const q = distToSegment(out.x, out.z, ...e);
-        if (q < best) { best = q; edge = e; }
-      }
-    }
-    const [ax, az, bx, bz] = edge;
+  let d = groundDistance(x, z);
+  if (d >= margin) return { x, z, moved: false, nx: 0, nz: 0 };
+  let best = null, bestD = -Infinity, px = x, pz = z;
+  for (let k = 0; k < 6 && bestD < margin; k++) {
+    const [ax, az, bx, bz] = closestEdge(px, pz);
     const dx = bx - ax, dz = bz - az;
-    const t = Math.max(0, Math.min(1, ((out.x - ax) * dx + (out.z - az) * dz) / (dx * dx + dz * dz || 1)));
-    const px = ax + dx * t, pz = az + dz * t;
-    let nx = out.x - px, nz = out.z - pz;
+    const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / (dx * dx + dz * dz || 1)));
+    const ex = ax + dx * t, ez = az + dz * t;
+    let nx = px - ex, nz = pz - ez;
     let l = Math.hypot(nx, nz);
     if (l < 1e-3) { // on the edge itself: whichever side is ground
       l = Math.hypot(dx, dz) || 1;
       nx = -dz; nz = dx;
-      if (!insideGround(px + (nx / l) * 0.2, pz + (nz / l) * 0.2)) { nx = -nx; nz = -nz; }
+      if (!insideGround(ex + (nx / l) * 0.2, ez + (nz / l) * 0.2)) { nx = -nx; nz = -nz; }
     } else if (d < 0) { nx = -nx; nz = -nz; }
-    out.nx = nx / l; out.nz = nz / l;
-    out.x = px + out.nx * (margin + 0.02);
-    out.z = pz + out.nz * (margin + 0.02);
-    out.moved = true;
+    nx /= l; nz /= l;
+    // The far side may be closer than twice the margin: keep the inmost of a few steps inland
+    let stepD = -Infinity;
+    for (const s of [1, 0.6, 0.35, 0.2, 0.1]) {
+      const qx = ex + nx * (margin * s + 0.02), qz = ez + nz * (margin * s + 0.02);
+      const q = groundDistance(qx, qz);
+      if (q > stepD) { stepD = q; px = qx; pz = qz; }
+      if (q >= margin) break;
+    }
+    if (stepD < margin) { // a corner or a narrow place: look around for more room
+      const cx = px, cz = pz;
+      for (let i = 0; i < 24; i++) {
+        const r = margin * (1 + (i % 2)), a = (i / 24) * Math.PI * 2;
+        const q = groundDistance(cx + Math.cos(a) * r, cz + Math.sin(a) * r);
+        if (q > stepD) { stepD = q; px = cx + Math.cos(a) * r; pz = cz + Math.sin(a) * r; }
+      }
+    }
+    d = stepD;
+    if (d <= bestD + 0.01) break;
+    bestD = d;
+    best = { x: px, z: pz, moved: true, nx, nz };
   }
-  return out;
+  return best;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -2,17 +2,22 @@
 """Builds the runtime map data of Slop Bahrain from the snapshot in tools/data/bahrain/ (see fetch-bahrain.py).
 
     pip install pyarrow shapely numpy
-    python3 tools/build-bahrain.py [--preview FILE.png]     (the preview also needs matplotlib)
+    python3 tools/build-bahrain.py [--preview FILE.png] [--list-tall FILE.csv] [--out DIR]
+    (the preview also needs matplotlib)
 
 Writes js/bahrain-geodata.js (the full-detail zone: see its schema in the header it writes), js/country-geodata.js and
 .bin.gz (the rest of the country, low detail), and hands buildings and trees to tools/pack-bahrain.mjs, which writes
 js/building-geodata.* and js/tree-geodata.* in this project's usual formats.
+
+Heights that are wrong can be corrected in tools/data/bahrain/height-overrides.csv: a row `lat,lon,height,name` sets the
+height in metres of the building at that point. --list-tall writes the tallest estimated ones, which are worth checking.
 
 Kerbs: every road is widened from its centreline to its class's width, or less where buildings stand closer than that
 (widths are not mapped in Bahrain). What is left of the land between the roads is the raised blocks.
 """
 import argparse
 import collections
+import csv
 import gzip
 import json
 import math
@@ -29,7 +34,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
-from bahrain_common import COUNTRY, ORIGIN_LAT, ORIGIN_LON, ZONE, decode, to_world, world_box
+from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, ZONE, decode, to_world, world_box
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'tools', 'data', 'bahrain')
@@ -123,6 +128,23 @@ def ring(r, digits=1):
 
 def rings(p, digits=1):
     return [ring(q, digits) for q in (p.exterior, *p.interiors)]
+
+
+def load_buildings():
+    """The snapshot's buildings with the overrides applied (which count as recorded: source 0)."""
+    B, T = load('buildings')
+    with open(os.path.join(DATA, 'height-overrides.csv'), newline='') as f:
+        rows = [r for r in csv.DictReader(line for line in f if not line.startswith('#'))]
+    if rows:
+        tree = shapely.STRtree(B)
+        for r in rows:
+            at = to_world(np.array([Point(float(r['lon']), float(r['lat']))]))[0]
+            hit = tree.query(at, predicate='within')
+            if not len(hit):
+                raise SystemExit(f"height-overrides.csv: no building at {r['lat']}, {r['lon']} ({r['name']})")
+            for i in hit:
+                T['height'][i], T['source'][i] = float(r['height']), 0
+    return B, T
 
 
 # ---- Roads ----------------------------------------------------------------------------------------------------------
@@ -228,7 +250,7 @@ def build_zone(args):
     land = every_land.intersection(zone).buffer(0)
 
     # Buildings: walls to keep the roads off
-    B, BT = load('buildings')
+    B, BT = load_buildings()
     hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
     inside = [i for i in shapely.STRtree(B).query(zone, predicate='intersects') if (BT['class'][i] not in hollow or BT['name'][i] == 'Bab Al Bahrain') and zone.contains(B[i].centroid) and B[i].area > 6]
     walls = [B[i] for i in inside]
@@ -318,6 +340,8 @@ def build_zone(args):
             continue
         h = towers['podium'].get(i, BT['height'][i])
         houses.append((on, h, facade(h, BT['class'][i])))
+    if args.list_tall:
+        list_tall(args.list_tall, B, BT, [i for i in inside if i not in towers['replaced'] and i not in towers['podium']], links)
     houses = no_overlaps(houses + [(g, h, 0 if h > 20 else 1960) for g, h in towers['standing']])
     print(f'[build] {len(houses):,} buildings ({dropped} left out: on a road or in the water)')
 
@@ -426,6 +450,23 @@ def no_overlaps(houses):
     return out
 
 
+def list_tall(path, B, BT, ids, links, least=40):
+    tree = shapely.STRtree([l['line'] for l in links])
+    named = [l['name'] for l in links]
+    rows = []
+    for i in ids:
+        if BT['source'][i] == 0 or BT['height'][i] < least:
+            continue
+        c = B[i].representative_point()
+        lat, lon = ORIGIN_LAT - c.y / KZ, ORIGIN_LON + c.x / KX
+        street = next((named[k] for k in sorted(tree.query(c.buffer(120)), key=lambda k: links[k]['line'].distance(c)) if named[k]), '')
+        rows.append([f'{lat:.5f}', f'{lon:.5f}', round(BT['height'][i]), BT['name'][i], street, f'https://www.google.com/maps?q={lat:.5f},{lon:.5f}'])
+    rows.sort(key=lambda r: -r[2])
+    with open(path, 'w', newline='') as f:
+        csv.writer(f).writerows([['lat', 'lon', 'estimated height', 'name', 'street', 'map'], *rows])
+    print(f'[build] {len(rows)} estimated heights of {least} m or more listed in {path}')
+
+
 def facade(h, cls):
     """The construction decade the facade shaders go by (Bahrain's is not mapped): 0 = curtain wall, 1930 = rendered."""
     if h >= 34 or (h >= 18 and cls in ('commercial', 'office', 'hotel', 'retail')):
@@ -474,7 +515,7 @@ def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off,
 
 
 # ---- The rest of the country ------------------------------------------------------------------------------------------
-def build_country(every_land, buildings, roads, zone):
+def build_country(every_land, buildings, roads, zone, out):
     B, BT = buildings
     parts, PT = load('parts')
     tall = np.array(PT['height']) > 20
@@ -512,7 +553,7 @@ def build_country(every_land, buildings, roads, zone):
     u8 = lambda a: np.clip(np.rint(a), 0, 255).astype(np.uint8).tobytes()
     local = mid - cell * CELL
     blob = b''.join([u16(local[o, 0] * 65), u16(local[o, 1] * 65), u16(w[o] * 10), u16(d[o] * 10), u8(turn[o] / (math.pi / 2) * 255), u8(h[o])])
-    with open(os.path.join(JS, 'country-geodata.bin.gz'), 'wb') as f:
+    with open(os.path.join(out, 'country-geodata.bin.gz'), 'wb') as f:
         f.write(gzip.compress(struct.pack('<4sI', b'BHC1', len(ids)) + blob, 9, mtime=0))
 
     bounds = world_box(COUNTRY)
@@ -538,7 +579,7 @@ def build_country(every_land, buildings, roads, zone):
                 if p.length > 12:
                     strips.append([rank, width, flat(p.simplify(tol).coords, 1)])
     head = {'cell': CELL, 'cells': cells, 'land': [rings(p, 1) for p in land], 'roads': strips}
-    with open(os.path.join(JS, 'country-geodata.js'), 'w') as f:
+    with open(os.path.join(out, 'country-geodata.js'), 'w') as f:
         f.write(COUNTRY_MODULE.replace('@CREDIT', CREDIT).replace('@COUNT', f'{len(ids):,}').replace('@HEAD', json.dumps(head, ensure_ascii=False, separators=(',', ':'))))
     print(f'[build] country: {len(ids):,} buildings in {len(cells)} cells, {len(land)} land polygons, {len(strips):,} roads')
 
@@ -593,9 +634,9 @@ ZONE_HEADER = """// Generated by tools/build-bahrain.py; do not edit.
 """
 
 
-def write_zone(geo):
+def write_zone(geo, out):
     text = json.dumps(geo, ensure_ascii=False, separators=(',', ':'))
-    path = os.path.join(JS, 'bahrain-geodata.js')
+    path = os.path.join(out, 'bahrain-geodata.js')
     with open(path, 'w') as f:
         f.write(ZONE_HEADER.replace('@CREDIT', CREDIT) + 'export const GEO = ' + text + ';\n')
     kinds = collections.Counter(b[1] for b in geo['blocks'])
@@ -603,12 +644,12 @@ def write_zone(geo):
     print(f"[build] {len(geo['roadGraph']['nodes']) // 2:,} nodes, {len(geo['roadGraph']['links']):,} links, {len(geo['signals'])} signal junctions, {len(geo['decks'])} bridge decks; {os.path.getsize(path) / 1e6:.2f} MB")
 
 
-def pack(houses, trees):
+def pack(houses, trees, out):
     items = [{'height': max(1, round(float(h))), 'year': y, 'polygons': [{'outer': np.asarray(p.exterior.coords).round(2).tolist(), 'holes': [np.asarray(q.coords).round(2).tolist() for q in p.interiors]} for p in polygons(g)]} for g, h, y in houses]
     with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
         json.dump({'credit': CREDIT, 'buildings': items, 'trees': trees}, f)
     try:
-        subprocess.run(['node', os.path.join(ROOT, 'tools', 'pack-bahrain.mjs'), f.name, JS], check=True)
+        subprocess.run(['node', os.path.join(ROOT, 'tools', 'pack-bahrain.mjs'), f.name, out], check=True)
     finally:
         os.unlink(f.name)
 
@@ -643,12 +684,14 @@ def preview(geo, houses, trees, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--preview')
+    ap.add_argument('--preview', metavar='FILE.png', help='draw the zone')
+    ap.add_argument('--list-tall', metavar='FILE.csv', help='list the tallest estimated heights')
+    ap.add_argument('--out', metavar='DIR', default=JS, help='write the modules here instead of js/')
     args = ap.parse_args()
     geo, houses, trees, land, buildings, roads, zone = build_zone(args)
-    write_zone(geo)
-    pack(houses, trees)
-    build_country(land, buildings, roads, zone)
+    write_zone(geo, args.out)
+    pack(houses, trees, args.out)
+    build_country(land, buildings, roads, zone, args.out)
     if args.preview:
         preview(geo, houses, trees, args.preview)
 

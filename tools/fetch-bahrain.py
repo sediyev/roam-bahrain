@@ -2,7 +2,7 @@
 """Downloads the open data behind Slop Bahrain and saves a trimmed snapshot in tools/data/bahrain/.
 
     pip install pyarrow shapely numpy scipy scikit-learn fsspec aiohttp requests
-    python3 tools/fetch-bahrain.py [--cache DIR]
+    python3 tools/fetch-bahrain.py [--cache DIR] [--no-atlas] [--out DIR]
 
 Sources
   Overture Maps (roads, buildings, land, land use, infrastructure): OpenStreetMap and Microsoft ML Buildings, ODbL
@@ -13,7 +13,8 @@ releases, so build-bahrain.py works from the snapshot and this script only has t
 
 Heights: about 1% of Bahrain's buildings have a height or a number of floors on record. Those are kept. The others get an
 estimate from a random forest trained on the recorded ones, from the atlas height, the footprint's size and shape, the
-building's class, how tall its neighbours are and where it stands.
+building's class, how tall its neighbours are and where it stands. --no-atlas leaves the atlas and its licence out: the
+estimates are then learned from the recorded heights alone, and are clearly worse.
 """
 import argparse
 import concurrent.futures as cf
@@ -132,7 +133,7 @@ def estimate_heights(P, area, tagged, classes, atlas, var):
     kinds = {k: i for i, k in enumerate(sorted(set(classes)))}
     code = np.array([kinds[k] for k in classes])
     near = cKDTree(c)
-    filled = np.where(np.isfinite(atlas), atlas, np.nanmedian(atlas))
+    filled = np.where(np.isfinite(atlas), atlas, np.nanmedian(atlas) if np.isfinite(atlas).any() else 0)
     dist, idx = near.query(c, 24, workers=-1)
     ok = dist < 80
     around = np.where(ok, filled[idx], np.nan)
@@ -141,20 +142,28 @@ def estimate_heights(P, area, tagged, classes, atlas, var):
     weight = np.where(tagged == 8, 0.15, 1.0)
     out = np.full(len(P), np.nan)
     has = np.isfinite(atlas)
+    if not has.any():
+        base = base[:, :6]
 
     def fit(features, train, target, use, weights):
         model = RandomForestRegressor(300, min_samples_leaf=3, n_jobs=-1, random_state=0)
         model.fit(features[train], np.log(target[train]), sample_weight=weights[train])
         out[use] = np.exp(model.predict(features[use]))
+    if not has.any():
+        fit(base, known, tagged, ~has, weight)
+        return tidy(out, area)
     fit(np.c_[base, atlas, var], known & has, tagged, has, weight)
     # Without an atlas height, learn from every building that now has one: the recorded ones alone are mostly towers
     target = np.where(known, tagged, out)
     sample = np.flatnonzero(np.isfinite(target))
     sample = np.random.default_rng(0).choice(sample, min(30000, len(sample)), replace=False)
     fit(base, sample, target, ~has, np.ones(len(P)))
+    return tidy(out, area)
+
+
+def tidy(heights, area):
     # A shed or a kiosk is a storey, whatever stands next to it
-    out = np.where(area < 40, np.minimum(out, 4.0), out)
-    return np.clip(out, 3.0, 90.0)
+    return np.clip(np.where(area < 40, np.minimum(heights, 4.0), heights), 3.0, 90.0)
 
 
 def geometry_columns(geoms):
@@ -164,9 +173,9 @@ def geometry_columns(geoms):
             'delta': pa.array([e[1] for e in enc], pa.list_(pa.int32()))}
 
 
-def save(name, columns):
+def save(out, name, columns):
     table = pa.table(columns)
-    path = os.path.join(OUT, name + '.parquet')
+    path = os.path.join(out, name + '.parquet')
     pq.write_table(table, path, compression='zstd', compression_level=19, use_dictionary=False,
                    column_encoding={'delta.list.element': 'DELTA_BINARY_PACKED'})
     print(f'[fetch] wrote {name}: {table.num_rows:,} rows, {os.path.getsize(path) / 1e6:.1f} MB', flush=True)
@@ -175,10 +184,12 @@ def save(name, columns):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--cache', help='keep the raw downloads here and reuse them')
-    cache = ap.parse_args().cache
-    os.makedirs(OUT, exist_ok=True)
+    ap.add_argument('--no-atlas', action='store_true', help='do not use the heights of GlobalBuildingAtlas')
+    ap.add_argument('--out', default=OUT, help='write the snapshot here')
+    args = ap.parse_args()
+    cache = args.cache
+    os.makedirs(args.out, exist_ok=True)
     T = {k: cached(cache, k.replace('/', '_'), lambda k=k: overture(k)).to_pylist() for k in TYPES}
-    atlas = cached(cache, 'gba', lambda: read_bbox(ATLAS))
 
     # Buildings, with a height each
     B = T['buildings/building']
@@ -190,15 +201,15 @@ def main():
     num = lambda k: np.array([b[k] or np.nan for b in B], float)
     tagged = np.where(np.isfinite(num('height')), num('height'), num('num_floors') * STOREY)
     classes = [b['class'] or '' for b in B]
-    a, v = atlas_heights(P, area, atlas)
+    a, v = (np.full(len(P), np.nan),) * 2 if args.no_atlas else atlas_heights(P, area, cached(cache, 'gba', lambda: read_bbox(ATLAS)))
     estimate = estimate_heights(P, area, tagged, classes, a, v)
     recorded = np.isfinite(tagged) & (tagged > 2)
     print(f'[fetch] heights: {recorded.sum():,} recorded, {(np.isfinite(a) & ~recorded).sum():,} from the atlas and the model, {(~np.isfinite(a) & ~recorded).sum():,} from the model alone')
-    save('buildings', {**geometry_columns(G), 'height': pa.array(np.where(recorded, tagged, estimate).round(1), pa.float32()),
+    save(args.out, 'buildings', {**geometry_columns(G), 'height': pa.array(np.where(recorded, tagged, estimate).round(1), pa.float32()),
                        'source': pa.array(np.where(recorded, 0, np.where(np.isfinite(a), 1, 2)), pa.int8()),
                        'class': pa.array(classes), 'name': pa.array([english(b) for b in B])})
     parts = [p for p in T['buildings/building_part'] if (p['height'] or 0) > 0 and shapely.from_wkb(p['geometry']).geom_type == 'Polygon']
-    save('parts', {**geometry_columns([shapely.from_wkb(p['geometry']) for p in parts]), 'height': pa.array([p['height'] for p in parts], pa.float32()),
+    save(args.out, 'parts', {**geometry_columns([shapely.from_wkb(p['geometry']) for p in parts]), 'height': pa.array([p['height'] for p in parts], pa.float32()),
                    'base': pa.array([p.get('min_height') or 0 for p in parts], pa.float32())})
 
     # Roads: class, one-way direction (+1 along the line, -1 against it), where they are bridges, their junctions
@@ -212,7 +223,7 @@ def main():
     def direction(r):
         denied = [(q.get('when') or {}).get('heading') for q in r['access_restrictions'] or [] if q['access_type'] == 'denied']
         return 1 if 'backward' in denied else -1 if 'forward' in denied else 0
-    save('roads', {**geometry_columns([shapely.from_wkb(r['geometry']) for r in R]), 'class': pa.array([r['class'] for r in R]),
+    save(args.out, 'roads', {**geometry_columns([shapely.from_wkb(r['geometry']) for r in R]), 'class': pa.array([r['class'] for r in R]),
                    'subclass': pa.array([r['subclass'] or '' for r in R]), 'name': pa.array([english(r) for r in R]), 'arabic': pa.array([arabic(r) for r in R]),
                    'dir': pa.array([direction(r) for r in R], pa.int8()),
                    'nodes': pa.array([[cid(c['connector_id']) for c in r['connectors']] for r in R], pa.list_(pa.int32())),
@@ -234,7 +245,7 @@ def main():
                 g = shapely.make_valid(g).intersection(clip) # the mainland, whole bays...
             if not g.is_empty and g.geom_type in ('Point', 'LineString', 'Polygon', 'MultiPolygon'):
                 F.append((theme.split('/')[1], x['class'], english(x), g))
-    save('features', {**geometry_columns([f[3] for f in F]), 'theme': pa.array([f[0] for f in F]), 'class': pa.array([f[1] for f in F]), 'name': pa.array([f[2] for f in F])})
+    save(args.out, 'features', {**geometry_columns([f[3] for f in F]), 'theme': pa.array([f[0] for f in F]), 'class': pa.array([f[1] for f in F]), 'name': pa.array([f[2] for f in F])})
 
 
 if __name__ == '__main__':
