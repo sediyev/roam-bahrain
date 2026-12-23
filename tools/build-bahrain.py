@@ -1,0 +1,657 @@
+#!/usr/bin/env python3
+"""Builds the runtime map data of Slop Bahrain from the snapshot in tools/data/bahrain/ (see fetch-bahrain.py).
+
+    pip install pyarrow shapely numpy
+    python3 tools/build-bahrain.py [--preview FILE.png]     (the preview also needs matplotlib)
+
+Writes js/bahrain-geodata.js (the full-detail zone: see its schema in the header it writes), js/country-geodata.js and
+.bin.gz (the rest of the country, low detail), and hands buildings and trees to tools/pack-bahrain.mjs, which writes
+js/building-geodata.* and js/tree-geodata.* in this project's usual formats.
+
+Kerbs: every road is widened from its centreline to its class's width, or less where buildings stand closer than that
+(widths are not mapped in Bahrain). What is left of the land between the roads is the raised blocks.
+"""
+import argparse
+import collections
+import gzip
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import tempfile
+
+import numpy as np
+import pyarrow.parquet as pq
+import shapely
+from shapely import affinity
+from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
+from shapely.ops import linemerge, substring, unary_union
+
+from bahrain_common import COUNTRY, ORIGIN_LAT, ORIGIN_LON, ZONE, decode, to_world, world_box
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, 'tools', 'data', 'bahrain')
+JS = os.path.join(ROOT, 'js')
+CREDIT = '© OpenStreetMap contributors and Microsoft (ODbL) via Overture Maps; heights: GlobalBuildingAtlas, TU Munich (CC BY-NC 4.0)'
+
+# Kerb-to-kerb width of one line on the map, metres: (one-way, two-way). Main roads are mapped as two one-way lines
+WIDTH = {'motorway': (11.2, 15), 'trunk': (11.2, 15), 'primary': (10.6, 15), 'secondary': (9.2, 13), 'tertiary': (8, 9.4),
+         'unclassified': (6.6, 7.4), 'residential': (6, 7), 'living_street': (5, 6)}
+RANK = {k: i for i, k in enumerate(WIDTH)}
+WALL_GAP = 1.2      # kept between a kerb and the nearest wall
+SIDEWALK = 2.4      # paved strip inside the kerb; bare ground, grass or parking beyond
+CORNER = 3.0        # kerb radius at junctions
+# Names only mapped in Arabic
+NAMES = {'شارع الشيخ خليفة بن سلمان': 'Shaikh Khalifa Bin Salman Highway'}
+LANDMARKS = [ # id, name in the data (or lon, lat), label, short label, district
+    ('bab', 'Bab Al Bahrain', 'Bab Al Bahrain', 'Bab Al Bahrain', 'Manama Souq'),
+    ('bwtc', 'Bahrain World Trade Center', 'Bahrain World Trade Center', 'World Trade Center', 'Diplomatic Area'),
+    ('bfh_east', 'BFH East Tower', 'Financial Harbour East Tower', 'BFH East', 'Financial Harbour'),
+    ('bfh_west', 'BFH West Tower', 'Financial Harbour West Tower', 'BFH West', 'Financial Harbour'),
+    ('fourseasons', 'Four Seasons Hotel Bahrain Bay', 'Four Seasons Hotel', 'Four Seasons', 'Bahrain Bay'),
+    ('united', 'United Tower', 'United Tower', 'United Tower', 'Bahrain Bay'),
+    ('avenues', 'The Avenues', 'The Avenues', 'The Avenues', 'Bahrain Bay'),
+    ('museum', 'Bahrain National Museum', 'Bahrain National Museum', 'National Museum', 'Hoora'),
+    ('theatre', 'Bahrain National Theatre', 'Bahrain National Theatre', 'National Theatre', 'Hoora'),
+    ('goldcity', 'Gold City', 'Gold City', 'Gold City', 'Manama Souq'),
+    ('market', 'Manama Central Market', 'Manama Central Market', 'Central Market', 'Naim'),
+    ('moda', 'Moda Mall', 'Moda Mall', 'Moda Mall', 'Diplomatic Area'),
+]
+FAR_LANDMARKS = [ # outside the full-detail zone: labels on the map only
+    ('fort', 'Bahrain Fort', 50.52002, 26.2334), ('fateh', 'Al Fateh Grand Mosque', 50.5980, 26.2188), ('airport', 'Bahrain International Airport', 50.6334, 26.2704),
+    ('bic', 'Bahrain International Circuit', 50.5108, 26.0321), ('tree', 'Tree of Life', 50.5829, 25.9941), ('causeway', 'King Fahd Causeway', 50.3358, 26.1825),
+    ('seef', 'Seef Mall', 50.5368, 26.2326), ('citycentre', 'City Centre Bahrain', 50.5540, 26.2333), ('khamis', 'Al Khamis Mosque', 50.5486, 26.2083)]
+
+
+# ---- Helpers --------------------------------------------------------------------------------------------------------
+def load(name):
+    t = pq.read_table(os.path.join(DATA, name + '.parquet')).to_pydict()
+    geoms = np.array([decode(*g) for g in zip(t.pop('kind'), t.pop('parts'), t.pop('delta'))])
+    return to_world(geoms), t
+
+
+def polygons(g):
+    if g is None or g.is_empty:
+        return []
+    if g.geom_type == 'Polygon':
+        return [g]
+    return [p for q in getattr(g, 'geoms', []) for p in polygons(q)]
+
+
+def without_holes(p, out):
+    """Cuts a polygon through its holes until none is left: the runtime's kerbs are simple outlines."""
+    if p.area < 1:
+        return
+    if not p.interiors:
+        out.append(p)
+        return
+    c = Polygon(p.interiors[0]).centroid
+    x0, z0, x1, z1 = p.bounds
+    wide = x1 - x0 > z1 - z0
+    halves = (box(x0 - 1, z0 - 1, c.x, z1 + 1), box(c.x, z0 - 1, x1 + 1, z1 + 1)) if wide else (box(x0 - 1, z0 - 1, x1 + 1, c.y), box(x0 - 1, c.y, x1 + 1, z1 + 1))
+    for h in halves:
+        for q in polygons(p.intersection(h)):
+            without_holes(q, out)
+
+
+def simple_pieces(g, tolerance=0.12):
+    out = []
+    for p in polygons(g):
+        without_holes(p, out)
+    res = []
+    for p in out:
+        for q in polygons(shapely.make_valid(p.simplify(tolerance))):
+            if q.area > 1 and not q.interiors:
+                res.append(q)
+    return res
+
+
+def flat(coords, digits=1):
+    a = np.round(np.asarray(coords)[:, :2], digits) + 0.0
+    return [int(v) if v == int(v) else float(v) for v in a.ravel().tolist()]
+
+
+def ring(r, digits=1):
+    """A closed ring as flat x, z numbers, counterclockwise seen with x right and z up, without the repeated last point."""
+    c = np.asarray(r.coords)[:-1]
+    if not shapely.LinearRing(r).is_ccw:
+        c = c[::-1]
+    return flat(c, digits)
+
+
+def rings(p, digits=1):
+    return [ring(q, digits) for q in (p.exterior, *p.interiors)]
+
+
+# ---- Roads ----------------------------------------------------------------------------------------------------------
+def label(name):
+    name = NAMES.get(name.strip(), name.strip())
+    return re.sub(r'^(طريق|شارع|ممر)\s*(\d+)$', r'Road \2', name)
+
+
+def build_links(lines, R, keep, area):
+    """Road centrelines cut at every junction: [{ a, b, line, cls, dir, name, arabic, bridge }], node positions."""
+    pos, links = {}, []
+    for i in keep:
+        line, at, ids = lines[i], R['at'][i], R['nodes'][i]
+        if line.length < 0.5:
+            continue
+        bridge = list(zip(R['bridge'][i][::2], R['bridge'][i][1::2]))
+        for k in range(len(ids) - 1):
+            if at[k + 1] - at[k] < 1e-9:
+                continue
+            piece = substring(line, at[k], at[k + 1], normalized=True)
+            for q in polylines(piece.intersection(area)):
+                c = np.asarray(q.coords)
+                if q.length < 0.5:
+                    continue
+                ends = []
+                for p, node, original in ((c[0], ids[k], piece.coords[0]), (c[-1], ids[k + 1], piece.coords[-1])):
+                    key = node if math.hypot(p[0] - original[0], p[1] - original[1]) < 0.05 else ('cut', round(p[0], 1), round(p[1], 1))
+                    ends.append(key)
+                    pos.setdefault(key, (p[0], p[1]))
+                mid = (at[k] + at[k + 1]) / 2
+                links.append({'a': ends[0], 'b': ends[1], 'line': q, 'cls': R['class'][i], 'dir': R['dir'][i], 'name': label(R['name'][i]), 'arabic': R['arabic'][i],
+                              'link': R['subclass'][i] == 'link', 'bridge': any(b0 <= mid <= b1 for b0, b1 in bridge)})
+    return links, pos
+
+
+def polylines(g):
+    if g.is_empty:
+        return []
+    if g.geom_type == 'LineString':
+        return [g]
+    merged = linemerge(g) if g.geom_type == 'MultiLineString' else g
+    return [p for p in getattr(merged, 'geoms', [merged]) if p.geom_type == 'LineString']
+
+
+def meet_at_grade(links, pos):
+    """The ground is flat: where a flyover crosses a road without a junction, give them one."""
+    tree = shapely.STRtree([l['line'] for l in links])
+    cuts = collections.defaultdict(list)
+    made = 0
+    i, j = tree.query([l['line'] for l in links], predicate='crosses')
+    for p, q in zip(i, j):
+        if p >= q:
+            continue
+        A, B = links[p], links[q]
+        if {A['a'], A['b']} & {B['a'], B['b']}:
+            continue
+        for x in getattr(A['line'].intersection(B['line']), 'geoms', [A['line'].intersection(B['line'])]):
+            if x.geom_type != 'Point':
+                continue
+            node = next((k for l in (A, B) for k in (l['a'], l['b']) if math.hypot(pos[k][0] - x.x, pos[k][1] - x.y) < 8), None)
+            if node is None:
+                node = ('x', round(x.x, 1), round(x.y, 1))
+                pos[node] = (x.x, x.y)
+                made += 1
+            for n, l in ((p, A), (q, B)):
+                if node not in (l['a'], l['b']):
+                    cuts[n].append((l['line'].project(x), node))
+    out = []
+    for n, l in enumerate(links):
+        stops = [(0, l['a']), *sorted(cuts.get(n, []), key=lambda c: c[0]), (l['line'].length, l['b'])]
+        for (s0, a), (s1, b) in zip(stops, stops[1:]):
+            if a != b and s1 - s0 > 0.5:
+                c = np.asarray(substring(l['line'], s0, s1).coords).copy()
+                c[0], c[-1] = pos[a], pos[b]
+                out.append({**l, 'a': a, 'b': b, 'line': LineString(c)})
+    return out, made
+
+
+def fit_widths(links, walls):
+    tree = shapely.STRtree(walls)
+    for l in links:
+        full = WIDTH[l['cls']][0 if l['dir'] else 1]
+        if l['link']:
+            full = min(full, 7.6)
+        n = max(2, int(l['line'].length / 5))
+        pts = [l['line'].interpolate((k + 0.5) / n, normalized=True) for k in range(n)]
+        _, d = tree.query_nearest(pts, return_distance=True, all_matches=False)
+        room = 2 * (np.percentile(d, 10) - WALL_GAP)
+        l['w'] = float(np.clip(np.floor(room * 2) / 2, 3.2, full))
+
+
+# ---- The zone ---------------------------------------------------------------------------------------------------------
+def build_zone(args):
+    zone = world_box(ZONE)
+    lines, R = load('roads')
+    F, FT = load('features')
+    ftree = shapely.STRtree(F)
+    near = set(ftree.query(zone, predicate='intersects').tolist())
+    pick = lambda theme, *classes: [i for i in sorted(near) if FT['theme'][i] == theme and FT['class'][i] in classes]
+    shape = lambda ids: [F[i] for i in ids if 'Polygon' in F[i].geom_type]
+
+    every_land = unary_union([g for g, t, c in zip(F, FT['theme'], FT['class']) if t == 'land' and c in ('land', 'island', 'islet') and 'Polygon' in g.geom_type])
+    land = every_land.intersection(zone).buffer(0)
+
+    # Buildings: walls to keep the roads off
+    B, BT = load('buildings')
+    hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
+    inside = [i for i in shapely.STRtree(B).query(zone, predicate='intersects') if (BT['class'][i] not in hollow or BT['name'][i] == 'Bab Al Bahrain') and zone.contains(B[i].centroid) and B[i].area > 6]
+    walls = [B[i] for i in inside]
+
+    rtree = shapely.STRtree(lines)
+    drivable = [i for i in sorted(rtree.query(zone, predicate='intersects')) if R['class'][i] in WIDTH and not R['tunnel'][i] and not R['building'][i]]
+    links, pos = build_links(lines, R, drivable, zone)
+    links, crossings = meet_at_grade(links, pos)
+    fit_widths(links, walls)
+    print(f'[build] {len(links):,} road links, {crossings} flyover crossings brought to grade')
+
+    strips = [l['line'].buffer(l['w'] / 2, quad_segs=4) for l in links]
+    roadway = unary_union(strips).buffer(CORNER, quad_segs=4).buffer(-CORNER, quad_segs=4)
+    # Bridges over water: a deck to drive on, a metre wider than the roadway on each side
+    over = unary_union([l['line'].buffer(l['w'] / 2 + 1.0, quad_segs=4) for l in links]).difference(land)
+    decks = [p for p in polygons(over.buffer(-1.5).buffer(1.5, quad_segs=4).intersection(zone)) if p.area > 60]
+    deck = unary_union(decks) if decks else Polygon()
+    piers = unary_union(shape(pick('infrastructure', 'pier', 'breakwater'))).intersection(zone).difference(land).difference(roadway)
+    piers = piers.buffer(-0.8).buffer(0.8, join_style='mitre')
+
+    # Everything one can stand or drive on, as one outline
+    solid = unary_union([land, deck, piers.buffer(0.4)]).buffer(0.3, join_style='mitre').buffer(-0.3, join_style='mitre').intersection(zone)
+
+    # Blocks: land and piers between the roads
+    green = unary_union(shape(pick('land_use', 'park', 'garden', 'grass', 'flowerbed', 'plant_nursery') + pick('land', 'grass', 'wood', 'forest', 'scrub')))
+    parks = [(FT['name'][i], F[i]) for i in pick('land_use', 'park', 'garden', 'theme_park', 'recreation_ground') if 'Polygon' in F[i].geom_type and F[i].area > 300]
+    cover = {'pitch': unary_union(shape(pick('land_use', 'pitch', 'playground'))), 'parking': unary_union(shape(pick('infrastructure', 'parking'))),
+             'cemetery': unary_union(shape(pick('land_use', 'cemetery', 'grave_yard'))), 'plaza': unary_union(shape(pick('land_use', 'pedestrian'))),
+             'grass': green, 'sand': unary_union(shape(pick('land', 'sand', 'beach')))}
+    service = unary_union([lines[i].buffer(2.4, quad_segs=2, cap_style='flat') for i in rtree.query(zone, predicate='intersects') if R['class'][i] == 'service' and not R['tunnel'][i]])
+    built = shapely.STRtree(walls)
+    free = land.difference(roadway)
+    free = free.buffer(-0.6).buffer(0.6, quad_segs=2)
+    blocks, grounds = [], []
+
+    def add_block(p, pier):
+        inner = p.buffer(-SIDEWALK, join_style='mitre', mitre_limit=2)
+        median = p.buffer(-4.5).is_empty
+        ids = built.query(p, predicate='intersects')
+        share = sum(walls[i].intersection(p).area for i in ids) / p.area
+        name = ''
+        kind = 'pier' if pier else 'median' if median and share < 0.05 else 'block'
+        if kind == 'block':
+            for n, g in parks:
+                if g.intersection(p).area > 0.6 * p.area:
+                    kind, name = 'park', n
+        blocks.append([ring(p.exterior), kind, name, [ring(q.exterior, 2) for q in simple_pieces(p.buffer(-0.25, join_style='mitre', mitre_limit=2), 0.05)]])
+        if kind in ('pier', 'median') or inner.is_empty or p.area < 120:
+            return
+        rest = inner
+        for k in ('pitch', 'cemetery', 'plaza', 'parking', 'service', 'grass', 'sand'):
+            g = (service if k == 'service' else cover[k]).intersection(rest)
+            for q in polygons(g.buffer(-0.4).buffer(0.4, quad_segs=2)):
+                if q.area > 12:
+                    grounds.extend([k, ring(s.exterior)] for s in simple_pieces(q, 0.2))
+            rest = rest.difference(g)
+        base = 'paved' if share > 0.3 else 'dirt'
+        for q in polygons(rest.buffer(-0.4).buffer(0.4, quad_segs=2)):
+            if q.area > 12:
+                grounds.extend([base, ring(s.exterior)] for s in simple_pieces(q, 0.2))
+
+    for p in simple_pieces(free):
+        if p.area > 10:
+            add_block(p, False)
+    for p in simple_pieces(piers):
+        if p.area > 25:
+            add_block(p, True)
+    shapes = [Polygon(np.array(b[0]).reshape(-1, 2)) for b in blocks]
+    btree = shapely.STRtree(shapes)
+
+    # Buildings stand on the blocks: what reaches into a road is cut off, what mostly stands on one is left out
+    parts, PT = load('parts')
+    towers = towers_on_podiums(B, BT, inside, parts, PT, zone)
+    houses, dropped = [], 0
+    for i in inside:
+        if i in towers['replaced']:
+            continue
+        g = B[i]
+        under = btree.query(g, predicate='intersects')
+        on = g if len(under) == 1 and shapes[under[0]].contains(g) else unary_union([g.intersection(shapes[k]) for k in under])
+        if on.area < 0.98 * g.area:
+            on = unary_union([q for q in polygons(on.buffer(-0.3).buffer(0.3, join_style='mitre')) if q.area > 6]) if on.area > 0.55 * g.area else Polygon()
+        else:
+            on = g
+        if on.is_empty:
+            dropped += 1
+            continue
+        h = towers['podium'].get(i, BT['height'][i])
+        houses.append((on, h, facade(h, BT['class'][i])))
+    houses = no_overlaps(houses + [(g, h, 0 if h > 20 else 1960) for g, h in towers['standing']])
+    print(f'[build] {len(houses):,} buildings ({dropped} left out: on a road or in the water)')
+
+    # The road graph
+    number, nodes, names, out = {}, [], {'': 0}, []
+
+    def node(k):
+        if k not in number:
+            number[k] = len(number)
+            nodes.extend(flat([pos[k]]))
+        return number[k]
+    for l in links:
+        c = np.asarray(l['line'].simplify(0.4).coords)
+        lanes = 0 if l['dir'] == 0 and l['w'] < 5.4 else max(1, int(l['w'] / 3.3)) # 0: too narrow for two cars to pass, no traffic
+        out.append([node(l['a']), node(l['b']), names.setdefault(l['name'], len(names)), round(l['w'], 1), lanes, l['dir'], flat(c[1:-1]) if len(c) > 2 else []])
+    degree = collections.Counter(k for l in out for k in l[:2])
+    P = np.array(nodes).reshape(-1, 2)
+    busy = np.array([i for i in range(len(P)) if degree[i] >= 3])
+    signals = {}
+    for i in pick('infrastructure', 'traffic_signals'):
+        d = np.hypot(*(P[busy] - [F[i].x, F[i].y]).T)
+        if d.min() < 32:
+            signals[int(busy[d.argmin()])] = 1
+    crossing = [[round(F[i].x, 1), round(F[i].y, 1)] for i in pick('infrastructure', 'crossing')]
+
+    # Named roads for labels and the maps
+    groups = collections.defaultdict(list)
+    for l in links:
+        groups[(l['name'], l['arabic'] if l['name'] else '', l['cls'], l['dir'] != 0, round(l['w']))].append(l['line'])
+    roads = []
+    for (name, arabic, cls, one, w), g in groups.items():
+        for q in polylines(linemerge(g) if len(g) > 1 else g[0]):
+            roads.append([name, arabic, w, 1 if one else 0, RANK[cls], flat(q.simplify(0.5).coords)])
+
+    trees = plant(links, P, busy, blocks, shapes, btree, [h[0] for h in houses], [F[i] for i in pick('land', 'tree') if F[i].geom_type == 'Point'],
+                  [F[i] for i in pick('land', 'tree_row')], unary_union([cover['pitch'], cover['cemetery'], service, cover['parking']]), green, land)
+
+    byname = {BT['name'][i]: B[i] for i in inside if BT['name'][i]}
+    heights = {BT['name'][i]: BT['height'][i] for i in inside if BT['name'][i]}
+    marks = {}
+    for id_, key, name, short, district in LANDMARKS:
+        g = max(polygons(byname[key]), key=lambda q: q.area)
+        x0, z0, x1, z1 = g.bounds
+        tall = max([heights[key]] + [h for q, h in zip(parts, PT['height']) if q.intersects(g)])
+        marks[id_] = {'name': name, 'short': short, 'district': district, 'x': round(g.centroid.x, 1), 'z': round(g.centroid.y, 1), 'w': round(x1 - x0, 1), 'd': round(z1 - z0, 1), 'h': round(tall, 1), 'ring': ring(g.exterior)}
+    far = [[i, n, *flat([to_world(np.array([Point(lo, la)]))[0].coords[0]])] for i, n, lo, la in FAR_LANDMARKS]
+    x0, z0, x1, z1 = zone.bounds
+    geo = {'version': 1,
+           'frame': {'lat': ORIGIN_LAT, 'lon': ORIGIN_LON, 'bearingDeg': 0, 'units': 'm'},
+           'zone': {'minX': round(x0, 1), 'maxX': round(x1, 1), 'minZ': round(z0, 1), 'maxZ': round(z1, 1)},
+           'land': [rings(p) for p in polygons(land.simplify(0.3)) if p.area > 40],
+           'decks': [rings(p) for p in decks],
+           'ground': [rings(p) for p in polygons(solid.simplify(0.3)) if p.area > 40],
+           'blocks': blocks, 'grounds': grounds, 'roads': roads,
+           'roadGraph': {'nodes': nodes, 'links': out, 'names': list(names)},
+           'signals': [flat([P[i]]) for i in signals], 'crossings': crossing,
+           'lamps': [[round(F[i].x, 1), round(F[i].y, 1)] for i in pick('infrastructure', 'street_lamp')],
+           'parks': [[n, ring(max(polygons(g), key=lambda q: q.area).exterior)] for n, g in parks],
+           'landmarks': marks, 'farLandmarks': far}
+    return geo, houses, trees, every_land, (B, BT), (lines, R), zone
+
+
+def towers_on_podiums(B, BT, inside, parts, PT, zone):
+    """Building parts, mapped for most of the well-known towers: which ones stand up, and what becomes of the outline
+    they belong to. Bridges and crowns that float between them wait for the hand-made landmarks."""
+    out = {'standing': [], 'replaced': set(), 'podium': {}}
+    tree = shapely.STRtree(parts)
+    used = set()
+    for i in inside:
+        ids = [k for k in tree.query(B[i], predicate='intersects') if parts[k].intersection(B[i]).area > 0.6 * parts[k].area and parts[k].area < 1.05 * B[i].area]
+        ids = [k for k in ids if k not in used]
+        if not ids:
+            continue
+        used.update(ids)
+        low = [k for k in ids if PT['base'][k] < 3]
+        top = max(PT['height'][k] for k in ids)
+        # an estimate averages the tower and its podium: the podium is lower
+        podium = BT['height'][i] if BT['source'][i] == 0 else min(BT['height'][i], 15, 0.5 * top)
+        if unary_union(parts[low]).area > 0.85 * B[i].area:
+            out['replaced'].add(i)
+        elif BT['height'][i] >= top - 1 or BT['source'][i]: # recorded for the whole: the height of its tallest part
+            out['podium'][i] = podium if BT['source'][i] else 8
+        floor = max([podium, *(PT['height'][k] for k in low)])
+        for k in ids:
+            if PT['base'][k] <= max(floor + 3 if PT['base'][k] < 20 else 0, 0.35 * PT['height'][k]):
+                out['standing'].append((parts[k], PT['height'][k]))
+    return out
+
+
+def no_overlaps(houses):
+    """Outlines mapped on top of each other: the taller building stands, the lower one goes around it."""
+    order = sorted(range(len(houses)), key=lambda i: (-houses[i][1], houses[i][0].area))
+    shapes = [houses[i][0] for i in order]
+    tree = shapely.STRtree(shapes)
+    out = []
+    for n, i in enumerate(order):
+        g, h, style = houses[i]
+        above = [k for k in tree.query(g, predicate='intersects') if k < n and shapes[k].intersection(g).area > 0.5]
+        if above:
+            rest = g.difference(unary_union([shapes[k] for k in above])).buffer(-0.4, join_style='mitre').buffer(0.4, join_style='mitre')
+            rest = unary_union([q for q in polygons(rest.intersection(g)) if q.area > 8])
+            if rest.area < 0.1 * g.area:
+                continue
+            g = rest
+        out.append((g, h, style))
+    return out
+
+
+def facade(h, cls):
+    """The construction decade the facade shaders go by (Bahrain's is not mapped): 0 = curtain wall, 1930 = rendered."""
+    if h >= 34 or (h >= 18 and cls in ('commercial', 'office', 'hotel', 'retail')):
+        return 0
+    return 1960 if h >= 16 else 1930
+
+
+def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off, green, land):
+    """Mapped trees, palms along the main roads' medians and kerbs, and a scatter over the parks and lawns."""
+    spots = [(p.x, p.y) for p in mapped]
+    for r in rows:
+        spots += [r.interpolate(s).coords[0] for s in np.arange(0, r.length, 7)]
+    house = shapely.STRtree(houses)
+    junction = shapely.STRtree([Point(p) for p in P[busy]])
+    main = [l for l in links if RANK[l['cls']] <= RANK['secondary'] and not l['link'] and not l['bridge']]
+    for l in main:
+        for side in (-1, 1):
+            edge = l['line'].offset_curve(side * (l['w'] / 2 + 1.3))
+            for q in polylines(edge):
+                spots += [q.interpolate(s).coords[0] for s in np.arange(5, q.length - 2, 11)]
+    rng = np.random.default_rng(7)
+    for g in polygons(green):
+        n = min(400, int(g.area / 90)) # one per 90 m²
+        x0, z0, x1, z1 = g.bounds
+        c = rng.uniform((x0, z0), (x1, z1), (n * 3, 2))
+        spots += [tuple(p) for p in c[shapely.contains_xy(g.buffer(-1), c[:, 0], c[:, 1])][:n]]
+    pts = shapely.points(np.array(spots))
+    ok = np.ones(len(pts), bool)
+    ok[house.query(pts, predicate='dwithin', distance=1.6)[0]] = False
+    ok[junction.query(pts, predicate='dwithin', distance=9)[0]] = False
+    on = np.zeros(len(pts), bool)
+    inset = [s.buffer(-0.6) for s in shapes]
+    i, j = btree.query(pts, predicate='intersects')
+    for a, b in zip(i, j):
+        if blocks[b][1] != 'pier' and inset[b].contains(pts[a]):
+            on[a] = True
+    ok &= on & ~shapely.contains_xy(keep_off, shapely.get_x(pts), shapely.get_y(pts))
+    kept, cells = [], set()
+    for p in np.asarray(spots)[ok]:
+        c = (int(p[0] // 3), int(p[1] // 3))
+        if not any((c[0] + a, c[1] + b) in cells for a in (0, -1, 1) for b in (0, -1, 1)):
+            cells.add(c)
+            kept.append([round(p[0], 1), round(p[1], 1)])
+    print(f'[build] {len(kept):,} trees ({len(mapped)} mapped)')
+    return kept
+
+
+# ---- The rest of the country ------------------------------------------------------------------------------------------
+def build_country(every_land, buildings, roads, zone):
+    B, BT = buildings
+    parts, PT = load('parts')
+    tall = np.array(PT['height']) > 20
+    B = np.concatenate([B, parts[tall]])
+    BT = {'class': BT['class'] + [''] * tall.sum(), 'height': BT['height'] + np.array(PT['height'])[tall].tolist()}
+    lines, R = roads
+    hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
+    area = shapely.area(B)
+    c = shapely.get_coordinates(shapely.centroid(B))
+    keep = (area > 28) & ~shapely.contains_xy(zone, c[:, 0], c[:, 1]) & np.array([k not in hollow for k in BT['class']])
+    ids = np.flatnonzero(keep)
+    q = shapely.get_coordinates(shapely.oriented_envelope(B[ids])).reshape(-1, 5, 2)
+    u, v = q[:, 1] - q[:, 0], q[:, 2] - q[:, 1]
+    w, d = np.hypot(*u.T), np.hypot(*v.T)
+    angle = np.arctan2(u[:, 1], u[:, 0]) # of the box's width axis, from +x towards +z
+    # the box shrunk to the footprint's area, so an L-shaped house does not turn into a bigger one
+    k = np.sqrt(np.clip(area[ids] / np.maximum(w * d, 1), 0.3, 1))
+    mid = (q[:, 0] + q[:, 2]) / 2
+    w, d = w * k, d * k
+    turn = np.mod(angle, math.pi / 2)
+    odd = np.mod(np.floor(angle / (math.pi / 2)).astype(int), 2) == 1
+    w, d = np.where(odd, d, w), np.where(odd, w, d)
+    h = np.array(BT['height'])[ids]
+    CELL = 1000
+    cell = np.floor(mid / CELL).astype(int)
+    order = np.lexsort((mid[:, 0], cell[:, 0], cell[:, 1]))
+    cells, start = [], 0
+    keys = [tuple(x) for x in cell[order]]
+    for i in range(1, len(keys) + 1):
+        if i == len(keys) or keys[i] != keys[start]:
+            cells.append([int(keys[start][0]), int(keys[start][1]), i - start])
+            start = i
+    o = order
+    u16 = lambda a: np.clip(np.rint(a), 0, 65535).astype('<u2').tobytes()
+    u8 = lambda a: np.clip(np.rint(a), 0, 255).astype(np.uint8).tobytes()
+    local = mid - cell * CELL
+    blob = b''.join([u16(local[o, 0] * 65), u16(local[o, 1] * 65), u16(w[o] * 10), u16(d[o] * 10), u8(turn[o] / (math.pi / 2) * 255), u8(h[o])])
+    with open(os.path.join(JS, 'country-geodata.bin.gz'), 'wb') as f:
+        f.write(gzip.compress(struct.pack('<4sI', b'BHC1', len(ids)) + blob, 9, mtime=0))
+
+    bounds = world_box(COUNTRY)
+    around = zone.buffer(1300)
+    outer = every_land.intersection(bounds).difference(zone.buffer(-1.5))
+    fine = outer.intersection(zone.buffer(1500)).simplify(1.5)
+    coarse = outer.difference(zone.buffer(1500)).simplify(9)
+    land = [p for g in (fine, coarse) for p in polygons(shapely.make_valid(g)) if p.area > 900]
+    major, minor = collections.defaultdict(list), collections.defaultdict(list)
+    for i, line in enumerate(lines):
+        cls = R['class'][i]
+        if cls not in WIDTH or R['tunnel'][i] or R['building'][i]:
+            continue
+        if RANK[cls] <= RANK['tertiary']:
+            major[(RANK[cls], R['dir'][i] != 0)].append(line)
+        elif line.intersects(around):
+            minor[(RANK[cls], R['dir'][i] != 0)].append(line)
+    strips = []
+    for group, tol in ((major, 1.2), (minor, 1.0)):
+        for (rank, one), g in group.items():
+            width = list(WIDTH.values())[rank][0 if one else 1]
+            for p in polylines(linemerge(g).difference(zone)):
+                if p.length > 12:
+                    strips.append([rank, width, flat(p.simplify(tol).coords, 1)])
+    head = {'cell': CELL, 'cells': cells, 'land': [rings(p, 1) for p in land], 'roads': strips}
+    with open(os.path.join(JS, 'country-geodata.js'), 'w') as f:
+        f.write(COUNTRY_MODULE.replace('@CREDIT', CREDIT).replace('@COUNT', f'{len(ids):,}').replace('@HEAD', json.dumps(head, ensure_ascii=False, separators=(',', ':'))))
+    print(f'[build] country: {len(ids):,} buildings in {len(cells)} cells, {len(land)} land polygons, {len(strips):,} roads')
+
+
+COUNTRY_MODULE = """// Generated by tools/build-bahrain.py; do not edit.
+// @CREDIT
+// Bahrain outside the full-detail zone, low detail: @COUNT buildings as turned boxes, land and roads.
+//   COUNTRY.cell: size of a cell (m); COUNTRY.cells: [{ x, z, start, count }] (x, z: its north-west corner)
+//   COUNTRY.x, z, w, d, h, turn: typed arrays, one entry per building: centre, sides, height (m) and the angle in
+//   radians from +x towards +z of the side w (three.js: rotation.y = -turn)
+//   COUNTRY.land: [[outer, ...holes]] rings of flat x, z; COUNTRY.roads: [[rank, width, flat x, z line]] with rank
+//   0 motorway, 1 trunk, 2 primary, 3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street
+const head = @HEAD;
+const response = await fetch(new URL('./country-geodata.bin.gz', import.meta.url));
+if (!response.ok) throw new Error(`Country data request failed: ${response.status}`);
+const body = new Uint8Array(await response.arrayBuffer());
+const data = body[0] === 0x1f && body[1] === 0x8b
+  ? new Uint8Array(await new Response(new Response(body).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer())
+  : body;
+const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+const n = data.length >= 8 && view.getUint32(0, true) === 0x31434842 ? view.getUint32(4, true) : -1;
+if (data.length !== 8 + n * 10) throw new Error('Invalid country data.');
+
+const wide = (k, scale) => Float32Array.from({ length: n }, (_, i) => view.getUint16(8 + (k * n + i) * 2, true) * scale);
+const narrow = (k, scale) => Float32Array.from({ length: n }, (_, i) => data[8 + n * 8 + k * n + i] * scale);
+const x = wide(0, 1 / 65), z = wide(1, 1 / 65);
+let start = 0;
+const cells = head.cells.map(([cx, cz, count]) => {
+  const cell = { x: cx * head.cell, z: cz * head.cell, start, count };
+  for (let i = start; i < start + count; i++) { x[i] += cell.x; z[i] += cell.z; }
+  start += count;
+  return cell;
+});
+export const COUNTRY = { cell: head.cell, cells, x, z, w: wide(2, 0.1), d: wide(3, 0.1), turn: narrow(0, Math.PI / 510), h: narrow(1, 1), land: head.land, roads: head.roads };
+"""
+
+ZONE_HEADER = """// Generated by tools/build-bahrain.py; do not edit.
+// @CREDIT
+// Central Manama at 1:1. World frame: metres, x = east, z = south, y up; origin at Bab Al Bahrain; -z is true north.
+//   zone: the full-detail rectangle. land: [[outer, ...holes]] (rings are flat x, z, not closed). decks: the same for
+//   the road bridges over water, driven on at street level. ground: land, decks and piers as one, cut at the zone's edge:
+//   where the player and the traffic can go.
+//   blocks: [kerb outline, kind, name, paving]: the raised islands between the roads. kind: 'block', 'median' (or
+//   traffic island), 'park' or 'pier'. paving: the top face, 0.25 m inside the kerb, as rings without holes.
+//   grounds: [kind, ring]: what lies on the blocks behind the sidewalk: 'paved', 'dirt', 'sand', 'grass', 'parking',
+//   'service' (driveways), 'pitch', 'cemetery', 'plaza'. Never overlapping, without holes.
+//   roads: [name, Arabic name, width, one-way, rank, line] for labels and maps; rank 0 motorway, 1 trunk, 2 primary,
+//   3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street.
+//   roadGraph: nodes (flat x, z), links [from, to, name index, kerb-to-kerb width, lanes, direction, inner points],
+//   direction 1 along the link, -1 against it, 0 both ways; lanes 0: a two-way lane too narrow for traffic to pass.
+//   signals, crossings, lamps: [x, z], mapped traffic light junctions (at graph nodes), crossings and street lamps.
+"""
+
+
+def write_zone(geo):
+    text = json.dumps(geo, ensure_ascii=False, separators=(',', ':'))
+    path = os.path.join(JS, 'bahrain-geodata.js')
+    with open(path, 'w') as f:
+        f.write(ZONE_HEADER.replace('@CREDIT', CREDIT) + 'export const GEO = ' + text + ';\n')
+    kinds = collections.Counter(b[1] for b in geo['blocks'])
+    print(f"[build] {len(geo['blocks']):,} blocks {dict(kinds)}, {len(geo['grounds']):,} grounds {dict(collections.Counter(g[0] for g in geo['grounds']))}")
+    print(f"[build] {len(geo['roadGraph']['nodes']) // 2:,} nodes, {len(geo['roadGraph']['links']):,} links, {len(geo['signals'])} signal junctions, {len(geo['decks'])} bridge decks; {os.path.getsize(path) / 1e6:.2f} MB")
+
+
+def pack(houses, trees):
+    items = [{'height': max(1, round(float(h))), 'year': y, 'polygons': [{'outer': np.asarray(p.exterior.coords).round(2).tolist(), 'holes': [np.asarray(q.coords).round(2).tolist() for q in p.interiors]} for p in polygons(g)]} for g, h, y in houses]
+    with tempfile.NamedTemporaryFile('w', suffix='.json', delete=False) as f:
+        json.dump({'credit': CREDIT, 'buildings': items, 'trees': trees}, f)
+    try:
+        subprocess.run(['node', os.path.join(ROOT, 'tools', 'pack-bahrain.mjs'), f.name, JS], check=True)
+    finally:
+        os.unlink(f.name)
+
+
+def preview(geo, houses, trees, path):
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    from matplotlib.collections import LineCollection, PolyCollection
+    ink = {'paved': '#b9b0a0', 'dirt': '#d6c39a', 'sand': '#ecd9a6', 'grass': '#7fa05a', 'parking': '#6f7278', 'service': '#7d8086', 'pitch': '#4f9a68', 'cemetery': '#c9b98f', 'plaza': '#d8cfc4'}
+    pts = lambda r: np.array(r).reshape(-1, 2)
+    fig, ax = plt.subplots(figsize=(18, 15), facecolor='#0f1419')
+    ax.set_facecolor('#2b7f8c')
+    ax.add_collection(PolyCollection([pts(p[0]) for p in geo['land']], facecolors='#3c4046'))
+    ax.add_collection(PolyCollection([pts(p[0]) for p in geo['decks']], facecolors='#8a4f9e'))
+    ax.add_collection(PolyCollection([pts(b[0]) for b in geo['blocks']], facecolors=['#c4bfb6' if b[1] == 'block' else '#4f8f4a' if b[1] == 'park' else '#e09040' if b[1] == 'median' else '#a07a50' for b in geo['blocks']]))
+    ax.add_collection(PolyCollection([pts(g[1]) for g in geo['grounds']], facecolors=[ink[g[0]] for g in geo['grounds']]))
+    ax.add_collection(PolyCollection([np.asarray(p.exterior.coords) for g, _, _ in houses for p in polygons(g)], facecolors='#ffffff', edgecolors='#555', lw=.2))
+    n = pts(geo['roadGraph']['nodes'])
+    ax.add_collection(LineCollection([np.vstack([n[l[0]], *([pts(l[6])] if l[6] else []), n[l[1]]]) for l in geo['roadGraph']['links']], colors=['#ff5050' if l[4] == 0 else '#ffd23a' if l[5] else '#58d0ff' for l in geo['roadGraph']['links']], lw=.5))
+    t = np.array(trees)
+    ax.plot(t[:, 0], t[:, 1], '.', c='#1d7a34', ms=1.2)
+    s = np.array(geo['signals'])
+    ax.plot(s[:, 0], s[:, 1], 'o', mfc='none', mec='#ff2b2b', ms=6)
+    z = geo['zone']
+    ax.set_xlim(z['minX'], z['maxX'])
+    ax.set_ylim(z['maxZ'], z['minZ'])
+    ax.set_aspect('equal')
+    plt.tight_layout()
+    plt.savefig(path, dpi=110)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('--preview')
+    args = ap.parse_args()
+    geo, houses, trees, land, buildings, roads, zone = build_zone(args)
+    write_zone(geo)
+    pack(houses, trees)
+    build_country(land, buildings, roads, zone)
+    if args.preview:
+        preview(geo, houses, trees, args.preview)
+
+
+if __name__ == '__main__':
+    main()
