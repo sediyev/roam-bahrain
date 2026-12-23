@@ -4,8 +4,9 @@ How this repository is being turned into an explorable 1:1 Bahrain. The plan is 
 runtime of Slop New York, and on measuring the real Bahrain data (Overture Maps release 2026-12-16.0).
 
 **Status:** Phases 1 and 2 are done on this branch: central Manama can be driven, walked, cycled and flown, and it looks
-like Bahrain. Of Phase 3, the World Trade Center, Bab Al Bahrain and the Financial Harbour towers are done. What each
-phase turned out to be is in [section 4](#4-phases).
+like Bahrain. Of Phase 3, the World Trade Center, Bab Al Bahrain and the Financial Harbour towers are done. Marassi is a
+second detailed area, and the game has an interface and a picture quality for phones. What each phase turned out to be is
+in [section 4](#4-phases).
 
 ![Proposed zones](docs/bahrain-zones.png)
 
@@ -191,6 +192,31 @@ Done, modelled by hand from photographs in `js/landmarks.js`:
 
 Still to come: Four Seasons, United Tower, National Museum, National Theatre, Al Fateh Grand Mosque, Bahrain Fort.
 
+### Marassi (done)
+
+Marassi Al Bahrain at Diyar Al Muharraq, 10 km northeast of Bab Al Bahrain, is a second rectangle of full detail, 1.7 × 2.2
+km (`ZONES` in `tools/bahrain_common.py` and `js/city-config.js`). Both areas are always loaded; what is far from the
+player is neither drawn nor simulated. They are connected by teleport and helicopter only, since the 12 km of road between
+them are low detail.
+
+- **From the map:** 307 buildings, streets, shore, beaches, breakwaters, crossings, trees.
+- **Modelled by hand** (`js/marassi*.js`): Marassi Galleria, the two beach hotels, Marassi Residences, Shores, Vista, Bay and
+  Boulevard, the promenade, and the beach, on which walkers get down to the water line.
+- **Sources:** the fretwork panels come from a photograph, the timber and gilt screens and the pergolas from a drawing of the
+  developer, 11 floors for Residences, Shores and Bay from listings. The height of the mall in metres, the hotels' eight
+  floors, Vista's eleven and the furniture are judgement. Which hotel is the Address and which the Vida is not known.
+- **Doubtful:** satellite images of October 2026 show the northern lagoon closed by a bank, the map has it open.
+
+### Phones (done, but not tried on a real one)
+
+- **Controls** (`js/touch-controls.js`, `js/phone-ui.js`): steering under the left thumb, gas, brake and horn under the right;
+  sticks for walking and flying; everything else in a menu sheet. The map has pinch, inertia and "Go here".
+- **Picture** (`js/quality.js`): the resolution of the scene and the amount of detail follow the measured frame time. Auto,
+  Fast or Sharp in the menu, or `?quality=fast` in the address.
+- **Trouble** (`js/recovery.js`): a message with a restart when the graphics stop, simpler graphics after a visit that broke
+  off, advice where WebGPU is missing (iPhones need iOS 26).
+- **Numbers from a device:** add `?debug` to the address; a tap copies them.
+
 ### Phase 4: All of Manama, then Muharraq
 
 Extend to Zone 2, stretched about 1 km west to take in Bahrain Fort, then Zone 3 with the airport and old Muharraq. Raised
@@ -204,10 +230,11 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 379 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 453 pass.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
-  as well. Frame rate, handling and sound have to be judged in a real browser with WebGPU.
+  as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to
+  be judged in a real browser with WebGPU.
 
 ## 6. Credits to carry
 
