@@ -16,13 +16,9 @@ import {
   length
 } from 'three/tsl';
 import { ROADS, SPAWN, ZONE, districtOf } from './city-config.js';
-import {
-  createPreWarBuildingMaterial,
-  createCurtainWallMaterial,
-  createStorefrontMaterial,
-  filteredPulse
-} from './tsl-materials.js';
-import { STYLES } from './building-styles.js';
+import { createStorefrontMaterial, filteredPulse } from './tsl-materials.js';
+import { facadeBuckets, facadeOf, isCurtainWall } from './facade-materials.js';
+import { STYLE } from './building-styles.js';
 import { GEO } from './bahrain-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { addBuildingDetails, createStreetIndex, streetWalls } from './building-details.js';
@@ -141,66 +137,6 @@ function buildCityBlocks(scene) {
   }, 6, 9);
   const allBlocks = [];
 
-  const facades = [
-    // 0: pale stone and render, the low-rise default
-    [createPreWarBuildingMaterial, {
-      stoneColor: 0xd8cdb8,
-      trimColor: 0x9e937f,
-      windowGlassColor: 0x1a2836,
-      windowWidth: 2.6,
-      floorHeight: 3.7,
-      litProbability: 0.54,
-      warmth: 0.80,
-      seed: 12.4
-    }],
-    // 1: warm terracotta
-    [createPreWarBuildingMaterial, {
-      stoneColor: 0xa45a45,
-      trimColor: 0xcab9a0,
-      windowGlassColor: 0x16222e,
-      windowWidth: 2.4,
-      floorHeight: 3.5,
-      litProbability: 0.56,
-      warmth: 0.86,
-      seed: 27.8
-    }],
-    // 2: blue-teal curtain wall
-    [createCurtainWallMaterial, {
-      glassTint: 0x1a3a52,
-      frameTint: 0x3b4c5b,
-      windowWidth: 2.7,
-      floorHeight: 3.9,
-      litProbability: 0.60,
-      warmth: 0.52,
-      reflectivity: 0.92,
-      seed: 63.5
-    }],
-    // 3: dark bronze curtain wall of the older offices
-    [createCurtainWallMaterial, {
-      glassTint: 0x242220,
-      frameTint: 0x3c3631,
-      windowWidth: 2.5,
-      floorHeight: 3.8,
-      litProbability: 0.64,
-      warmth: 0.72,
-      reflectivity: 0.88,
-      seed: 81.9
-    }],
-    // 4: silver curtain wall
-    [createCurtainWallMaterial, {
-      glassTint: 0x264664,
-      frameTint: 0xb0bcc8,
-      windowWidth: 2.9,
-      floorHeight: 4.1,
-      litProbability: 0.58,
-      warmth: 0.48,
-      reflectivity: 0.95,
-      seed: 94.3
-    }]
-  ];
-  const materials = facades.map(([create, opts]) => create({ ...opts, footprintLocal: true }));
-  const storeys = facades.map(([, opts]) => opts.floorHeight);
-
   // Everything that takes up room, by 128 m cell: the buildings, then the awnings hung on them
   const buildingReserves = [];
   const reserveCells = new Map();
@@ -238,17 +174,16 @@ function buildCityBlocks(scene) {
   });
 
   const faced = createStreetIndex(GEO.roadGraph, ROADS);
-  const surveyedBuckets = materials.map(() => []);
+  const surveyed = [];
   const detailsToPlace = [];
   for (const b of REAL_BUILDINGS) {
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
-    const mat = { glass: 2, office: 3, dark: 3, silver: 4 }[STYLES[b.style]] ?? 0;
     const pick = mulberry32(seed ^ 0x53544f52)();
     const walls = streetWalls(b, { faced, builtAt, pick, district: districtOf(b.cx, b.cz) });
-    const record = { ...b, tone, walls };
-    surveyedBuckets[mat].push(record);
+    const record = { ...b, tone, walls, seed: Math.abs(seed) % 1000, facade: facadeOf(b, seed) };
+    surveyed.push(record);
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
       cornices: [], hvacUnits: [], awnings: [], footprints: []
@@ -256,23 +191,26 @@ function buildCityBlocks(scene) {
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
     const top = b.height + 0.22;
+    // Landmarks have models and colliders of their own (landmarks.js); here they only take up their room
+    const landmark = b.style === STYLE.landmark;
     for (const polygon of b.polygons) {
       const xs = polygon.outer.map((p) => p.x), zs = polygon.outer.map((p) => p.z);
       const minX = Math.min(...xs), maxX = Math.max(...xs), minZ = Math.min(...zs), maxZ = Math.max(...zs);
-      colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
+      if (!landmark) colliders.push({ minX, maxX, minZ, maxZ, minY: 0, maxY: top, polygon });
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
-    detailsToPlace.push({ b: record, detail, masonry: mat < 2, rand, groundFloor: storeys[mat] });
     allBlocks.push(detail);
+    if (!landmark) {
+      detailsToPlace.push({ b: record, detail, masonry: !isCurtainWall(b.style), rand, groundFloor: record.facade.ground });
+    }
   }
   for (const { b, detail, masonry, rand, groundFloor } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
     for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
     quadtree.insert(detail);
   }
-  // Shop walls draw their ground floor with the storefront material, at each facade's own storey height
-  group.add(createBuildingFootprints(surveyedBuckets.map((records, i) => ({ material: materials[i], records,
-    getNeighbours: i < 2 ? b => nearbyReserves(b, 2) : undefined, groundFloor: storeys[i] })), createStorefrontMaterial()));
+  // Shop walls draw their ground floor with the storefront material, as high as each building's own
+  group.add(createBuildingFootprints(facadeBuckets(surveyed, (b) => nearbyReserves(b, 2)), createStorefrontMaterial()));
 
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS

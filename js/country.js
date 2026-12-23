@@ -355,10 +355,12 @@ function createBuildingMaterial() {
   const seedNode = look.z;
   const isStyle = (k) => step(abs(look.w.sub(k)), 0.5);
   const roll = (k) => fract(seedNode.mul(k).add(k));
+  // The walls of the detailed zone (WALL_TINTS of building-styles.js, as often as there): white to cream, then sand,
+  // rose beige and light grey
   const rendered = mix(
-    mix(srgb(0.91, 0.89, 0.85), srgb(0.87, 0.80, 0.68), roll(0.6180)),
-    mix(srgb(0.79, 0.69, 0.55), srgb(0.73, 0.71, 0.68), step(0.7, roll(0.5698))),
-    step(0.68, roll(0.7549)).mul(0.85)
+    mix(srgb(0.95, 0.93, 0.90), srgb(0.89, 0.83, 0.70), roll(0.6180)),
+    mix(mix(srgb(0.83, 0.73, 0.57), srgb(0.87, 0.77, 0.67), step(0.4, roll(0.5698))), srgb(0.80, 0.79, 0.76), step(0.75, roll(0.5698))),
+    step(0.66, roll(0.7549)).mul(0.9)
   );
   const sheet = mix(mix(srgb(0.82, 0.82, 0.80), srgb(0.74, 0.70, 0.62), step(0.5, roll(0.6180))), srgb(0.45, 0.54, 0.63), step(0.88, roll(0.5698)));
   const glazed = mix(srgb(0.44, 0.52, 0.57), srgb(0.74, 0.76, 0.75), roll(0.6180));
@@ -366,7 +368,7 @@ function createBuildingMaterial() {
   const seed = flat(seedNode, 'vCountrySeed');
   const style = flat(vec3(isStyle(STYLE.block), isStyle(STYLE.shed), isStyle(STYLE.tower)), 'vCountryStyle');
   const wall = mix(mix(rendered, sheet, isStyle(STYLE.shed)), glazed, isStyle(STYLE.tower));
-  const tint = flat(wall.mul(roll(0.4503).mul(0.18).add(0.86)), 'vCountryTint');
+  const tint = flat(wall.mul(roll(0.4503).mul(0.12).add(0.91)), 'vCountryTint');
   const pick = (villa, block, shed, tower) => select(style.x.greaterThan(0.5), float(block),
     select(style.y.greaterThan(0.5), float(shed), select(style.z.greaterThan(0.5), float(tower), float(villa))));
 
@@ -395,7 +397,7 @@ function createBuildingMaterial() {
   const roofEdge = min(float(0.5).sub(abs(pG.x)).mul(size.x), float(0.5).sub(abs(pG.z)).mul(size.z)).toVar();
   const fwEdge = fwidth(roofEdge).toVar();
   const parapet = smoothstep(fwEdge.add(0.3), 0.3, roofEdge).mul(min(float(0.6).div(max(fwEdge, 0.01)), 1));
-  const roofTone = mix(srgb(0.70, 0.68, 0.64), srgb(0.87, 0.85, 0.81), fract(seed.mul(0.3247)));
+  const roofTone = mix(srgb(0.73, 0.70, 0.65), srgb(0.84, 0.81, 0.74), fract(seed.mul(0.3247))); // screed, as in facade-materials.js
   const roof = mix(roofTone.mul(smoothstep(0.2, 1.6, roofEdge).mul(0.2).add(0.8)), tint, parapet);
 
   const stained = tint.mul(mix(float(0.8), float(1), smoothstep(-0.5, 5, y)));
