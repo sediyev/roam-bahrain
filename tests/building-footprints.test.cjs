@@ -47,9 +47,11 @@ const collision = loadModule(readFileSync(join(__dirname, '../js/building-collis
 const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 const polygons = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const signs = loadModule(readFileSync(join(__dirname, '../js/shop-signs.js'), 'utf8'),
+  { imports: { './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } } });
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
   imports: { './building-collision.js': collision, './building-styles.js': styles, './polygon.js': polygons,
-    './tsl-materials.js': { WALL_KINDS } }
+    './shop-signs.js': signs, './tsl-materials.js': { WALL_KINDS } }
 });
 // Its data and layout; the shaders are not built here
 const facades = loadModule(readFileSync(join(__dirname, '../js/facade-materials.js'), 'utf8'), {
@@ -66,7 +68,7 @@ const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
 // The walls of a building whose every side faces a street, as building-details.js streetWalls describes them
 const streetWalls = (polygons, kind) => new Map(polygons.flatMap(({ outer }) => outer.map((a, i) => {
   const c = outer[(i + 1) % outer.length];
-  return [details.wallKey(a.x, a.z, c.x, c.z), { kind, awning: kind === WALL_KINDS.shop }];
+  return [details.wallKey(a.x, a.z, c.x, c.z), { kind, awning: kind === WALL_KINDS.shop, area: 1 }];
 })));
 // Storeys of 3.5 m over a ground floor up to 3.8
 const facade = { design: 1, paint: { r: 1, g: 0.25, b: 0.04 }, ground: 3.8,
@@ -243,31 +245,35 @@ test('shop walls draw their ground floor with the storefront material, read left
   assert.equal(shops[0].renderOrder, -1, 'shop floors draw first and hide the walls behind them');
   assert.equal(shops[0].castShadow, true);
   const shop = shops[0].geometry.attributes;
-  // Three of b's walls are shops (its party wall and courtyard keep their whole facade), then the other building's
-  // four, which end at its own storey height
-  assert.equal(shop.position.array.length / 3, 28);
-  close(shop.position.array[14 * 3 + 1], 3.5);
+  // The fronts themselves (part 0; the sign boards standing out from them are the rest of the mesh): three of b's walls
+  // are shops (its party wall and courtyard keep their whole facade), then the other building's four, which end at its
+  // own storey height
+  const fronts = [];
+  for (let v = 0; v < shop.shopWall.array.length / 4; v += 4) if (shop.shopWall.array[v * 4 + 3] === 0) fronts.push(v);
+  assert.equal(fronts.length, 7 * details.shopsAlong(10));
+  close(shop.position.array[(fronts.at(-1) + 2) * 3 + 1], 3.5);
   for (let w = 0; w < 4; w++) {
     const kind = walls.facadeWall.array[w * 12 + 2], bottom = walls.position.array[w * 12 + 1];
     close(bottom, kind === 0 ? 3.8 : 0.22);
     close(walls.facadeWall.array[w * 12 + 1], 60.22 - bottom);
   }
-  for (let q = 0; q < 3; q++) {
-    const v = (k) => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
+  for (const first of fronts.slice(0, 3)) {
+    const v = (k) => shop.position.array.slice((first + k) * 3, (first + k) * 3 + 3), wall = shop.shopWall.array.slice(first * 4, first * 4 + 16);
     close(v(0)[1], 0.22);
     close(v(2)[1], 3.8);
     const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
-    close(shop.shopWall.array[q * 12 + 1], width / details.shopsAlong(width));
-    close(shop.shopWall.array[q * 12], 0);
-    close(shop.shopWall.array[q * 12 + 3], width);
-    close(shop.shopWall.array[q * 12 + 2], 3.8);
+    close(width, 10 / details.shopsAlong(10));
+    close(wall[1], width);
+    close(wall[0], 0);
+    close(wall[4], width);
+    close(wall[2], 3.8);
     // Seen from outside (looking against the normal), the wall's metres run to the right
-    const n = shop.normal.array.slice(q * 12, q * 12 + 3), dx = v(1)[0] - v(0)[0], dz = v(1)[2] - v(0)[2];
+    const n = shop.normal.array.slice(first * 3, first * 3 + 3), dx = v(1)[0] - v(0)[0], dz = v(1)[2] - v(0)[2];
     assert.ok(dx * n[2] - dz * n[0] > 0);
   }
 });
 
-test('each shop is one quad that knows who keeps it, as the awning hung on it does', () => {
+test('each shop front knows who keeps it, as the canopy and the sign hung on it do', () => {
   const angle = 0.6, rotate = ({ x, z }) => p(x * Math.cos(angle) - z * Math.sin(angle), x * Math.sin(angle) + z * Math.cos(angle));
   const b = record([p(0, 0), p(37, 0), p(37, 23), p(0, 23)].map(rotate));
   const shopMaterial = {};
@@ -275,30 +281,31 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
   for (let seed = 1; seed <= 40; seed++) {
     let state = seed * 7919;
     const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-    b.awnings = [];
-    details.addBuildingDetails(b, { awnings: b.awnings }, { rand, neighbours: [b], groundFloor: facade.ground });
+    const awnings = [];
+    details.addBuildingDetails(b, { awnings }, { rand, neighbours: [b], groundFloor: facade.ground });
     triangulations = [];
     const group = createBuildingFootprints([{ material: {}, records: [b] }], shopMaterial);
     const shop = group.children.find(mesh => mesh.material === shopMaterial).geometry.attributes;
-    // 37 m walls hold five shops and 23 m walls three
-    assert.equal(shop.position.array.length / 12, 16);
-    const quads = Array.from({ length: 16 }, (_, q) => {
+    const quads = [];
+    for (let q = 0; q < shop.position.array.length / 12; q++) {
       const v = k => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
-      const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
-      close(shop.shopWall.array[q * 12 + 3], width);
-      close(shop.shopWall.array[q * 12 + 4], width);
-      return { x: (v(0)[0] + v(1)[0]) / 2, z: (v(0)[2] + v(1)[2]) / 2, shop: Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)) };
-    });
-    for (const a of b.awnings) {
+      if (shop.shopWall.array[q * 16 + 3] === 0) {
+        quads.push({ x: (v(0)[0] + v(1)[0]) / 2, z: (v(0)[2] + v(1)[2]) / 2, shop: Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)) });
+      } else {
+        assert.deepEqual(Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)), quads.at(-1).shop, 'the board of the same shop');
+      }
+    }
+    // 37 m walls hold seven shops and 23 m walls five
+    assert.equal(quads.length, 24);
+    for (const a of awnings) {
       const wx = a.x - Math.cos(a.ry) * a.w / 2, wz = a.z + Math.sin(a.ry) * a.w / 2;
       const quad = quads.find(q => Math.hypot(q.x - wx, q.z - wz) < 1e-3);
-      assert.ok(quad, 'the awning hangs over the middle of a shop front');
-      assert.deepEqual(quad.shop, Array.from(new Float32Array([a.seed, a.namePick, a.lit ? 1 : 0, 1])));
+      assert.ok(quad, 'it hangs over the middle of a shop front');
+      assert.deepEqual(quad.shop, Array.from(new Float32Array([a.seed, a.sign, a.look, a.closes])));
       checked++;
     }
-    assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
-  assert.ok(checked > 20, 'exercise actual awnings');
+  assert.ok(checked > 20, 'exercise actual canopies');
 });
 
 test('every building gets whole storeys up to its parapet, a colour of its style and bays that fit its walls', () => {

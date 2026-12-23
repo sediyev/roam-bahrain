@@ -175,8 +175,6 @@ function buildCityBlocks(scene) {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
       awnings: [], footprints: []
     };
-    // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
-    record.awnings = detail.awnings;
     const top = b.height + 0.22;
     // Landmarks have models and colliders of their own (landmarks.js); here they only take up their room
     const landmark = b.style === STYLE.landmark;

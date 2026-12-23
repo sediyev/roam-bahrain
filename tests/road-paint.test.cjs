@@ -427,7 +427,8 @@ test('road paint keeps the colour of its vertices and fades out before its chunk
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
       './random.js': random,
-      './ground-maps.js': orInert({})
+      './ground-maps.js': orInert({}),
+      './shop-signs.js': orInert({})
     }
   });
   const m1 = createRoadPaintMaterial();

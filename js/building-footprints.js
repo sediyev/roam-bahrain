@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
 import { baysAlong } from './facade-materials.js';
 import { polygonContains } from './building-collision.js';
-import { shopsAlong, shopAt, wallKey } from './building-details.js';
+import { addShopFronts, wallKey } from './building-details.js';
 
 // Side of the square cells the buildings are merged by (m): the size of scene-culling.js's proxies
 const CELL = 500;
@@ -30,9 +30,9 @@ const encode = ({ r, g, b }) => [r, g, b].map((v) => Math.round(Math.sqrt(v) * 2
 
 // One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours }) and CELL. Explicit
 // wall coordinates keep window bays metre-sized on any angle. Records carry their `facade` (facade-materials.js
-// facadeOf), their `walls` that face a street and their `awnings` (building-details.js). With a `storefrontMaterial`,
-// the ground floor of every shop wall goes into one storefront mesh per cell instead, a quad per shop, so the facade
-// shaders never run the shop fronts; the shops under awnings leave their names to those.
+// facadeOf) and their `walls` that face a street (building-details.js). With a `storefrontMaterial`, the ground floor of
+// every shop wall goes into one storefront mesh per cell instead (addShopFronts), so the facade shaders never run the
+// shop fronts.
 function createBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
@@ -70,7 +70,6 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       const neighbours = getNeighbours && height <= 60 ? getNeighbours(record) : [];
       const { design, paint, ground, storey, parapet, bay } = record.facade;
       const look = [...encode(paint), design];
-      const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
 
       for (const polygon of record.polygons) {
         const rings = [polygon.outer, ...(polygon.holes || [])].map((ring, i) => {
@@ -89,8 +88,8 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const nx = -dz / width, nz = dx / width;
             const offset = cell.positions.length / 3;
             const adjacentHeight = !i && neighbours.length ? partyWallHeight(record, a, b, neighbours) : 0;
-            const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
-              : record.walls?.get(wallKey(a.x, a.y, b.x, b.y))?.kind ?? WALL_KINDS.side;
+            const street = record.walls?.get(wallKey(a.x, a.y, b.x, b.y));
+            const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine : street?.kind ?? WALL_KINDS.side;
             const exposedHeight = adjacentHeight ? Math.max(0, top - adjacentHeight) : height;
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
@@ -109,22 +108,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             if (shopFront) {
               let shop = shopCells.get(key);
               if (!shop) shopCells.set(key, (shop = { positions: [], normals: [], indices: [], walls: [], shops: [] }));
-              // One quad per shop, from a to b: left to right seen from the street
-              const units = shopsAlong(width), shopWidth = width / units;
-              for (let u = 0; u < units; u++) {
-                const x0 = a.x + dx * u / units, z0 = a.y + dz * u / units;
-                const x1 = a.x + dx * (u + 1) / units, z1 = a.y + dz * (u + 1) / units;
-                const { shop: id, seed: shopSeed, namePick, lit } = shopAt((x0 + x1) / 2, (z0 + z1) / 2);
-                const o = shop.positions.length / 3;
-                shop.positions.push(x0, 0.22, z0, x1, 0.22, z1, x0, bottom, z0, x1, bottom, z1);
-                for (let k = 0; k < 4; k++) {
-                  shop.normals.push(nx, 0, nz);
-                  // Metres from the shop's left end, its width and the top of its front; who keeps it
-                  shop.walls.push(k % 2 ? shopWidth : 0, shopWidth, bottom);
-                  shop.shops.push(shopSeed, namePick, lit ? 1 : 0, awningShops.has(id) ? 1 : 0);
-                }
-                shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
-              }
+              addShopFronts(shop, { x: a.x, z: a.y }, { x: b.x, z: b.y }, nx, nz, bottom, street.area);
             }
           }
         });
@@ -151,7 +135,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
 
   for (const shop of shopCells.values()) {
     const mesh = addChunk('SurveyedStorefrontChunk', storefrontMaterial, { position: [shop.positions, 3],
-      normal: [shop.normals, 3], shopWall: [shop.walls, 3], shop: [shop.shops, 4] }, shop.indices);
+      normal: [shop.normals, 3], shopWall: [shop.walls, 4], shop: [shop.shops, 4] }, shop.indices);
     // Shop floors line every street at eye level: drawn before the rest, they hide the walls behind them early
     mesh.renderOrder = -1;
   }
