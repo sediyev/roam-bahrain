@@ -29,7 +29,7 @@ const DATE_PALM = 0, FAN_PALM = 1, GHAF = 4; // TREE_SPECIES in trees.js
 
 test('nearly every mapped tree is planted, on its block and off the kerb', async () => {
   const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load();
-  assert.equal(points.length, 8079 * 2);
+  assert.equal(points.length, 9676 * 2);
   const sites = placeTrees(points, clear);
   assert.ok(sites.length > 0.97 * points.length / 2, `${sites.length} trees`);
   for (const { x, y, z } of sites) {
@@ -76,7 +76,7 @@ test('neighbours along a road are of one kind and nearly one height', async () =
 test('trees in the paving have a pit, whole on their block', async () => {
   const { placeTrees, blockAt, groundKindAt, kerbs } = await load();
   const sites = placeTrees(points, clear), pits = sites.filter((t) => t.pitRot !== undefined);
-  assert.ok(pits.length > 2000 && pits.length < 5000, `${pits.length} pits`);
+  assert.ok(pits.length > sites.length * 0.25 && pits.length < sites.length * 0.6, `${pits.length} pits for ${sites.length} trees`);
   for (const { x, z, pitRot } of pits) {
     const block = blockAt(x, z), cs = Math.cos(pitRot), sn = Math.sin(pitRot);
     assert.ok(!block.median);

@@ -32,7 +32,9 @@ const HOTSPOTS = [
   [1500, -510, 2030, 670, 70, 1.6], // Exhibitions Avenue
   [2310, -120, 2330, 700, 90, 1.5], // the corniche
   [2274, -775, 2309, -963, 130, 1.3], // the National Museum and the theatre
-  [1290, -800, 1290, -800, 200, 1.2] // the Diplomatic Area
+  [1290, -800, 1290, -800, 200, 1.2], // the Diplomatic Area
+  [6550, -7880, 7000, -8100, 110, 2.2], // the street along Marassi Galleria
+  [6640, -7560, 6780, -7000, 110, 1.6] // the road along Marassi Beach
 ];
 function crowdDensity(x, z) {
   const level = z < -560 ? 0.6 : x > -500 && x < 1500 ? 1.1 : 0.85; // the reclaimed land; the old town; around it
@@ -77,14 +79,15 @@ const CROWDS = {
 // By neighbourhood (DISTRICTS in city-config.js; the lanes where nothing is said), and at places within them
 const DISTRICT_CROWD = {
   souq: 'souq', harbour: 'offices', diplomatic: 'offices', bahrainbay: 'offices',
-  avenues: 'outings', reef: 'outings', corniche: 'outings', museum: 'outings'
+  avenues: 'outings', reef: 'outings', corniche: 'outings', museum: 'outings', marassi: 'outings'
 };
 const CROWD_SPOTS = [ // [x, z, reach (m), crowd]
   [688, -562, 170, 'outings'], // Moda Mall
   [540, -650, 130, 'offices'], // the World Trade Center
   [-252, 179, 200, 'souq'], // Gold City
   [813, 171, 110, 'mosque'], [1259, 1106, 110, 'mosque'], [771, 1303, 90, 'mosque'], [642, 960, 90, 'mosque'],
-  [1046, -358, 90, 'mosque'], [210, 389, 70, 'mosque'], [165, 686, 60, 'mosque'], [1540, 641, 60, 'mosque']
+  [1046, -358, 90, 'mosque'], [210, 389, 70, 'mosque'], [165, 686, 60, 'mosque'], [1540, 641, 60, 'mosque'],
+  [6590, -6833, 130, 'mosque'], [6230, -7531, 80, 'mosque']
 ];
 function crowdOf(x, z) {
   for (const [sx, sz, reach, crowd] of CROWD_SPOTS) {

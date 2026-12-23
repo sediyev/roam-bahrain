@@ -5,9 +5,10 @@
     python3 tools/build-bahrain.py [--preview FILE.png] [--list-tall FILE.csv] [--out DIR]
     (the preview also needs matplotlib)
 
-Writes js/bahrain-geodata.js (the full-detail zone: see its schema in the header it writes), js/country-geodata.js and
-.bin.gz (the rest of the country, low detail), and hands buildings and trees to tools/pack-bahrain.mjs, which writes
-js/building-geodata.* and js/tree-geodata.* in this project's usual formats.
+Writes js/bahrain-geodata.js (the full-detail zones, ZONES in bahrain_common.py: see its schema in the header it writes),
+js/country-geodata.js and .bin.gz (the rest of the country, low detail), and hands buildings and trees to
+tools/pack-bahrain.mjs, which writes js/building-geodata.* and js/tree-geodata.* in this project's usual formats. Every
+zone is built on its own, so that a change to one leaves the others as they are.
 
 Heights that are wrong can be corrected in tools/data/bahrain/height-overrides.csv: a row `lat,lon,height,name` sets the
 height in metres of the building at that point. --list-tall writes the tallest estimated ones, which are worth checking.
@@ -35,7 +36,7 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
 from bahrain_looks import known, look
-from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, ZONE, decode, to_world, world_box
+from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, decode, to_world, world_box, zone_boxes
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'tools', 'data', 'bahrain')
@@ -49,9 +50,10 @@ RANK = {k: i for i, k in enumerate(WIDTH)}
 WALL_GAP = 1.2      # kept between a kerb and the nearest wall
 SIDEWALK = 2.4      # paved strip inside the kerb; bare ground, grass or parking beyond
 CORNER = 3.0        # kerb radius at junctions
+BEACH_GAP = 30      # what is left of the land between a beach resort and the water, up to this width, is beach too
 # Names only mapped in Arabic
 NAMES = {'شارع الشيخ خليفة بن سلمان': 'Shaikh Khalifa Bin Salman Highway'}
-LANDMARKS = [ # id, name in the data (or lon, lat), label, short label, district
+LANDMARKS = [ # id, name in the data (of a building, or of a beach), label, short label, district
     ('bab', 'Bab Al Bahrain', 'Bab Al Bahrain', 'Bab Al Bahrain', 'Manama Souq'),
     ('bwtc', 'Bahrain World Trade Center', 'Bahrain World Trade Center', 'World Trade Center', 'Diplomatic Area'),
     ('bfh_east', 'BFH East Tower', 'Financial Harbour East Tower', 'BFH East', 'Financial Harbour'),
@@ -64,8 +66,11 @@ LANDMARKS = [ # id, name in the data (or lon, lat), label, short label, district
     ('goldcity', 'Gold City', 'Gold City', 'Gold City', 'Manama Souq'),
     ('market', 'Manama Central Market', 'Manama Central Market', 'Central Market', 'Naim'),
     ('moda', 'Moda Mall', 'Moda Mall', 'Moda Mall', 'Diplomatic Area'),
+    ('galleria', 'Marassi Galleria', 'Marassi Galleria', 'Marassi Galleria', 'Marassi Al Bahrain'),
+    ('marassibeach', 'Marassi Beach', 'Marassi Beach', 'Marassi Beach', 'Marassi Al Bahrain'),
+    ('diyarmosque', 'Diyar Grand Mosque', 'Diyar Grand Mosque', 'Grand Mosque', 'Diyar Al Muharraq'),
 ]
-FAR_LANDMARKS = [ # outside the full-detail zone: labels on the map only
+FAR_LANDMARKS = [ # outside the full-detail zones: labels on the map only
     ('fort', 'Bahrain Fort', 50.52002, 26.2334), ('fateh', 'Al Fateh Grand Mosque', 50.5980, 26.2188), ('airport', 'Bahrain International Airport', 50.6334, 26.2704),
     ('bic', 'Bahrain International Circuit', 50.5108, 26.0321), ('tree', 'Tree of Life', 50.5829, 25.9941), ('causeway', 'King Fahd Causeway', 50.3358, 26.1825),
     ('seef', 'Seef Mall', 50.5368, 26.2326), ('citycentre', 'City Centre Bahrain', 50.5540, 26.2333), ('khamis', 'Al Khamis Mosque', 50.5486, 26.2083)]
@@ -264,32 +269,45 @@ def fit_widths(links, walls):
         l['w'] = float(np.clip(np.floor(room * 2) / 2, 3.2, full))
 
 
-# ---- The zone ---------------------------------------------------------------------------------------------------------
-def build_zone(args):
-    zone = world_box(ZONE)
-    lines, R = load('roads')
-    F, FT = load('features')
-    ftree = shapely.STRtree(F)
-    near = set(ftree.query(zone, predicate='intersects').tolist())
+# ---- The zones --------------------------------------------------------------------------------------------------------
+class Snapshot:
+    """What every zone is cut from"""
+    def __init__(self):
+        self.lines, self.R = load('roads')
+        self.F, self.FT = load('features')
+        self.B, self.BT = load_buildings()
+        self.parts, self.PT = load_parts()
+        self.land = unary_union([g for g, t, c in zip(self.F, self.FT['theme'], self.FT['class']) if t == 'land' and c in ('land', 'island', 'islet') and 'Polygon' in g.geom_type])
+        self.near_road, self.near_feature, self.near_building = (shapely.STRtree(g) for g in (self.lines, self.F, self.B))
+
+
+def to_the_water(resort, land, zone):
+    """A beach resort's sand as far as the edge of the land: resorts are mapped with a strip of the shore left out."""
+    sea = zone.difference(land)
+    broad = land.buffer(-14).buffer(14) # without the breakwaters that begin at a beach
+    between = broad.intersection(resort.buffer(BEACH_GAP)).intersection(sea.buffer(BEACH_GAP))
+    return unary_union([resort.intersection(land), between]).buffer(1).buffer(-1).simplify(0.3)
+
+
+def build_zone(id_, zone, S):
+    """One zone: its part of GEO (see ZONE_HEADER), with nodes and names numbered on their own, its buildings and trees."""
+    lines, R, F, FT, B, BT, parts, PT, rtree = S.lines, S.R, S.F, S.FT, S.B, S.BT, S.parts, S.PT, S.near_road
+    near = set(S.near_feature.query(zone, predicate='intersects').tolist())
     pick = lambda theme, *classes: [i for i in sorted(near) if FT['theme'][i] == theme and FT['class'][i] in classes]
     shape = lambda ids: [F[i] for i in ids if 'Polygon' in F[i].geom_type]
-
-    every_land = unary_union([g for g, t, c in zip(F, FT['theme'], FT['class']) if t == 'land' and c in ('land', 'island', 'islet') and 'Polygon' in g.geom_type])
-    land = every_land.intersection(zone).buffer(0)
+    land = S.land.intersection(zone).buffer(0)
 
     # Buildings: walls to keep the roads off
-    B, BT = load_buildings()
     hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
-    inside = [i for i in shapely.STRtree(B).query(zone, predicate='intersects') if (BT['class'][i] not in hollow or BT['name'][i] == 'Bab Al Bahrain') and zone.contains(B[i].centroid) and B[i].area > 6]
+    inside = [i for i in S.near_building.query(zone, predicate='intersects') if (BT['class'][i] not in hollow or BT['name'][i] == 'Bab Al Bahrain') and zone.contains(B[i].centroid) and B[i].area > 6]
     # Outlines from the atlas (source 3) are detections, some of them across a lane: roads do not make way for them
     walls = [B[i] for i in inside if BT['source'][i] != 3]
 
-    rtree = shapely.STRtree(lines)
     drivable = [i for i in sorted(rtree.query(zone, predicate='intersects')) if R['class'][i] in WIDTH and not R['tunnel'][i] and not R['building'][i]]
     links, pos = build_links(lines, R, drivable, zone)
     links, crossings = meet_at_grade(links, pos)
     fit_widths(links, walls)
-    print(f'[build] {len(links):,} road links, {len(crossings)} flyover crossings brought to grade')
+    print(f'[build] {id_}: {len(links):,} road links, {len(crossings)} flyover crossings brought to grade')
 
     strips = [l['line'].buffer(l['w'] / 2, quad_segs=4) for l in links]
     roadway = unary_union(strips).buffer(CORNER, quad_segs=4).buffer(-CORNER, quad_segs=4)
@@ -304,12 +322,16 @@ def build_zone(args):
     solid = unary_union([land, deck, piers.buffer(0.4)]).buffer(0.3, join_style='mitre').buffer(-0.3, join_style='mitre').intersection(zone)
     solid = unary_union([Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area > 6]) for p in polygons(solid)]) # gaps between outlines
 
+    resorts = [(FT['name'][i], to_the_water(F[i], land, zone)) for i in pick('land_use', 'beach_resort') if 'Polygon' in F[i].geom_type]
+    beaches = [(n, p) for n, g in resorts + [(FT['name'][i], F[i].intersection(land)) for i in pick('land', 'beach')] for p in polygons(g) if p.area > 100 and p.distance(zone.difference(land)) < 3]
+
     # Blocks: land and piers between the roads
     green = unary_union(shape(pick('land_use', 'park', 'garden', 'grass', 'flowerbed', 'plant_nursery') + pick('land', 'grass', 'wood', 'forest', 'scrub')))
     parks = [(FT['name'][i], F[i]) for i in pick('land_use', 'park', 'garden', 'theme_park', 'recreation_ground') if 'Polygon' in F[i].geom_type and F[i].area > 300]
     cover = {'pitch': unary_union(shape(pick('land_use', 'pitch', 'playground'))), 'parking': unary_union(shape(pick('infrastructure', 'parking'))),
              'cemetery': unary_union(shape(pick('land_use', 'cemetery', 'grave_yard'))), 'plaza': unary_union(shape(pick('land_use', 'pedestrian'))),
-             'grass': green, 'sand': unary_union(shape(pick('land', 'sand', 'beach')))}
+             'grass': green, 'sand': unary_union([*shape(pick('land', 'sand', 'beach')), *(g for _, g in resorts)])}
+    sands = unary_union([g for _, g in resorts])
     service = unary_union([lines[i].buffer(2.4, quad_segs=2, cap_style='flat') for i in rtree.query(zone, predicate='intersects') if R['class'][i] == 'service' and not R['tunnel'][i]])
     standing = [B[i] for i in inside]
     built = shapely.STRtree(standing)
@@ -331,7 +353,8 @@ def build_zone(args):
         blocks.append([ring(p.exterior), kind, name, [ring(q.exterior, 2) for q in simple_pieces(p.buffer(-0.25, join_style='mitre', mitre_limit=2), 0.05)]])
         if kind in ('pier', 'median') or inner.is_empty or p.area < 120:
             return
-        rest = inner
+        # The sand of a beach runs down to the water, without a sidewalk
+        rest = inner.union(p.intersection(sands)) if p.intersects(sands) else inner
         for k in ('pitch', 'cemetery', 'plaza', 'parking', 'service', 'grass', 'sand'):
             g = (service if k == 'service' else cover[k]).intersection(rest)
             for q in polygons(g.buffer(-0.4).buffer(0.4, quad_segs=2)):
@@ -353,7 +376,6 @@ def build_zone(args):
     btree = shapely.STRtree(shapes)
 
     # Buildings stand on the blocks: what reaches into a road is cut off, what mostly stands on one is left out
-    parts, PT = load_parts()
     towers = towers_on_podiums(B, BT, inside, parts, PT, zone)
     houses, dropped = [], 0
     kerbs = roadway.buffer(WALL_GAP, quad_segs=2)
@@ -378,9 +400,8 @@ def build_zone(args):
             continue
         h = towers['podium'].get(i, BT['height'][i])
         houses.append((on, h, look(on, h, BT['class'][i])))
-    if args.list_tall:
-        list_tall(args.list_tall, B, BT, [i for i in inside if i not in towers['replaced'] and i not in towers['podium']], links)
-    houses = known_looks(no_overlaps(houses + [(g, h, look(g, h, 'commercial')) for g, h in towers['standing']]))
+    tall = tall_estimates(B, BT, [i for i in inside if i not in towers['replaced'] and i not in towers['podium']], links)
+    houses = no_overlaps(houses + [(g, h, look(g, h, 'commercial')) for g, h in towers['standing']])
     print(f'[build] {len(houses):,} buildings ({dropped} left out: on a road or in the water)')
 
     # The road graph
@@ -404,8 +425,8 @@ def build_zone(args):
         if d.min() < 32:
             signals[int(busy[d.argmin()])] = 1
     # Two main roads that cross on a flyover have no lights; on the flat ground here nobody would ever get across without
-    mapped = np.array([P[i] for i in signals])
-    flat_ones = [number[k] for k, both in crossings.items() if both and k in number and np.hypot(*(mapped - pos[k]).T).min() > 45
+    mapped = np.array([P[i] for i in signals]).reshape(-1, 2)
+    flat_ones = [number[k] for k, both in crossings.items() if both and k in number and np.hypot(*(mapped - pos[k]).T).min(initial=1e9) > 45
                  and zone.boundary.distance(Point(pos[k])) > 100]
     signals.update(dict.fromkeys(flat_ones, 1))
     print(f'[build] {len(flat_ones)} of the nodes where a flyover came down got traffic lights')
@@ -426,17 +447,16 @@ def build_zone(args):
     byname = {BT['name'][i]: B[i] for i in inside if BT['name'][i]}
     heights = {BT['name'][i]: BT['height'][i] for i in inside if BT['name'][i]}
     marks = {}
-    for id_, key, name, short, district in LANDMARKS:
-        g = max(polygons(byname[key]), key=lambda q: q.area)
+    shores = {name: g for name, g in sorted(beaches, key=lambda b: b[1].area) if name}
+    for mark, key, name, short, district in LANDMARKS:
+        if key not in byname and key not in shores:
+            continue
+        g = max(polygons(byname[key]), key=lambda q: q.area) if key in byname else shores[key]
         x0, z0, x1, z1 = g.bounds
-        tall = max([heights[key]] + [h for q, h in zip(parts, PT['height']) if q.intersects(g)])
-        marks[id_] = {'name': name, 'short': short, 'district': district, 'x': round(g.centroid.x, 1), 'z': round(g.centroid.y, 1), 'w': round(x1 - x0, 1), 'd': round(z1 - z0, 1), 'h': round(tall, 1), 'ring': ring(g.exterior)}
-    far = [[i, n, *flat([to_world(np.array([Point(lo, la)]))[0].coords[0]])] for i, n, lo, la in FAR_LANDMARKS]
-    x0, z0, x1, z1 = zone.bounds
-    geo = {'version': 1,
-           'frame': {'lat': ORIGIN_LAT, 'lon': ORIGIN_LON, 'bearingDeg': 0, 'units': 'm'},
-           'zone': {'minX': round(x0, 1), 'maxX': round(x1, 1), 'minZ': round(z0, 1), 'maxZ': round(z1, 1)},
-           'land': [rings(p) for p in polygons(land.simplify(0.3)) if p.area > 40],
+        c = g.centroid if key in byname else g.representative_point()
+        top = max([heights[key]] + [h for q, h in zip(parts, PT['height']) if q.intersects(g)]) if key in byname else 0
+        marks[mark] = {'name': name, 'short': short, 'district': district, 'x': round(c.x, 1), 'z': round(c.y, 1), 'w': round(x1 - x0, 1), 'd': round(z1 - z0, 1), 'h': round(top, 1), 'ring': ring(g.exterior)}
+    geo = {'land': [rings(p) for p in polygons(land.simplify(0.3)) if p.area > 40],
            'decks': [rings(p) for p in decks],
            'ground': [rings(p) for p in polygons(solid.simplify(0.3)) if p.area > 20],
            'blocks': blocks, 'grounds': grounds, 'roads': roads,
@@ -444,8 +464,31 @@ def build_zone(args):
            'signals': [flat([P[i]]) for i in signals], 'crossings': crossing,
            'lamps': [[round(F[i].x, 1), round(F[i].y, 1)] for i in pick('infrastructure', 'street_lamp')],
            'parks': [[n, ring(max(polygons(g), key=lambda q: q.area).exterior)] for n, g in parks],
-           'landmarks': marks, 'farLandmarks': far}
-    return geo, houses, trees, every_land, (B, BT), (lines, R), zone
+           'beaches': [[n, *rings(g)] for n, g in beaches], 'landmarks': marks}
+    return geo, houses, trees, tall
+
+
+def merge(zones, geos):
+    """The zones' parts as one GEO: nodes and names of the later ones are numbered on, lists follow each other."""
+    boxes = []
+    for id_, name, box_ in zones:
+        x0, z0, x1, z1 = (round(v, 1) for v in box_.bounds)
+        boxes.append({'id': id_, 'name': name, 'minX': x0, 'maxX': x1, 'minZ': z0, 'maxZ': z1})
+    out = {'version': 2, 'frame': {'lat': ORIGIN_LAT, 'lon': ORIGIN_LON, 'bearingDeg': 0, 'units': 'm'}, 'zones': boxes}
+    nodes, links, names, marks = [], [], {'': 0}, {}
+    for geo in geos:
+        graph, first = geo['roadGraph'], len(nodes) // 2
+        number = [names.setdefault(n, len(names)) for n in graph['names']]
+        nodes += graph['nodes']
+        links += [[a + first, b + first, number[name], *rest] for a, b, name, *rest in graph['links']]
+        marks |= geo['landmarks']
+    missing = [name for id_, name, *_ in LANDMARKS if id_ not in marks]
+    if missing:
+        raise SystemExit(f'landmarks not found: {missing}')
+    for key in geos[0]:
+        out[key] = {'nodes': nodes, 'links': links, 'names': list(names)} if key == 'roadGraph' else marks if key == 'landmarks' else [item for geo in geos for item in geo[key]]
+    out['farLandmarks'] = [[i, n, *flat([to_world(np.array([Point(lo, la)]))[0].coords[0]])] for i, n, lo, la in FAR_LANDMARKS]
+    return out
 
 
 def towers_on_podiums(B, BT, inside, parts, PT, zone):
@@ -494,7 +537,8 @@ def no_overlaps(houses):
     return out
 
 
-def list_tall(path, B, BT, ids, links, least=40):
+def tall_estimates(B, BT, ids, links, least=40):
+    """Rows for --list-tall: the buildings whose height is an estimate of `least` metres or more."""
     tree = shapely.STRtree([l['line'] for l in links])
     named = [l['name'] for l in links]
     rows = []
@@ -505,10 +549,14 @@ def list_tall(path, B, BT, ids, links, least=40):
         lat, lon = ORIGIN_LAT - c.y / KZ, ORIGIN_LON + c.x / KX
         street = next((named[k] for k in sorted(tree.query(c.buffer(120)), key=lambda k: links[k]['line'].distance(c)) if named[k]), '')
         rows.append([f'{lat:.5f}', f'{lon:.5f}', round(BT['height'][i]), BT['name'][i], street, f'https://www.google.com/maps?q={lat:.5f},{lon:.5f}'])
-    rows.sort(key=lambda r: -r[2])
+    return rows
+
+
+def list_tall(path, rows):
+    rows = sorted(rows, key=lambda r: -r[2])
     with open(path, 'w', newline='') as f:
         csv.writer(f).writerows([['lat', 'lon', 'estimated height', 'name', 'street', 'map'], *rows])
-    print(f'[build] {len(rows)} estimated heights of {least} m or more listed in {path}')
+    print(f'[build] {len(rows)} tall buildings with an estimated height listed in {path}')
 
 
 def known_looks(houses):
@@ -532,6 +580,8 @@ def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off,
     house = shapely.STRtree(houses)
     junction = shapely.STRtree([Point(p) for p in P[busy]])
     main = [l for l in links if RANK[l['cls']] <= RANK['secondary'] and not l['link'] and not l['bridge']]
+    if not main: # a new town: its avenues are the dual carriageways
+        main = [l for l in links if l['cls'] == 'tertiary' and l['dir'] and not l['link'] and not l['bridge'] and l['line'].length > 40]
     for l in main:
         for side in (-1, 1):
             edge = l['line'].offset_curve(side * (l['w'] / 2 + 1.3))
@@ -565,13 +615,12 @@ def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off,
 
 
 # ---- The rest of the country ------------------------------------------------------------------------------------------
-def build_country(every_land, buildings, roads, zone, out):
-    B, BT = buildings
-    parts, PT = load_parts()
+def build_country(S, zone, out):
+    """Everything outside `zone`, all of the zones as one shape"""
+    B, BT, parts, PT, lines, R = S.B, S.BT, S.parts, S.PT, S.lines, S.R
     tall = np.array(PT['height']) > 20
     B = np.concatenate([B, parts[tall]])
     BT = {'class': BT['class'] + [''] * tall.sum(), 'height': BT['height'] + np.array(PT['height'])[tall].tolist()}
-    lines, R = roads
     hollow = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
     area = shapely.area(B)
     c = shapely.get_coordinates(shapely.centroid(B))
@@ -608,7 +657,7 @@ def build_country(every_land, buildings, roads, zone, out):
 
     bounds = world_box(COUNTRY)
     around = zone.buffer(1300)
-    outer = every_land.intersection(bounds).difference(zone.buffer(-1.5))
+    outer = S.land.intersection(bounds).difference(zone.buffer(-1.5))
     fine = outer.intersection(zone.buffer(1500)).simplify(1.5)
     coarse = outer.difference(zone.buffer(1500)).simplify(9)
     land = [p for g in (fine, coarse) for p in polygons(shapely.make_valid(g)) if p.area > 900]
@@ -668,10 +717,11 @@ export const COUNTRY = { cell: head.cell, cells, x, z, w: wide(2, 0.1), d: wide(
 
 ZONE_HEADER = """// Generated by tools/build-bahrain.py; do not edit.
 // @CREDIT
-// Central Manama at 1:1. World frame: metres, x = east, z = south, y up; origin at Bab Al Bahrain; -z is true north.
-//   zone: the full-detail rectangle. land: [[outer, ...holes]] (rings are flat x, z, not closed). decks: the same for
-//   the road bridges over water, driven on at street level. ground: land, decks and piers as one, cut at the zone's edge:
-//   where the player and the traffic can go.
+// Central Manama and Marassi at 1:1. World frame: metres, x = east, z = south, y up; origin at Bab Al Bahrain; -z is true
+// north. The lists hold one zone after the other; no block, road or building reaches out of its zone.
+//   zones: the full-detail rectangles [{ id, name, minX, maxX, minZ, maxZ }]. land: [[outer, ...holes]] (rings are flat
+//   x, z, not closed). decks: the same for the road bridges over water, driven on at street level. ground: land, decks
+//   and piers as one, cut at the zones' edges: where the player and the traffic can go.
 //   blocks: [kerb outline, kind, name, paving]: the raised islands between the roads. kind: 'block', 'median' (or
 //   traffic island), 'park' or 'pier'. paving: the top face, 0.25 m inside the kerb, as rings without holes.
 //   grounds: [kind, ring]: what lies on the blocks behind the sidewalk: 'paved', 'dirt', 'sand', 'grass', 'parking',
@@ -681,10 +731,12 @@ ZONE_HEADER = """// Generated by tools/build-bahrain.py; do not edit.
 //   roadGraph: nodes (flat x, z), links [from, to, name index, kerb-to-kerb width, lanes, direction, inner points],
 //   direction 1 along the link, -1 against it, 0 both ways; lanes 0: a two-way lane too narrow for traffic to pass.
 //   signals, crossings, lamps: [x, z], mapped traffic light junctions (at graph nodes), crossings and street lamps.
+//   parks: [name, ring]. beaches: [name, outer, ...holes], the beaches at the water, up to the edge of the land.
+//   landmarks: { id: { name, short, district, x, z, w, d, h, ring } }, h 0 for a beach; x, z lies on it.
 """
 
 
-def write_zone(geo, out):
+def write_zones(geo, out):
     text = json.dumps(geo, ensure_ascii=False, separators=(',', ':'))
     path = os.path.join(out, 'bahrain-geodata.js')
     with open(path, 'w') as f:
@@ -708,10 +760,18 @@ def preview(geo, houses, trees, path):
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    from matplotlib.collections import LineCollection, PolyCollection
     ink = {'paved': '#b9b0a0', 'dirt': '#d6c39a', 'sand': '#ecd9a6', 'grass': '#7fa05a', 'parking': '#6f7278', 'service': '#7d8086', 'pitch': '#4f9a68', 'cemetery': '#c9b98f', 'plaza': '#d8cfc4'}
     pts = lambda r: np.array(r).reshape(-1, 2)
-    fig, ax = plt.subplots(figsize=(18, 15), facecolor='#0f1419')
+    sizes = [(z['maxX'] - z['minX'], z['maxZ'] - z['minZ']) for z in geo['zones']]
+    fig, axes = plt.subplots(1, len(sizes), figsize=(18 * sum(w for w, _ in sizes) / sizes[0][0], 14), width_ratios=[w for w, _ in sizes], facecolor='#0f1419', squeeze=False)
+    for ax, z in zip(axes[0], geo['zones']):
+        draw(ax, geo, houses, trees, z, ink, pts)
+    plt.tight_layout()
+    plt.savefig(path, dpi=110)
+
+
+def draw(ax, geo, houses, trees, z, ink, pts):
+    from matplotlib.collections import LineCollection, PolyCollection
     ax.set_facecolor('#2b7f8c')
     ax.add_collection(PolyCollection([pts(p[0]) for p in geo['land']], facecolors='#3c4046'))
     ax.add_collection(PolyCollection([pts(p[0]) for p in geo['decks']], facecolors='#8a4f9e'))
@@ -724,24 +784,28 @@ def preview(geo, houses, trees, path):
     ax.plot(t[:, 0], t[:, 1], '.', c='#1d7a34', ms=1.2)
     s = np.array(geo['signals'])
     ax.plot(s[:, 0], s[:, 1], 'o', mfc='none', mec='#ff2b2b', ms=6)
-    z = geo['zone']
     ax.set_xlim(z['minX'], z['maxX'])
     ax.set_ylim(z['maxZ'], z['minZ'])
     ax.set_aspect('equal')
-    plt.tight_layout()
-    plt.savefig(path, dpi=110)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--preview', metavar='FILE.png', help='draw the zone')
+    ap.add_argument('--preview', metavar='FILE.png', help='draw the zones')
     ap.add_argument('--list-tall', metavar='FILE.csv', help='list the tallest estimated heights')
     ap.add_argument('--out', metavar='DIR', default=JS, help='write the modules here instead of js/')
     args = ap.parse_args()
-    geo, houses, trees, land, buildings, roads, zone = build_zone(args)
-    write_zone(geo, args.out)
+    S = Snapshot()
+    zones = zone_boxes()
+    built = [build_zone(id_, box_, S) for id_, _, box_ in zones]
+    geo = merge(zones, [b[0] for b in built])
+    houses = known_looks([h for b in built for h in b[1]])
+    trees = [t for b in built for t in b[2]]
+    if args.list_tall:
+        list_tall(args.list_tall, [r for b in built for r in b[3]])
+    write_zones(geo, args.out)
     pack(houses, trees, args.out)
-    build_country(land, buildings, roads, zone, args.out)
+    build_country(S, unary_union([box_ for _, _, box_ in zones]), args.out)
     if args.preview:
         preview(geo, houses, trees, args.preview)
 

@@ -84,12 +84,12 @@ test('blocks are simple outlines on the ground with their paving inside', () => 
 test('the distance to the shore is signed, continuous and clamps anybody back onto the ground', () => {
   assert.ok(city.groundDistance(0, 0) > 100, 'Bab Al Bahrain is well inland');
   assert.ok(city.groundDistance(-550, -1250) < -20, 'the bay east of Reef Island is water');
-  assert.ok(city.groundDistance(city.ZONE.maxX + 50, 0) < 0, 'nothing to stand on beyond the zone');
   let seed = 1;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (let i = 0; i < 4000; i++) {
-    const x = city.ZONE.minX - 60 + random() * (city.ZONE.maxX - city.ZONE.minX + 120);
-    const z = city.ZONE.minZ - 60 + random() * (city.ZONE.maxZ - city.ZONE.minZ + 120);
+  for (const zone of city.ZONES) for (let i = 0; i < 3000; i++) {
+    assert.ok(city.groundDistance(zone.maxX + 50, zone.maxZ - i / 10) < 0, 'nothing to stand on beyond the zone');
+    const x = zone.minX - 60 + random() * (zone.maxX - zone.minX + 120);
+    const z = zone.minZ - 60 + random() * (zone.maxZ - zone.minZ + 120);
     const d = city.groundDistance(x, z);
     if (Math.abs(d) < 20) {
       const e = city.groundDistance(x + 0.5, z);
@@ -98,7 +98,48 @@ test('the distance to the shore is signed, continuous and clamps anybody back on
     const p = city.clampToGround(x, z, 1.5);
     assert.ok(city.groundDistance(p.x, p.z) > 0, `${x}, ${z} is clamped to ${p.x}, ${p.z}, off the ground`);
     if (!p.moved) assert.ok(p.x === x && p.z === z);
+    else assert.equal(city.zoneAt(p.x, p.z), zone, 'nobody ends up in the other zone');
   }
+});
+
+test('central Manama and Marassi are zones of their own, with nothing to stand on in between', () => {
+  const [manama, marassi] = city.ZONES;
+  assert.deepEqual(city.ZONES.map((zone) => zone.id), ['manama', 'marassi']);
+  assert.equal(city.zoneAt(0, 0), manama);
+  assert.equal(city.zoneAt(6770, -7730), marassi);
+  for (const [x, z] of [[4500, -4500], [3700, -2570], [0, -8000]]) {
+    assert.equal(city.zoneAt(x, z), null);
+    assert.equal(city.inZone(x, z), false);
+    assert.ok(city.groundDistance(x, z) < 0);
+  }
+  assert.equal(city.zoneDistance(0, 0), 0);
+  assert.ok(Math.abs(city.zoneDistance(marassi.maxX + 30, marassi.minZ - 40) - 50) < 1e-9);
+  assert.equal(city.nearestZone(5000, -6000), marassi);
+  assert.equal(city.nearestZone(3000, -2600), manama);
+  // on the same side of a zone, not of the line it lies on
+  const onSide = { x: manama.maxX, z: 0 };
+  assert.ok(city.onZoneBorder(onSide, { x: manama.maxX, z: -500 }));
+  assert.ok(!city.onZoneBorder(onSide, { x: manama.maxX, z: marassi.minZ + 10 }) && !city.onZoneBorder(onSide, { x: 0, z: 0 }));
+  assert.ok(city.onZoneBorder({ x: marassi.minX + 1.5, z: -8000 }, { x: marassi.minX + 1.5, z: -7000 }, 1.5));
+  // every block, building plot and road lies in one of them
+  for (const { minX, maxX, minZ, maxZ } of [...city.BLOCKS, ...city.GROUNDS]) {
+    assert.equal(city.zoneAt(minX, minZ), city.zoneAt(maxX, maxZ));
+    assert.ok(city.zoneAt(minX, minZ));
+  }
+  for (const { pts } of city.ROADS) assert.ok(pts.every((p) => city.zoneDistance(p.x, p.z) < 0.1));
+});
+
+test('the beach reaches the water, and is told from the breakwaters beside it', () => {
+  assert.ok(city.BEACHES.length);
+  const marassi = city.LANDMARKS.find((l) => l.id === 'marassibeach');
+  assert.equal(city.beachAt(marassi.x, marassi.z)?.name, 'Marassi Beach');
+  for (const { outer } of city.BEACHES) {
+    const wet = outer.filter((p) => Math.abs(city.groundDistance(p.x, p.z)) < 1.5).length;
+    assert.ok(wet > outer.length * 0.2, `${wet} of ${outer.length} corners at the water`);
+  }
+  assert.equal(city.beachAt(6980, -7175, 2), null, 'the breakwater in the south');
+  assert.equal(city.beachAt(7043, -7540, 2), null, 'the pavilion in the water');
+  assert.equal(city.beachAt(0, 0, 5), null);
 });
 
 test('teleports arrive in a lane, facing along the road', () => {
@@ -115,6 +156,12 @@ test('places are named after their street, landmark or district', () => {
   assert.match(city.getLocationLabel(-550, -1250), /Offshore|Gulf/);
   assert.equal(city.getLocationLabel(20000, 20000), 'Bahrain');
   assert.equal(city.districtOf(-1000, -900).name, 'Reef Island');
+  assert.match(city.getLocationLabel(6772, -7731), /^Marassi Galleria/);
+  assert.match(city.getLocationLabel(6980, -7560), /^Marassi Beach/);
+  assert.match(city.getLocationLabel(6300, -7400), /Diyar Al Muharraq|Road|Avenue/);
+  // the new neighbourhoods take nothing from the old ones
+  const [manama] = city.ZONES;
+  for (const b of city.BLOCKS) assert.equal(['marassi', 'diyar'].includes(b.district), city.zoneAt(b.cx, b.cz) !== manama);
 });
 
 test('signal phases never give both groups the right of way', () => {

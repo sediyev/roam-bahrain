@@ -6,9 +6,14 @@ import shapely
 
 # World origin: the gate of Bab Al Bahrain. x = east, z = south, metres; -z is true north.
 ORIGIN_LAT, ORIGIN_LON = 26.2340, 50.5756
-# Full-detail area, degrees (west, south, east, north): Central Manama, Reef Island and Bahrain Bay. Its edges are where
-# they are so that no part of the road network is cut off (Reef Island's only road leaves to the west)
-ZONE = (50.5560, 26.2220, 50.6050, 26.2555)
+# Full-detail areas: id, name, degrees (west, south, east, north). Their edges are where they cut the fewest roads badly
+ZONES = [
+    # Central Manama, Reef Island and Bahrain Bay (Reef Island's only road leaves to the west)
+    ('manama', 'Central Manama', (50.5560, 26.2220, 50.6050, 26.2555)),
+    # The mall, the hotels, the beaches and their breakwaters, and the part of Diyar Al Muharraq behind them: from the
+    # causeway at the Grand Mosque to Al Naseem Road, just south of the canals dug since the map was drawn
+    ('marassi', 'Marassi Al Bahrain', (50.63445, 26.29357, 50.65186, 26.31334))
+]
 COUNTRY = (50.30, 25.55, 50.85, 26.36)
 
 _A, _E2 = 6378137.0, 6.69437999014e-3
@@ -30,6 +35,11 @@ def to_lonlat(geoms):
 def world_box(bounds):
     w, s, e, n = bounds
     return shapely.box((w - ORIGIN_LON) * KX, -(n - ORIGIN_LAT) * KZ, (e - ORIGIN_LON) * KX, -(s - ORIGIN_LAT) * KZ)
+
+
+def zone_boxes():
+    """[(id, name, its rectangle in world metres)]"""
+    return [(id_, name, world_box(bounds)) for id_, name, bounds in ZONES]
 
 
 # Snapshot geometries: integer deltas of 1e-7 degrees, a fraction of the size of WKB. Parts are ring lengths, a new

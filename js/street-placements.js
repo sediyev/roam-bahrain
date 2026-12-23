@@ -1,7 +1,7 @@
 import { GEO } from './bahrain-geodata.js';
 import {
-  BLOCKS, GROUND, GROUNDS, ROADS, SIDEWALK_HEIGHT, ZONE,
-  blockAt, groundKindAt, onGround, districtOf
+  BLOCKS, GROUND, GROUNDS, ROADS, SIDEWALK_HEIGHT,
+  beachAt, blockAt, groundKindAt, onGround, onZoneBorder, districtOf
 } from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
@@ -269,7 +269,7 @@ const FURNITURE = {
 const BOLLARD_STEP = 1.8;
 const SQUARE_STEP = 13; // grid of the plazas and lawns
 
-const onBorder = (x, z) => x < ZONE.minX + 1 || x > ZONE.maxX - 1 || z < ZONE.minZ + 1 || z > ZONE.maxZ - 1;
+const onBorder = (x, z) => onZoneBorder({ x, z }, { x, z }, 0, 1);
 
 /**
  * Furniture of the parks, the plazas and the waterfront, bollards where a plaza meets a road, shelters at the bus stops
@@ -315,7 +315,7 @@ function furnishWaterfront(add, bench) {
     const line = measure([...ring, ring[0]]);
     for (let s = 4, k = 0; s < line.length; s += 10, k++) {
       const p = line.at(s);
-      if (onBorder(p.x, p.z)) continue;
+      if (onBorder(p.x, p.z) || beachAt(p.x, p.z, 1)) continue;
       const side = onGround(p.x - p.dz, p.z + p.dx, 0.5) ? 1 : -1, nx = -p.dz * side, nz = p.dx * side; // inland
       const block = blockAt(p.x + nx * 2, p.z + nz * 2);
       if (!block || block.kind === 'pier') continue;

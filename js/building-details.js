@@ -25,6 +25,7 @@ const SHOP_SHARE = {
   midrise: { lane: 0, residential: 0.12, through: 0.75 },
   towers: { lane: 0, residential: 0.1, through: 0.35 },
   waterfront: { lane: 0, residential: 0, through: 0.2 },
+  suburb: { lane: 0, residential: 0, through: 0.3 },
   house: { lane: 0, residential: 0, through: 0.3 }
 };
 

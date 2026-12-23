@@ -6,6 +6,7 @@ import * as city from '../js/city-config.js';
 import * as roads from '../js/road-network.js';
 import * as placements from '../js/street-placements.js';
 import * as polygon from '../js/polygon.js';
+import * as random from '../js/random.js';
 
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
 const { BLOCKS, FAR_LANDMARKS, SIDEWALK_HEIGHT, blockAt } = city;
@@ -18,7 +19,8 @@ const kerbPaint = load('kerb-paint.js', { './city-config.js': city, './street-pl
 const paint = load('road-paint.js', { './road-network.js': roads, './kerb-paint.js': kerbPaint });
 const signals = load('traffic-signals.js', { './city-config.js': city, './road-network.js': roads });
 const { arabicDigits, findRoutes, labelOf, placeSigns, signedPlaces, wayOn } = load('street-signs.js', {
-  './city-config.js': city, './road-network.js': roads, './road-paint.js': paint, './traffic-signals.js': signals, './street-placements.js': placements
+  './city-config.js': city, './road-network.js': roads, './road-paint.js': paint, './traffic-signals.js': signals, './street-placements.js': placements,
+  './random.js': random
 });
 
 const sidewalks = BLOCKS.map((block) => ({ minX: block.minX, maxX: block.maxX, minZ: block.minZ, maxZ: block.maxZ, polygon: block.poly, curb: true, block }));
@@ -136,10 +138,11 @@ test('the direction signs lead there: who follows the arrow arrives', () => {
         if (next === f) break;
         f = next;
       }
-      if (place.far) assert.ok(f.exit, `${en}: over the edge of the map`);
+      const away = place.far || place.zone !== city.zoneAt(s.x, s.z);
+      if (away) assert.ok(f.exit, `${en}: over the edge of the zone`);
       else assert.ok(offRoad(f, place) < nearest(place) + 40, `${en} from ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`);
       followed++;
-      if (turn === 'S' || place.far) continue;
+      if (turn === 'S' || away) continue;
       sided++;
       const { x, z, dx, dz } = s.edge.end, across = (place.x - x) * -dz + (place.z - z) * dx;
       if ((turn === 'R') === across > 0) sideways++;
@@ -147,6 +150,15 @@ test('the direction signs lead there: who follows the arrow arrives', () => {
   }
   assert.ok(followed > 150);
   assert.ok(sideways > sided * 0.75, `${sideways} of ${sided} turns lead to the side the place lies on`);
+});
+
+test('each zone has signs to its own places, and one to the city from Marassi', () => {
+  const [manama, marassi] = city.ZONES, signed = (zone) => new Set(signs.filter((s) => city.zoneAt(s.x, s.z) === zone)
+    .flatMap((s) => (s.rows || (s.kind === 'flag' ? [s] : [])).map(({ en }) => en)));
+  const [there, here] = [signed(manama), signed(marassi)];
+  assert.ok(there.has('Financial Harbour') && !there.has('Manama') && !there.has('Marassi Galleria'));
+  assert.ok(here.has('Marassi') && (here.has('Manama') || here.has('Bahrain Airport')), [...here].join(', '));
+  for (const en of ['Financial Harbour', 'Bab Al Bahrain', 'National Museum', 'Reef Island']) assert.ok(!here.has(en), en);
 });
 
 test('the street plates name the streets that meet there and run along them', () => {

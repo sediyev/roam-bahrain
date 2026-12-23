@@ -16,6 +16,8 @@ import * as THREE from 'three/webgpu';
 //    a fifth of the frame's script): what is static and casts nothing is tested here against the view's frustum, by
 //    spheres laid out beforehand, and left out of the shadow passes as a whole, like the stand-ins of the view's.
 //    Everything that casts is on SHADOW_PROXY_LAYER too, the only one the shadow cameras see.
+// 5. The ground and the buildings of a full-detail zone (userData.zone) give way to its low-detail stand-in from country.js
+//    once the camera is so far from it that the haze leaves a sixth of them.
 
 const SHADOW_PROXY_LAYER = 3;
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
@@ -23,6 +25,7 @@ const CULL_PER_METRE = 1100;
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
 const CULL_MAX = 2000; // beyond this the props are kept at any distance
 const PROXY_CELL = 250; // the far cascade spans ~400 m at street level, the near one ~80 m: they see a few cells each
+const ZONE_AWAY = 4500; // m from a zone's border; the zones lie farther apart
 const STATIC_CELL = 1000;
 const SKYLINE_FROM = 800; // merged meshes drawn further than this are part of the skyline
 const LAND_DISTANCE = 4000; // ...or than this, of the country around (country.js)
@@ -353,13 +356,23 @@ function setupSceneCulling(scene, roots, shadow = null) {
     if (!mesh.castShadow) replaceWithChunks(mesh, STATIC_CELL);
   }
 
-  Object.assign(state, { culled, still: [], all: culled, running: false });
+  Object.assign(state, { culled, still: [], all: culled, zones: new Map(), running: false });
   if (cams.length) separateCasters(scene, roots, cams);
+  const zoneOf = new Map();
+  for (const root of roots) root.traverse((o) => {
+    if (!o.userData.zone) return;
+    if (!state.zones.has(o.userData.zone)) state.zones.set(o.userData.zone, { away: false, detail: [], standIns: [] });
+    const zone = state.zones.get(o.userData.zone), standIn = o.name === 'ZoneFromAfar';
+    zone[standIn ? 'standIns' : 'detail'].push(o);
+    if (!standIn) zoneOf.set(o, zone);
+  });
+  for (const c of state.all) c.zone = zoneOf.get(c.mesh);
 }
 
 // culled, still: what updateSceneCulling() hides and shows, by distance only or by the view too ({ mesh, x, y, z, r: its
-// sphere, maxDistSq, d }); running: past the warm-up frame, which draws everything
-const state = { culled: [], still: [], all: [], running: false };
+// sphere, maxDistSq, d, zone: the one it is a detail of }); zones: zone -> { away, detail: [its meshes], standIns: [the
+// groups drawn instead] }; running: past the warm-up frame, which draws everything
+const state = { culled: [], still: [], all: [], zones: new Map(), running: false };
 
 // Step 4 above: under each root, what is static and casts nothing goes into a group of its own, hidden while the shadow
 // maps are drawn
@@ -489,11 +502,18 @@ function viewTest(camera) {
 // those that cast no shadows, the ones out of `camera`'s view (its near and far plane aside)
 function updateSceneCulling({ x, y, z }, camera) {
   state.running = true;
+  for (const [{ minX, maxX, minZ, maxZ }, zone] of state.zones) {
+    const away = Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ)) > ZONE_AWAY;
+    if (away === zone.away) continue;
+    zone.away = away;
+    for (const o of zone.detail) o.visible = !away;
+    for (const o of zone.standIns) o.visible = away;
+  }
   for (const c of state.culled) {
     const dx = c.x - x;
     const dy = c.y - y;
     const dz = c.z - z;
-    c.mesh.visible = dx * dx + dy * dy + dz * dz < c.maxDistSq;
+    c.mesh.visible = !c.zone?.away && dx * dx + dy * dy + dz * dz < c.maxDistSq;
   }
   if (!camera) return;
   camera.updateMatrixWorld();
@@ -502,7 +522,7 @@ function updateSceneCulling({ x, y, z }, camera) {
     const dx = s.x - x;
     const dy = s.y - y;
     const dz = s.z - z;
-    s.mesh.visible = dx * dx + dy * dy + dz * dz < s.maxDistSq && inView(s);
+    s.mesh.visible = !s.zone?.away && dx * dx + dy * dy + dz * dz < s.maxDistSq && inView(s);
   }
 }
 

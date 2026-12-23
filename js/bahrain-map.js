@@ -1,7 +1,7 @@
 import { GEO } from './bahrain-geodata.js';
 import { COUNTRY } from './country-geodata.js';
 import {
-  ZONE,
+  ZONES,
   GROUND,
   BLOCKS,
   GROUNDS,
@@ -10,13 +10,17 @@ import {
   LANDMARKS,
   FAR_LANDMARKS,
   clampToGround,
+  inZone,
+  nearestZone,
+  onZoneBorder,
+  zoneAt,
   nearestRoads,
   getLocationLabel,
   isTypingInField
 } from './city-config.js';
 
 // Minimap and full-screen map drawn from the same geography and building footprints as the 3D city: every kerb and
-// house inside the full-detail zone (ZONE), land, main roads and simplified buildings in the rest of the country.
+// house inside the full-detail zones (ZONES), land, main roads and simplified buildings in the rest of the country.
 // World frame: 1 unit = 1 m, x = east, z = south; both maps have true north up.
 
 const FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -40,7 +44,7 @@ const MAP = {
   water: '#0b1a27',
   streets: '#363f4b', // the roadway left between the blocks
   shore: '#4f5b6b',
-  block: '#1c2128', // also the land outside the zone, whose blocks aren't mapped
+  block: '#1c2128', // also the land outside the zones, whose blocks aren't mapped
   blockEdge: '#272e37',
   pier: '#283039',
   park: '#19301f',
@@ -80,7 +84,7 @@ const ROAD_STYLES = [
   { color: '#363f4b', px: 0.7, from: 0.14, names: 0.62 }
 ];
 
-// Towns & islands outside the zone, at the middle of the places mapped in each (Overture Maps): [name, x, z, small]
+// Towns & islands, at the middle of the places mapped in each (Overture Maps): [name, x, z, small]
 const TOWNS = [
   ['Manama', 300, 350], ['Muharraq', 3700, -2570], ['Riffa', -1700, 11900], ['Isa Town', -2150, 7130],
   ['Hamad Town', -7400, 11900], ['Sitra', 4490, 8790], ['Hawar Islands', 17700, 64370],
@@ -90,7 +94,7 @@ const TOWNS = [
   ['Malkiya', -8680, 15060, 1], ['Awali', -2630, 16150, 1], ['Zallaq', -8430, 20360, 1], ['Askar', 4140, 20050, 1],
   ['Jaww', 4140, 26150, 1], ['Durrat Al Bahrain', 2940, 43870, 1], ['Adliya', 1240, 2330, 1], ['Juffair', 2740, 2380, 1],
   ['Busaiteen', 3180, -4170, 1], ['Arad', 5920, -2460, 1], ['Hidd', 7850, -1000, 1], ['Galali', 7550, -4490, 1],
-  ['Amwaj Islands', 8820, -6020, 1], ['Diyar Al Muharraq', 6150, -8860, 1], ['Nabih Saleh', 870, 5720, 1],
+  ['Amwaj Islands', 8820, -6020, 1], ['Diyar Al Muharraq', 6150, -8860, 1], ['Marassi Al Bahrain', 7010, -7900, 1], ['Nabih Saleh', 870, 5720, 1],
   ['Um Al Nasan', -17530, 8350, 1]
 ].map(([name, x, z, small]) => ({ name, x, z, small: !!small }));
 const SEAS = [
@@ -158,15 +162,14 @@ function addLine(path, pts) {
   for (let i = 1; i < n; i++) path.lineTo(X(i), Z(i));
 }
 
-// A ring's outline without its stretches along the zone's border, where the land goes on in the other data set
+// A ring's outline without its stretches along a zone's border, where the land goes on in the other data set
 function addShore(path, ring) {
   const { n, X, Z } = accessor(ring);
-  const onBorder = (a, b, edge) => Math.abs(a - edge) < 2 && Math.abs(b - edge) < 2;
   let pen = false;
   for (let i = 0; i < n; i++) {
     const j = (i + 1) % n;
     const ax = X(i), az = Z(i), bx = X(j), bz = Z(j);
-    if (onBorder(ax, bx, ZONE.minX) || onBorder(ax, bx, ZONE.maxX) || onBorder(az, bz, ZONE.minZ) || onBorder(az, bz, ZONE.maxZ)) {
+    if (onZoneBorder({ x: ax, z: az }, { x: bx, z: bz }, 0, 2)) {
       pen = false;
       continue;
     }
@@ -225,7 +228,7 @@ function mapLayers() {
   if (LAYERS) return LAYERS;
   const L = {};
 
-  // Land outside the zone, and the zone's ground (land, road bridges & piers as one)
+  // Land outside the zones, and the zones' ground (land, road bridges & piers as one)
   L.country = new Path2D();
   L.ground = new Path2D();
   L.shore = new Path2D();
@@ -287,7 +290,7 @@ function footprintLayers(all) {
   return FOOTPRINTS;
 }
 
-// Buildings outside the zone, as the turned boxes country.js draws: one path per tone and cell, made when first seen
+// Buildings outside the zones, as the turned boxes country.js draws: one path per tone and cell, made when first seen
 const COUNTRY_TILES = new Map();
 function countryTile(cell) {
   let paths = COUNTRY_TILES.get(cell);
@@ -568,8 +571,6 @@ function waysTo(x, z) {
   return { cost, next };
 }
 
-const inZone = (x, z) => x >= ZONE.minX && x <= ZONE.maxX && z >= ZONE.minZ && z <= ZONE.maxZ;
-
 /** What to call (x, z): its street, corner or landmark, or the nearest town outside the mapped streets */
 function placeName(x, z) {
   const label = getLocationLabel(x, z);
@@ -750,13 +751,15 @@ class BahrainMapSystem {
       const { x, z } = this.controllerManager.getActiveEntity().position;
       this.setView(x, z, STREET_ZOOM);
     });
-    // All of the full-detail zone, and from there all of the country
+    // One full-detail zone after the other, first the one the player is in or nearest to, and then all of the country
     on('map-view-all', () => {
-      const { viewCenterX, viewCenterZ, viewZoom } = this;
-      this.showBounds(ZONE, 1.08);
-      if (this.viewCenterX === viewCenterX && this.viewCenterZ === viewCenterZ && this.viewZoom === viewZoom) {
-        this.showBounds(mapLayers().bounds, 1.06);
-      }
+      const views = [...ZONES.map((zone) => [zone, 1.08]), [mapLayers().bounds, 1.06]];
+      const shown = views.findIndex((view) => {
+        const { x, z, zoom } = this.framing(...view);
+        return x === this.viewCenterX && z === this.viewCenterZ && zoom === this.viewZoom;
+      });
+      const { position } = this.controllerManager.getActiveEntity();
+      this.showBounds(...views[shown < 0 ? ZONES.indexOf(nearestZone(position.x, position.z)) : (shown + 1) % views.length]);
     });
 
     if (this.elSearchInput) {
@@ -893,11 +896,17 @@ class BahrainMapSystem {
     });
   }
 
-  showBounds(b, margin, maxZoom = MAX_ZOOM) {
+  /** The view { x, z, zoom } that shows all of the bounds `b`, `margin` times as large */
+  framing(b, margin, maxZoom = MAX_ZOOM) {
     const { w, h } = this.fullSize();
     const visible = Math.max(80, h - this.hiddenBelow);
-    const zoom = Math.min(maxZoom, w / ((b.maxX - b.minX) * margin + 1), visible / ((b.maxZ - b.minZ) * margin + 1));
-    this.setView((b.minX + b.maxX) * 0.5, (b.minZ + b.maxZ) * 0.5 + this.hiddenBelow * 0.5 / Math.max(MIN_ZOOM, zoom), zoom);
+    const zoom = Math.max(MIN_ZOOM, Math.min(maxZoom, w / ((b.maxX - b.minX) * margin + 1), visible / ((b.maxZ - b.minZ) * margin + 1)));
+    return { x: (b.minX + b.maxX) * 0.5, z: (b.minZ + b.maxZ) * 0.5 + this.hiddenBelow * 0.5 / zoom, zoom };
+  }
+
+  showBounds(b, margin, maxZoom = MAX_ZOOM) {
+    const { x, z, zoom } = this.framing(b, margin, maxZoom);
+    this.setView(x, z, zoom);
   }
 
   // =========================================================================
@@ -1092,11 +1101,11 @@ class BahrainMapSystem {
 
   /**
    * Where a click takes the active player: the helicopter anywhere over Bahrain, the others to the nearest ground inside
-   * the zone, the only place with streets to walk and drive on
+   * a full-detail zone, the only places with streets to walk and drive on
    */
   landingPoint({ x, z }) {
     const flying = this.controllerManager.activeMode === 'helicopter';
-    const b = flying ? mapLayers().bounds : ZONE;
+    const b = flying ? mapLayers().bounds : nearestZone(x, z);
     x = Math.max(b.minX, Math.min(b.maxX, x));
     z = Math.max(b.minZ, Math.min(b.maxZ, z));
     return flying ? { x, z } : clampToGround(x, z, 3);
@@ -1205,7 +1214,7 @@ class BahrainMapSystem {
       }
       const { x, z } = this.controllerManager.getActiveEntity().position;
       this.resizeFullCanvas();
-      this.setView(x, z, inZone(x, z) ? OPEN_ZOOM : 0.25); // there is less to see outside the zone
+      this.setView(x, z, inZone(x, z) ? OPEN_ZOOM : 0.25); // there is less to see outside the zones
     }
   }
 
@@ -1241,11 +1250,12 @@ class BahrainMapSystem {
 
   /**
    * World points from an entity to the waypoint: along the streets, straight for the helicopter and wherever there are
-   * no mapped streets. The ways to the waypoint are worked out once; driving along only picks the next vertex.
+   * no mapped streets, or none leading there from here (from one zone to another). The ways to the waypoint are worked
+   * out once; driving along only picks the next vertex.
    */
   routeFrom({ position: p, type }) {
-    const wp = this.waypoint;
-    if (type === 'helicopter' || !inZone(p.x, p.z) || !inZone(wp.x, wp.z) || Math.hypot(wp.x - p.x, wp.z - p.z) < 30) return [p, wp];
+    const wp = this.waypoint, zone = zoneAt(p.x, p.z);
+    if (type === 'helicopter' || !zone || zoneAt(wp.x, wp.z) !== zone || Math.hypot(wp.x - p.x, wp.z - p.z) < 30) return [p, wp];
     let r = this.routing;
     if (!r || r.x !== wp.x || r.z !== wp.z) r = this.routing = { x: wp.x, z: wp.z, ...waysTo(wp.x, wp.z), fromX: Infinity, fromZ: Infinity, points: [] };
     if (Math.hypot(p.x - r.fromX, p.z - r.fromZ) > 2) {
@@ -1303,7 +1313,7 @@ class BahrainMapSystem {
       }
     }
 
-    // 2. The zone: roadway (the streets are the gaps between the blocks), shoreline, piers, blocks & what lies on them
+    // 2. The zones: roadway (the streets are the gaps between the blocks), shoreline, piers, blocks & what lies on them
     ctx.fillStyle = curbs ? MAP.streets : MAP.block;
     ctx.fill(L.ground);
     ctx.strokeStyle = MAP.shore;
@@ -1370,7 +1380,7 @@ class BahrainMapSystem {
       ctx.strokeStyle = MAP.zoneEdge;
       ctx.lineWidth = px(1);
       ctx.setLineDash([px(5), px(5)]);
-      ctx.strokeRect(ZONE.minX, ZONE.minZ, ZONE.maxX - ZONE.minX, ZONE.maxZ - ZONE.minZ);
+      for (const b of ZONES) ctx.strokeRect(b.minX, b.minZ, b.maxX - b.minX, b.maxZ - b.minZ);
       ctx.setLineDash([]);
     }
 
@@ -1756,7 +1766,9 @@ class BahrainMapSystem {
       }
     }
 
-    for (const t of TOWNS) if (t.small && s >= COUNTRY_ZOOM && s < 0.6) areaName(t, `700 10px ${FONT}`, districts, '1px');
+    // (what is a neighbourhood of a zone as well is named as one from CURB_ZOOM on)
+    const isDistrict = (t) => DISTRICTS.some((d) => d.name === t.name);
+    for (const t of TOWNS) if (t.small && s >= COUNTRY_ZOOM && s < (isDistrict(t) ? CURB_ZOOM : 0.6)) areaName(t, `700 10px ${FONT}`, districts, '1px');
     if (s < 0.1) {
       for (const sea of SEAS) if (!sea.small || s >= COUNTRY_ZOOM) areaName(sea, `italic 500 12px ${FONT}`, 'rgba(112, 168, 214, 0.6)', '1.5px');
     }

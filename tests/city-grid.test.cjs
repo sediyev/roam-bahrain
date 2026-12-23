@@ -146,7 +146,7 @@ const near = (value, expected, tolerance, message) => assert.ok(Math.abs(value -
 // Land on the west side of a zone of 400 x 300 m, up to a shore at x = 150, a square lagoon in it, an island from x = 200
 // on, a bridge between them at z 100 to 112 and a jetty at z 200. The blocks: an L, one in two halves, one on the island.
 function smallCity() {
-  const { polygonBounds } = polygon;
+  const { polygonBounds } = polygon, zones = polygon.boxLookups([{ minX: 0, maxX: 400, minZ: 0, maxZ: 300 }]);
   const block = (id, kind, poly, paving) => ({ id, kind, poly, paving, area: polygonArea(poly), ...polygonBounds(poly) });
   const L = [[20, 20], [140, 20], [140, 60], [60, 60], [60, 90], [20, 90]].map(([x, z]) => ({ x, z }));
   const inL = [[20.25, 20.25], [139.75, 20.25], [139.75, 59.75], [59.75, 59.75], [59.75, 89.75], [20.25, 89.75]].map(([x, z]) => ({ x, z }));
@@ -165,7 +165,7 @@ function smallCity() {
     [150, 199.6], [180.4, 199.6], [180.4, 203.4], [150, 203.4], [150, 300], [0, 300]].map(([x, z]) => ({ x, z }));
   const GROUND = [{ outer, holes: [lagoon, rect(149, 150.5, 105, 106)] }]; // the second hole: a slip in the roadway
   return {
-    SIDEWALK_HEIGHT: 0.22, WATER_LEVEL: -2.2, ZONE: { minX: 0, maxX: 400, minZ: 0, maxZ: 300 },
+    SIDEWALK_HEIGHT: 0.22, WATER_LEVEL: -2.2, nearestZone: zones.nearest, onZoneBorder: zones.onBorder, beachAt: () => null,
     LAND: [{ outer: west, holes: [lagoon] }, { outer: island, holes: [] }], DECKS: [{ outer: deck, holes: [] }], GROUND, BLOCKS, GROUNDS,
     onGround: (x, z, margin = 0) => pointInPolygon(outer, x, z) && !pointInPolygon(lagoon, x, z) ||
       margin < 0 && outer.some((p, i) => distToSegment(x, z, p.x, p.z, outer[(i + 1) % outer.length].x, outer[(i + 1) % outer.length].z) <= -margin),
@@ -257,6 +257,25 @@ test('quays stand along the water, under the bridge too, and not where the land 
   const below = triangles.filter((t) => t.n[1] < -0.99);
   near(below.filter((t) => t.a[1] === -0.9 && t.a[2] > 99.99 && t.a[2] < 112.01).reduce((sum, t) => sum + t.area, 0), 600 + 2 * 50 * 0.7, 2);
   assert.ok(below.some((t) => t.a[1] === -0.55));
+});
+
+test('along a beach the ground just ends: no quay, no rubble, no kerb', () => {
+  const city = smallCity(), sand = rect(290, 321, 60, 240);
+  city.beachAt = (x, z, reach = 0) => (x > 290 - reach && x < 320 + reach && z > 60 - reach && z < 240 + reach ? { outer: sand } : null);
+  // the park on the island reaches the shore there
+  const [park] = city.BLOCKS.filter((b) => b.kind === 'park');
+  Object.assign(park, { poly: rect(230, 320, 50, 250), paving: [rect(230.25, 319.75, 50.25, 249.75)], maxX: 320 });
+  const { triangles } = build(city, triangulateShape);
+  const upright = (material, x, z) => triangles.some((t) => t.material === material && Math.abs(t.n[1]) < 0.5 &&
+    [[t.a, t.b], [t.b, t.c], [t.c, t.a]].some(([p, q]) => distToSegment(x, z, p[0], p[2], q[0], q[2]) < 0.7));
+  const quayNear = (x, z) => triangles.some((t) => t.material === undefined && Math.min(t.a[1], t.b[1], t.c[1]) < -3 && Math.abs(t.n[1]) < 0.9 &&
+    [[t.a, t.b], [t.b, t.c], [t.c, t.a]].some(([p, q]) => distToSegment(x, z, p[0], p[2], q[0], q[2]) < 5.5));
+  for (const z of [80, 150, 220]) {
+    assert.ok(!quayNear(320, z), `a wall on the beach at ${z}`);
+    assert.ok(!upright('curb', 320, z), `a kerb on the beach at ${z}`);
+  }
+  assert.ok(quayNear(320, 32) && quayNear(260, 30), 'the quay goes on beside it');
+  assert.ok(upright('curb', 230, 150), 'and so does the kerb');
 });
 
 test('the real shore: parapets on both sides of every bridge, off its roadway', async () => {

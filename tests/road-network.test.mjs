@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import { GEO } from '../js/bahrain-geodata.js';
-import { BLOCKS, SIDEWALK_HEIGHT, SIGNAL_TIMING, TELEPORT_LOCATIONS, blockAt, groundDistance } from '../js/city-config.js';
+import { BLOCKS, ZONES, zoneAt, SIDEWALK_HEIGHT, SIGNAL_TIMING, TELEPORT_LOCATIONS, blockAt, groundDistance } from '../js/city-config.js';
 import { buildRoadNetwork, linePoint } from '../js/road-network.js';
 
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
@@ -86,18 +86,26 @@ test('every place to start from has traffic, Bahrain Bay and Reef Island too', (
   for (const { name, x, z } of places) assert.ok(nearDriven(x, z, 8), `${name} (${x}, ${z})`);
 });
 
-test('from everywhere traffic can get everywhere else, and every lane leads somewhere', () => {
+test('from everywhere traffic can get everywhere else in its zone, and nowhere outside, and every lane leads somewhere', () => {
   const back = new Map(edges.map((e) => [e, []]));
   const entries = edges.filter((e) => e.entry), exits = edges.filter((e) => e.exit);
   assert.ok(exits.length && exits.every((e) => e.to.outside), 'streets end only at the edge of the map');
   for (const e of edges) for (const m of e.moves) back.get(m.to).push(e);
-  const reach = (next) => {
-    const seen = new Set([edges[0]]);
-    for (const e of seen) for (const f of next(e)) seen.add(f);
-    return seen.size;
-  };
-  assert.equal(reach((e) => (e.exit ? entries : e.moves.map((m) => m.to))), edges.length);
-  assert.equal(reach((e) => (e.entry ? [...back.get(e), ...exits] : back.get(e))), edges.length);
+  const zoneOf = (e) => zoneAt(e.start.x, e.start.z);
+  for (const zone of ZONES) {
+    const own = edges.filter((e) => zoneOf(e) === zone), here = (list) => list.filter((e) => zoneOf(e) === zone);
+    const reach = (next) => {
+      const seen = new Set([own[0]]);
+      for (const e of seen) for (const f of next(e)) seen.add(f);
+      return seen;
+    };
+    for (const seen of [reach((e) => (e.exit ? here(entries) : e.moves.map((m) => m.to))), reach((e) => (e.entry ? [...back.get(e), ...here(exits)] : back.get(e)))]) {
+      assert.equal(seen.size, own.length, zone.name);
+      assert.ok(own.every((e) => seen.has(e)));
+    }
+    const { length } = zone.id === 'manama' ? own.filter((e) => e.name === 'Government Avenue') : own;
+    assert.ok(length > (zone.id === 'manama' ? 10 : 400), `${zone.name} has a network`);
+  }
   for (const e of edges) {
     if (!e.exit) e.lanes.forEach((_, i) => assert.ok(e.moves.some((m) => m.out[i] >= 0), `lane ${i} of ${e.name || 'a street'} at ${e.end.x | 0}, ${e.end.z | 0}`));
   }

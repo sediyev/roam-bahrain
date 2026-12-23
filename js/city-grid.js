@@ -6,16 +6,18 @@ import {
 import {
   SIDEWALK_HEIGHT,
   WATER_LEVEL,
-  ZONE,
   LAND,
   DECKS,
   GROUND,
   BLOCKS,
   GROUNDS,
+  beachAt,
   onGround,
+  onZoneBorder,
   blockAt,
   groundKindAt,
-  districtOf
+  districtOf,
+  nearestZone
 } from './city-config.js';
 import {
   PAVING,
@@ -35,9 +37,9 @@ import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { createSurfaceChunks } from './batching.js';
 import { distToSegment, offsetOutline, pointInPolygon, polygonArea, polygonBounds } from './polygon.js';
 
-// The ground of Central Manama, from the outlines in city-config.js: the sea, the asphalt all roads share, the quays and
-// bridges along the water, the raised blocks with their kerbs and what lies on them. Buildings, trees, street furniture
-// and lane markings are built elsewhere; the land beyond the full-detail zone is in country.js.
+// The ground of the full-detail zones, from the outlines in city-config.js: the sea, the asphalt all roads share, the
+// quays and bridges along the water, the raised blocks with their kerbs and what lies on them. Buildings, trees, street
+// furniture and lane markings are built elsewhere; the land beyond the zones is in country.js.
 
 const SEABED = WATER_LEVEL - 1.2; // how far down walls and piles are built
 const SEA = { minX: -60000, maxX: 60000, minZ: -45000, maxZ: 107000 }; // the country and 30 km around it
@@ -259,13 +261,10 @@ const besideLand = (x, z, r) => lands.some((p) => inBounds(p.bounds, x, z, r) &&
 // A pier too small to be part of GROUND would hang in the air (nobody can get to it either)
 const piers = BLOCKS.filter((b) => b.kind === 'pier' && onGround(b.poly[0].x, b.poly[0].z, -1));
 
-/** Does the edge from a to b run along the border of the zone, where country.js carries on? */
-const onZoneBorder = (a, b) => [['x', ZONE.minX], ['x', ZONE.maxX], ['z', ZONE.minZ], ['z', ZONE.maxZ]]
-  .some(([axis, at]) => Math.abs(a[axis] - at) < 0.05 && Math.abs(b[axis] - at) < 0.05);
-
 /**
  * Outline `ring` as stretches of one kind, [{ kind, pts, closed }]: kindAt(x, z, outX, outZ) tells the kind at a point of
- * it, looked up every few metres, null for what is left out (like all edges along the zone's border).
+ * it, looked up every few metres, null for what is left out (like all edges along a zone's border, where country.js
+ * carries on).
  */
 function stretches(ring, kindAt) {
   const parts = []; // [a, b, kind] in turn
@@ -301,12 +300,16 @@ function stretches(ring, kindAt) {
   return out.filter((s) => s.kind);
 }
 
-/** The edge of GROUND along the water, as stretches of kind 'land', 'rocks', 'deck' (the sides of the bridges) and 'pier' */
+/**
+ * The edge of GROUND along the water, as stretches of kind 'land', 'rocks', 'deck' (the sides of the bridges), 'pier' and
+ * 'beach' ({ kind, pts, closed }). Going along pts, the water is on the left, as on a map with north up.
+ */
 function shoreline() {
   const kindAt = (x, z, outX, outZ) => {
     const onDeck = decks.some((d) => inBounds(d.bounds, x, z, 0.6) && besideRing(d.outer, x, z, 0.6));
     if (onDeck && !besideLand(x, z, 0.6)) return 'deck';
     if (piers.some((p) => inBounds(p, x, z, 1) && besideRing(p.poly, x, z, 1)) && !besideLand(x, z, 0.4)) return 'pier';
+    if (beachAt(x - outX, z - outZ, 1)) return 'beach';
     return ROCKY.has(groundKindAt(x - outX * 5, z - outZ * 5)) ? 'rocks' : 'land';
   };
   // The outside of a hole is the water inside it
@@ -347,6 +350,7 @@ function buildShore(surfaces, { quay, rock }) {
   };
 
   for (const { kind, pts, closed } of shoreline()) {
+    if (kind === 'beach') continue; // no wall: the ground just ends there, at the top of the sand
     if (kind === 'land') {
       surfaces.sweep(quay, pts, closed, QUAY, { cap: QUAY_CAP });
     } else if (kind === 'rocks') {
@@ -402,15 +406,16 @@ function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
   for (const b of BLOCKS) {
     if (b.kind === 'pier') continue;
     const n = b.poly.length;
-    // A block that went round a yard or a dead end was cut in two: no kerb where such halves meet
-    const joins = new Set();
+    // A block that went round a yard or a dead end was cut in two: no kerb where such halves meet, nor along a beach
+    const joins = new Set(), sands = new Set();
     b.poly.forEach((p, i) => {
       const q = b.poly[(i + 1) % n];
       const l = Math.hypot(q.x - p.x, q.z - p.z);
       const outX = (q.z - p.z) / l, outZ = (p.x - q.x) / l;
       if (l > 0.5 && blockAt((p.x + q.x) / 2 + outX * 0.15, (p.z + q.z) / 2 + outZ * 0.15)) joins.add(i);
+      else if (beachAt((p.x + q.x) / 2 - outX, (p.z + q.z) / 2 - outZ, 1) && !onGround(p.x + outX * 2, p.z + outZ * 2)) sands.add(i);
     });
-    surfaces.sweep(curb, b.poly, true, [[0, -0.02], [0, SIDEWALK_HEIGHT]], { skip: (i) => joins.has(i) });
+    surfaces.sweep(curb, b.poly, true, [[0, -0.02], [0, SIDEWALK_HEIGHT]], { skip: (i) => joins.has(i) || sands.has(i) });
     surfaces.flat(curb, { outer: b.poly, holes: b.paving }, SIDEWALK_HEIGHT);
     const laid = laidAlong(b.poly, pavingOf(b));
     for (const outer of b.paving) surfaces.flat(sidewalk, { outer }, SIDEWALK_HEIGHT, { uv: laid });
@@ -553,7 +558,12 @@ function buildCityGrid(scene) {
   }
 
   surfaces.build(group, 'Ground');
-  for (const mesh of group.children) if (mesh.material === quay) mesh.castShadow = true;
+  for (const mesh of group.children) {
+    if (mesh.material === quay) mesh.castShadow = true;
+    if (mesh.name !== 'Ground') continue;
+    const { x, z } = mesh.geometry.boundingSphere.center;
+    mesh.userData.zone = nearestZone(x, z); // (see scene-culling.js)
+  }
   scene.add(group);
 
   const sidewalks = BLOCKS.map((block) => ({
@@ -562,10 +572,10 @@ function buildCityGrid(scene) {
   return { group, sidewalks, footprints: [], colliders, roadPaint };
 }
 
-/** Height of the ground at (x, z) in the full-detail zone: a block's paving, the roadway or the water */
+/** Height of the ground at (x, z) in a full-detail zone: a block's paving, the roadway or the water */
 function getStreetGroundHeight(x, z) {
   if (blockAt(x, z)) return SIDEWALK_HEIGHT;
   return onGround(x, z) ? 0 : WATER_LEVEL;
 }
 
-export { buildCityGrid, getStreetGroundHeight };
+export { buildCityGrid, getStreetGroundHeight, shoreline };

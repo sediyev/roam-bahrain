@@ -27,7 +27,7 @@ function squareGround(half) {
     return dx <= 0 && dz <= 0 ? -Math.max(dx, dz) : -Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
   };
   return {
-    ZONE: { minX: -half, maxX: half, minZ: -half, maxZ: half },
+    inZone: (x, z) => Math.abs(x) <= half && Math.abs(z) <= half,
     groundDistance,
     clampToGround(x, z, margin = 1) {
       if (groundDistance(x, z) >= margin) return { x, z, moved: false, nx: 0, nz: 0 };
@@ -750,32 +750,36 @@ test('nobody gets into the sea or out of the zone on the real map, whatever the 
     .filter(([a, b]) => Math.hypot(a.x - b.x, a.z - b.z) > 2);
   let seed = 1;
   const rand = () => (seed = seed * 48271 % 2147483647) / 2147483647;
-  const thrown = { person: 0, car: 0, cyclist: 0 }, reached = { person: 0, car: 0, cyclist: 0 };
-  for (const mode of ['person', 'car', 'cyclist']) {
-    const { controller, ent } = teleportHarness(mode, [], city);
-    controller.getGroundHeight = () => 0;
-    while (thrown[mode] < 16) {
-      const [a, b] = edges[Math.floor(rand() * edges.length)], t = rand();
-      const direction = rand() * Math.PI * 2, run = 6 + rand() * 12;
-      const tx = a.x + (b.x - a.x) * t, tz = a.z + (b.z - a.z) * t;
-      const x = tx + Math.sin(direction) * run, z = tz + Math.cos(direction) * run;
-      if (city.groundDistance(x, z) < 4) continue;
-      thrown[mode]++;
-      controller.teleportActiveTo(x, z, direction + Math.PI + (rand() - 0.5) * 0.5);
-      ent.speed = TOP_SPEED[mode];
-      controller.keys.forward = true;
-      controller.keys.left = Math.max(0, rand() - 0.7);
-      const dt = [1 / 60, 1 / 30, 1 / 20][thrown[mode] % 3];
-      let nearest = Infinity;
-      for (let time = 0; time < 2.5; time += dt) {
-        update(controller, mode, dt);
-        const over = overEdge(ent, city.groundDistance);
-        assert.ok(over < -0.09, `${mode} thrown from ${x.toFixed(1)}, ${z.toFixed(1)} is ${over.toFixed(2)} m over the edge`);
-        nearest = Math.min(nearest, -over);
+  for (const zone of city.ZONES) {
+    const own = edges.filter(([a]) => city.nearestZone(a.x, a.z) === zone);
+    const thrown = { person: 0, car: 0, cyclist: 0 }, reached = { person: 0, car: 0, cyclist: 0 };
+    for (const mode of ['person', 'car', 'cyclist']) {
+      const { controller, ent } = teleportHarness(mode, [], city);
+      controller.getGroundHeight = () => 0;
+      while (thrown[mode] < 16) {
+        const [a, b] = own[Math.floor(rand() * own.length)], t = rand();
+        const direction = rand() * Math.PI * 2, run = 6 + rand() * 12;
+        const tx = a.x + (b.x - a.x) * t, tz = a.z + (b.z - a.z) * t;
+        const x = tx + Math.sin(direction) * run, z = tz + Math.cos(direction) * run;
+        if (city.groundDistance(x, z) < 4) continue;
+        thrown[mode]++;
+        controller.teleportActiveTo(x, z, direction + Math.PI + (rand() - 0.5) * 0.5);
+        ent.speed = TOP_SPEED[mode];
+        controller.keys.forward = true;
+        controller.keys.left = Math.max(0, rand() - 0.7);
+        const dt = [1 / 60, 1 / 30, 1 / 20][thrown[mode] % 3];
+        let nearest = Infinity;
+        for (let time = 0; time < 2.5; time += dt) {
+          update(controller, mode, dt);
+          const over = overEdge(ent, city.groundDistance);
+          assert.ok(over < -0.09, `${mode} thrown from ${x.toFixed(1)}, ${z.toFixed(1)} is ${over.toFixed(2)} m over the edge`);
+          nearest = Math.min(nearest, -over);
+        }
+        if (nearest < 1.2) reached[mode]++;
       }
-      if (nearest < 1.2) reached[mode]++;
+      assert.ok(reached[mode] > 11, `most throws reach the edge (${mode}: ${reached[mode]})`);
+      assert.equal(city.zoneAt(ent.position.x, ent.position.z), zone);
     }
-    assert.ok(reached[mode] > 11, `most throws reach the edge (${mode}: ${reached[mode]})`);
   }
 });
 

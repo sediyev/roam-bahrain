@@ -13,13 +13,20 @@ class Path2D {
   closePath() {}
 }
 
+const { boxLookups } = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+// What city-config.js says of its zones
+function zones(ZONES) {
+  const { at, nearest, onBorder } = boxLookups(ZONES);
+  return { ZONES, zoneAt: at, inZone: (x, z) => at(x, z) !== null, nearestZone: nearest, onZoneBorder: onBorder };
+}
+
 // An empty map, 20 km wide, for the tests of the viewport and its input
 const square = (r) => [-r, -r, r, -r, r, r, -r, r];
 const EMPTY = {
   './bahrain-geodata.js': { GEO: { roadGraph: { nodes: [], links: [] } } },
   './country-geodata.js': { COUNTRY: { cell: 1000, cells: [], land: [[square(10000)]], roads: [] } },
   './city-config.js': {
-    ZONE: { minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 },
+    ...zones([{ minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 }]),
     GROUND: [], BLOCKS: [], GROUNDS: [], ROADS: [], DISTRICTS: [], LANDMARKS: [], FAR_LANDMARKS: [],
     clampToGround: (x, z) => ({ x, z }),
     nearestRoads: () => [],
@@ -118,12 +125,12 @@ function mapHarness({ imports = EMPTY, activeMode = 'car', position = { x: 1000,
   };
   const controls = eventTarget();
   const wrapper = { classList: classList() };
-  const zoomIn = eventTarget(), zoomOut = eventTarget();
+  const zoomIn = eventTarget(), zoomOut = eventTarget(), viewAll = eventTarget();
   const hoverInfo = { textContent: '', classList: classList() };
   const elements = {
     'fullmap-canvas': canvas, 'fullmap-canvas-wrap': wrapper,
     'fullmap-modal': { classList: classList() },
-    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'fullmap-hover-info': hoverInfo,
+    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'map-view-all': viewAll, 'fullmap-hover-info': hoverInfo,
     'map-pick': { hidden: true }, 'map-pick-name': {}, 'map-pick-sub': {}, 'map-pick-go': eventTarget(), 'map-pick-close': eventTarget()
   };
   const document = {
@@ -158,7 +165,7 @@ function mapHarness({ imports = EMPTY, activeMode = 'car', position = { x: 1000,
   map.toggleFullMap(true);
   map.viewZoom = 1;
   return {
-    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, flights, zoomIn, zoomOut, hoverInfo, clock, elements,
+    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, flights, zoomIn, zoomOut, viewAll, hoverInfo, clock, elements,
     pointer(target, type, id, x = 110, y = 120, pointerType = 'touch', button = 0) {
       const event = { pointerId: id, clientX: x, clientY: y, pointerType, button, timeStamp: clock.now += 10, preventDefault() {} };
       (captured.has(id) ? canvas : target).dispatch(type, event);
@@ -438,15 +445,15 @@ test('landmarks, neighbourhoods and towns are found, unknown names say so and cl
   assert.equal(search(h, '').text, 'hint');
 });
 
-test('map clicks land the helicopter anywhere and everyone else on the ground inside the zone', () => {
-  const { ZONE, onGround } = REAL['./city-config.js'];
-  const gulf = { x: -600, z: -800 }, riffa = { x: -1700, z: 11900 }, abroad = { x: 1e5, z: 1e5 };
+test('map clicks land the helicopter anywhere and everyone else on the ground inside the nearest zone', () => {
+  const { ZONES: [manama, marassi], zoneAt, onGround } = REAL['./city-config.js'];
+  const gulf = { x: -600, z: -800 }, riffa = { x: -1700, z: 11900 }, abroad = { x: 1e5, z: 1e5 }, amwaj = { x: 8820, z: -6020 };
   assert.equal(onGround(gulf.x, gulf.z), false);
   for (const activeMode of ['person', 'car', 'cyclist']) {
     const { map } = mapHarness({ imports: REAL, activeMode });
-    for (const point of [gulf, riffa, abroad]) {
+    for (const [point, zone] of [[gulf, manama], [riffa, manama], [abroad, manama], [amwaj, marassi], [{ x: 7300, z: -7300 }, marassi]]) {
       const { x, z } = map.landingPoint(point);
-      assert.ok(x >= ZONE.minX && x <= ZONE.maxX && z >= ZONE.minZ && z <= ZONE.maxZ, `${activeMode} stays in the zone`);
+      assert.equal(zoneAt(x, z), zone, `${activeMode} lands in ${zone.name}`);
       assert.ok(onGround(x, z), `${activeMode} lands on the ground`);
     }
     assert.match(map.describe(riffa), /Only the helicopter goes there$/);
@@ -473,4 +480,30 @@ test('the GPS route follows the streets to the waypoint, the helicopter flies st
   assert.ok(length > direct && length < direct * 2.5, `${Math.round(length)} m along the streets for ${Math.round(direct)} m`);
   for (const { x, z } of route.slice(1, -1)) assert.ok(onGround(x, z) && !blockAt(x, z), `(${x}, ${z}) is on the roadway`);
   assert.equal(map.routeFrom({ position: from, type: 'helicopter' }).length, 2);
+});
+
+test('no route leads from one zone to the other: the line to the waypoint is straight there', () => {
+  const { TELEPORT_LOCATIONS: { bab, galleria, marassibeach } } = REAL['./city-config.js'];
+  const { map } = mapHarness({ imports: REAL });
+  const from = (place) => map.routeFrom({ position: { x: place.x, z: place.z }, type: 'car' });
+  map.waypoint = { x: galleria.x, z: galleria.z, name: '' };
+  assert.equal(from(bab).length, 2);
+  assert.ok(from(marassibeach).length > 5, 'but there are streets within Marassi');
+  map.waypoint = { x: bab.x, z: bab.z, name: '' };
+  assert.equal(from(marassibeach).length, 2);
+});
+
+test('the view-all button shows the zone the player is in, the next one, all of the country, and round again', () => {
+  const { ZONES } = REAL['./city-config.js'], [manama, marassi] = ZONES;
+  const shown = ({ map }) => ZONES.find((b) => Math.abs(map.viewCenterX - (b.minX + b.maxX) / 2) < 1 && Math.abs(map.viewCenterZ - (b.minZ + b.maxZ) / 2) < 1)?.id ?? 'country';
+  for (const [position, order] of [[{ x: 0, z: 0 }, ['manama', 'marassi', 'country', 'manama']], [{ x: 6500, z: -7500 }, ['marassi', 'country', 'manama', 'marassi']]]) {
+    const h = mapHarness({ imports: REAL, position }), seen = [];
+    for (let i = 0; i < 4; i++) {
+      h.viewAll.dispatch('click');
+      seen.push(shown(h));
+      const zone = { manama, marassi }[seen[i]];
+      if (zone) assert.ok(200 / h.map.viewZoom >= Math.max(zone.maxX - zone.minX, zone.maxZ - zone.minZ), 'all of it');
+    }
+    assert.deepEqual(seen, order);
+  }
 });

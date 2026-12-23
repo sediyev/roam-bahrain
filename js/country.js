@@ -30,19 +30,24 @@ import {
 } from 'three/tsl';
 import { cityUniforms, filteredPulse, tableNoise } from './tsl-materials.js';
 import { COUNTRY } from './country-geodata.js';
-import { ZONE, WATER_LEVEL, rasterize, toPolygon } from './city-config.js';
+import { REAL_BUILDINGS } from './building-geodata.js';
+import { STYLE as LOOK } from './building-styles.js';
+import {
+  DECKS, LAND as ZONE_LAND, ROADS, ZONES, WATER_LEVEL, nearestZone, onZoneBorder, rasterize, toPolygon, zoneDistance
+} from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
 
-// The rest of Bahrain in low detail, around the full-detail zone: land with sloping shores, the main roads and every
+// The rest of Bahrain in low detail, around the full-detail zones: land with sloping shores, the main roads and every
 // building as a turned box. All of it is static, cut into chunks that the view frustum culls; each chunk of buildings
-// or roads carries the distance beyond which it is not drawn (userData.cullDistance, see scene-culling.js).
+// or roads carries the distance beyond which it is not drawn (userData.cullDistance, see scene-culling.js). A zone far
+// from the camera is drawn in the same way: the groups 'ZoneFromAfar' stand in for its ground and buildings then.
 
-const LAND_Y = -0.03; // the zone's own ground is at 0 and overlaps the land here by 1.5 m
+const LAND_Y = -0.03; // the zones' own ground is at 0 and overlaps the land here by 1.5 m
 const SHORE_FOOT_Y = -3; // under water
 const SHORE_RUN = 5; // m from the land's edge to the foot of its shore
 const ROAD_Y = -0.006; // the widest roads; the others up to 1 cm lower
-const NEAR = 400; // up to here from the zone the buildings cast shadows into it, and its own fall on the ground here
-const DETAIL_CUT = 1500; // m from the zone where the data's land polygons change from fine to coarse
+const NEAR = 400; // up to here from a zone the buildings cast shadows into it, and its own fall on the ground here
+const DETAIL_CUT = 1500; // m from a zone where the data's land polygons change from fine to coarse
 
 // Buildings by apparent size, sqrt(height x longer side): how far they are drawn, and how big their chunks are.
 // Most are villas of 6 to 8 m, a pixel and a half tall 5 km away and mostly lost in the haze there; of a tower 15 km away
@@ -58,10 +63,6 @@ const NEAR_CHUNK = 500;
 const ROAD_CHUNK = 3000;
 const ROAD_CULL = { main: 9500, minor: 5000 }; // rank up to 3 (secondary) and the others
 
-/** Metres from (x, z) to the zone's rectangle, 0 in it */
-const zoneDistance = (x, z) =>
-  Math.hypot(Math.max(ZONE.minX - x, 0, x - ZONE.maxX), Math.max(ZONE.minZ - z, 0, z - ZONE.maxZ));
-
 // ---------------------------------------------------------------------------------------------------------------------
 // The buildings' boxes, tidied up
 // ---------------------------------------------------------------------------------------------------------------------
@@ -72,13 +73,14 @@ const BOXES = (() => {
     // their roofs in one plane, where they flicker
     h[i] += (((i * 0.618034) % 1) - 0.5) * 0.4;
 
-    // A building whose middle lies outside the zone may still reach into it, over its streets: cut that end off
+    // A building whose middle lies outside a zone may still reach into it, over its streets: cut that end off
     if (zoneDistance(x[i], z[i]) > 400) continue;
+    const zone = nearestZone(x[i], z[i]);
     const c = Math.cos(turn[i]), s = Math.sin(turn[i]);
     const ex = (c * w[i] + s * d[i]) / 2, ez = (s * w[i] + c * d[i]) / 2;
-    if (x[i] + ex <= ZONE.minX || x[i] - ex >= ZONE.maxX || z[i] + ez <= ZONE.minZ || z[i] - ez >= ZONE.maxZ) continue;
-    const outX = Math.max(ZONE.minX - x[i], x[i] - ZONE.maxX), outZ = Math.max(ZONE.minZ - z[i], z[i] - ZONE.maxZ);
-    const nx = outX >= outZ ? Math.sign(x[i] - ZONE.minX) : 0, nz = outX >= outZ ? 0 : Math.sign(z[i] - ZONE.minZ);
+    if (x[i] + ex <= zone.minX || x[i] - ex >= zone.maxX || z[i] + ez <= zone.minZ || z[i] - ez >= zone.maxZ) continue;
+    const outX = Math.max(zone.minX - x[i], x[i] - zone.maxX), outZ = Math.max(zone.minZ - z[i], z[i] - zone.maxZ);
+    const nx = outX >= outZ ? Math.sign(x[i] - zone.minX) : 0, nz = outX >= outZ ? 0 : Math.sign(z[i] - zone.minZ);
     const inside = nx ? ex - outX : ez - outZ;
     // along whichever of its sides loses the smaller part of it
     const alongW = c * nx + s * nz, alongD = c * nz - s * nx;
@@ -180,7 +182,7 @@ function landAt({ land, edges }, x, z) {
   return inside;
 }
 
-/** Height of the ground at (x, z) outside the zone: 0 on land and on the roads over water, WATER_LEVEL on the sea */
+/** Height of the ground at (x, z) outside the zones: 0 on land and on the roads over water, WATER_LEVEL on the sea */
 function countryGroundAt(x, z) {
   const index = groundIndex();
   if (landAt(index, x, z)) return 0;
@@ -219,7 +221,7 @@ const buildingIndex = lazy(() => {
   return { start, ids, built };
 });
 
-/** Height of the roof over (x, z) outside the zone, 0 where there is no building */
+/** Height of the roof over (x, z) outside the zones, 0 where there is no building */
 function countryRoofAt(x, z) {
   const c = cellAt(x, z);
   if (c < 0) return 0;
@@ -252,7 +254,7 @@ const flat = (node, name) =>
   varying(vertexStage(node), name).setInterpolation(THREE.InterpolationSamplingType.FLAT, THREE.InterpolationSamplingMode.EITHER);
 
 /**
- * Pale sand in the tones of the zone's bare plots (city-grid.js), greyer and trodden between the houses, down to the wet
+ * Pale sand in the tones of the zones' bare plots (city-grid.js), greyer and trodden between the houses, down to the wet
  * foot of the shores. From where the villas are no longer drawn, built-up land takes the tone of their roofs. Its street
  * lights and windows glow at night.
  */
@@ -351,7 +353,7 @@ function createBuildingMaterial() {
   const seedNode = look.z;
   const isStyle = (k) => step(abs(look.w.sub(k)), 0.5);
   const roll = (k) => fract(seedNode.mul(k).add(k));
-  // The walls of the detailed zone (WALL_TINTS of building-styles.js, as often as there): white to cream, then sand,
+  // The walls of the detailed zones (WALL_TINTS of building-styles.js, as often as there): white to cream, then sand,
   // rose beige and light grey
   const rendered = mix(
     mix(srgb(0.95, 0.93, 0.90), srgb(0.89, 0.83, 0.70), roll(0.6180)),
@@ -427,13 +429,10 @@ function toGeometry(parts) {
   return geometry;
 }
 
-// Is the land's edge a cut in the data rather than a shore? 'zone' where the full-detail zone takes over (1.5 m inside
+// Is the land's edge a cut in the data rather than a shore? 'zone' where a full-detail zone takes over (1.5 m inside
 // it), 'detail' where fine polygons meet coarse ones
 function cutAt(a, b) {
-  const on = (p, side, value) => Math.abs(p[side] - value) < 0.2;
-  for (const [side, value] of [['x', ZONE.minX + 1.5], ['x', ZONE.maxX - 1.5], ['z', ZONE.minZ + 1.5], ['z', ZONE.maxZ - 1.5]]) {
-    if (on(a, side, value) && on(b, side, value) && zoneDistance((a.x + b.x) / 2, (a.z + b.z) / 2) === 0) return 'zone';
-  }
+  if (onZoneBorder(a, b, 1.5, 0.2) || onZoneBorder(a, b, 0, 0.2)) return 'zone';
   const onCut = (p) => Math.abs(zoneDistance(p.x, p.z) - DETAIL_CUT) < 3;
   return onCut(a) && onCut(b) ? 'detail' : null;
 }
@@ -469,59 +468,64 @@ function tiles(polygon, add) {
   cut(ringsOf(polygon), 'x', (column) => cut(column, 'z', add));
 }
 
-// The land: flat tops with shores sloping down into the water. near: what lies within DETAIL_CUT of the zone
+const zoneNear = (x, z) => ZONES.indexOf(nearestZone(x, z));
+
+// The land: flat tops with shores sloping down into the water. near: by zone, what lies within DETAIL_CUT of it
 function addLand(near, far) {
   for (const polygon of LAND) {
-    const parts = polygon.outer.every((p) => zoneDistance(p.x, p.z) < DETAIL_CUT + 10) ? near : far;
-    // In tiles: the depth of a triangle that reaches from under the camera to the horizon is off by metres far away
-    tiles(polygon, (rings) => {
-      const base = parts.position.length / 3;
-      for (const p of rings.flat()) {
-        parts.position.push(p.x, LAND_Y, p.z);
-        parts.normal.push(0, 1, 0);
-      }
-      const contours = rings.map((ring) => ring.map((p) => new THREE.Vector2(p.x, p.z)));
-      for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contours[0], contours.slice(1))) upward(parts, base + i, base + j, base + k);
-    });
-
-    ringsOf(polygon).forEach((ring, r) => {
-      const n = ring.length;
-      const out = (polygonArea(ring) > 0) === (r === 0) ? 1 : -1; // which side of an edge is water
-      const edges = ring.map((a, i) => {
-        const b = ring[(i + 1) % n];
-        const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
-        return { a, b, nx: out * (b.z - a.z) / l, nz: -out * (b.x - a.x) / l, cut: cutAt(a, b) };
-      });
-      const quad = (e, ax, az, bx, bz, y, ny) => {
-        const v = parts.position.length / 3;
-        parts.position.push(e.a.x, LAND_Y, e.a.z, e.b.x, LAND_Y, e.b.z, ax, y, az, bx, y, bz);
-        const k = Math.sqrt(1 - ny * ny);
-        for (let i = 0; i < 4; i++) parts.normal.push(e.nx * k, ny, e.nz * k);
-        if (out > 0) parts.index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
-        else parts.index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
-      };
-      // where two edges of the shore meet, its foot lies on the mitre between them
-      const foot = (p, e, other) => {
-        let nx = e.nx, nz = e.nz;
-        if (!other.cut) {
-          const k = Math.max(0.4, 1 + e.nx * other.nx + e.nz * other.nz);
-          nx = (e.nx + other.nx) / k;
-          nz = (e.nz + other.nz) / k;
-        }
-        return [p.x + nx * SHORE_RUN, p.z + nz * SHORE_RUN];
-      };
-      const slope = SHORE_RUN / Math.hypot(SHORE_RUN, LAND_Y - SHORE_FOOT_Y);
-      edges.forEach((e, i) => {
-        if (e.cut === 'zone') return;
-        // The two sides of the cut were simplified apart, up to 9 m: a level strip closes the gap
-        if (e.cut) quad(e, e.a.x + e.nx * 14, e.a.z + e.nz * 14, e.b.x + e.nx * 14, e.b.z + e.nz * 14, LAND_Y, 1);
-        else quad(e, ...foot(e.a, e, edges[(i + n - 1) % n]), ...foot(e.b, e, edges[(i + 1) % n]), SHORE_FOOT_Y, slope);
-      });
-    });
+    const [first] = polygon.outer;
+    addLandPolygon(polygon.outer.every((p) => zoneDistance(p.x, p.z) < DETAIL_CUT + 10) ? near[zoneNear(first.x, first.z)] : far, polygon);
   }
 }
+function addLandPolygon(parts, polygon) {
+  // In tiles: the depth of a triangle that reaches from under the camera to the horizon is off by metres far away
+  tiles(polygon, (rings) => {
+    const base = parts.position.length / 3;
+    for (const p of rings.flat()) {
+      parts.position.push(p.x, LAND_Y, p.z);
+      parts.normal.push(0, 1, 0);
+    }
+    const contours = rings.map((ring) => ring.map((p) => new THREE.Vector2(p.x, p.z)));
+    for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(contours[0], contours.slice(1))) upward(parts, base + i, base + j, base + k);
+  });
 
-// Offsets of the right-hand kerb from each point of a line, mitred at its bends; the left-hand one mirrors it. At the
+  ringsOf(polygon).forEach((ring, r) => {
+    const n = ring.length;
+    const out = (polygonArea(ring) > 0) === (r === 0) ? 1 : -1; // which side of an edge is water
+    const edges = ring.map((a, i) => {
+      const b = ring[(i + 1) % n];
+      const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+      return { a, b, nx: out * (b.z - a.z) / l, nz: -out * (b.x - a.x) / l, cut: cutAt(a, b) };
+    });
+    const quad = (e, ax, az, bx, bz, y, ny) => {
+      const v = parts.position.length / 3;
+      parts.position.push(e.a.x, LAND_Y, e.a.z, e.b.x, LAND_Y, e.b.z, ax, y, az, bx, y, bz);
+      const k = Math.sqrt(1 - ny * ny);
+      for (let i = 0; i < 4; i++) parts.normal.push(e.nx * k, ny, e.nz * k);
+      if (out > 0) parts.index.push(v, v + 1, v + 2, v + 2, v + 1, v + 3);
+      else parts.index.push(v, v + 2, v + 1, v + 1, v + 2, v + 3);
+    };
+    // where two edges of the shore meet, its foot lies on the mitre between them
+    const foot = (p, e, other) => {
+      let nx = e.nx, nz = e.nz;
+      if (!other.cut) {
+        const k = Math.max(0.4, 1 + e.nx * other.nx + e.nz * other.nz);
+        nx = (e.nx + other.nx) / k;
+        nz = (e.nz + other.nz) / k;
+      }
+      return [p.x + nx * SHORE_RUN, p.z + nz * SHORE_RUN];
+    };
+    const slope = SHORE_RUN / Math.hypot(SHORE_RUN, LAND_Y - SHORE_FOOT_Y);
+    edges.forEach((e, i) => {
+      if (e.cut === 'zone') return;
+      // The two sides of the cut were simplified apart, up to 9 m: a level strip closes the gap
+      if (e.cut) quad(e, e.a.x + e.nx * 14, e.a.z + e.nz * 14, e.b.x + e.nx * 14, e.b.z + e.nz * 14, LAND_Y, 1);
+      else quad(e, ...foot(e.a, e, edges[(i + n - 1) % n]), ...foot(e.b, e, edges[(i + 1) % n]), SHORE_FOOT_Y, slope);
+    });
+  });
+}
+
+// Offsets of the right-hand kerb from each point of a line, mitred at its bends; the left-hand one mirrors it. At a
 // zone's border the end is cut along it, to meet the road that goes on there.
 function mitres(line, half) {
   const n = line.length / 2, out = [];
@@ -535,8 +539,9 @@ function mitres(line, half) {
     let sx = (a[0] + b[0]) / k, sz = (a[1] + b[1]) / k;
     if (i === 0 || i === n - 1) {
       const x = line[i * 2], z = line[i * 2 + 1];
-      const onX = Math.min(Math.abs(x - ZONE.minX), Math.abs(x - ZONE.maxX)) < 0.2;
-      const onZ = Math.min(Math.abs(z - ZONE.minZ), Math.abs(z - ZONE.maxZ)) < 0.2;
+      const zone = nearestZone(x, z);
+      const onX = Math.min(Math.abs(x - zone.minX), Math.abs(x - zone.maxX)) < 0.2;
+      const onZ = Math.min(Math.abs(z - zone.minZ), Math.abs(z - zone.maxZ)) < 0.2;
       if (zoneDistance(x, z) < 0.2) {
         if (onX && Math.abs(sz) > 0.35) { sx = 0; sz = 1 / sz; }
         else if (onZ && Math.abs(sx) > 0.35) { sx = 1 / sx; sz = 0; }
@@ -553,21 +558,17 @@ function upward({ position: p, index }, a, b, c) {
   index.push(a, up ? b : c, up ? c : b);
 }
 
-// The roads as flat ribbons, one set of parts per chunk; the sides of those over water go to the land's parts, as
-// embankments, so that no road hangs in the air
-function addRoads(chunks, nearLand, farLand) {
-  const { overWater } = groundIndex();
-  COUNTRY.roads.forEach(([rank, width, line], road) => {
+// The roads [rank, width, line] as flat ribbons, one set of parts per chunk: chunkAt(rank, ax, az, bx, bz) gives the
+// { parts, land } of a segment. The sides of those over water, wet(road, segment), go to the land's parts, as embankments,
+// so that no road hangs in the air
+function addRoads(roads, chunkAt, wet) {
+  roads.forEach(([rank, width, line], road) => {
     const half = width / 2, lanes = Math.max(2, Math.round((width - 1) / 3.3)), y = ROAD_Y - rank * 0.0015;
     const side = mitres(line, half);
     let previous = null, along = 0, last = 0;
     for (let k = 0; k * 2 + 3 < line.length; k++) {
       const ax = line[k * 2], az = line[k * 2 + 1], bx = line[k * 2 + 2], bz = line[k * 2 + 3];
-      const near = Math.min(zoneDistance(ax, az), zoneDistance(bx, bz)) < NEAR;
-      const kind = near ? 'near' : rank <= 3 ? 'main' : 'minor';
-      const key = near ? kind : `${kind},${Math.floor((ax + bx) / 2 / ROAD_CHUNK)},${Math.floor((az + bz) / 2 / ROAD_CHUNK)}`;
-      let parts = chunks.get(key);
-      if (!parts) chunks.set(key, (parts = Object.assign(createParts(), { kind })));
+      const { parts, land } = chunkAt(rank, ax, az, bx, bz);
       const cross = (i) => { // both kerbs at point i; returns the right-hand one's index
         const v = parts.position.length / 3, x = line[i * 2], z = line[i * 2 + 1], sx = side[i * 2], sz = side[i * 2 + 1];
         parts.position.push(x + sx, y, z + sz, x - sx, y, z - sz);
@@ -583,9 +584,8 @@ function addRoads(chunks, nearLand, farLand) {
       upward(parts, last + 1, next, next + 1);
       last = next;
 
-      if (!overWater.has(road * 4096 + k)) continue;
+      if (!wet(road, k)) continue;
       const l = Math.hypot(bx - ax, bz - az) || 1, nx = -(bz - az) / l, nz = (bx - ax) / l;
-      const land = near ? nearLand : farLand;
       for (const s of [1, -1]) {
         const v = land.position.length / 3;
         const px = ax + s * side[k * 2], pz = az + s * side[k * 2 + 1], qx = bx + s * side[k * 2 + 2], qz = bz + s * side[k * 2 + 3];
@@ -598,6 +598,20 @@ function addRoads(chunks, nearLand, farLand) {
   });
 }
 
+// The country's roads by chunk: [parts], each with its `kind`
+function countryRoads(nearLand, farLand) {
+  const { overWater } = groundIndex(), chunks = new Map();
+  addRoads(COUNTRY.roads, (rank, ax, az, bx, bz) => {
+    const near = Math.min(zoneDistance(ax, az), zoneDistance(bx, bz)) < NEAR;
+    const kind = near ? 'near' : rank <= 3 ? 'main' : 'minor', zone = near ? zoneNear(ax, az) : 0;
+    const key = near ? `${kind},${zone}` : `${kind},${Math.floor((ax + bx) / 2 / ROAD_CHUNK)},${Math.floor((az + bz) / 2 / ROAD_CHUNK)}`;
+    let parts = chunks.get(key);
+    if (!parts) chunks.set(key, (parts = Object.assign(createParts(), { kind })));
+    return { parts, land: near ? nearLand[zone] : farLand };
+  }, (road, k) => overWater.has(road * 4096 + k));
+  return [...chunks.values()];
+}
+
 // Unit box standing on y = 0, without its bottom
 function createBoxGeometry() {
   const g = new THREE.BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
@@ -605,30 +619,57 @@ function createBoxGeometry() {
   return g;
 }
 
-function buildingStyle(i, seed) {
-  const h = BOXES.h[i], area = BOXES.w[i] * BOXES.d[i];
-  if (h > 45 && seed % 10 < 7) return STYLE.tower;
+function buildingStyle({ w, d, h: heights, look }, i, seed) {
+  const h = heights[i], area = w[i] * d[i], style = look?.[i];
+  if (style === undefined ? h > 45 && seed % 10 < 7 : style === LOOK.glass || style === LOOK.dark || style === LOOK.silver) return STYLE.tower;
   if (h > 11.5) return STYLE.block;
   return area > 900 ? STYLE.shed : STYLE.villa;
 }
 
-// The buildings of each chunk: { near, cullDistance, count, box, look, sphere }
-function buildingChunks() {
-  const { x, z, w, d, turn, h, count } = BOXES;
+// The boxes of the buildings of a zone, for when it is seen from afar: along their longest side, shrunk to their area.
+// Landmarks are drawn at any distance as they are (landmarks.js)
+function zoneBoxes(zone) {
+  const boxes = { x: [], z: [], w: [], d: [], turn: [], h: [], look: [], count: 0 };
+  for (const { cx, cz, height, style, polygons } of REAL_BUILDINGS) {
+    if (style === LOOK.landmark || nearestZone(cx, cz) !== zone) continue;
+    for (const { outer } of polygons) {
+      let longest = 0, c = 1, s = 0;
+      outer.forEach((p, i) => {
+        const q = outer[(i + 1) % outer.length], l = Math.hypot(q.x - p.x, q.z - p.z);
+        if (l > longest) { longest = l; c = (q.x - p.x) / l; s = (q.z - p.z) / l; }
+      });
+      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+      for (const p of outer) {
+        const u = p.x * c + p.z * s, v = p.z * c - p.x * s;
+        u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+      }
+      const u = (u0 + u1) / 2, v = (v0 + v1) / 2, w = u1 - u0, d = v1 - v0, k = Math.sqrt(Math.min(1, Math.abs(polygonArea(outer)) / (w * d || 1)));
+      boxes.x.push(u * c - v * s); boxes.z.push(u * s + v * c); boxes.w.push(w * k); boxes.d.push(d * k);
+      boxes.turn.push(Math.atan2(s, c)); boxes.h.push(height); boxes.look.push(style);
+      boxes.count++;
+    }
+  }
+  return boxes;
+}
+
+// The buildings of each chunk: { near, cullDistance, count, box, look, sphere }. `whole`: in one chunk for each size
+function buildingChunks(boxes, whole = false) {
+  const { x, z, w, d, turn, h, count } = boxes;
   const chunks = [], byKey = new Map(), chunkOf = new Uint16Array(count);
   for (let i = 0; i < count; i++) {
-    const near = zoneDistance(x[i], z[i]) < NEAR;
+    const near = !whole && zoneDistance(x[i], z[i]) < NEAR;
     const apparent = Math.sqrt(h[i] * Math.max(w[i], d[i]));
     const cls = SIZE_CLASSES.findIndex((c) => apparent < c.upTo);
     const size = near ? NEAR_CHUNK : SIZE_CLASSES[cls].chunk;
-    const key = (Math.floor(x[i] / size) + 512) * 1024 + Math.floor(z[i] / size) + 512 + (near ? 3 : cls) * 1048576;
+    const key = whole ? cls : (Math.floor(x[i] / size) + 512) * 1024 + Math.floor(z[i] / size) + 512 + (near ? 3 : cls) * 1048576;
     let c = byKey.get(key);
     if (c === undefined) {
       byKey.set(key, (c = chunks.length));
-      chunks.push({ near, cullDistance: near ? SIZE_CLASSES[1].cullDistance : SIZE_CLASSES[cls].cullDistance, count: 0 });
+      chunks.push({ near, cullDistance: 0, count: 0 });
     }
     chunkOf[i] = c;
     chunks[c].count++;
+    chunks[c].cullDistance = Math.max(chunks[c].cullDistance, SIZE_CLASSES[near ? Math.min(cls, 1) : cls].cullDistance);
   }
   for (const c of chunks) {
     c.box = new Float32Array(c.count * 4);
@@ -643,7 +684,7 @@ function buildingChunks() {
     c.at += 4;
     const seed = Math.imul(i, 0x9e3779b1) >>> 20;
     c.box[o] = x[i]; c.box[o + 1] = z[i]; c.box[o + 2] = w[i]; c.box[o + 3] = d[i];
-    c.look[o] = h[i]; c.look[o + 1] = turn[i]; c.look[o + 2] = seed; c.look[o + 3] = buildingStyle(i, seed);
+    c.look[o] = h[i]; c.look[o + 1] = turn[i]; c.look[o + 2] = seed; c.look[o + 3] = buildingStyle(boxes, i, seed);
     c.min[0] = Math.min(c.min[0], x[i] - r); c.max[0] = Math.max(c.max[0], x[i] + r);
     c.min[1] = Math.min(c.min[1], z[i] - r); c.max[1] = Math.max(c.max[1], z[i] + r);
     c.top = Math.max(c.top, h[i]);
@@ -655,13 +696,16 @@ function buildingChunks() {
   return chunks;
 }
 
-/** Builds the country around the full-detail zone. Returns { group } ('Country'), without colliders or an update. */
+/**
+ * Builds the country around the full-detail zones. Returns { group } ('Country'), without colliders or an update. In it, a
+ * hidden group 'ZoneFromAfar' for each zone (userData.zone) is what scene-culling.js shows of it from far away.
+ */
 function buildCountry(scene) {
   const t0 = performance.now();
   const group = new THREE.Group();
   group.name = 'Country';
   const first = new Map(); // material and whether it receives shadows -> the mesh that compiles their shader (main.js)
-  const add = (name, geometry, material, { near = false, cast = false, cullDistance = 0 } = {}) => {
+  const add = (name, geometry, material, { near = false, cast = false, cullDistance = 0, parent = group } = {}) => {
     const mesh = new THREE.Mesh(geometry, material);
     mesh.name = name;
     mesh.receiveShadow = near;
@@ -670,24 +714,24 @@ function buildCountry(scene) {
     const key = material.uuid + near;
     if (first.has(key)) mesh.userData.sharesPipelineWith = first.get(key);
     else first.set(key, mesh);
-    group.add(mesh);
+    parent.add(mesh);
   };
 
-  const nearLand = createParts(), farLand = createParts(), roads = new Map();
+  const nearLand = ZONES.map(createParts), farLand = createParts();
   addLand(nearLand, farLand);
-  addRoads(roads, nearLand, farLand);
+  const roads = countryRoads(nearLand, farLand);
   const landMaterial = createLandMaterial();
-  add('CountryLand', toGeometry(nearLand), landMaterial, { near: true });
+  for (const parts of nearLand) add('CountryLand', toGeometry(parts), landMaterial, { near: true });
   add('CountryLand', toGeometry(farLand), landMaterial);
   const roadMaterial = createRoadMaterial();
-  for (const parts of roads.values()) {
+  for (const parts of roads) {
     const near = parts.kind === 'near';
-    add('CountryRoads', toGeometry(parts), roadMaterial, { near, cullDistance: near ? 0 : ROAD_CULL[parts.kind] });
+    add('CountryRoads', toGeometry(parts), roadMaterial, { near, cullDistance: ROAD_CULL[near ? 'main' : parts.kind] });
   }
 
   // Plain meshes over instanced geometries, whose shader is the same for any number of instances
   const buildingMaterial = createBuildingMaterial(), unitBox = createBoxGeometry();
-  for (const chunk of buildingChunks()) {
+  const addBuildings = (chunk, parent) => {
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setIndex(unitBox.index);
     geometry.setAttribute('position', unitBox.attributes.position);
@@ -696,7 +740,22 @@ function buildCountry(scene) {
     geometry.setAttribute('countryLook', new THREE.InstancedBufferAttribute(chunk.look, 4));
     geometry.instanceCount = chunk.count;
     geometry.boundingSphere = chunk.sphere;
-    add('CountryBuildings', geometry, buildingMaterial, { near: chunk.near, cast: chunk.near, cullDistance: chunk.cullDistance });
+    add('CountryBuildings', geometry, buildingMaterial, { near: chunk.near, cast: chunk.near, cullDistance: chunk.cullDistance, parent });
+  };
+  for (const chunk of buildingChunks(BOXES)) addBuildings(chunk, group);
+
+  for (const zone of ZONES) {
+    const away = new THREE.Group(), land = createParts(), lines = createParts();
+    away.name = 'ZoneFromAfar';
+    away.userData = { zone };
+    away.visible = false;
+    for (const polygon of [...ZONE_LAND, ...DECKS]) if (nearestZone(polygon.outer[0].x, polygon.outer[0].z) === zone) addLandPolygon(land, polygon);
+    const main = ROADS.filter(({ rank, pts: [p] }) => rank <= 4 && nearestZone(p.x, p.z) === zone);
+    addRoads(main.map(({ rank, w, pts }) => [rank, w, pts.flatMap((p) => [p.x, p.z])]), () => ({ parts: lines }), () => false);
+    add('CountryLand', toGeometry(land), landMaterial, { parent: away });
+    add('CountryRoads', toGeometry(lines), roadMaterial, { cullDistance: ROAD_CULL.main, parent: away });
+    for (const chunk of buildingChunks(zoneBoxes(zone), true)) addBuildings(chunk, away);
+    group.add(away);
   }
 
   scene.add(group);

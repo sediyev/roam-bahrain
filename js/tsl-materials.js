@@ -53,6 +53,7 @@ import {
   texture,
   mrt,
   If,
+  select,
   sqrt,
   specularColor,
   specularColorBlended,
@@ -927,8 +928,11 @@ function asphaltReliefOctave(i, xz, gx, gy) {
   return tableNoiseFiltered(turned(xz).add(13.7 * i), turned(gx), turned(gy)).x.sub(0.5).mul(ASPHALT_RELIEF[i].a);
 }
 
-// What the map says of the ground at a point (ground-maps.js: roadMap), at world xz
-const mapUV = (map, xz) => vec2(xz.x.sub(map.x0).div(map.width), xz.y.sub(map.z0).div(map.depth));
+// Where one of the maps of ground-maps.js holds what is at world xz
+const mapUV = (map, xz) => (map.shifts || []).reduce((at, { minX, maxX, minZ, maxZ, u, v }) => {
+  const inside = xz.x.greaterThan(minX - 1).and(xz.x.lessThan(maxX + 1)).and(xz.y.greaterThan(minZ - 1)).and(xz.y.lessThan(maxZ + 1));
+  return at.add(select(inside, vec2(u, v), vec2(0.0)));
+}, vec2(xz.x.sub(map.x0).div(map.width), xz.y.sub(map.z0).div(map.depth)));
 const fromByte = (v, { least, most }) => v.mul(most - least).add(least);
 
 /**

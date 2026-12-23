@@ -17,7 +17,7 @@ import tempfile
 import pyarrow.parquet as pq
 import shapely
 
-from bahrain_common import to_world
+from bahrain_common import ZONES, to_world
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAME = 3 # fronts one name may have: every branch of a chain and cash agency would be too much
@@ -28,7 +28,9 @@ def main():
     ap.add_argument('--places', default=os.path.join(HERE, 'data', 'bahrain', 'places.parquet'))
     ap.add_argument('--out', default=os.path.join(HERE, '..', 'js', 'shop-geodata.js'))
     args = ap.parse_args()
-    rows = sorted(pq.read_table(args.places).to_pylist(), key=lambda r: (-r['confidence'], r['id']))
+    # The first zone's shops come first, so that a chain's branches in another one take none of its places
+    zone_of = lambda r: next((i for i, (_, _, (w, s, e, n)) in enumerate(ZONES) if w <= r['lon'] <= e and s <= r['lat'] <= n), 0)
+    rows = sorted(pq.read_table(args.places).to_pylist(), key=lambda r: (zone_of(r), -r['confidence'], r['id']))
     points = shapely.get_coordinates(to_world(shapely.points([(r['lon'], r['lat']) for r in rows])))
     places, times = [], {}
     for r, (x, z) in zip(rows, points):

@@ -1,12 +1,13 @@
 import * as THREE from 'three/webgpu';
 import { attribute, dot, mix, smoothstep, texture, uv, vec3 } from 'three/tsl';
-import { DISTRICTS, FAR_LANDMARKS, LANDMARKS, ROADS, SIDEWALK_HEIGHT, nearestRoads } from './city-config.js';
+import { DISTRICTS, FAR_LANDMARKS, LANDMARKS, ROADS, SIDEWALK_HEIGHT, nearestRoads, zoneAt } from './city-config.js';
 import { linePoint } from './road-network.js';
 import { yieldRule } from './road-paint.js';
 import { createKerbside } from './traffic-signals.js';
 import { createSpots } from './street-placements.js';
 import { PALE_STEEL, STEEL, beam, box, createPropChunks, merged, ngon, plate, shadowOf, tube } from './street-props.js';
 import { cityUniforms } from './tsl-materials.js';
+import { hashPos } from './random.js';
 
 // The road signs: green direction signs, Arabic above English, whose arrows follow the shortest way through the road
 // network; the streets' names at the junctions; speed limits, give way, stop, no entry, roundabouts, keep right and
@@ -23,8 +24,9 @@ const LIMITED = 3; // ...and speed limits
 const ARABIC_LETTER = /[\u0621-\u064a]/;
 const arabicDigits = (text) => text.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[d]);
 
-// Where the direction signs point: ids of city-config.js LANDMARKS, DISTRICTS and FAR_LANDMARKS with their Arabic names
-// (and the English one where the sign's is shorter), `weight`: how much it matters to those passing through
+// Where the direction signs point: ids of city-config.js LANDMARKS, DISTRICTS and FAR_LANDMARKS (and of CITY) with their
+// Arabic names (and the English one where the sign's is shorter), `weight`: how much it matters to those passing through
+const CITY = { id: 'manama', name: 'Manama', x: 300, z: 350 };
 const PLACES = {
   bab: ['باب البحرين', 3], bwtc: ['مركز التجارة العالمي', 2, 'World Trade Center'], bfh_east: ['المرفأ المالي', 3, 'Financial Harbour'],
   avenues: ['الأفنيوز', 2], museum: ['المتحف الوطني', 3, 'National Museum'], theatre: ['المسرح الوطني', 1, 'National Theatre'],
@@ -32,18 +34,21 @@ const PLACES = {
   diplomatic: ['المنطقة الدبلوماسية', 3], bahrainbay: ['خليج البحرين', 3], reef: ['جزيرة الريف', 2], hoora: ['الحورة', 2],
   corniche: ['كورنيش الفاتح', 2], naim: ['النعيم', 1], gudaibiya: ['القضيبية', 2], salmaniya: ['السلمانية', 2], souq: ['سوق المنامة', 2],
   airport: ['مطار البحرين الدولي', 5, 'Bahrain Airport'], causeway: ['جسر الملك فهد', 5, 'King Fahad Causeway'], seef: ['السيف', 4, 'Seef'],
-  fort: ['قلعة البحرين', 2], fateh: ['جامع الفاتح', 3, 'Al Fateh Mosque'], bic: ['حلبة البحرين الدولية', 2, 'Int’l Circuit']
+  fort: ['قلعة البحرين', 2], fateh: ['جامع الفاتح', 3, 'Al Fateh Mosque'], bic: ['حلبة البحرين الدولية', 2, 'Int’l Circuit'],
+  galleria: ['مراسي جاليريا', 3], marassibeach: ['شاطئ مراسي', 2], marassi: ['مراسي البحرين', 3, 'Marassi'], diyar: ['ديار المحرق', 2],
+  diyarmosque: ['جامع ديار المحرق', 1], manama: ['المنامة', 6]
 };
-const FAR_AWAY = 1600; // m: what lies beyond the map counts as if it were that far from its edge
+const ABROAD = new Set(['manama', 'marassi']); // the places in a zone that are signed from the other ones as well
+const FAR_AWAY = 1600; // m: what lies beyond a zone counts as if it were that far from its edge
 const NEARBY = 2600; // m: how far off places in the city are signed
 
-/** The places as { id, en, ar, weight, x, z, far } */
+/** The places as { id, en, ar, weight, x, z, far, zone }: `zone` null for those in none (`far`) */
 function signedPlaces() {
-  const known = new Map([...DISTRICTS, ...LANDMARKS].map((p) => [p.id, { ...p, far: false }]));
-  for (const p of FAR_LANDMARKS) known.set(p.id, { ...p, far: true });
+  const known = new Map([...DISTRICTS, ...LANDMARKS, CITY].map((p) => [p.id, { ...p, far: false, zone: zoneAt(p.x, p.z) }]));
+  for (const p of FAR_LANDMARKS) known.set(p.id, { ...p, far: true, zone: null });
   return Object.entries(PLACES).filter(([id]) => known.has(id)).map(([id, [ar, weight, en]]) => {
-    const { name, x, z, far } = known.get(id);
-    return { id, en: en || name, ar, weight, x, z, far };
+    const { name, x, z, far, zone } = known.get(id);
+    return { id, en: en || name, ar, weight, x, z, far, zone };
   });
 }
 
@@ -67,13 +72,13 @@ const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const travelTime = (e) => e.len / e.limit + 5; // s, with the junction after it
 
 /**
- * For every place: seconds from the start of each edge (by id) to it, the way traffic may go; to what lies beyond the map
- * over the edge of it. Infinity where no way leads there.
+ * For every place: seconds from the start of each edge (by id) to it, the way traffic may go; to what lies beyond the zone
+ * the edge is in over the border of that. Infinity where no way leads there.
  */
 function findRoutes({ edges }, places) {
   const before = edges.map(() => []);
   for (const e of edges) for (const m of e.moves) before[m.to.id].push(e);
-  const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [];
+  const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [], zones = edges.map((e) => zoneAt(e.start.x, e.start.z));
   for (const e of edges) for (let s = 0; s <= e.len; s += Math.max(15, e.len / 40)) {
     linePoint(e.line, s, 0, at);
     samples.push({ e, s });
@@ -102,9 +107,10 @@ function findRoutes({ edges }, places) {
       }
       return top;
     };
-    if (place.far) {
-      for (const e of edges) if (e.exit) push(travelTime(e) + Math.hypot(e.end.x - place.x, e.end.z - place.z) / 20, e.id);
-    } else {
+    for (const e of edges) {
+      if (e.exit && (place.far || zones[e.id] !== place.zone)) push(travelTime(e) + Math.hypot(e.end.x - place.x, e.end.z - place.z) / 20, e.id);
+    }
+    if (!place.far) {
       let nearest = Infinity;
       for (let i = 0; i < off.length; i++) nearest = Math.min(nearest, (off[i] = Math.hypot(xz[i * 2] - place.x, xz[i * 2 + 1] - place.z)));
       samples.forEach(({ e, s }, i) => { if (off[i] < nearest + 15) push(s / e.limit, e.id); });
@@ -191,23 +197,31 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
 
   function placeDirections() {
     const places = signedPlaces(), routes = findRoutes(network, places), panels = createSpots(), flags = createSpots();
+    // Panels go up on main roads and roads one turns into are signed if they are, or are what comes nearest to that in a
+    // zone without any
+    const least = new Map();
+    for (const e of edges) { const zone = zoneAt(e.start.x, e.start.z); least.set(zone, Math.min(least.get(zone) ?? MAIN, e.rank)); }
     const approaches = edges.filter((e) => e.rank <= MAIN && !e.slip && e.ring < 0 && !e.exit && e.len > 25);
     for (const e of approaches.sort((a, b) => a.rank - b.rank || b.lanes.length - a.lanes.length || b.len - a.len)) {
       // The best thing to sign for each turn
-      const best = new Map();
+      const best = new Map(), zone = zoneAt(e.start.x, e.start.z), important = Math.max(3, least.get(zone));
       for (const place of places) {
+        const away = place.far || place.zone !== zone;
+        // (from Marassi, the way to Manama is that to the airport as well: they take turns)
+        if (away ? !place.far && !ABROAD.has(place.id) : place.id === CITY.id) continue;
+        if (place.id === CITY.id && hashPos(e.end.x, 7, e.end.z) < 0.4) continue;
         const way = wayOn(e, routes.get(place));
         if (!way || way.turn === 'U' || way.onto.rank > 5) continue;
-        const metres = place.far ? FAR_AWAY : Math.hypot(place.x - e.end.x, place.z - e.end.z);
-        if (metres > NEARBY || metres < 60 || (place.far && place.weight < 4 && e.rank > 2)) continue;
+        const metres = away ? FAR_AWAY : Math.hypot(place.x - e.end.x, place.z - e.end.z);
+        if (metres > NEARBY || metres < 60 || (away && place.weight < 4 && e.rank > 2)) continue;
         // (no detours: where the way there starts off backwards, the sign would puzzle people)
-        if (!place.far && way.seconds > 40 + metres / 4) continue;
+        if (!away && way.seconds > 40 + metres / 4) continue;
         const score = place.weight / (500 + metres);
         if (score > (best.get(way.turn)?.score || 0)) best.set(way.turn, { ...way, score, place, metres });
       }
       for (const m of e.moves) { // else the road one turns into
         const label = labelOf(m.to.name), turn = turnTowards(e, m.to.start);
-        if (m.turn === 'U' || m.to.ring >= 0 || m.to.rank > 3 || m.to.name === e.name || !label?.ar || !label.en) continue;
+        if (m.turn === 'U' || m.to.ring >= 0 || m.to.rank > important || m.to.name === e.name || !label?.ar || !label.en) continue;
         if (!best.has(turn)) best.set(turn, { onto: m.to, place: label, metres: 0 });
       }
       best.delete('U');
@@ -216,7 +230,7 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
         const { en, ar } = best.get(turn).place;
         return { turn, en, ar };
       });
-      if (rows.length > 1 && e.rank <= 3 && e.len > 62) putPanel(e, rows, panels);
+      if (rows.length > 1 && e.rank <= important && e.len > (important > 3 ? 38 : 62)) putPanel(e, rows, panels);
       for (const { turn, en, ar } of rows) {
         const { metres } = best.get(turn);
         if (turn !== 'S' && metres && metres < 1500) putFlag(e, turn, en, ar, flags);
@@ -227,7 +241,7 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
   // Ahead of the junction: over the lanes from a pole at the kerb on roads with two lanes and more, else beside the road
   function putPanel(e, rows, panels) {
     const width = panelWidth(rows), n = e.lanes.length;
-    for (const back of [55, 70, 45, 90, 36, 110]) {
+    for (const back of e.len > 62 ? [55, 70, 45, 90, 36, 110] : [e.len - 12]) {
       const s = e.len - back;
       if (s < 12) continue;
       const at = beside(e, s, right(e), 1, undefined, undefined, (x, z) => roomAt(x, z, 1.6));

@@ -13,6 +13,7 @@ const MIXES = {
   waterfront: [[DATE_PALM, 0.66], [FAN_PALM, 0.3], [CLIPPED, 0.04]],
   midrise: [[DATE_PALM, 0.72], [FAN_PALM, 0.04], [FICUS, 0.16], [CLIPPED, 0.08]],
   old: [[DATE_PALM, 0.58], [FAN_PALM, 0.02], [FICUS, 0.28], [CLIPPED, 0.12]],
+  suburb: [[DATE_PALM, 0.74], [FAN_PALM, 0.06], [FICUS, 0.06], [CLIPPED, 0.14]],
   sideStreet: [[FICUS, 0.55], [CLIPPED, 0.25], [DATE_PALM, 0.2]],
   // Away from the roads
   park: [[DATE_PALM, 0.52], [FICUS, 0.3], [GHAF, 0.18]],

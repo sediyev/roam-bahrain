@@ -5,9 +5,9 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
-let TELEPORT_LOCATIONS, LANDMARKS, ZONE, blockAt, onGround, GEO;
+let TELEPORT_LOCATIONS, LANDMARKS, inZone, blockAt, onGround, GEO;
 test.before(async () => {
-  ({ TELEPORT_LOCATIONS, LANDMARKS, ZONE, blockAt, onGround } = await import('../js/city-config.js'));
+  ({ TELEPORT_LOCATIONS, LANDMARKS, inZone, blockAt, onGround } = await import('../js/city-config.js'));
   ({ GEO } = await import('../js/bahrain-geodata.js'));
 });
 
@@ -32,7 +32,7 @@ test('every teleport button has a destination on a real roadway, heading along i
   assert.deepEqual(Object.keys(TELEPORT_LOCATIONS).sort(), buttons.sort());
   for (const [name, { x, z, heading }] of Object.entries(TELEPORT_LOCATIONS)) {
     assert.ok(Number.isFinite(heading), `${name} has a heading`);
-    assert.ok(x > ZONE.minX && x < ZONE.maxX && z > ZONE.minZ && z < ZONE.maxZ, `${name} is inside the zone`);
+    assert.ok(inZone(x, z), `${name} is inside a full-detail zone`);
     assert.ok(onGround(x, z), `${name} stays out of the water`);
     assert.equal(blockAt(x, z), null, `${name} lands off the kerb islands`);
     const road = carriagewayAt(x, z);
@@ -43,16 +43,23 @@ test('every teleport button has a destination on a real roadway, heading along i
 });
 
 test('arrivals at the landmarks are close by, with the gate and the twin towers in view', () => {
-  const sights = { bab: 'bab', bwtc: 'bwtc', harbour: 'bfh_east', bahrainbay: 'fourseasons', avenues: 'avenues', museum: 'museum', souq: 'goldcity' };
+  const sights = { bab: 'bab', bwtc: 'bwtc', harbour: 'bfh_east', bahrainbay: 'fourseasons', avenues: 'avenues', museum: 'museum', souq: 'goldcity', galleria: 'galleria' };
   for (const [name, id] of Object.entries(sights)) {
     const { x, z, heading } = TELEPORT_LOCATIONS[name];
     const sight = LANDMARKS.find((l) => l.id === id);
     const distance = Math.hypot(sight.x - x, sight.z - z);
-    assert.ok(distance > 15 && distance < 320, `${name} arrives ${Math.round(distance)} m from it`);
+    assert.ok(distance > 15 && distance < (name === 'galleria' ? 380 : 320), `${name} arrives ${Math.round(distance)} m from it`); // (a mall 420 m long)
     // The mall and the museum are passed on the main road right beside them; the others lie ahead
     const ahead = ((sight.x - x) * Math.sin(heading) + (sight.z - z) * Math.cos(heading)) / distance;
     assert.ok(ahead > (name === 'avenues' || name === 'museum' ? -0.05 : 0.7), `${name} is ahead or abreast (${ahead.toFixed(2)})`);
   }
+});
+
+test('the arrival at Marassi Beach is on the coast road, the beach ahead', () => {
+  const { x, z, heading } = TELEPORT_LOCATIONS.marassibeach, { ring } = LANDMARKS.find((l) => l.id === 'marassibeach');
+  const ahead = ring.map((p) => ({ d: Math.hypot(p.x - x, p.z - z), cos: ((p.x - x) * Math.sin(heading) + (p.z - z) * Math.cos(heading)) / Math.hypot(p.x - x, p.z - z) }));
+  assert.ok(ahead.every((p) => p.cos > 0.75), 'all of it is in front');
+  assert.ok(Math.min(...ahead.map((p) => p.d)) < 200);
 });
 
 test('preset and map teleports share arrival resets and mark the resolved landing point', () => {

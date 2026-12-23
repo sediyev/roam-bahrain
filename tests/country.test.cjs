@@ -43,17 +43,18 @@ const THREE = {
 const node = new Proxy(() => {}, { get: () => node, apply: () => node }); // any shader expression
 const tsl = new Proxy({}, { get: (_, name) => (name === 'Fn' ? () => node : node) });
 
-let config, polygon, real;
+let config, polygon, real, styles;
 test.before(async () => {
   const fetchURL = globalThis.fetch;
   globalThis.fetch = async (url) => new Response(readFileSync(new URL(String(url))));
   config = await import('../js/city-config.js');
   polygon = await import('../js/polygon.js');
+  styles = await import('../js/building-styles.js');
   ({ COUNTRY: real } = await import('../js/country-geodata.js'));
   globalThis.fetch = fetchURL;
 });
 
-const load = (COUNTRY) => loadModule(source, {
+const load = (COUNTRY, REAL_BUILDINGS = []) => loadModule(source, {
   filename: 'country.js',
   globals: { performance, console: { info() {} } },
   imports: {
@@ -61,6 +62,8 @@ const load = (COUNTRY) => loadModule(source, {
     'three/tsl': tsl,
     './tsl-materials.js': { cityUniforms: node, filteredPulse: node, tableNoise: node },
     './country-geodata.js': { COUNTRY },
+    './building-geodata.js': { REAL_BUILDINGS },
+    './building-styles.js': styles,
     './city-config.js': config,
     './polygon.js': polygon
   }
@@ -93,12 +96,11 @@ test('roofs cover their turned boxes up to the corners, and the highest one coun
   assert.equal(countryRoofAt(1e6, 0), 0);
 });
 
-test('no building of the country reaches into the full-detail zone', () => {
+test('no building of the country reaches into a full-detail zone', () => {
   const before = real.x.length;
   load(real);
   assert.equal(real.x.length, before);
-  const { minX, maxX, minZ, maxZ } = config.ZONE;
-  for (let i = 0; i < real.x.length; i++) {
+  for (const { minX, maxX, minZ, maxZ } of config.ZONES) for (let i = 0; i < real.x.length; i++) {
     assert.ok(real.w[i] > 1 && real.d[i] > 1, `building ${i} keeps some width`);
     const points = corners(real, i), xs = points.map((p) => p[0]), zs = points.map((p) => p[1]);
     const apart = Math.max(minX - Math.max(...xs), Math.min(...xs) - maxX, minZ - Math.max(...zs), Math.min(...zs) - maxZ);
@@ -109,14 +111,14 @@ test('no building of the country reaches into the full-detail zone', () => {
 test('the ground is land where the outlines say so, exactly up to the shore, and the causeways are ground too', () => {
   const { countryGroundAt } = load(real);
   const land = real.land.map(config.toPolygon);
-  const { ZONE, WATER_LEVEL } = config;
+  const { WATER_LEVEL } = config;
   let seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   let wet = 0, dry = 0;
   for (let i = 0; i < 1500; i++) {
     const ring = land[Math.floor(random() * land.length)].outer, p = ring[Math.floor(random() * ring.length)];
     const x = p.x + (random() - 0.5) * 40, z = p.z + (random() - 0.5) * 40;
-    if (x > ZONE.minX && x < ZONE.maxX && z > ZONE.minZ && z < ZONE.maxZ) continue;
+    if (config.inZone(x, z)) continue;
     const onLand = land.some((l) => polygon.pointInPolygon(l.outer, x, z) && !l.holes.some((h) => polygon.pointInPolygon(h, x, z)));
     const onRoad = () => real.roads.some(([, width, line]) => {
       for (let k = 0; k + 3 < line.length; k += 2) {
@@ -134,11 +136,12 @@ test('the ground is land where the outlines say so, exactly up to the shore, and
 test('every building is drawn once, in a chunk whose sphere holds it and which small ones leave first', () => {
   const buildings = [];
   for (let i = 0; i < 400; i++) buildings.push([4000 + (i % 20) * 300, 3000 + Math.floor(i / 20) * 300, 14, 12, i % 40 ? 7 : 90, i * 0.1 % 1.5]);
-  buildings.push([config.ZONE.maxX + 60, 0, 20, 20, 9, 0]);
+  const [manama, marassi] = config.ZONES;
+  buildings.push([manama.maxX + 60, 0, 20, 20, 9, 0], [marassi.minX - 60, -8000, 20, 20, 9, 0]);
   const data = country({ buildings });
   const { group } = load(data).buildCountry({ add() {} });
   assert.equal(group.name, 'Country');
-  const chunks = group.children.filter((mesh) => mesh.geometry.isInstancedBufferGeometry);
+  const chunks = group.children.filter((mesh) => mesh.geometry?.isInstancedBufferGeometry);
   const drawn = new Map();
   for (const { geometry, userData, castShadow, receiveShadow } of chunks) {
     const { countryBox: box, countryLook: look } = geometry.attributes, { center, radius } = geometry.boundingSphere;
@@ -149,8 +152,8 @@ test('every building is drawn once, in a chunk whose sphere holds it and which s
       drawn.set(`${x},${z}`, { h, cullDistance: userData.cullDistance });
       const one = { x: [x], z: [z], w: [w], d: [d], turn: [turn] };
       for (const [cx, cz] of corners(one, 0)) assert.ok(Math.hypot(cx - center.x, h - center.y, cz - center.z) < radius + 0.01);
-      const near = x < config.ZONE.maxX + 400;
-      assert.equal(castShadow, near, 'only the zone\'s neighbours cast shadows');
+      const near = config.zoneDistance(x, z) < 400;
+      assert.equal(castShadow, near, 'only the zones\' neighbours cast shadows');
       assert.equal(receiveShadow, near);
     }
   }
@@ -163,13 +166,13 @@ test('every building is drawn once, in a chunk whose sphere holds it and which s
 });
 
 test('land is tiled without gaps, slopes into the sea at its shores and carries the roads over water', () => {
-  const edge = config.ZONE.maxX - 1.5; // where the zone takes over
+  const edge = config.ZONES[0].maxX - 1.5; // where the zone takes over
   const road = [2, 10, [6000, 1000, 9000, 1000]]; // from the land out to sea
-  const data = country({ land: [[rectangle(edge, -500, 7300, 2100)]], roads: [road] });
+  const data = country({ land: [[rectangle(edge, -500, 7300, 1300)]], roads: [road] });
   const { group } = load(data).buildCountry({ add() {} });
   let flat = 0;
   const feet = [];
-  for (const { name, geometry } of group.children) {
+  for (const { name, geometry } of group.children.filter((mesh) => mesh.geometry)) {
     const p = geometry.attributes.position.array, normal = geometry.attributes.normal.array, index = geometry.index.array;
     if (geometry.isInstancedBufferGeometry) continue;
     for (let i = 0; i < index.length; i += 3) {
@@ -188,8 +191,34 @@ test('land is tiled without gaps, slopes into the sea at its shores and carries 
     if (name === 'CountryLand') for (let k = 0; k < p.length; k += 3) if (p[k + 1] < config.WATER_LEVEL) feet.push([p[k], p[k + 2]]);
     if (name === 'CountryRoads') for (let k = 1; k < p.length; k += 3) assert.ok(p[k] < 0 && p[k] > -0.03, 'between the land and the zone\'s ground');
   }
-  assert.ok(Math.abs(flat / ((7300 - edge) * 2600) - 1) < 1e-4);
+  assert.ok(Math.abs(flat / ((7300 - edge) * 1800) - 1) < 1e-4);
   assert.ok(feet.some(([x]) => x > 7304 && x < 7306), 'a shore in the east');
   assert.ok(feet.every(([x]) => x > edge - 0.01), 'none towards the zone');
   assert.ok(feet.some(([x, z]) => Math.abs(x - 9000) < 0.1 && Math.abs(z - 1005) < 0.1), 'an embankment under the road');
+});
+
+test('a zone seen from afar has its land and a box for every building, hidden until then', () => {
+  const [manama, marassi] = config.ZONES, block = (x, z, w, d, turn, height, style) => {
+    const c = Math.cos(turn), s = Math.sin(turn);
+    const outer = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: x + u * w / 2 * c - v * d / 2 * s, z: z + u * w / 2 * s + v * d / 2 * c }));
+    return { cx: x, cz: z, height, style, polygons: [{ outer, holes: [] }] };
+  };
+  const { STYLE } = styles;
+  const { group } = load(country({}), [
+    block(100, 200, 30, 12, 0.4, 20, STYLE.flats), block(400, -300, 40, 40, 0, 180, STYLE.glass), block(0, 0, 20, 8, 0, 14, STYLE.landmark),
+    block(6500, -7700, 60, 14, 1, 7, STYLE.villa)
+  ]).buildCountry({ add() {} });
+  const away = group.children.filter((child) => child.name === 'ZoneFromAfar');
+  assert.deepEqual(away.map((g) => g.userData.zone), [manama, marassi]);
+  const boxes = away.map((g) => {
+    assert.equal(g.visible, false);
+    const land = g.children.find((mesh) => mesh.name === 'CountryLand').geometry.attributes.position.array;
+    for (let k = 0; k < land.length; k += 3) if (land[k + 1] > -0.1) assert.ok(config.zoneDistance(land[k], land[k + 2]) < 0.2 && config.nearestZone(land[k], land[k + 2]) === g.userData.zone);
+    return g.children.filter((mesh) => mesh.name === 'CountryBuildings').flatMap(({ geometry: { attributes: { countryBox: a, countryLook: b } } }) =>
+      Array.from({ length: a.array.length / 4 }, (_, i) => [...a.array.slice(i * 4, i * 4 + 4), ...b.array.slice(i * 4, i * 4 + 2)]));
+  });
+  assert.deepEqual(boxes.map((list) => list.length), [2, 1], 'the landmark is always drawn as it is');
+  const same = (box, expected) => box.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < 0.01, `${box}, not ${expected}`));
+  same(boxes[0].find((b) => b[4] === 20), [100, 200, 30, 12, 20, 0.4]);
+  same(boxes[1][0], [6500, -7700, 60, 14, 7, 1]);
 });

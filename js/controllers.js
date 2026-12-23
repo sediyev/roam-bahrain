@@ -2,10 +2,10 @@ import * as THREE from 'three/webgpu';
 import {
   SIDEWALK_HEIGHT,
   SPAWN,
-  ZONE,
   blockAt,
   clampToGround,
   groundDistance,
+  inZone,
   isTypingInField
 } from './city-config.js';
 import { countryRoofAt } from './country.js';
@@ -43,7 +43,7 @@ const START = {
 const groundCollider = { type: 'ground' };
 const roofCollider = { type: 'roof' };
 
-// The helicopter flies over the whole country, the others stay in the full-detail zone
+// The helicopter flies over the whole country, the others stay in the full-detail zone they are in
 const clampToCountry = (pos) => {
   pos.x = Math.max(-29000, Math.min(29000, pos.x));
   pos.z = Math.max(-15000, Math.min(77000, pos.z));
@@ -51,7 +51,6 @@ const clampToCountry = (pos) => {
 };
 const CEILING = 380;
 const SKIDS = 0.25; // the skids' height under the helicopter's origin
-const inZone = (x, z) => x >= ZONE.minX && x <= ZONE.maxX && z >= ZONE.minZ && z <= ZONE.maxZ;
 
 // How far the players keep from the edge of the ground (the shore or the zone's border): the pedestrian's and the
 // bicycle's middle, the corners of the car

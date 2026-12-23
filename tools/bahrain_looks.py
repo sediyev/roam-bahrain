@@ -22,6 +22,7 @@ MIX = {
     'midrise': [(0, {'villa': 0.8, 'old': 0.2}), (10, {'flats': 0.8, 'office': 0.12, 'villa': 0.08}), (34, {'tower': 0.65, 'silver': 0.15, 'glass': 0.1, 'office': 0.1})],
     'towers': [(0, {'villa': 0.5, 'office': 0.5}), (10, {'office': 0.5, 'flats': 0.25, 'glass': 0.15, 'silver': 0.1}), (34, {'glass': 0.38, 'silver': 0.24, 'dark': 0.14, 'tower': 0.24})],
     'waterfront': [(0, {'villa': 0.85, 'office': 0.15}), (10, {'flats': 0.6, 'office': 0.2, 'silver': 0.2}), (34, {'tower': 0.6, 'silver': 0.2, 'glass': 0.2})],
+    'suburb': [(0, {'villa': 1}), (10, {'flats': 0.85, 'office': 0.15}), (34, {'tower': 0.7, 'silver': 0.3})], # planned towns of the last decades
 }
 # The colours each style comes in, most common first (js/building-styles.js WALL_TINTS, GLASS_TINTS)
 TINTS = {'villa': [1, 0, 2, 14, 3, 4, 13], 'old': [1, 2, 0, 5, 3, 11, 12, 6, 13], 'flats': [1, 2, 0, 3, 4, 8, 13, 5], 'office': [8, 3, 1, 15, 9, 7],
@@ -40,7 +41,7 @@ def look(shape, height, cls):
     a, b = rand.random(2)
     if cls == 'mosque':
         style = 'mosque'
-    elif height < 25 and (cls in SHED or shape.area > (2600 if height < 12 else 6000)):
+    elif height < 25 and (cls in SHED or (district != 'suburb' and shape.area > (2600 if height < 12 else 6000))): # (there, long rows of houses)
         style = 'hall'
     else:
         mix = dict([m for least, m in MIX[district] if height >= least][-1])

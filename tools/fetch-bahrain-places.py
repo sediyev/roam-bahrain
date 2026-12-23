@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads the shops of central Manama from the places of Overture Maps and saves the ones worth a sign, with cleaned
+"""Downloads the shops of the full-detail zones from the places of Overture Maps and saves the ones worth a sign, with cleaned
 names, in tools/data/bahrain/places.parquet.
 
     pip install pyarrow numpy shapely
@@ -18,6 +18,8 @@ stored here. build-bahrain-shops.py finds each one a shop front.
 """
 import argparse
 import collections
+import functools
+import operator
 import os
 import re
 import struct
@@ -29,7 +31,7 @@ import pyarrow.dataset as ds
 import pyarrow.fs as fs
 import pyarrow.parquet as pq
 
-from bahrain_common import ZONE
+from bahrain_common import ZONES
 
 RELEASE = '2026-12-16.0'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'bahrain', 'places.parquet')
@@ -86,8 +88,10 @@ UNFIT = re.compile(r'''\w['’]s kitchen|home ?(made|foods?|kitchen)\b|\bbakes\b
     |visa\b|marketing|advert|restobar|sh[ei]sha|umrah|disco|ديسكو|شيشة|قاعة|قاعه|media|studio|event|contract|logistic|cargo|real estate|propert|insur|invest|audit|account|\bCR\b|whatsapp|\bmob\b|\btel\b|
     |مسجد|جامع|مأتم|ماتم|حسيني|قرآن|كنيسة|معبد|مدرسة|روضة|جمعية|عيادة|طبي|مستشفى|دكتور|محام|شقق|شقة|للإيجار|للايجار|عقار|تدليك|مساج|نادي|ملهى|حزب|سفارة|وزارة|شيخ|مغلق'''.replace('|\n    |', '|'), re.I)
 # Tenants of malls and towers have no front on a street, and some addresses are nowhere near their point
-ELSEWHERE = re.compile(r'moda mall|avenues|city cent|seef|marina mall|marassi|saar|riffa|muharraq|hidd|isa town|sitra|juffair|adliya|world trade|dana mall|galleria|'
-                       r'hamad town|budaiya|sanabis|jidhafs|tubli|المحرق|الرفاع|السيف|الجفير|العدلية|سترة|مودا|مارينا|المركز التجاري العالمي', re.I)
+ELSEWHERE = {'manama': r'marassi|muharraq|galleria|المحرق', 'marassi': r'galleria|marassi mall|manama|المنامة'}
+ELSEWHERE = {zone: re.compile(words + r'|moda mall|avenues|city cent|seef|marina mall|saar|riffa|hidd|isa town|sitra|juffair|adliya|world trade|dana mall|'
+                              r'hamad town|budaiya|sanabis|jidhafs|tubli|الرفاع|السيف|الجفير|العدلية|سترة|مودا|مارينا|المركز التجاري العالمي', re.I)
+             for zone, words in ELSEWHERE.items()}
 # Read one by one: people, wrong places, jokes that do not travel, names that say nothing, brands that are only in malls
 # The people among them are listed by their record only
 PEOPLE = set('''
@@ -256,13 +260,14 @@ def point(wkb):
 def fetch():
     s3 = fs.S3FileSystem(anonymous=True, region='us-west-2')
     places = ds.dataset(f'overturemaps-us-west-2/release/{RELEASE}/theme=places/type=place/', filesystem=s3, format='parquet')
-    w, s, e, n = ZONE
     box = lambda c: pc.field('bbox', c)
+    inside = functools.reduce(operator.or_, ((box('xmin') < e) & (box('xmax') > w) & (box('ymin') < n) & (box('ymax') > s) for _, _, (w, s, e, n) in ZONES))
     return places.to_table(columns=['id', 'geometry', 'names', 'taxonomy', 'confidence', 'operating_status', 'addresses', 'sources'],
-                           filter=(box('xmin') < e) & (box('xmax') > w) & (box('ymin') < n) & (box('ymax') > s))
+                           filter=inside)
 
 
-def choose(rows):
+def choose(rows, zone):
+    """The rows worth a sign in one of the zones, by its id, and why the others are not"""
     crowd = collections.defaultdict(set)
     spot = lambda r: tuple(round(v, 4) for v in point(r['geometry']))
     for r in rows:
@@ -282,7 +287,7 @@ def choose(rows):
             'not a shop' if not kind else
             'confidence' if r['confidence'] < CONFIDENCE else
             'unfit' if UNFIT.search(name) else
-            'mall or elsewhere' if ELSEWHERE.search(name + ' ' + address) else
+            'mall or elsewhere' if ELSEWHERE[zone].search(name + ' ' + address) else
             'person' if r['id'] in PEOPLE else
             'doubtful' if (english or arabic).lower() in DOUBTFUL else None)
         if not reason:
@@ -318,7 +323,12 @@ def main():
         table = fetch()
         if args.cache:
             pq.write_table(table, args.cache)
-    places, left = choose(table.to_pylist())
+    rows, places, left = table.to_pylist(), [], collections.Counter()
+    for zone, _, (w, s, e, n) in ZONES:
+        kept, others = choose([r for r in rows if w < point(r['geometry'])[0] < e and s < point(r['geometry'])[1] < n], zone)
+        print(f'[fetch] {zone}: {len(kept)}')
+        places += kept
+        left += others
     print(f'[fetch] {table.num_rows:,} places, {len(places):,} kept; left out: ' + ', '.join(f'{n} {k}' for k, n in left.most_common()))
     if args.list:
         for p in places:

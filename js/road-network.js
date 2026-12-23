@@ -77,7 +77,7 @@ function indexKerbs(sidewalks) {
     if (!c) cells.set(k, (c = { edges: none, owners: none, centre: undefined }));
     if (c.centre === undefined) {
       const list = areas.get(key(Math.floor(cx / 128), Math.floor(cz / 128))) || none;
-      c.centre = list.find((s) => cx >= s.minX && cx <= s.maxX && cz >= s.minZ && cz <= s.maxZ && pointInPolygon(s.polygon, cx, cz)) || null;
+      c.centre = list.find((s) => cx >= s.minX && cx <= s.maxX && cz >= s.minZ && cz <= s.maxZ && (s.block?.holds ? s.block.holds(cx, cz) : pointInPolygon(s.polygon, cx, cz))) || null;
     }
     const E = c.edges, dx = x - cx, dz = z - cz;
     let on = c.centre;
@@ -805,9 +805,11 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
   signals.delete(-1);
   marks.delete(-1);
   const rings = findRings(links, pos.length); // their lengths
-  const Z = source.zone;
-  const atEdge = (n) => !!Z &&
-    Math.min(pos[n].x - Z.minX, Z.maxX - pos[n].x, pos[n].z - Z.minZ, Z.maxZ - pos[n].z) < EDGE_OF_MAP;
+  // Every zone of the map has a network of its own: no road leads from one to the other
+  const zones = source.zones || [];
+  const zoneOf = ({ x, z }) => Math.max(0, zones.findIndex((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1));
+  const atEdge = (n) => zones.some((b) =>
+    Math.abs(Math.min(pos[n].x - b.minX, b.maxX - pos[n].x, pos[n].z - b.minZ, b.maxZ - pos[n].z)) < EDGE_OF_MAP);
   // (a marked crossing between two junctions is a junction of its own: of the street with the people crossing it)
   const wide = links.filter((l) => l.lanes[0]);
   const streets = joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n));
@@ -1068,10 +1070,15 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
   }
   keepSides(edges);
 
-  // 6. Keep the largest strongly connected set of edges, so no vehicle can ever reach a dead end. What leaves over the
-  //    edge of the map comes back somewhere along it.
-  const outside = { moves: edges.filter((e) => e.from.outside).map((e) => ({ to: e })) };
-  const kept = largestComponent([...edges, outside], (e) => (e.to?.outside ? [...e.moves.map((m) => m.to), outside] : e.moves.map((m) => m.to)));
+  // 6. Keep the largest strongly connected set of edges of every zone, so no vehicle can ever reach a dead end. What
+  //    leaves over the edge of the map comes back somewhere along it.
+  const kept = new Set();
+  for (let zone = 0; zone < Math.max(1, zones.length); zone++) {
+    const own = edges.filter((e) => zoneOf(e.from) === zone);
+    const outside = { moves: own.filter((e) => e.from.outside).map((e) => ({ to: e })) };
+    const next = (e) => (e.to?.outside ? [...e.moves.map((m) => m.to), outside] : e.moves.map((m) => m.to));
+    for (const e of largestComponent([...own, outside], next)) kept.add(e);
+  }
   edges = edges.filter((e) => kept.has(e));
   for (const e of edges) {
     const moves = e.moves.filter((m) => kept.has(m.to));

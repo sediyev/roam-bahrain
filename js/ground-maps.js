@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu';
-import { ZONE, LAND, GROUND, BLOCKS, ROADS, toPolygon } from './city-config.js';
+import { ZONES, LAND, GROUND, BLOCKS, ROADS, onZoneBorder, toPolygon } from './city-config.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { COUNTRY } from './country-geodata.js';
 
 // Small textures that tell the ground's shaders where they are: for the asphalt, how far off the kerb is and where the
 // lanes of the main roads run; for the sea, how far off the shore is and what stands on it. Made once from the map, at
-// the first question. Each is { texture, x0, z0, width, depth }: the corner and size (m) of what it covers.
+// the first question. Each is { texture, x0, z0, width, depth }: the corner and size (m) of what it covers. One that holds
+// several zones side by side is laid out for the first one; `shifts` [{ minX, maxX, minZ, maxZ, u, v }] says how far the
+// others were moved to their place in it.
 
 const lazy = (make) => {
   let value = null;
@@ -127,11 +129,31 @@ const TRACKS = [0.8, 0.9, 1, 0.9, 0.6];
  * negative on the pavement. Straight kerbs and lanes come out exactly in between its cells too, being linear.
  */
 const roadMap = lazy(() => {
+  // The zones side by side, with a few cells in between that carry on what is at their edges
+  const GAP = 8, parts = ZONES.map(roadCells);
+  const cols = parts.reduce((sum, p) => sum + p.cols + GAP, -GAP), rows = Math.max(...parts.map((p) => p.rows));
+  const data = new Uint8Array(cols * rows * 4), texels = new Uint32Array(data.buffer), shifts = [], [{ x0, z0 }] = parts;
+  let left = 0;
+  parts.forEach((part, k) => {
+    const cells = new Uint32Array(part.data.buffer), right = left + part.cols;
+    for (let j = 0; j < rows; j++) {
+      const at = j * cols, row = Math.min(j, part.rows - 1) * part.cols;
+      texels.fill(cells[row], at + Math.max(0, left - GAP / 2), at + left);
+      texels.set(cells.subarray(row, row + part.cols), at + left);
+      texels.fill(cells[row + part.cols - 1], at + right, at + Math.min(cols, right + GAP / 2));
+    }
+    if (k) shifts.push({ ...ZONES[k], u: (left - (part.x0 - x0) / ROAD_CELL) / cols, v: -(part.z0 - z0) / ROAD_CELL / rows });
+    left = right + GAP;
+  });
+  return { ...toTexture(data, cols, rows, THREE.RGBAFormat, THREE.UnsignedByteType, ROAD_CELL, x0, z0, true), shifts };
+});
+
+function roadCells(zone) {
   const grid = {
-    x0: ZONE.minX, z0: ZONE.minZ, cell: ROAD_CELL,
-    cols: Math.ceil((ZONE.maxX - ZONE.minX) / ROAD_CELL), rows: Math.ceil((ZONE.maxZ - ZONE.minZ) / ROAD_CELL)
+    x0: zone.minX, z0: zone.minZ, cell: ROAD_CELL,
+    cols: Math.ceil((zone.maxX - zone.minX) / ROAD_CELL), rows: Math.ceil((zone.maxZ - zone.minZ) / ROAD_CELL)
   };
-  const { cols, rows, x0, z0 } = grid, n = cols * rows;
+  const { cols, rows } = grid, n = cols * rows;
 
   // The kerbs
   const reach = KERB.most + ROAD_CELL / 2;
@@ -177,30 +199,28 @@ const roadMap = lazy(() => {
       data[c * 4 + 3] = byte(kerb[c], KERB);
     }
   }
-  return toTexture(data, cols, rows, THREE.RGBAFormat, THREE.UnsignedByteType, ROAD_CELL, x0, z0, true);
-});
+  return { data, ...grid };
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The sea
 // ---------------------------------------------------------------------------------------------------------------------
 const SHORE_CELL = 20;
-const SHORE_MARGIN = 2600; // m around the zone: as far as one sees where the water meets the land
+const SHORE_MARGIN = 2600; // m around the zones: as far as one sees where the water meets the land
 const COAST_CELL = 250; // the rest of the country
 
 const countryLand = lazy(() => COUNTRY.land.map(toPolygon));
 
 /**
- * The water around the zone, RGBA16F: metres to the nearest shore (negative on land); what stands there, for its reflection:
+ * The water around the zones and between them, RGBA16F: metres to the nearest shore (negative on land); what stands there, for its reflection:
  * heights (m) and night lights (about 0.2 for a house, 1 for a tower) times the share of the cell built over, and that
  * share itself, so that all of them can be averaged.
  */
 const shoreMap = lazy(() => {
-  const grid = {
-    x0: ZONE.minX - SHORE_MARGIN, z0: ZONE.minZ - SHORE_MARGIN, cell: SHORE_CELL,
-    cols: Math.ceil((ZONE.maxX - ZONE.minX + 2 * SHORE_MARGIN) / SHORE_CELL),
-    rows: Math.ceil((ZONE.maxZ - ZONE.minZ + 2 * SHORE_MARGIN) / SHORE_CELL)
-  };
-  const { x0, z0, cols, rows } = grid, n = cols * rows;
+  const x0 = Math.min(...ZONES.map((b) => b.minX)) - SHORE_MARGIN, z0 = Math.min(...ZONES.map((b) => b.minZ)) - SHORE_MARGIN;
+  const cols = Math.ceil((Math.max(...ZONES.map((b) => b.maxX)) + SHORE_MARGIN - x0) / SHORE_CELL);
+  const rows = Math.ceil((Math.max(...ZONES.map((b) => b.maxZ)) + SHORE_MARGIN - z0) / SHORE_CELL);
+  const grid = { x0, z0, cell: SHORE_CELL, cols, rows }, n = cols * rows;
   const land = [...LAND, ...countryLand()];
   const mask = new Uint8Array(n);
   for (const p of land) fill(grid, [p.outer, ...p.holes], mask, 1);
@@ -254,12 +274,9 @@ const shoreMap = lazy(() => {
   return toTexture(data, cols, rows, THREE.RGBAFormat, THREE.HalfFloatType, SHORE_CELL, x0, z0, true);
 });
 
-/** The edges of the land that are shore. (Along the zone's border the country's land overlaps it by 1.5 m.) */
-const shoreEdges = lazy(() => {
-  const cuts = [['x', ZONE.minX], ['x', ZONE.maxX], ['z', ZONE.minZ], ['z', ZONE.maxZ]];
-  return edgesOf([...LAND, ...countryLand()].flatMap((p) => [p.outer, ...p.holes]))
-    .filter(([a, b]) => !cuts.some(([axis, at]) => Math.abs(a[axis] - at) < 2 && Math.abs(b[axis] - at) < 2));
-});
+/** The edges of the land that are shore. (Along the zones' borders the country's land overlaps them by 1.5 m.) */
+const shoreEdges = lazy(() => edgesOf([...LAND, ...countryLand()].flatMap((p) => [p.outer, ...p.holes]))
+  .filter(([a, b]) => !onZoneBorder(a, b, 0, 2)));
 
 /** Metres to the nearest shore over the whole country, R16F, negative on land */
 const coastMap = lazy(() => {

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { ROADS, SPAWN, ZONE, districtOf } from './city-config.js';
+import { ROADS, SPAWN, ZONES, districtOf, nearestZone } from './city-config.js';
 import { createStorefrontMaterial } from './tsl-materials.js';
 import { facadeBuckets, facadeOf } from './facade-materials.js';
 import { STYLE } from './building-styles.js';
@@ -117,11 +117,11 @@ function buildCityBlocks(scene) {
 
   // Stream nearby architectural details.
   const quadtree = new Quadtree({
-    minX: ZONE.minX - 50,
-    maxX: ZONE.maxX + 50,
-    minZ: ZONE.minZ - 50,
-    maxZ: ZONE.maxZ + 50
-  }, 6, 9);
+    minX: Math.min(...ZONES.map((zone) => zone.minX)) - 50,
+    maxX: Math.max(...ZONES.map((zone) => zone.maxX)) + 50,
+    minZ: Math.min(...ZONES.map((zone) => zone.minZ)) - 50,
+    maxZ: Math.max(...ZONES.map((zone) => zone.maxZ)) + 50
+  }, 6, 10);
   const allBlocks = [];
 
   // Everything that takes up room, by 128 m cell: the buildings, then the awnings hung on them
@@ -193,7 +193,12 @@ function buildCityBlocks(scene) {
     quadtree.insert(detail);
   }
   // Shop walls draw their ground floor with the storefront material, as high as each building's own
-  group.add(createBuildingFootprints(facadeBuckets(surveyed, (b) => nearbyReserves(b, 2)), createStorefrontMaterial()));
+  const footprints = createBuildingFootprints(facadeBuckets(surveyed, (b) => nearbyReserves(b, 2)), createStorefrontMaterial());
+  for (const mesh of footprints.children) {
+    const { x, z } = mesh.geometry.boundingSphere.center;
+    mesh.userData.zone = nearestZone(x, z); // (see scene-culling.js)
+  }
+  group.add(footprints);
 
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS

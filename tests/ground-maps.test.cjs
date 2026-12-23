@@ -24,34 +24,40 @@ const THREE = {
 const rect = (minX, maxX, minZ, maxZ) => [{ x: minX, z: minZ }, { x: maxX, z: minZ }, { x: maxX, z: maxZ }, { x: minX, z: maxZ }];
 // The zone is land up to x = 700, with the sea beyond; the country goes on to the west and south of it, and has an island
 // in the east. A highway of three lanes runs east at z = 200 between two blocks, a side street north at x = 300.
-const ZONE = { minX: 0, maxX: 1000, minZ: 0, maxZ: 400 };
-const land = rect(0, 700, 0, 400);
-const blocks = [rect(20, 296, 20, 194), rect(304, 640, 20, 194), rect(20, 640, 206, 380)];
+// A second, smaller zone lies 5 km to the north-east, all of it land, with one street east at z = -5100
+const ZONES = [{ minX: 0, maxX: 1000, minZ: 0, maxZ: 400 }, { minX: 4000, maxX: 4300, minZ: -5200, maxZ: -5000 }];
+const land = rect(0, 700, 0, 400), second = rect(4000, 4300, -5200, -5000);
+const blocks = [rect(20, 296, 20, 194), rect(304, 640, 20, 194), rect(20, 640, 206, 380), rect(4010, 4290, -5190, -5105), rect(4010, 4290, -5095, -5010)];
+const polygon = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
 const maps = loadModule(readFileSync(join(__dirname, '../js/ground-maps.js'), 'utf8'), { imports: {
   'three/webgpu': THREE,
   './city-config.js': {
-    ZONE, LAND: [{ outer: land, holes: [] }], GROUND: [{ outer: land, holes: [] }],
+    ZONES, onZoneBorder: polygon.boxLookups(ZONES).onBorder,
+    LAND: [land, second].map((outer) => ({ outer, holes: [] })), GROUND: [land, second].map((outer) => ({ outer, holes: [] })),
     BLOCKS: blocks.map((poly) => ({ poly })),
     ROADS: [
       { rank: 0, w: 10.5, oneWay: true, pts: [{ x: 0, z: 200 }, { x: 700, z: 200 }] },
-      { rank: 6, w: 7, oneWay: false, pts: [{ x: 300, z: 200 }, { x: 300, z: 0 }] }
+      { rank: 6, w: 7, oneWay: false, pts: [{ x: 300, z: 200 }, { x: 300, z: 0 }] },
+      { rank: 4, w: 10, oneWay: false, pts: [{ x: 4000, z: -5100 }, { x: 4300, z: -5100 }] }
     ],
     toPolygon: ([outer, ...holes]) => ({ outer, holes })
   },
   './building-geodata.js': { REAL_BUILDINGS: [{ minX: 640, maxX: 690, minZ: 180, maxZ: 230, height: 200 }] },
   './country-geodata.js': { COUNTRY: {
-    land: [[[...rect(-3000, 1.5, -500, 3000)]], [[...rect(1200, 1700, 0, 400)]]],
+    // (the first is cut along the zone's border from z = 0 to 400; above and below that its edge is a shore)
+    land: [[[[-3000, -500], [1.5, -500], [1.5, 0], [1.5, 400], [1.5, 3000], [-3000, 3000]].map(([x, z]) => ({ x, z }))], [[...rect(1200, 1700, 0, 400)]]],
     x: [1300], z: [200], w: [20], d: [20], h: [8]
   } }
 } });
 
-function reader({ texture: { image: { data, width, height }, channels }, x0, z0, width: w, depth }) {
+function reader({ texture: { image: { data, width, height }, channels }, x0, z0, width: w, depth, shifts = [] }) {
   const value = (i, j, k) => {
     const v = data[(Math.min(height - 1, Math.max(0, j)) * width + Math.min(width - 1, Math.max(0, i))) * channels + k];
     return data instanceof Uint8Array || Object.prototype.toString.call(data) === '[object Uint8Array]' ? v / 255 : fromHalf(v);
   };
   return (x, z) => Array.from({ length: channels }, (_, k) => {
-    const u = ((x - x0) / w) * width - 0.5, v = ((z - z0) / depth) * height - 0.5;
+    const shift = shifts.find((s) => x > s.minX - 1 && x < s.maxX + 1 && z > s.minZ - 1 && z < s.maxZ + 1) || { u: 0, v: 0 }; // as mapUV in tsl-materials.js
+    const u = ((x - x0) / w + shift.u) * width - 0.5, v = ((z - z0) / depth + shift.v) * height - 0.5;
     const i = Math.floor(u), j = Math.floor(v), s = u - i, t = v - j;
     return (value(i, j, k) * (1 - s) + value(i + 1, j, k) * s) * (1 - t) + (value(i, j + 1, k) * (1 - s) + value(i + 1, j + 1, k) * s) * t;
   });
@@ -75,6 +81,21 @@ test('the asphalt knows its lanes, its age and the way to the kerb between the c
   const [, tracks, newness] = at(150, 200);
   assert.ok(tracks > 0.5 && newness > 0.5, 'a highway');
   assert.deepEqual(at(300, 100).slice(1, 3), [0, 0], 'a side street: bleached, without tracks');
+});
+
+test('the second zone has its own part of the asphalt\'s map, and neither reads into the other', () => {
+  const map = maps.roadMap(), at = reader(map);
+  const { KERB, LANES } = maps;
+  assert.equal(map.shifts.length, 1);
+  for (const [x, off] of [[4050, 3], [4122.3, 2], [4270, -3.5]]) {
+    const [lane, tracks, newness, kerb] = at(x, -5100 + off);
+    near(lane * (LANES.most - LANES.least) + LANES.least, off / 3.65 + 1, 0.06, 'the lane');
+    near(kerb * (KERB.most - KERB.least) + KERB.least, 5 - Math.abs(off), 0.12, 'to the kerb');
+    assert.ok(tracks > 0.3 && newness > 0 && newness < 0.2);
+  }
+  // at the borders the cells beyond are more of the same: the open water of the first zone, the block of the second
+  for (const z of [30, 200, 390]) near(at(999.9, z)[3], 1, 1e-9, 'no kerb at the eastern border');
+  near(at(4000.1, -5150)[3], at(4001.9, -5150)[3], 0.02, 'the western border');
 });
 
 test('the sea knows how far off the shore is, near the city and all over the country', () => {

@@ -22,11 +22,11 @@ function loadTrees(bytes = compressed, status = 200) {
 }
 const trees = loadTrees();
 
-test('mapped tree locations are unique, quantized and on the kerb islands of the full-detail zone', async () => {
+test('mapped tree locations are unique, quantized and on the kerb islands of the full-detail zones', async () => {
   const REAL_TREES = await trees;
   assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 8079 * 2);
-  const { ZONE, blockAt } = await import('../js/city-config.js');
+  assert.equal(REAL_TREES.length, 9676 * 2);
+  const { zoneAt, blockAt } = await import('../js/city-config.js');
   const seen = new Set();
   for (let i = 0; i < REAL_TREES.length; i += 2) {
     const x = REAL_TREES[i], z = REAL_TREES[i + 1];
@@ -34,7 +34,7 @@ test('mapped tree locations are unique, quantized and on the kerb islands of the
     const key = `${x},${z}`;
     assert.ok(!seen.has(key), 'Quantized locations must not create duplicate trees.');
     seen.add(key);
-    assert.ok(x > ZONE.minX && x < ZONE.maxX && z > ZONE.minZ && z < ZONE.maxZ);
+    assert.ok(zoneAt(x, z));
     assert.ok(blockAt(x, z), `the tree at ${key} stands on a roadway or in the water`);
   }
 });

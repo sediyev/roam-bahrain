@@ -38,6 +38,35 @@ function pointInPolygon(pts, x, z) {
   return inside;
 }
 
+/**
+ * pointInPolygon for one outline that is asked about often: (x, z) => boolean, the same answers. That of a large one only
+ * looks at the edges that reach the point's z, filed by slabs when it is first asked.
+ */
+function insideOf(pts) {
+  if (pts.length < 24) return (x, z) => pointInPolygon(pts, x, z);
+  let slabs = null, minZ, size;
+  const file = () => {
+    const b = polygonBounds(pts), n = pts.length >> 1;
+    minZ = b.minZ;
+    size = (b.maxZ - minZ) / n || 1;
+    slabs = Array.from({ length: n }, () => []);
+    for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+      const a = pts[i], c = pts[j], last = Math.min(n - 1, Math.floor((Math.max(a.z, c.z) - minZ) / size));
+      for (let k = Math.min(n - 1, Math.floor((Math.min(a.z, c.z) - minZ) / size)); k <= last; k++) slabs[k].push(a.x, a.z, c.x, c.z);
+    }
+  };
+  return (x, z) => {
+    if (!slabs) file();
+    const E = slabs[Math.min(slabs.length - 1, Math.floor((z - minZ) / size))];
+    let inside = false;
+    if (E) for (let k = 0; k < E.length; k += 4) {
+      const ax = E[k], az = E[k + 1], bz = E[k + 3];
+      if ((az > z) !== (bz > z) && x < ((E[k + 2] - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    }
+    return inside;
+  };
+}
+
 /** Signed area of polygon pts: positive when it winds from +x towards +z */
 function polygonArea(pts) {
   let a = 0;
@@ -122,4 +151,22 @@ function splitByGrid(pts, cell, emit) {
   slice(pts, 'x', minX, maxX, (column) => slice(column, 'z', minZ, maxZ, emit));
 }
 
-export { pointInPolygon, polygonArea, polygonBounds, distToSegment, offsetOutline, splitByGrid };
+/** Lookups among the rectangles `boxes` ([{ minX, maxX, minZ, maxZ }]), which lie apart from each other */
+function boxLookups(boxes) {
+  const distance = (b, x, z) => Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
+  return {
+    /** The one (x, z) lies in, or null */
+    at: (x, z) => boxes.find((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) || null,
+    /** Metres from (x, z) to the nearest one, 0 in it */
+    distance: (x, z) => boxes.reduce((least, b) => Math.min(least, distance(b, x, z)), Infinity),
+    nearest: (x, z) => boxes.reduce((best, b) => (distance(b, x, z) < distance(best, x, z) ? b : best)),
+    /** Do a and b ({ x, z }) lie on the same side of a box, moved `inset` metres into it? To `tolerance` metres */
+    onBorder: (a, b, inset = 0, tolerance = 0.05) => boxes.some((box) => {
+      const on = (axis, at) => Math.abs(a[axis] - at) < tolerance && Math.abs(b[axis] - at) < tolerance;
+      return (on('x', box.minX + inset) || on('x', box.maxX - inset) || on('z', box.minZ + inset) || on('z', box.maxZ - inset))
+        && distance(box, a.x, a.z) < tolerance && distance(box, b.x, b.z) < tolerance;
+    })
+  };
+}
+
+export { pointInPolygon, insideOf, polygonArea, polygonBounds, distToSegment, offsetOutline, splitByGrid, boxLookups };
