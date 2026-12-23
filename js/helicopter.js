@@ -345,7 +345,7 @@ function createRotorDisc(spec) {
   material.opacityNode = coverage.mul(smoothstep(tipEdge.negate().add(spec.tip), tipEdge.add(spec.tip), r).oneMinus());
   // Matte anthracite blades with high-visibility yellow tips
   material.colorNode = mix(color(0x1e232a), color(0xffbe28), smoothstep(spec.tipPaint, spec.tipPaint + 0.07, r));
-  material.mrtNode = transparentEffectMRT; // SSR & AO keep seeing what is behind the disc
+  material.mrtNode = transparentEffectMRT; // the ambient occlusion keeps seeing what is behind the disc
 
   const mesh = new THREE.Mesh(geometry, material);
   mesh.name = 'RotorDisc';

@@ -770,7 +770,7 @@ function createParkLampPoolMaterial() {
     return color(0xffc890).mul(falloff.mul(night).mul(0.32));
   })();
   mat.opacityNode = float(1.0);
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the walks & lawns underneath
+  mat.mrtNode = _transparentEffectMRT; // the passes behind the picture keep seeing the walks & lawns underneath
   return mat;
 }
 
@@ -1530,13 +1530,8 @@ function createParkLawnMaterial() {
   return mat;
 }
 
-// Transparent decal/effect planes & sprites preserve the underlying road/scene G-buffer in MRT (zero RGB & zero alpha on normal,
-// ssrRough & specular)
-const _transparentEffectMRT = mrt({
-  normal: vec4(0.0, 0.0, 0.0, 0.0),
-  ssrRough: vec4(0.0, 0.0, 0.0, 0.0),
-  specular: vec4(0.0, 0.0, 0.0, 0.0)
-});
+// Transparent decals and effects leave the normals of what lies underneath to the ambient occlusion pass
+const _transparentEffectMRT = mrt({ normal: vec4(0.0, 0.0, 0.0, 0.0) });
 
 /**
  * Soft Rounded-Rectangle Under-Vehicle Contact Shadow (Ambient Occlusion) TSL Material
@@ -1563,12 +1558,7 @@ function createContactShadowMaterial() {
 
   mat.colorNode = Fn(() => color(0x020305))();
   mat.opacityNode = shadowOpacity;
-  // Smoothly occlude wet-road SSR under the vehicle footprint proportional to shadow opacity (0 at quad edges)
-  mat.mrtNode = mrt({
-    normal: vec4(0.0, 0.0, 0.0, 0.0),
-    ssrRough: vec4(0.0, 1.0, 0.0, shadowOpacity.mul(0.88)),
-    specular: vec4(0.0, 0.0, 0.0, 0.0)
-  });
+  mat.mrtNode = _transparentEffectMRT;
 
   return mat;
 }
