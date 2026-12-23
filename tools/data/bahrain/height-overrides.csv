@@ -1,2 +1,9 @@
-# Corrections to building heights, applied by tools/build-bahrain.py. lat, lon: a point inside the building
+# Corrections to building heights, applied by tools/build-bahrain.py. lat, lon: a point inside the building (where parts of it
+# are mapped, inside its tallest part). Those below were measured in photographs, to about 5 m
 lat,lon,height,name
+26.236187,50.577161,118,NBB Tower
+26.239212,50.583482,50,Sheraton Bahrain Hotel
+26.241061,50.583624,53,GIB
+26.241455,50.584134,54,Bank tower east of GIB
+26.236665,50.580395,65,Tower beside Zamil Tower
+26.238303,50.581801,67,Hotel tower on the World Trade Center podium

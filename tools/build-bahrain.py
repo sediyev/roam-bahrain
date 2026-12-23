@@ -131,20 +131,33 @@ def rings(p, digits=1):
     return [ring(q, digits) for q in (p.exterior, *p.interiors)]
 
 
-def load_buildings():
-    """The snapshot's buildings with the overrides applied (which count as recorded: source 0)."""
-    B, T = load('buildings')
+def overrides(geoms):
+    """The rows of height-overrides.csv: [(row, the indices of the outlines among `geoms` at its point)]"""
     with open(os.path.join(DATA, 'height-overrides.csv'), newline='') as f:
-        rows = [r for r in csv.DictReader(line for line in f if not line.startswith('#'))]
-    if rows:
-        tree = shapely.STRtree(B)
-        for r in rows:
-            at = to_world(np.array([Point(float(r['lon']), float(r['lat']))]))[0]
-            hit = tree.query(at, predicate='within')
-            if not len(hit):
-                raise SystemExit(f"height-overrides.csv: no building at {r['lat']}, {r['lon']} ({r['name']})")
-            for i in hit:
-                T['height'][i], T['source'][i] = float(r['height']), 0
+        rows = list(csv.DictReader(line for line in f if not line.startswith('#')))
+    tree = shapely.STRtree(geoms)
+    return [(r, tree.query(to_world(np.array([Point(float(r['lon']), float(r['lat']))]))[0], predicate='within')) for r in rows]
+
+
+def load_parts():
+    """The snapshot's building parts; an override is meant for the tallest one at its point."""
+    P, T = load('parts')
+    for r, hit in overrides(P):
+        if len(hit):
+            T['height'][max(hit, key=lambda i: T['height'][i])] = float(r['height'])
+    return P, T
+
+
+def load_buildings():
+    """The snapshot's buildings with the overrides applied (which count as recorded: source 0), but for those of parts."""
+    B, T = load('buildings')
+    parts = [len(hit) for _, hit in overrides(load('parts')[0])]
+    for (r, hit), part in zip(overrides(B), parts):
+        if not len(hit):
+            raise SystemExit(f"height-overrides.csv: no building at {r['lat']}, {r['lon']} ({r['name']})")
+        if not part:
+            i = min(hit, key=lambda i: B[i].area) # (a hotel may stand within the outline of a whole complex)
+            T['height'][i], T['source'][i] = float(r['height']), 0
     return B, T
 
 
@@ -326,7 +339,7 @@ def build_zone(args):
     btree = shapely.STRtree(shapes)
 
     # Buildings stand on the blocks: what reaches into a road is cut off, what mostly stands on one is left out
-    parts, PT = load('parts')
+    parts, PT = load_parts()
     towers = towers_on_podiums(B, BT, inside, parts, PT, zone)
     houses, dropped = [], 0
     kerbs = roadway.buffer(WALL_GAP, quad_segs=2)
@@ -534,7 +547,7 @@ def plant(links, P, busy, blocks, shapes, btree, houses, mapped, rows, keep_off,
 # ---- The rest of the country ------------------------------------------------------------------------------------------
 def build_country(every_land, buildings, roads, zone, out):
     B, BT = buildings
-    parts, PT = load('parts')
+    parts, PT = load_parts()
     tall = np.array(PT['height']) > 20
     B = np.concatenate([B, parts[tall]])
     BT = {'class': BT['class'] + [''] * tall.sum(), 'height': BT['height'] + np.array(PT['height'])[tall].tolist()}
