@@ -2,9 +2,18 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Slop Bahrain</title>
-  <link rel="icon" href="data:," />
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <!-- On the home screen of a phone it runs full screen -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+  <meta name="theme-color" content="#0a0b0d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Bahrain" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="format-detection" content="telephone=no" />
   <meta name="description" content="Explore central Manama, Bahrain at 1:1 scale, on foot, by car, by bicycle or by helicopter: real streets, buildings and coastline from open map data, drawn with three.js, WebGPU and TSL shaders." />
   <meta property="og:type" content="website" />
   <meta property="og:title" content="Slop Bahrain" />
@@ -78,6 +87,7 @@
   <link rel="modulepreload" href="./js/pedestrian-routes.js" />
   <link rel="modulepreload" href="./js/controllers.js" />
   <link rel="modulepreload" href="./js/touch-controls.js" />
+  <link rel="modulepreload" href="./js/phone-ui.js" />
   <link rel="modulepreload" href="./js/gamepad-controls.js" />
   <link rel="modulepreload" href="./js/cameras.js" />
   <link rel="modulepreload" href="./js/bahrain-map.js" />
@@ -96,7 +106,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Overpass:wght@600;700&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261223-bahrain" />
+  <link rel="stylesheet" href="./css/style.css?v=20261223-phone" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -125,6 +135,15 @@
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.4"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><path d="M12 2.5v3.1M12 18.4v3.1M2.5 12h3.1M18.4 12h3.1"/></symbol>
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="i-gas" viewBox="0 0 24 24"><path d="m6 12.5 6-6 6 6M6 18.5l6-6 6 6"/></symbol>
+      <symbol id="i-brake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2"/><path d="M4.6 6a9.6 9.6 0 0 0 0 12M19.4 6a9.6 9.6 0 0 1 0 12M12 9.4v3.2M12 14.8v.1"/></symbol>
+      <symbol id="i-horn" viewBox="0 0 24 24"><path d="M3 10v4h3.5L17 18.5v-13L6.5 10H3zM7.5 14.3V18h3v-2.4M20 9.5v5"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11.5l6-6 6 6"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6 12.5l6 6 6-6"/></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7l4-3.5L16 7"/><path d="M8.5 10H6v10.5h12V10h-2.5"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 6H5.5v12.5H18V15M12.5 4.5h7v7M19 5l-8 8"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
     </defs>
   </svg>
@@ -136,6 +155,9 @@
       <div class="loader-title">Slop Bahrain</div>
       <div class="loader-track" aria-hidden="true"><span id="loading-progress" class="loader-fill"></span></div>
       <div id="loading-status">Loading city code and data...</div>
+      <!-- Phones only (css/style.css); the size is checked by tests/phone-ui.test.cjs -->
+      <p class="loader-note">The first visit downloads about 4 MB. Then your phone builds the whole city, which takes a while.</p>
+      <p class="loader-note loader-slow">Still on it. Keep this page open and the screen on.</p>
     </div>
     <p class="map-credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Microsoft, ODbL, via <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0.</p>
   </div>
@@ -175,15 +197,22 @@
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
-      <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player">
+      <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player" aria-label="Teleport">
         <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span class="tool-label">Teleport</span><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
       </button>
-      <button id="btn-open-map" class="tool-btn" type="button" title="Street map of Manama and all of Bahrain [M]">
+      <button id="btn-open-map" class="tool-btn" type="button" title="Street map of Manama and all of Bahrain [M]" aria-label="Map">
         <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="tool-label">Map</span><kbd>M</kbd>
       </button>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button id="btn-sound" class="tool-btn icon-only" type="button" title="Mute sound [N]" aria-label="Mute sound" aria-pressed="true">
         <svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>
+      </button>
+      <!-- Phones: the rest of the toolbar is in the menu -->
+      <button id="btn-cameras" class="tool-btn icon-only touch-only" type="button" popovertarget="camera-popover" aria-label="Cameras">
+        <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+      </button>
+      <button id="btn-menu" class="tool-btn icon-only touch-only" type="button" popovertarget="menu-popover" aria-label="Menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
       <button id="btn-toggle-hud" class="tool-btn icon-only" type="button" title="Clean view: hide the HUD [H]" aria-label="Hide HUD" aria-pressed="false">
         <svg class="icon icon-hide" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon icon-show" aria-hidden="true"><use href="#i-eye-off"/></svg>
@@ -193,6 +222,7 @@
 
   <!-- Teleport Destinations (native popover: light-dismiss & Esc) -->
   <div id="teleport-popover" class="popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Teleport the active player">
+    <div class="sheet-head touch-only"><h2>Teleport to</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
     <div class="pop-title">Teleport to</div>
     <button id="tp-bab" class="pop-item tp-btn" data-teleport="bab" type="button"><span class="pop-name">Bab Al Bahrain</span><span class="pop-sub">Government Avenue · Manama Souq</span></button>
     <button id="tp-bwtc" class="pop-item tp-btn" data-teleport="bwtc" type="button"><span class="pop-name">World Trade Center</span><span class="pop-sub">Isa Al Kabeer Avenue</span></button>
@@ -221,16 +251,16 @@
     <div id="hud-controls-hint" class="controls-hint"></div>
     <nav id="mode-switch" class="panel mode-switch" aria-label="Third-Person Navigation Mode">
       <span class="mode-indicator" aria-hidden="true"></span>
-      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Person [1]">
+      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Person [1]" aria-label="Walk">
         <svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg><span class="mode-label">Walk</span><kbd>1</kbd>
       </button>
-      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Car [2]">
+      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Car [2]" aria-label="Drive">
         <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span class="mode-label">Drive</span><kbd>2</kbd>
       </button>
-      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cyclist [3]">
+      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cyclist [3]" aria-label="Cycle">
         <svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg><span class="mode-label">Cycle</span><kbd>3</kbd>
       </button>
-      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Helicopter [4]">
+      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Helicopter [4]" aria-label="Fly">
         <svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg><span class="mode-label">Fly</span><kbd>4</kbd>
       </button>
     </nav>
@@ -261,28 +291,72 @@
     </section>
   </div>
 
-  <!-- Touch input stays available in clean view; the map temporarily suspends it. -->
+  <!-- Touch input stays available in clean view; the map temporarily suspends it. Which buttons there are, and what they
+       and the stick do, depends on the mode (js/touch-controls.js) -->
   <section id="touch-controls" aria-label="Touch controls" hidden>
-    <div class="touch-movement">
-      <div id="touch-stick" role="group" aria-label="Movement joystick: drag up or down to move, left or right to turn">
-        <span class="touch-stick-axis" aria-hidden="true"></span>
-        <span id="touch-stick-knob" aria-hidden="true"></span>
-      </div>
-      <span class="touch-caption">Move &amp; steer</span>
+    <div id="touch-stick" role="group" aria-label="Steering">
+      <div id="touch-stick-base"><span id="touch-stick-knob" aria-hidden="true"></span></div>
     </div>
-    <p class="touch-look-hint">Drag to look · Pinch to zoom</p>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
+      <button class="touch-action" data-touch-action="horn" type="button" aria-label="Horn" aria-pressed="false" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-horn"/></svg><span data-touch-label="horn">Horn</span>
+      </button>
+      <button class="touch-action" data-touch-action="backward" type="button" aria-label="Brake, then reverse" aria-pressed="false" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-brake"/></svg><span data-touch-label="backward">Brake</span>
+      </button>
+      <button class="touch-action" data-touch-action="forward" type="button" aria-label="Gas" aria-pressed="false" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-gas"/></svg><span data-touch-label="forward">Gas</span>
+      </button>
       <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
-        <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-up"/></svg><span data-touch-label="up">Jump</span>
       </button>
       <button class="touch-action" data-touch-action="down" type="button" aria-label="Descend" aria-pressed="false" hidden>
-        <span aria-hidden="true">↓</span><span data-touch-label="down">Descend</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span data-touch-label="down">Down</span>
       </button>
     </div>
+    <p id="touch-hint" class="touch-hint" role="status"></p>
   </section>
 
   <!-- All cameras: filled in from CAMERA_PRESETS (js/cameras.js) by js/main.js -->
-  <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Cameras"></div>
+  <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Cameras">
+    <div class="sheet-head touch-only"><h2>Cameras</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+  </div>
+
+  <!-- Phones: everything the top row has no room for -->
+  <div id="menu-popover" class="popover" popover aria-label="Menu">
+    <div class="sheet-head touch-only"><h2>Menu</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="menu-group">
+      <h3 id="menu-time">Time of day</h3>
+      <div class="menu-choice" role="group" aria-labelledby="menu-time">
+        <button class="choice-btn" data-time="golden" type="button"><svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg>Golden</button>
+        <button class="choice-btn" data-time="midday" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg>Midday</button>
+        <button class="choice-btn" data-time="twilight" type="button"><svg class="icon" aria-hidden="true"><use href="#i-twilight"/></svg>Dusk</button>
+        <button class="choice-btn" data-time="midnight" type="button"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>Night</button>
+      </div>
+    </div>
+    <div class="menu-group">
+      <h3 id="menu-quality">Picture <span id="menu-fps"></span></h3>
+      <div class="menu-choice" role="group" aria-labelledby="menu-quality">
+        <button class="choice-btn" data-quality="auto" type="button">Auto</button>
+        <button class="choice-btn" data-quality="fast" type="button">Fast</button>
+        <button class="choice-btn" data-quality="sharp" type="button">Sharp</button>
+      </div>
+    </div>
+    <div class="menu-group menu-rows">
+      <button id="menu-sound" class="menu-row" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span>Sound</span><span class="menu-state">On</span></button>
+      <button id="menu-clean" class="menu-row" type="button"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Clean view<small>Only the controls. The eye at the top brings the rest back.</small></span></button>
+      <button id="menu-fullscreen" class="menu-row" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg><span>Full screen</span><span class="menu-state">Off</span></button>
+      <p id="menu-install" class="menu-row" hidden><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Play full screen<small>In the browser's share menu choose Add to Home Screen, then start it from there.</small></span></p>
+    </div>
+    <div class="menu-group menu-rows">
+      <h3>About</h3>
+      <a class="menu-row" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop New York<small>The original on GitHub that this city is built on</small></span></a>
+      <a class="menu-row" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Map data © OpenStreetMap contributors<small>and Microsoft, ODbL</small></span></a>
+      <a class="menu-row" href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>via Overture Maps<small>Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0</small></span></a>
+    </div>
+  </div>
+  <!-- Takes the tap that closes a sheet, so that it doesn't press a pedal as well -->
+  <div class="sheet-shade" aria-hidden="true"></div>
 
   <!-- Full-Screen Interactive Street Map ([M]) -->
   <section id="fullmap-modal" class="fullmap-modal hidden" role="dialog" aria-modal="true" aria-label="Interactive street map of Bahrain">
@@ -300,9 +374,9 @@
       </div>
       <label class="panel fullmap-search-wrap">
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Search: Road 1704, Government Avenue, Bab Al Bahrain…" aria-label="Search streets, corners and landmarks, in English or Arabic" dir="auto" autocomplete="off" spellcheck="false" />
+        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Search: Road 1704, Government Avenue, Bab Al Bahrain…" aria-label="Search streets, corners and landmarks, in English or Arabic" dir="auto" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
       </label>
-      <button id="close-fullmap-btn" class="panel tool-btn fullmap-close" type="button" title="Close map [M / Esc]">
+      <button id="close-fullmap-btn" class="panel tool-btn fullmap-close" type="button" title="Close map [M / Esc]" aria-label="Close map">
         <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg><span class="tool-label">Close</span><kbd>Esc</kbd>
       </button>
     </div>
@@ -333,6 +407,13 @@
       </div>
     </div>
 
+    <!-- A tapped place (touch only): a stray tap must not carry the player away -->
+    <div id="map-pick" class="panel map-pick" hidden>
+      <div class="map-pick-text" role="status"><strong id="map-pick-name"></strong><span id="map-pick-sub"></span></div>
+      <button id="map-pick-go" class="map-pick-go" type="button">Go here</button>
+      <button id="map-pick-close" class="icon-btn" type="button" aria-label="Forget this place"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+
     <div class="panel fullmap-legend">
       <span class="legend-item"><span class="legend-swatch player-swatch"></span>You</span>
       <span class="legend-item"><span class="legend-swatch landmark-swatch"></span>Landmark</span>
@@ -340,7 +421,7 @@
       <span class="legend-item"><span class="legend-swatch highway-swatch"></span>Highway</span>
       <span id="fullmap-counts" class="legend-counts"></span>
     </div>
-    <p class="map-credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Microsoft, ODbL, via <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0.</p>
+    <p class="map-credits"><span class="credits-more">Map data </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a><span class="credits-more"> and Microsoft, ODbL, via <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0.</span></p>
   </section>
 
 </body>

@@ -14,6 +14,7 @@ import { buildStreetSigns } from './street-signs.js';
 import { buildRoadPaint } from './road-paint.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
+import { PhoneUI } from './phone-ui.js';
 import { GamepadControls } from './gamepad-controls.js';
 import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
 import { LightingSystem } from './lighting.js';
@@ -271,7 +272,9 @@ async function initApp() {
 
   const cameraSystem = new CameraSystem(renderer.domElement, controllerManager);
   const touchControls = new TouchControls(controllerManager);
+  touchControls.onHorn = () => audioSystem.honk(controllerManager.getActiveEntity());
   const soundButton = document.getElementById('btn-sound');
+  const soundRow = document.getElementById('menu-sound'); // the phones' menu
   const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, trafficSignals }, {
     onStateChange: updateSoundButton
   });
@@ -282,8 +285,13 @@ async function initApp() {
     soundButton.setAttribute('aria-label', audioSystem.enabled ? 'Mute sound' : 'Enable sound');
     soundButton.title = audioSystem.supported ? `${audioSystem.enabled ? 'Mute' : 'Enable'} sound [N]` : 'Web Audio is unavailable';
     soundButton.querySelector('use').setAttribute('href', audioSystem.enabled ? '#i-sound' : '#i-sound-off');
+    if (!soundRow) return;
+    soundRow.disabled = !audioSystem.supported;
+    soundRow.setAttribute('aria-pressed', String(audioSystem.enabled));
+    soundRow.querySelector('use').setAttribute('href', audioSystem.enabled ? '#i-sound' : '#i-sound-off');
+    soundRow.querySelector('.menu-state').textContent = audioSystem.enabled ? 'On' : 'Off';
   }
-  soundButton?.addEventListener('click', () => audioSystem.setEnabled(!audioSystem.enabled));
+  for (const button of [soundButton, soundRow]) button?.addEventListener('click', () => audioSystem.setEnabled(!audioSystem.enabled));
   updateSoundButton();
   // pagehide also covers navigation away on mobile; preserve the context across back-forward cache restores.
   window.addEventListener('pagehide', (event) => {
@@ -416,6 +424,7 @@ async function initApp() {
   touchControls.onAvailabilityChange = placeModeIndicator;
 
   const elFps = document.getElementById('hud-fps');
+  const elMenuFps = document.getElementById('menu-fps');
   const elMode = document.getElementById('hud-active-mode');
   const elCamera = document.getElementById('hud-active-camera');
   const elSpeed = document.getElementById('hud-speed');
@@ -473,6 +482,7 @@ async function initApp() {
   function selectMode(mode) {
     controllerManager.setMode(mode);
     touchControls.setMode(controllerManager.activeMode);
+    phoneUI.showHint(controllerManager.activeMode);
     gamepadControls.reset();
     modeButtons.forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
@@ -532,11 +542,13 @@ async function initApp() {
     });
   }
   popovers.forEach((pop) => {
-    const invoker = document.querySelector(`[popovertarget="${pop.id}"]`);
+    const invokers = [...document.querySelectorAll(`[popovertarget="${pop.id}"]`)]; // phones have one of their own
+    const invoker = invokers.at(-1);
     pop.addEventListener('beforetoggle', (e) => {
       const open = e.newState === 'open';
-      if (invoker) invoker.classList.toggle('is-open', open);
+      for (const button of invokers) button.classList.toggle('is-open', open);
       if (!open) return;
+      if (touchControls.available) return pop.removeAttribute('style'); // a sheet at the bottom of the screen (css/style.css)
       const anchor = document.getElementById(pop.dataset.anchor) || invoker;
       const align = document.getElementById(pop.dataset.align) || invoker;
       if (!anchor || !align) return;
@@ -662,12 +674,10 @@ async function initApp() {
       controllerManager.resetInput();
       touchControls.setEnabled(!open);
       gamepadControls.setEnabled(!open);
-      const mapHint = document.getElementById('fullmap-hover-info');
-      if (open && touchControls.available && mapHint) {
-        mapHint.textContent = 'Tap to teleport · Drag to pan · Use + / − to zoom';
-      }
+      phoneUI.mapToggled(open);
     },
-    onTeleport: teleportTo
+    onTeleport: teleportTo,
+    onFly: () => selectMode('helicopter')
   });
 
   teleportButtons.forEach((btn) => {
@@ -683,6 +693,7 @@ async function initApp() {
 
   const openMapBtn = document.getElementById('btn-open-map');
   if (openMapBtn) openMapBtn.addEventListener('click', () => mapSystem.toggleFullMap(true));
+  const phoneUI = new PhoneUI({ touchControls, mapSystem, audioSystem, hudToggle: hudToggleBtn });
 
   if (hudToggleBtn) {
     hudToggleBtn.addEventListener('click', () => {
@@ -908,6 +919,7 @@ async function initApp() {
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
         audioSystem.ready = true;
         if (stopped) return;
+        phoneUI.start();
         visit.playing();
         quality.start();
         playing = true;
@@ -933,6 +945,7 @@ async function initApp() {
         elFps.textContent = String(currentFps);
         elFps.className = currentFps >= 50 ? 'fps-ok' : currentFps >= 30 ? 'fps-warn' : 'fps-bad';
       }
+      if (elMenuFps?.offsetParent) elMenuFps.textContent = `· ${currentFps} fps`;
       if (elSpeed) elSpeed.textContent = String(kmh);
       if (elSpeedMeter) elSpeedMeter.style.transform = `scaleX(${Math.min(1, kmh / topSpeedKmh[mode])})`;
       if (elAltitude) elAltitude.textContent = altitude.toLocaleString('en-US');

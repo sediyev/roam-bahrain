@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0e3a55"/><stop offset="0.62" stop-color="#2f7f8f"/><stop offset="0.8" stop-color="#e9c98b"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#sky)"/>
+  <circle cx="396" cy="150" r="42" fill="#ffc21a"/>
+  <!-- two sails of glass, joined by bridges -->
+  <path d="M236 98C176 170 142 262 134 392h102z" fill="#f6f5f2"/>
+  <path d="M276 98c60 72 94 164 102 294H276z" fill="#dfe6e6"/>
+  <path d="M230 206h52M230 268h52M230 330h52" stroke="#12303f" stroke-width="13"/>
+  <!-- the street -->
+  <path d="M0 392h512v120H0z" fill="#23282e"/>
+  <path d="M58 452h84M214 452h84M370 452h84" stroke="#ffc21a" stroke-width="16" stroke-linecap="round"/>
+</svg>

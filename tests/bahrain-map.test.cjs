@@ -54,7 +54,7 @@ test('surveyed building courtyards remain holes in the map footprint layer', () 
 for (const [width, height, dpr] of [[500, 300, 1], [320, 180, 1.5], [1920, 1080, 2]]) {
   test(`map clicks match rendered world positions at ${width}x${height}, DPR ${dpr}`, () => {
     const window = { innerWidth: width, innerHeight: height, devicePixelRatio: dpr };
-    const { BahrainMapSystem } = loadModule(source, { globals: { window, performance: { now: () => 0 } }, imports: EMPTY });
+    const { BahrainMapSystem } = loadModule(source, { globals: { window, document: {}, performance: { now: () => 0 } }, imports: EMPTY });
     const map = Object.create(BahrainMapSystem.prototype);
     // Capture the production render viewport; drawing primitives are irrelevant to coordinate conversion.
     const context = new Proxy({}, { get: () => () => {} });
@@ -119,11 +119,12 @@ function mapHarness({ imports = EMPTY, activeMode = 'car', position = { x: 1000,
   const controls = eventTarget();
   const wrapper = { classList: classList() };
   const zoomIn = eventTarget(), zoomOut = eventTarget();
-  const hoverInfo = { textContent: '' };
+  const hoverInfo = { textContent: '', classList: classList() };
   const elements = {
     'fullmap-canvas': canvas, 'fullmap-canvas-wrap': wrapper,
     'fullmap-modal': { classList: classList() },
-    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'fullmap-hover-info': hoverInfo
+    'map-zoom-in': zoomIn, 'map-zoom-out': zoomOut, 'fullmap-hover-info': hoverInfo,
+    'map-pick': { hidden: true }, 'map-pick-name': {}, 'map-pick-sub': {}, 'map-pick-go': eventTarget(), 'map-pick-close': eventTarget()
   };
   const document = {
     ...eventTarget(), hidden: false,
@@ -137,21 +138,29 @@ function mapHarness({ imports = EMPTY, activeMode = 'car', position = { x: 1000,
     captured.delete(id);
     canvas.dispatch('lostpointercapture', { pointerId: id });
   };
-  const { BahrainMapSystem } = loadModule(source, { globals: { window, document, Path2D }, imports });
-  const teleports = [], toggles = [];
+  const clock = { now: 1000 };
+  const { BahrainMapSystem } = loadModule(source, {
+    globals: { window, document, Path2D, performance: { now: () => clock.now }, requestAnimationFrame: () => 0 }, imports
+  });
+  const teleports = [], toggles = [], flights = [];
+  const controllerManager = { activeMode, getActiveEntity: () => ({ position, type: activeMode }) };
   const map = new BahrainMapSystem({
-    controllerManager: { activeMode, getActiveEntity: () => ({ position, type: activeMode }) },
+    controllerManager,
     onTeleport: (x, z) => teleports.push([x, z]),
-    onToggle: (open) => toggles.push(open)
+    onToggle: (open) => toggles.push(open),
+    onFly: () => {
+      flights.push(1);
+      controllerManager.activeMode = 'helicopter';
+    }
   });
   // Exercise the real viewport/input state without drawing the map's geographic layers.
   map.renderFullMap = () => {};
   map.toggleFullMap(true);
   map.viewZoom = 1;
   return {
-    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, zoomIn, zoomOut, hoverInfo,
+    map, canvas, controls, wrapper, window, document, captured, teleports, toggles, flights, zoomIn, zoomOut, hoverInfo, clock, elements,
     pointer(target, type, id, x = 110, y = 120, pointerType = 'touch', button = 0) {
-      const event = { pointerId: id, clientX: x, clientY: y, pointerType, button, preventDefault() {} };
+      const event = { pointerId: id, clientX: x, clientY: y, pointerType, button, timeStamp: clock.now += 10, preventDefault() {} };
       (captured.has(id) ? canvas : target).dispatch(type, event);
       window.dispatch(type, event);
     }
@@ -163,14 +172,11 @@ test('unrelated touches cannot move or release the map pan', () => {
   assert.equal(h.canvas.style.touchAction, 'none');
   h.pointer(h.canvas, 'pointerdown', 1);
   h.pointer(h.controls, 'pointerdown', 2);
-  h.pointer(h.canvas, 'pointerdown', 3);
   h.pointer(h.controls, 'pointermove', 2, 190);
-  h.pointer(h.canvas, 'pointermove', 3, 190);
   h.pointer(h.controls, 'pointerup', 2);
-  h.pointer(h.canvas, 'pointercancel', 3);
   assert.equal(h.map.viewCenterX, 1000);
   assert.equal(h.map.isPanning, true);
-  assert.equal(h.teleports.length, 0);
+  assert.equal(h.map.picked, null);
 
   h.pointer(h.controls, 'pointermove', 1, 130);
   assert.equal(h.map.viewCenterX, 980);
@@ -178,31 +184,160 @@ test('unrelated touches cannot move or release the map pan', () => {
   assert.equal(h.map.isPanning, false);
   assert.equal(h.wrapper.classList.contains('is-panning'), false);
   assert.equal(h.teleports.length, 0);
+  assert.equal(h.map.picked, null);
 });
 
-test('a normal map tap teleports once and releases capture', () => {
+test('a mouse drag is not joined by other pointers', () => {
   const h = mapHarness();
-  h.pointer(h.canvas, 'pointerdown', 1);
-  h.pointer(h.canvas, 'pointerup', 1);
+  h.pointer(h.canvas, 'pointerdown', 1, 110, 120, 'mouse');
+  h.pointer(h.canvas, 'pointerdown', 3);
+  h.pointer(h.canvas, 'pointermove', 3, 190);
+  h.pointer(h.canvas, 'pointercancel', 3);
+  assert.equal(h.map.pinch, null);
+  assert.equal(h.map.viewCenterX, 1000);
+  assert.equal(h.map.isPanning, true);
+  h.pointer(h.canvas, 'pointerup', 1, 110, 120, 'mouse');
+  assert.equal(h.teleports.length, 1, 'and still ends as the click it was');
+});
+
+test('a mouse click teleports once and releases capture', () => {
+  const h = mapHarness();
+  h.pointer(h.canvas, 'pointerdown', 1, 110, 120, 'mouse');
+  h.pointer(h.canvas, 'pointerup', 1, 110, 120, 'mouse');
   assert.deepEqual(h.teleports, [[1000, 2000]]);
   assert.equal(h.map.waypoint.name, '1000, 2000');
   assert.equal(h.captured.size, 0);
   assert.equal(h.map.isPanning, false);
 });
 
-for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidden', 'close']) {
-  test(`${interruption} cancels a map tap without teleporting or leaving a drag active`, () => {
+test('a tap shows the place with a button, which goes there and closes the map', () => {
+  const h = mapHarness();
+  const before = h.map.waypoint;
+  h.pointer(h.canvas, 'pointerdown', 1, 160);
+  h.pointer(h.canvas, 'pointerup', 1, 166);
+  assert.equal(h.teleports.length, 0, 'a stray tap leaves the player where he is');
+  assert.equal(h.elements['map-pick'].hidden, false);
+  assert.equal(h.elements['map-pick-name'].textContent, '1056, 2000');
+  assert.equal(h.elements['map-pick-go'].textContent, 'Go here');
+  assert.deepEqual([h.map.waypoint.x, h.map.waypoint.z], [1056, 2000], 'the route leads there meanwhile');
+  h.elements['map-pick-close'].dispatch('click');
+  assert.equal(h.elements['map-pick'].hidden, true);
+  assert.equal(h.map.waypoint, before);
+  h.clock.now += 1000;
+  h.pointer(h.canvas, 'pointerdown', 2);
+  h.pointer(h.canvas, 'pointerup', 2);
+  // (the first tap, low on the screen, moved the map up from under the panel)
+  assert.ok((h.map.picked.z - h.map.viewCenterZ) * h.map.viewZoom < 0);
+  h.elements['map-pick-go'].dispatch('click');
+  assert.deepEqual(h.teleports, [[1000, 2030]]);
+  assert.equal(h.map.isFullMapOpen, false);
+  assert.equal(h.map.picked, null);
+});
+
+test('a place without streets is offered by helicopter', () => {
+  const h = mapHarness();
+  h.map.pick(20000, 0, 'Far');
+  assert.equal(h.elements['map-pick-go'].textContent, 'Fly here');
+  h.map.goToPick();
+  assert.equal(h.flights.length, 1);
+  assert.deepEqual(h.teleports, [[10000, 0]], 'as far as the country goes');
+});
+
+test('two fingers zoom about the point between them, a third is ignored and the last one goes on panning', () => {
+  const h = mapHarness();
+  h.pointer(h.canvas, 'pointerdown', 1, 90);
+  h.pointer(h.canvas, 'pointerdown', 2, 170);
+  const between = h.map.pointAt(130, 120);
+  h.pointer(h.canvas, 'pointerdown', 3, 20);
+  h.pointer(h.canvas, 'pointermove', 3, 60);
+  assert.equal(h.map.viewZoom, 1);
+  h.pointer(h.canvas, 'pointermove', 1, 50);
+  h.pointer(h.canvas, 'pointermove', 2, 210);
+  assert.equal(h.map.viewZoom, 2);
+  const after = h.map.pointAt(130, 120);
+  assert.ok(Math.hypot(after.x - between.x, after.z - between.z) < 1e-6, 'the place between the fingers stays there');
+  h.pointer(h.canvas, 'pointerup', 1, 50);
+  assert.equal(h.map.isPanning, true);
+  const x = h.map.viewCenterX;
+  h.pointer(h.canvas, 'pointermove', 2, 190);
+  assert.equal(h.map.viewCenterX, x + 10);
+  h.clock.now += 500;
+  h.pointer(h.canvas, 'pointerup', 2, 190);
+  assert.equal(h.map.picked, null, 'a pinch is no tap');
+  assert.equal(h.map.motion, null, 'a finger that rested leaves the map at rest');
+  assert.equal(h.captured.size, 0);
+});
+
+test('a double tap zooms in about the finger and picks nothing', () => {
+  const h = mapHarness();
+  const at = h.map.pointAt(150, 90);
+  for (const id of [1, 2]) {
+    h.pointer(h.canvas, 'pointerdown', id, 150, 90);
+    h.pointer(h.canvas, 'pointerup', id, 150, 90);
+  }
+  assert.equal(h.map.picked, null);
+  h.clock.now += 300;
+  h.map.stepMotion(h.clock.now);
+  assert.ok(Math.abs(h.map.viewZoom - 2.2) < 1e-9);
+  const now = h.map.pointAt(150, 90);
+  assert.ok(Math.hypot(now.x - at.x, now.z - at.z) < 1e-6);
+  assert.equal(h.map.motion, null);
+});
+
+test('a map let go in motion glides on, slows down and stops; a touch halts it without picking', () => {
+  const h = mapHarness();
+  const fling = (id) => {
+    h.pointer(h.canvas, 'pointerdown', id, 150);
+    for (let i = 1; i <= 5; i++) h.pointer(h.canvas, 'pointermove', id, 150 - i * 10);
+    h.pointer(h.canvas, 'pointerup', id, 100);
+  };
+  fling(1);
+  assert.equal(h.map.viewCenterX, 1050);
+  let last = 1050, step = Infinity;
+  for (let i = 0; i < 200 && h.map.motion; i++) {
+    h.map.stepMotion(h.clock.now += 16);
+    assert.ok(h.map.viewCenterX - last <= step + 1e-9);
+    step = h.map.viewCenterX - last;
+    last = h.map.viewCenterX;
+  }
+  assert.equal(h.map.motion, null);
+  assert.ok(last > 1100 && last < 1500, `glided to ${last}`);
+  fling(2);
+  h.pointer(h.canvas, 'pointerdown', 3);
+  h.pointer(h.canvas, 'pointerup', 3);
+  assert.equal(h.map.motion, null);
+  assert.equal(h.map.picked, null);
+});
+
+test('found places keep clear of the keyboard and get the button too', () => {
+  const h = mapHarness({ imports: REAL });
+  h.map.touch = true;
+  h.map.hiddenBelow = 80;
+  h.map.search('Riffa');
+  assert.equal(h.map.picked.name, 'Riffa');
+  const y = (h.map.picked.z - h.map.viewCenterZ) * h.map.viewZoom;
+  assert.ok(Math.abs(y + 40) < 1e-6, `${y} px from the middle`);
+  h.map.search('road 1704');
+  assert.equal(h.map.picked.name, 'Road 1704');
+  h.map.search('no such place');
+  assert.equal(h.map.picked, null);
+  assert.equal(h.elements['map-pick'].hidden, true);
+});
+
+for (const type of ['touch', 'mouse']) for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidden', 'close']) {
+  test(`${interruption} cancels a map ${type === 'mouse' ? 'click' : 'tap'} without teleporting or leaving a drag active`, () => {
     const h = mapHarness();
-    h.pointer(h.canvas, 'pointerdown', 1);
+    h.pointer(h.canvas, 'pointerdown', 1, 110, 120, type);
     if (interruption === 'blur') h.window.dispatch('blur');
     else if (interruption === 'hidden') {
       h.document.hidden = true;
       h.document.dispatch('visibilitychange');
     } else if (interruption === 'close') h.map.toggleFullMap(false);
     else if (interruption === 'lostpointercapture') h.canvas.releasePointerCapture(1);
-    else h.pointer(h.canvas, interruption, 1);
-    h.pointer(h.canvas, 'pointerup', 1);
+    else h.pointer(h.canvas, interruption, 1, 110, 120, type);
+    h.pointer(h.canvas, 'pointerup', 1, 110, 120, type);
     assert.equal(h.teleports.length, 0);
+    assert.equal(h.map.picked, null);
     assert.equal(h.map.isPanning, false);
     assert.equal(h.captured.size, 0);
     assert.equal(h.wrapper.classList.contains('is-panning'), false);
@@ -211,19 +346,22 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
       h.map.toggleFullMap(true);
       h.map.viewZoom = 1;
     }
-    h.pointer(h.canvas, 'pointerdown', 2);
-    h.pointer(h.canvas, 'pointerup', 2);
-    assert.equal(h.teleports.length, 1);
+    h.pointer(h.canvas, 'pointerdown', 2, 110, 120, type);
+    h.pointer(h.canvas, 'pointerup', 2, 110, 120, type);
+    assert.equal(type === 'mouse' ? h.teleports.length : Number(!!h.map.picked), 1);
   });
 }
 
 test('a pointer released outside the map or far from its start does not teleport', () => {
   const h = mapHarness();
-  h.pointer(h.canvas, 'pointerdown', 1, 205);
-  h.pointer(h.controls, 'pointerup', 1, 215);
-  h.pointer(h.canvas, 'pointerdown', 2, 110);
-  h.pointer(h.canvas, 'pointerup', 2, 130);
-  assert.equal(h.teleports.length, 0);
+  for (const type of ['mouse', 'touch']) {
+    h.pointer(h.canvas, 'pointerdown', 1, 205, 120, type);
+    h.pointer(h.controls, 'pointerup', 1, 215, 120, type);
+    h.pointer(h.canvas, 'pointerdown', 2, 110, 120, type);
+    h.pointer(h.canvas, 'pointerup', 2, 130, 120, type);
+    assert.equal(h.teleports.length, 0);
+    assert.equal(h.map.picked, null);
+  }
 });
 
 test('mouse hover and zoom buttons remain available without a pan', () => {

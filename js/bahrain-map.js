@@ -28,6 +28,10 @@ const RADAR_SCALE = 0.32; // radar pixels per metre on the ground (zooms out wit
 const CURB_ZOOM = 0.09; // from here on the streets are the gaps between the blocks
 const BUILDING_ZOOM = 0.18;
 const COUNTRY_ZOOM = 0.016; // up to here the capital is a dot among the towns
+const SMALL_RADAR = 140; // pixels: narrower, a phone's radar shows more ground and no names
+const TAP_SLOP = 10; // pixels a finger may wander in a tap
+const PICK_HEIGHT = 130; // pixels at the bottom that the panel of a tapped place takes, and a little more
+const OVERSCAN = 0.25; // share of the screen drawn beyond its edges on touch screens, see renderFullMap()
 
 // Map palette, shared by the radar & the atlas (in step with css/style.css): graphite ground with the streets a shade
 // lighter than the blocks they run between, muted parks & water; a taxi-yellow GPS route, white landmarks & player,
@@ -662,12 +666,13 @@ function drawWaypoint(ctx, x, y, r) {
 const overlaps = (boxes, b) => boxes.some((o) => b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]);
 
 class BahrainMapSystem {
-  constructor({ controllerManager, cameraSystem, allBlocks = [], onTeleport, onToggle }) {
+  constructor({ controllerManager, cameraSystem, allBlocks = [], onTeleport, onToggle, onFly }) {
     this.controllerManager = controllerManager;
     this.cameraSystem = cameraSystem;
     this.allBlocks = allBlocks;
     this.onTeleport = onTeleport;
     this.onToggle = onToggle;
+    this.onFly = onFly; // takes the helicopter, for a place without streets
 
     this.miniCanvas = document.getElementById('minimap-canvas');
     this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
@@ -697,6 +702,19 @@ class BahrainMapSystem {
     this.panStart = { x: 0, y: 0, cx: 0, cz: 0 };
     this.dragMoved = false;
 
+    // Fingers: they pan with some inertia, pinch and double tap, and a tap picks a place that a button then goes to
+    this.touch = false; // the map was opened with, or last touched by, a finger
+    this.pinch = null; // two fingers: { ids, points, dist, x, z } with the world point (x, z) between them
+    this.motion = null; // what moves the map by itself: { glide: velocity in pixels per ms } or { zoom: ... }
+    this.lastTap = null;
+    this.picked = null; // { x, z, name, fly, waypoint: the one before it }
+    this.hiddenBelow = 0; // pixels of the map under the on-screen keyboard
+    this.drawQueued = false;
+    this.elPick = document.getElementById('map-pick');
+    this.elPickName = document.getElementById('map-pick-name');
+    this.elPickSub = document.getElementById('map-pick-sub');
+    this.elPickGo = document.getElementById('map-pick-go');
+
     this.searchText = '';
     this.idleHint = ''; // the status line's text before a search
     this.searchHits = new Set(); // streets lit up by the search
@@ -724,6 +742,8 @@ class BahrainMapSystem {
     const on = (id, handler) => document.getElementById(id)?.addEventListener('click', handler);
     on('minimap-card', () => this.toggleFullMap(true));
     on('close-fullmap-btn', () => this.toggleFullMap(false));
+    on('map-pick-go', () => this.goToPick());
+    on('map-pick-close', () => this.dropPick());
     on('map-zoom-in', () => this.setView(this.viewCenterX, this.viewCenterZ, this.viewZoom * 1.45));
     on('map-zoom-out', () => this.setView(this.viewCenterX, this.viewCenterZ, this.viewZoom / 1.45));
     on('map-center-player', () => {
@@ -740,7 +760,17 @@ class BahrainMapSystem {
     });
 
     if (this.elSearchInput) {
-      this.elSearchInput.addEventListener('input', () => this.search(this.elSearchInput.value));
+      let typing = 0;
+      this.elSearchInput.addEventListener('input', () => {
+        clearTimeout(typing);
+        // A phone draws the map in a noticeable time: once per word rather than per letter
+        if (this.touch) typing = setTimeout(() => this.isFullMapOpen && this.search(this.elSearchInput.value), 220);
+        else this.search(this.elSearchInput.value);
+      });
+      // The keyboard's search key puts the keyboard away, which leaves the place found and its button
+      this.elSearchInput.addEventListener('keydown', (e) => {
+        if (this.touch && e.key === 'Enter') this.elSearchInput.blur();
+      });
     }
 
     window.addEventListener('keydown', (e) => {
@@ -754,20 +784,26 @@ class BahrainMapSystem {
     if (this.fullCanvas) {
       this.fullCanvas.style.touchAction = 'none';
       this.fullCanvas.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || !this.isFullMapOpen || this.panPointerId !== null) return;
+        if (e.button !== 0 || !this.isFullMapOpen) return;
+        if (this.panPointerId !== null) return this.startPinch(e);
+        this.touch = e.pointerType === 'touch' || e.pointerType === 'pen';
+        this.halted = !!this.motion?.glide; // a finger that stops a gliding map doesn't pick a place
+        this.motion = null;
+        if (this.touch) this.elSearchInput?.blur?.(); // puts the keyboard away
         this.panPointerId = e.pointerId;
+        this.panType = e.pointerType;
         this.fullCanvas.setPointerCapture(e.pointerId);
         this.isPanning = true;
-        this.dragMoved = false;
-        this.panStart.x = e.clientX;
-        this.panStart.y = e.clientY;
-        this.panStart.cx = this.viewCenterX;
-        this.panStart.cz = this.viewCenterZ;
+        this.startPan(e.clientX, e.clientY);
         if (this.fullCanvasWrap) this.fullCanvasWrap.classList.add('is-panning');
       });
 
       this.fullCanvas.addEventListener('pointermove', (e) => {
         if (!this.isFullMapOpen || !this.fullCanvas) return;
+        if (this.pinch?.points.has(e.pointerId)) {
+          e.preventDefault();
+          return this.movePinch(e);
+        }
         if (this.isPanning ? e.pointerId !== this.panPointerId : e.pointerType !== 'mouse') return;
         const rect = this.fullCanvas.getBoundingClientRect();
         const mx = e.clientX - rect.left;
@@ -777,8 +813,13 @@ class BahrainMapSystem {
           e.preventDefault();
           const dx = e.clientX - this.panStart.x;
           const dy = e.clientY - this.panStart.y;
-          if (Math.hypot(dx, dy) > 5) this.dragMoved = true;
-          this.setView(this.panStart.cx - dx / this.viewZoom, this.panStart.cz - dy / this.viewZoom);
+          if (Math.hypot(dx, dy) > (this.touch ? TAP_SLOP : 5)) this.dragMoved = true;
+          if (this.touch) {
+            this.trackFinger(e);
+            if (this.dragMoved) this.moveView(this.panStart.cx - dx / this.viewZoom, this.panStart.cz - dy / this.viewZoom);
+          } else {
+            this.setView(this.panStart.cx - dx / this.viewZoom, this.panStart.cz - dy / this.viewZoom);
+          }
           return;
         }
 
@@ -788,7 +829,9 @@ class BahrainMapSystem {
       });
 
       this.fullCanvas.addEventListener('pointerup', (e) => {
+        if (this.endPinch(e.pointerId)) return;
         if (e.pointerId !== this.panPointerId) return;
+        if (this.touch) return this.endTouch(e);
         const clicked = !this.dragMoved && Math.hypot(e.clientX - this.panStart.x, e.clientY - this.panStart.y) <= 5;
         this.cancelPan();
         if (clicked && this.isFullMapOpen && this.fullCanvas) {
@@ -805,7 +848,7 @@ class BahrainMapSystem {
       });
       for (const type of ['pointercancel', 'lostpointercapture']) {
         this.fullCanvas.addEventListener(type, (e) => {
-          if (e.pointerId === this.panPointerId) this.cancelPan();
+          if (!this.endPinch(e.pointerId) && e.pointerId === this.panPointerId) this.cancelPan();
         });
       }
       window.addEventListener('blur', () => this.cancelPan());
@@ -828,17 +871,214 @@ class BahrainMapSystem {
 
   /** Moves the full map: anywhere over Bahrain */
   setView(x, z, zoom = this.viewZoom) {
+    this.motion = null;
+    this.placeView(x, z, zoom);
+    this.renderFullMap();
+  }
+
+  placeView(x, z, zoom = this.viewZoom) {
     const b = mapLayers().bounds;
     this.viewCenterX = Math.max(b.minX, Math.min(b.maxX, x));
     this.viewCenterZ = Math.max(b.minZ, Math.min(b.maxZ, z));
     this.viewZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
-    this.renderFullMap();
+  }
+
+  /** setView() for a finger: several moves in one frame are drawn once */
+  moveView(x, z, zoom) {
+    this.placeView(x, z, zoom);
+    if (this.drawQueued) return;
+    this.drawQueued = true;
+    requestAnimationFrame(() => {
+      if (this.drawQueued) this.renderFullMap(); // unless update() has just done it
+    });
   }
 
   showBounds(b, margin, maxZoom = MAX_ZOOM) {
     const { w, h } = this.fullSize();
-    const zoom = Math.min(maxZoom, w / ((b.maxX - b.minX) * margin + 1), h / ((b.maxZ - b.minZ) * margin + 1));
-    this.setView((b.minX + b.maxX) * 0.5, (b.minZ + b.maxZ) * 0.5, zoom);
+    const visible = Math.max(80, h - this.hiddenBelow);
+    const zoom = Math.min(maxZoom, w / ((b.maxX - b.minX) * margin + 1), visible / ((b.maxZ - b.minZ) * margin + 1));
+    this.setView((b.minX + b.maxX) * 0.5, (b.minZ + b.maxZ) * 0.5 + this.hiddenBelow * 0.5 / Math.max(MIN_ZOOM, zoom), zoom);
+  }
+
+  // =========================================================================
+  // Fingers on the full map
+  // =========================================================================
+
+  startPan(x, y) {
+    this.dragMoved = false;
+    this.panStart = { x, y, cx: this.viewCenterX, cz: this.viewCenterZ };
+    this.trail = [{ x, y, t: 0 }];
+  }
+
+  /** Where the finger was in the last moment, the newest last: its speed when it lets go */
+  trackFinger(e) {
+    const t = e.timeStamp || 0;
+    this.trail = this.trail.filter((p) => p.t > t - 200);
+    this.trail.push({ x: e.clientX, y: e.clientY, t });
+  }
+
+  /** The world point under a point of the page */
+  pointAt(clientX, clientY) {
+    const rect = this.fullCanvas.getBoundingClientRect();
+    return this.screenToWorld(clientX - rect.left, clientY - rect.top, rect.width, rect.height);
+  }
+
+  /** The view that has the world point (x, z) under a point of the page at a zoom */
+  viewWith(x, z, clientX, clientY, zoom) {
+    const rect = this.fullCanvas.getBoundingClientRect();
+    return [x - (clientX - rect.left - rect.width * 0.5) / zoom, z - (clientY - rect.top - rect.height * 0.5) / zoom, zoom];
+  }
+
+  startPinch(e) {
+    if (this.pinch || !this.touch || this.panType !== e.pointerType) return;
+    this.fullCanvas.setPointerCapture(e.pointerId);
+    const first = this.trail.at(-1); // where the first finger is
+    const points = new Map([[this.panPointerId, { x: first.x, y: first.y }], [e.pointerId, { x: e.clientX, y: e.clientY }]]);
+    const [a, b] = [...points.values()];
+    this.pinch = { points, dist: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), zoom: this.viewZoom, ...this.pointAt((a.x + b.x) / 2, (a.y + b.y) / 2) };
+  }
+
+  /** What was between the fingers stays between them */
+  movePinch(e) {
+    const { points, dist, zoom, x, z } = this.pinch;
+    points.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const [a, b] = [...points.values()];
+    const z1 = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) / dist));
+    this.moveView(...this.viewWith(x, z, (a.x + b.x) / 2, (a.y + b.y) / 2, z1));
+  }
+
+  /** One finger of a pinch is lifted: the other one goes on panning. False if it wasn't one of them */
+  endPinch(id) {
+    if (!this.pinch?.points.has(id)) return false;
+    const { points } = this.pinch;
+    points.delete(id);
+    this.pinch = null;
+    const [[other, at]] = points;
+    this.panPointerId = other;
+    this.startPan(at.x, at.y);
+    this.dragMoved = true; // lifting it is no tap
+    if (this.fullCanvas.hasPointerCapture(id)) this.fullCanvas.releasePointerCapture(id);
+    this.moveView(this.viewCenterX, this.viewCenterZ);
+    return true;
+  }
+
+  /** The last finger is lifted: a tap, or a drag whose speed the map keeps for a moment */
+  endTouch(e) {
+    const from = this.trail[0], to = this.trail.at(-1), ms = Math.max(16, to.t - from.t);
+    const vx = (to.x - from.x) / ms, vy = (to.y - from.y) / ms; // pixels per ms
+    const rested = (e.timeStamp || 0) - to.t > 150;
+    const tapped = !this.dragMoved && !this.halted && Math.hypot(e.clientX - this.panStart.x, e.clientY - this.panStart.y) <= TAP_SLOP;
+    this.cancelPan();
+    if (!this.isFullMapOpen) return;
+    if (!tapped) {
+      const calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      if (this.dragMoved && !rested && !calm && Math.hypot(vx, vy) > 0.25) this.motion = { glide: true, vx, vy, t: performance.now() };
+      this.moveView(this.viewCenterX, this.viewCenterZ);
+      return;
+    }
+    const rect = this.fullCanvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+    if (mx < 0 || mx > rect.width || my < 0 || my > rect.height) return;
+    const last = this.lastTap, now = e.timeStamp || 0;
+    this.lastTap = { x: mx, y: my, t: now };
+    if (last && now - last.t < 400 && Math.hypot(mx - last.x, my - last.y) < 40) {
+      // Double tap: closer, about the finger; the first tap of it wasn't meant to pick a place
+      this.lastTap = null;
+      this.dropPick();
+      const to = Math.min(MAX_ZOOM, this.viewZoom * 2.2);
+      this.motion = { from: this.viewZoom, to, at: this.pointAt(e.clientX, e.clientY), x: e.clientX, y: e.clientY, t: performance.now() };
+      this.moveView(this.viewCenterX, this.viewCenterZ);
+      return;
+    }
+    this.tapMap(mx, my, rect);
+  }
+
+  /** Glides on after a drag, or zooms after a double tap */
+  stepMotion(now) {
+    const m = this.motion;
+    if (!m) return;
+    if (m.glide) {
+      const dt = Math.min(50, now - m.t);
+      m.t = now;
+      this.placeView(this.viewCenterX - m.vx * dt / this.viewZoom, this.viewCenterZ - m.vy * dt / this.viewZoom);
+      const drag = Math.exp(-dt / 260);
+      m.vx *= drag;
+      m.vy *= drag;
+      if (Math.hypot(m.vx, m.vy) < 0.03) this.motion = null;
+    } else {
+      const f = Math.min(1, (now - m.t) / 240), ease = 1 - (1 - f) ** 3;
+      const zoom = m.from * (m.to / m.from) ** ease;
+      this.placeView(...this.viewWith(m.at.x, m.at.z, m.x, m.y, zoom));
+      if (f === 1) this.motion = null;
+    }
+  }
+
+  /** Picks the landmark under the finger, or else the place there */
+  tapMap(mx, my, rect) {
+    let best = null, reach = 26;
+    for (const l of [...(this.viewZoom >= 0.06 ? LANDMARKS : []), ...FAR_LANDMARKS]) {
+      const d = Math.hypot((l.x - this.viewCenterX) * this.viewZoom + rect.width * 0.5 - mx, (l.z - this.viewCenterZ) * this.viewZoom + rect.height * 0.5 - my);
+      if (d < reach) { reach = d; best = l; }
+    }
+    const { x, z } = best || this.screenToWorld(mx, my, rect.width, rect.height);
+    // Out from under the panel that is about to show
+    const covered = my - (rect.height - PICK_HEIGHT);
+    if (covered > 0) this.placeView(this.viewCenterX, this.viewCenterZ + covered / this.viewZoom);
+    this.pick(x, z, best ? best.name : placeName(x, z));
+  }
+
+  /** Shows a place with a button that goes there. Until then it is where the GPS route leads */
+  pick(x, z, name) {
+    const fly = this.controllerManager.activeMode !== 'helicopter' && !inZone(x, z);
+    this.picked = { x, z, name, fly, waypoint: this.picked ? this.picked.waypoint : this.waypoint };
+    this.waypoint = { x, z, name };
+    if (this.elPick) {
+      const { x: px, z: pz } = this.controllerManager.getActiveEntity().position;
+      const metres = Math.hypot(x - px, z - pz);
+      const distance = metres < 950 ? `${Math.max(10, Math.round(metres / 10) * 10)} m away` : `${(metres / 1000).toFixed(metres < 9500 ? 1 : 0)} km away`;
+      const arabic = nearestRoads(x, z, 25)[0]?.road;
+      this.elPickName.textContent = name;
+      this.elPickSub.textContent = fly ? `${distance} · only by helicopter`
+        : arabic && arabic.arabic !== arabic.name ? `${distance} · \u2068${arabic.arabic}\u2069` : distance;
+      this.elPickGo.textContent = fly ? 'Fly here' : 'Go here';
+      this.elPick.hidden = false;
+      this.modal?.classList.add('has-pick');
+    }
+    this.renderFullMap();
+  }
+
+  dropPick(restore = true) {
+    if (!this.picked) return;
+    if (restore) this.waypoint = this.picked.waypoint;
+    this.picked = null;
+    if (this.elPick) this.elPick.hidden = true;
+    this.modal?.classList.remove('has-pick');
+    this.renderFullMap();
+  }
+
+  goToPick() {
+    const { picked } = this;
+    if (!picked) return;
+    if (picked.fly) this.onFly?.();
+    const { x, z } = this.landingPoint(picked);
+    this.waypoint = { x, z, name: picked.name };
+    this.dropPick(false);
+    this.onTeleport?.(x, z);
+    this.toggleFullMap(false);
+  }
+
+  /** What a search found, on a touch screen: with its button, a street by the point of it nearest to the middle of the view */
+  pickFound(name) {
+    if (this.searchPoint) return this.pick(this.searchPoint.x, this.searchPoint.z, name);
+    let best = null, bd = Infinity;
+    for (const s of this.searchHits) for (const r of s.roads) {
+      const { n, X, Z } = accessor(r.pts);
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot(X(i) - this.viewCenterX, Z(i) - this.viewCenterZ);
+        if (d < bd) { bd = d; best = { x: X(i), z: Z(i), name: s.name }; }
+      }
+    }
+    if (best) this.pick(best.x, best.z, best.name);
   }
 
   /** The place under the mouse, for the status line */
@@ -874,6 +1114,7 @@ class BahrainMapSystem {
     this.searchHits = new Set();
     this.searchPath = null;
     this.searchPoint = null;
+    if (this.touch) this.dropPick();
     if (!q) {
       if (this.elHoverInfo) this.elHoverInfo.textContent = this.idleHint;
       return this.renderFullMap();
@@ -896,6 +1137,7 @@ class BahrainMapSystem {
       found = streets.items.length > 1 ? `${streets.items.length} streets` : s.second ? `${s.name} · \u2068${s.second}\u2069` : s.name;
     }
     if (this.elHoverInfo) this.elHoverInfo.textContent = found || `Nothing called “${text.trim()}”`;
+    if (this.touch) this.elHoverInfo?.classList.toggle('is-shown', !found); // (what was found has a panel of its own)
 
     if (this.searchHits.size) {
       this.searchPath = new Path2D();
@@ -904,10 +1146,15 @@ class BahrainMapSystem {
         addLine(this.searchPath, r.pts);
         uniteBounds(b, boundsOf(r.pts));
       }
-      if (!this.searchPoint) return this.showBounds(b, 1.3, STREET_ZOOM);
+      if (!this.searchPoint) this.showBounds(b, 1.3, STREET_ZOOM);
     }
-    if (this.searchPoint) return this.setView(this.searchPoint.x, this.searchPoint.z, this.searchPoint.zoom);
-    this.renderFullMap();
+    if (this.searchPoint) {
+      const { x, z, zoom = this.viewZoom } = this.searchPoint;
+      this.setView(x, z + this.hiddenBelow * 0.5 / zoom, zoom);
+    } else if (!this.searchHits.size) {
+      return this.renderFullMap();
+    }
+    if (this.touch) this.pickFound(found);
   }
 
   /** The corner two street names stand for, joined by &, "and", "x", "/" or the Arabic "and": { x, z, zoom, streets } or null */
@@ -925,6 +1172,10 @@ class BahrainMapSystem {
 
   cancelPan() {
     const id = this.panPointerId;
+    for (const other of this.pinch?.points.keys() || []) {
+      if (other !== id && this.fullCanvas?.hasPointerCapture(other)) this.fullCanvas.releasePointerCapture(other);
+    }
+    this.pinch = null;
     this.panPointerId = null;
     this.isPanning = false;
     if (this.fullCanvasWrap) this.fullCanvasWrap.classList.remove('is-panning');
@@ -933,7 +1184,17 @@ class BahrainMapSystem {
 
   toggleFullMap(open) {
     this.isFullMapOpen = Boolean(open);
+    this.motion = null;
+    this.lastTap = null;
+    this.dropPick(false); // the route goes on leading to a place that was picked
     if (!this.isFullMapOpen) this.cancelPan();
+    // (before the first touch on the map itself)
+    this.touch = document.body?.classList.contains('touch-enabled') || false;
+    if (this.elSearchInput) {
+      this.searchPrompt ??= this.elSearchInput.placeholder;
+      this.elSearchInput.placeholder = this.touch ? 'Street, corner or place' : this.searchPrompt;
+      if (!this.isFullMapOpen && this.touch) this.elSearchInput.blur();
+    }
     if (this.onToggle) this.onToggle(this.isFullMapOpen);
     if (!this.modal) return;
     this.modal.classList.toggle('hidden', !this.isFullMapOpen);
@@ -957,6 +1218,11 @@ class BahrainMapSystem {
     this.fullDpr = dpr;
     this.fullCanvas.width = Math.max(1, Math.floor(w * dpr));
     this.fullCanvas.height = Math.max(1, Math.floor(h * dpr));
+    // Touch screens: a margin round the view, as far as 8 megapixels go, and room for the home bar under the scale bar
+    const phone = document.body?.classList.contains('touch-enabled');
+    this.overscan = phone ? Math.max(0, Math.min(OVERSCAN, (Math.sqrt(8e6 / (w * h * dpr * dpr)) - 1) / 2)) : 0;
+    const style = phone && this.modal && globalThis.getComputedStyle?.(this.modal);
+    this.scaleBarAt = style ? { longest: 72, left: 14 + (parseFloat(style.paddingLeft) || 0), bottom: 18 + (parseFloat(style.paddingBottom) || 0) } : undefined;
   }
 
   // Full map size in CSS pixels
@@ -1224,7 +1490,8 @@ class BahrainMapSystem {
     const px = ent.position.x;
     const pz = ent.position.z;
     // Ground-level radar shows ~900 m of the city; it zooms out as the camera climbs (helicopter)
-    const target = Math.max(0.05, RADAR_SCALE / (1 + Math.max(0, ent.position.y - 25) / 180));
+    const small = w < SMALL_RADAR;
+    const target = Math.max(0.05, (small ? RADAR_SCALE * 0.6 : RADAR_SCALE) / (1 + Math.max(0, ent.position.y - 25) / 180));
     this.miniScale += (target - this.miniScale) * 0.08;
     const scale = this.miniScale;
 
@@ -1257,7 +1524,7 @@ class BahrainMapSystem {
       const cv = new MapView(px, pz, scale, w * 2, h * 2, dpr);
       this.drawWorld(c.ctx, cv, true);
       cv.screen(c.ctx);
-      this.drawRoadLabels(c.ctx, cv, { fontPx: 9.5, maxLabels: 28, sameNameGap: 180 });
+      if (!small) this.drawRoadLabels(c.ctx, cv, { fontPx: 9.5, maxLabels: 28, sameNameGap: 180 });
     }
 
     // Nothing moved on the radar by a visible amount since the last frame drawn
@@ -1329,7 +1596,9 @@ class BahrainMapSystem {
   // 2. FULL-SCREEN INTERACTIVE MAP ([M])
   // =========================================================================
   renderFullMap() {
+    this.drawQueued = false;
     if (!this.fullCtx || !this.fullCanvas || !this.isFullMapOpen) return;
+    this.stepMotion(performance.now());
     const ctx = this.fullCtx;
     const dpr = this.fullDpr || 1;
     const { w, h } = this.fullSize();
@@ -1348,19 +1617,33 @@ class BahrainMapSystem {
     const fp = footprintLayers(this.allBlocks);
     const key = `${v.cx}|${v.cz}|${v.s}|${this.fullCanvas.width}|${this.fullCanvas.height}|${this.searchText}|${fp ? fp.version : 0}`;
     if (!this.fullStatic) this.fullStatic = document.createElement('canvas');
-    if (key !== this.fullStaticKey) {
+    // Drawing them takes a phone a noticeable time. While fingers move the map, touch screens shift and stretch the last
+    // drawing instead, which reaches `overscan` beyond the screen, and draw it anew once the map rests.
+    const margin = this.overscan || 0;
+    if (key !== this.fullStaticKey && !(margin && this.isMoving() && this.canStretch(v))) {
       this.fullStaticKey = key;
       const sc = this.fullStatic;
-      if (sc.width !== this.fullCanvas.width || sc.height !== this.fullCanvas.height) {
-        sc.width = this.fullCanvas.width;
-        sc.height = this.fullCanvas.height;
+      const sw = Math.round(this.fullCanvas.width * (1 + 2 * margin)), sh = Math.round(this.fullCanvas.height * (1 + 2 * margin));
+      if (sc.width !== sw || sc.height !== sh) {
+        sc.width = sw;
+        sc.height = sh;
       }
-      this.renderFullMapStatic(sc.getContext('2d'), v);
+      this.fullStaticView = margin ? new MapView(v.cx, v.cz, v.s, sw / dpr, sh / dpr, dpr) : v;
+      this.renderFullMapStatic(sc.getContext('2d'), this.fullStaticView);
     }
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.fullStatic, 0, 0);
+    if (margin) {
+      const d = this.fullStaticView, k = v.s / d.s;
+      ctx.fillStyle = MAP.water;
+      ctx.fillRect(0, 0, this.fullCanvas.width, this.fullCanvas.height);
+      ctx.drawImage(this.fullStatic, dpr * (v.toX(d.cx) + (w - d.w * k) * 0.5), dpr * (v.toY(d.cz) + (h - d.h * k) * 0.5), dpr * d.w * k, dpr * d.h * k);
+      v.screen(ctx);
+      if (!this.picked) this.drawScaleBar(ctx, v, this.scaleBarAt); // (its panel lies there)
+    } else {
+      ctx.drawImage(this.fullStatic, 0, 0);
+    }
     v.screen(ctx);
 
     // GPS route on the full map
@@ -1388,8 +1671,23 @@ class BahrainMapSystem {
     ctx.restore();
   }
 
+  /** Moved by fingers or by itself at the moment */
+  isMoving() {
+    return !!(this.motion || this.pinch || (this.touch && this.isPanning && this.dragMoved));
+  }
+
+  /** Whether the last drawing of the map can stand in for the view v for a moment: sharp enough, and covering most of it */
+  canStretch(v) {
+    const d = this.fullStaticView;
+    if (!d) return false;
+    const k = v.s / d.s, spare = 0.12; // share of the screen that may stay blank at an edge
+    return k > 0.62 && k < 2.6 &&
+      Math.abs(v.toX(d.cx)) < (d.w * k - v.w) * 0.5 + v.w * spare && Math.abs(v.toY(d.cz)) < (d.h * k - v.h) * 0.5 + v.h * spare;
+  }
+
   renderFullMapStatic(ctx, v) {
     const { w, h, s } = v;
+    const enlarge = this.overscan ? 1.15 : 1; // larger names on the small screens held in a hand
     ctx.save();
     // 1. The sea
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1404,7 +1702,7 @@ class BahrainMapSystem {
 
     // 3. Landmark pins & their names (placed first: their boxes keep the other names clear). On a map of the whole
     //    country, the ones in and around the capital would lie on top of each other and leave no room for its name.
-    ctx.font = `700 11px ${FONT}`;
+    ctx.font = `700 ${11 * enlarge}px ${FONT}`;
     const placed = [];
     const pins = [];
     for (const lm of [...(s >= 0.06 ? LANDMARKS : []), ...FAR_LANDMARKS]) {
@@ -1444,7 +1742,7 @@ class BahrainMapSystem {
     // (Manama gives way to its neighbourhoods)
     for (const t of TOWNS) if (!t.small && s < (inZone(t.x, t.z) ? CURB_ZOOM : 0.3)) areaName(t, `700 12.5px ${FONT}`, towns, '2px');
 
-    ctx.font = `700 11px ${FONT}`;
+    ctx.font = `700 ${11 * enlarge}px ${FONT}`;
     for (const p of pins) {
       const labelW = this.textWidth(ctx, p.text) + 6;
       // right of the pin, or left of it where that's taken
@@ -1464,15 +1762,15 @@ class BahrainMapSystem {
     }
     if (s >= CURB_ZOOM && s <= 1.2) {
       for (const d of DISTRICTS) {
-        if (!pins.some((p) => p.text === d.name)) areaName(d, `700 10.5px ${FONT}`, districts, '1.8px');
+        if (!pins.some((p) => p.text === d.name)) areaName(d, `700 ${10.5 * enlarge}px ${FONT}`, districts, '1.8px');
       }
     }
 
     // 5. Street names along their real course (collision-free at all zoom levels)
-    const fontPx = Math.max(9, Math.min(12, Math.round(9.5 * Math.sqrt(Math.max(s, 0.4)))));
+    const fontPx = Math.round(enlarge * Math.max(9, Math.min(12, Math.round(9.5 * Math.sqrt(Math.max(s, 0.4))))));
     this.drawRoadLabels(ctx, v, { fontPx, maxLabels: 420, sameNameGap: 300, placed, bilingual: s >= 0.9 });
 
-    ctx.font = `700 11px ${FONT}`;
+    ctx.font = `700 ${11 * enlarge}px ${FONT}`;
     for (const { lx, ly, text, side } of pins) {
       if (!side && s < 0.05) continue; // no room for its name either: just a crowd of dots
       ctx.fillStyle = MAP.halo;
@@ -1504,18 +1802,18 @@ class BahrainMapSystem {
       ctx.stroke();
     }
 
-    // 7. Scale bar; the compass sits with the map controls (index.html)
-    this.drawScaleBar(ctx, v);
+    // 7. Scale bar (drawn over the stretched map on touch screens); the compass sits with the map controls (index.html)
+    if (!this.overscan) this.drawScaleBar(ctx, v);
     ctx.restore();
   }
 
-  drawScaleBar(ctx, v) {
-    const target = 120 / v.s; // metres in ~120 px
+  drawScaleBar(ctx, v, { left = 24, bottom = 26, longest = 120 } = {}) {
+    const target = longest / v.s; // metres in ~120 px
     const pow = Math.pow(10, Math.floor(Math.log10(target)));
     const step = [1, 2, 5, 10].map((m) => m * pow).filter((m) => m <= target).pop() || pow;
     const len = step * v.s;
-    const x0 = -v.w * 0.5 + 24;
-    const y0 = v.h * 0.5 - 26;
+    const x0 = -v.w * 0.5 + left;
+    const y0 = v.h * 0.5 - bottom;
     const label = step >= 1000 ? `${step / 1000} km` : `${step} m`;
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';

@@ -285,3 +285,58 @@ test('the follow cameras keep their distance at speed and widen their field of v
     assert.equal(h.camera.camera.fov, 50);
   }
 });
+
+// Where the camera sees a point: x & y from the middle of the screen in halves of its width & height, y down
+function onScreen(camera, [x, y, z]) {
+  const { position: p, target: t, fov, aspect } = camera;
+  const unit = (v) => { const l = Math.hypot(...v); return v.map((c) => c / l); };
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const f = unit([t.x - p.x, t.y - p.y, t.z - p.z]), r = unit(cross(f, [0, 1, 0])), u = cross(r, f), d = [x - p.x, y - p.y, z - p.z];
+  const k = Math.tan(fov * Math.PI / 360) * dot(d, f);
+  return { x: dot(d, r) / (k * aspect), y: -dot(d, u) / k };
+}
+
+test('on a phone held upright the car leaves the street in view and stands above the controls', () => {
+  for (const [width, height] of [[393, 852], [393, 659], [320, 568]]) {
+    for (const speed of [0, 25]) {
+      const h = cameraHarness();
+      h.entity.speed = speed;
+      h.camera.onResize(width, height);
+      for (let i = 0; i < 400; i++) h.camera.update(1 / 60, i / 60);
+      const { x: px, y: py, z: pz } = h.entity.position;
+      const rear = [-1, 1].map((side) => onScreen(h.camera.camera, [px + side * 0.95, py, pz - 2.45]));
+      assert.ok(Math.abs(rear[1].x - rear[0].x) / 2 < 0.6, `${width}x${height}: the car is ${Math.abs(rear[1].x - rear[0].x) / 2} of the width`);
+      const bottom = (1 + rear[0].y) / 2;
+      assert.ok(bottom > 0.65 && bottom < 0.8, `${width}x${height} at ${speed} m/s: it stands ${bottom} of the way down`);
+      const roof = onScreen(h.camera.camera, [px, py + 1.6, pz]);
+      assert.ok(roof.y > -0.2, 'the road ahead stays in view over its roof');
+    }
+  }
+});
+
+test('screens wider than high keep the same views, and turning the phone changes over', () => {
+  const views = [[1600, 900], [852, 393], [1080, 810], [1100, 950]].map(([width, height]) => {
+    const h = cameraHarness();
+    h.camera.onResize(width, height);
+    return ['chase', 'action', 'pov', 'drone'].map((preset) => {
+      h.camera.setCameraPreset(preset, true);
+      h.camera.update(1 / 60, 1);
+      const { position: p, target: t, fov } = h.camera.camera;
+      return [p.x, p.y, p.z, t.x, t.y, t.z, fov];
+    });
+  });
+  for (const view of views) assert.deepEqual(view, views[0]);
+  assert.deepEqual(views[0].map((v) => v[6]), [56, 60, 68, 50]);
+
+  const h = cameraHarness();
+  h.camera.update(1 / 60, 0);
+  const wide = h.camera.camera.position.z;
+  h.camera.onResize(393, 852);
+  for (let i = 0; i < 200; i++) h.camera.update(1 / 60, i / 60);
+  assert.ok(h.camera.camera.position.z < wide - 1, 'further back when held upright');
+  h.camera.onResize(852, 393);
+  for (let i = 0; i < 300; i++) h.camera.update(1 / 60, i / 60);
+  assert.ok(Math.abs(h.camera.camera.position.z - wide) < 1e-6);
+  assert.equal(h.camera.camera.fov, 56);
+});

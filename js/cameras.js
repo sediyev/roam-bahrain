@@ -28,6 +28,20 @@ const CAMERA_PRESETS = [
 const SPEED_FOV = 0.35;
 const SPEED_FOV_MAX = 14;
 
+// A phone held upright. The field of view is a vertical one, so on a tall, narrow screen the car would fill the width
+// (and reach under the controls), with little left of the street. From UPRIGHT.from (wider screens keep the views above
+// exactly) down to UPRIGHT.to, width over height, the cameras ease into views of their own: further back, a wider field of
+// view, and tilted so that the player stands `feet` of the way down the screen, above the thumbs.
+const UPRIGHT = {
+  from: 1.15, to: 0.5,
+  chase: { fov: 11, distance: 1.5, height: 1.15, feet: 0.76 },
+  action: { fov: 10, distance: 2.1, side: 0.95, height: 0.75, feet: 0.755 },
+  pov: { fov: 14 },
+  scenic: { fov: 9 }
+};
+// Metres from the middle of each to what is nearest to a camera behind it
+const REAR = { person: 0.25, car: 2.45, cyclist: 0.9, helicopter: 3 };
+
 class CameraSystem {
   constructor(domElement, controllerManager) {
     this.domElement = domElement;
@@ -128,7 +142,7 @@ class CameraSystem {
     const preset = CAMERA_PRESETS.find((p) => p.id === presetId);
     if (!preset) return;
     this.activePresetId = preset.id;
-    this.camera.fov = preset.fov;
+    this.camera.fov = preset.fov + this.uprightFov(preset);
     this.camera.updateProjectionMatrix();
     if (snapImmediately) {
       this.initialized = false;
@@ -176,6 +190,25 @@ class CameraSystem {
     this.camera.updateProjectionMatrix();
   }
 
+  /** 0 on any screen about as wide as high or wider, up to 1 on a phone held upright */
+  get upright() {
+    return Math.max(0, Math.min(1, (UPRIGHT.from - this.camera.aspect) / (UPRIGHT.from - UPRIGHT.to)));
+  }
+
+  uprightFov(preset) {
+    return this.upright * (UPRIGHT[preset.id] || UPRIGHT.scenic).fov;
+  }
+
+  /**
+   * How high to look at `ahead` metres past the entity, seen from `back` metres behind it at height y, for its rear to
+   * stand on the line `feet` of the way down the screen
+   */
+  uprightLook(entity, y, back, ahead, feet) {
+    const down = Math.atan2(y - entity.position.y, Math.max(1, back - (REAR[entity.type] ?? 1)));
+    const pitch = down - Math.atan((2 * feet - 1) * Math.tan(this.camera.fov * Math.PI / 360));
+    return y - Math.tan(pitch) * (back + ahead);
+  }
+
   update(dt, elapsed) {
     const entity = this.controllerManager.getActiveEntity();
     const desiredPos = this._desiredPos;
@@ -196,17 +229,21 @@ class CameraSystem {
     const preset = this.getActivePreset();
     const speedFov = this.activePresetId === 'chase' || this.activePresetId === 'action'
       ? Math.min(SPEED_FOV_MAX, this.smoothedSpeed * SPEED_FOV) : 0;
-    if (Math.abs(this.camera.fov - (preset.fov + speedFov)) > 0.02) {
-      this.camera.fov = preset.fov + speedFov;
+    const fov = preset.fov + this.uprightFov(preset) + speedFov;
+    if (Math.abs(this.camera.fov - fov) > 0.02) {
+      this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
     }
 
     const totalYaw = entity.heading + this.orbitYawOffset;
+    const upright = this.upright, tall = UPRIGHT[this.activePresetId];
 
     switch (this.activePresetId) {
       case 'chase': {
-        const dist = entity.chaseDistance * this.zoomMultiplier;
-        const height = entity.chaseHeight * this.zoomMultiplier + Math.sin(this.orbitPitchOffset) * dist * 0.85;
+        // (someone on foot or on a bicycle is narrow enough to stay closer to)
+        const back = (tall.distance - 1) * (entity.type === 'person' || entity.type === 'cyclist' ? 0.4 : 1);
+        const dist = entity.chaseDistance * this.zoomMultiplier * (1 + back * upright);
+        const height = entity.chaseHeight * this.zoomMultiplier * (1 + (tall.height - 1) * upright) + Math.sin(this.orbitPitchOffset) * dist * 0.85;
         const horizDist = Math.cos(this.orbitPitchOffset) * dist;
 
         desiredPos.set(
@@ -223,13 +260,14 @@ class CameraSystem {
           entity.position.y + entity.cameraTargetOffset.y + lookUpBias,
           entity.position.z + Math.cos(totalYaw) * 5.2
         );
+        if (upright) desiredLook.y += (this.uprightLook(entity, desiredPos.y, horizDist, 5.2, tall.feet) - desiredLook.y) * upright;
         break;
       }
 
       case 'action': {
-        const sideOffset = entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95);
-        const backDist = entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8);
-        const lowY = entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92;
+        const sideOffset = (entity.type === 'car' ? 2.65 : (entity.type === 'helicopter' ? 4.2 : 0.95)) * (1 + (tall.side - 1) * upright);
+        const backDist = (entity.type === 'car' ? 3.6 : (entity.type === 'helicopter' ? 8.5 : 2.8)) * (1 + (tall.distance - 1) * upright);
+        const lowY = (entity.type === 'helicopter' ? entity.position.y + 1.2 : entity.position.y + 0.92) + tall.height * upright;
 
         desiredPos.set(
           entity.position.x - Math.sin(entity.heading) * backDist + Math.cos(entity.heading) * sideOffset,
@@ -241,6 +279,7 @@ class CameraSystem {
           entity.position.y + 1.05,
           entity.position.z + Math.cos(entity.heading) * 3.2
         );
+        if (upright) desiredLook.y += (this.uprightLook(entity, desiredPos.y, backDist, 3.2, tall.feet) - desiredLook.y) * upright;
         break;
       }
 
