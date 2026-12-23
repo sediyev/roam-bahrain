@@ -9,6 +9,7 @@ import { getLocationLabel, isTypingInField, nearestRoads, ROADS, TELEPORT_LOCATI
 import { buildCityGrid } from './city-grid.js';
 import { buildCountry } from './country.js';
 import { buildCityBlocks } from './buildings.js';
+import { buildLandmarks } from './landmarks.js';
 import { buildStreetDetails } from './street-details.js';
 import { createTrafficSystem } from './traffic.js';
 import { buildTrafficSignals } from './traffic-signals.js';
@@ -131,8 +132,9 @@ async function initApp() {
   markInit('country');
   await showLoadingStage('Generating building footprints and facades...', 'blocks');
   const cityBlocks = buildCityBlocks(scene, []);
+  const landmarks = buildLandmarks(scene);
   markInit('blocks');
-  const allColliders = [...cityBlocks.colliders, ...cityGrid.colliders];
+  const allColliders = [...cityBlocks.colliders, ...landmarks.colliders, ...cityGrid.colliders];
 
   await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
   const streetDetails = buildStreetDetails(scene, allColliders);
@@ -215,7 +217,7 @@ async function initApp() {
   // City-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['CityGrid', 'CityBlocks', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
+  const cullingRoots = ['CityGrid', 'CityBlocks', 'Landmarks', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
@@ -744,6 +746,7 @@ async function initApp() {
     }
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
+    landmarks.update(elapsed, cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     colorGrade.update();

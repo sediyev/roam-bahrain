@@ -1,2 +1,9 @@
 # Buildings whose look is known from photographs: style and tint as in js/building-styles.js, for every part of the building at that point
 lat,lon,style,tint,name
+26.239504,50.581114,landmark,0,"World Trade Center, west tower"
+26.239813,50.581697,landmark,0,"World Trade Center, east tower"
+26.239722,50.581345,landmark,0,"World Trade Center, entrance hall"
+26.233946,50.575460,landmark,0,"Bab Al Bahrain, west of the street"
+26.234108,50.575800,landmark,0,"Bab Al Bahrain, east of the street"
+26.237473,50.572798,landmark,0,"Financial Harbour, west tower"
+26.238066,50.574101,landmark,0,"Financial Harbour, east tower"
