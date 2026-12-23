@@ -273,6 +273,7 @@ def build_zone(args):
 
     # Everything one can stand or drive on, as one outline
     solid = unary_union([land, deck, piers.buffer(0.4)]).buffer(0.3, join_style='mitre').buffer(-0.3, join_style='mitre').intersection(zone)
+    solid = unary_union([Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area > 6]) for p in polygons(solid)]) # gaps between outlines
 
     # Blocks: land and piers between the roads
     green = unary_union(shape(pick('land_use', 'park', 'garden', 'grass', 'flowerbed', 'plant_nursery') + pick('land', 'grass', 'wood', 'forest', 'scrub')))
@@ -394,7 +395,7 @@ def build_zone(args):
            'zone': {'minX': round(x0, 1), 'maxX': round(x1, 1), 'minZ': round(z0, 1), 'maxZ': round(z1, 1)},
            'land': [rings(p) for p in polygons(land.simplify(0.3)) if p.area > 40],
            'decks': [rings(p) for p in decks],
-           'ground': [rings(p) for p in polygons(solid.simplify(0.3)) if p.area > 40],
+           'ground': [rings(p) for p in polygons(solid.simplify(0.3)) if p.area > 20],
            'blocks': blocks, 'grounds': grounds, 'roads': roads,
            'roadGraph': {'nodes': nodes, 'links': out, 'names': list(names)},
            'signals': [flat([P[i]]) for i in signals], 'crossings': crossing,

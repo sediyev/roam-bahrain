@@ -360,18 +360,48 @@ function roadsideArrival(x, z, { to = null, minRank = 5, minWidth = 7 } = {}) {
   const right = best.dir === 0 ? 1.8 : 0;
   return { x: best.px - dz * right, z: best.pz + dx * right, heading: Math.atan2(dx, dz), name: best.name };
 }
-const arriveAt = (id, from) => {
+/**
+ * Arrive on a street with the landmark ahead rather than abreast: of the lane positions around it, the one that sees it
+ * best, slightly to a side, from a distance that suits its height.
+ */
+function arriveAt(id) {
   const l = LANDMARK_BY_ID.get(id);
-  return roadsideArrival(from ? from.x : l.x, from ? from.z : l.z, { to: l });
-};
+  const { nodes, links, names } = GEO.roadGraph;
+  const ideal = Math.max(l.w, l.d) / 2 + Math.min(210, 35 + l.h * 0.8);
+  let best = null, least = Infinity;
+  for (const [a, b, name, width, lanes, dir, inner] of links) {
+    if (width < 7 || !lanes) continue;
+    const pts = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      const [ax, az, bx, bz] = pts.slice(i, i + 4);
+      const len = Math.hypot(bx - ax, bz - az);
+      if (len < 24 || Math.hypot(ax - l.x, az - l.z) > ideal * 2 + len) continue;
+      for (const sign of [1, -1]) {
+        if (dir && sign !== dir) continue;
+        const dx = ((bx - ax) / len) * sign, dz = ((bz - az) / len) * sign;
+        for (let s = 10; s <= len - 10; s += 12) {
+          const x = ax + ((bx - ax) / len) * s, z = az + ((bz - az) / len) * s;
+          const d = Math.hypot(l.x - x, l.z - z);
+          const off = Math.acos(Math.max(-1, Math.min(1, ((l.x - x) * dx + (l.z - z) * dz) / d)));
+          const score = Math.abs(off - 0.3) * 1.6 + Math.abs(d - ideal) / ideal + (width < 9 ? 0.15 : 0);
+          if (score >= least || !onGround(x, z, 8)) continue;
+          least = score;
+          const right = dir === 0 ? 1.8 : 0;
+          best = { x: x - dz * right, z: z + dx * right, heading: Math.atan2(dx, dz), name: names[name] };
+        }
+      }
+    }
+  }
+  return best || roadsideArrival(l.x, l.z, { to: l });
+}
 const TELEPORT_LOCATIONS = {
-  bab: arriveAt('bab', { x: 0, z: -70 }),
-  bwtc: arriveAt('bwtc', { x: 560, z: -520 }),
+  bab: arriveAt('bab'),
+  bwtc: arriveAt('bwtc'),
   harbour: arriveAt('bfh_east'),
-  bahrainbay: arriveAt('fourseasons', { x: 420, z: -1880 }),
-  avenues: arriveAt('avenues'),
-  museum: arriveAt('museum'),
-  souq: arriveAt('goldcity'),
+  bahrainbay: arriveAt('fourseasons'),
+  avenues: roadsideArrival(870, -990), // too long a building to stand back from
+  museum: roadsideArrival(2050, -690, { to: LANDMARK_BY_ID.get('museum') }),
+  souq: roadsideArrival(-315, 118, { to: LANDMARK_BY_ID.get('goldcity') }), // the one street with a clear view of it
   diplomatic: roadsideArrival(1290, -800),
   reef: roadsideArrival(-800, -900),
   corniche: roadsideArrival(2300, 300)

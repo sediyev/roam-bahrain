@@ -799,13 +799,16 @@ const TREE_CELL_SIZE = 200;
 const LOD_NEAR = 105; // full detail within (m)
 const LOD_MID = 420; // coarse cards & branches within; whole-crown cards beyond
 const LOD_HYSTERESIS = 6;
-// Draw distance per tier (0 park & plaza, 1 avenue & esplanade, 2 cross-street); at street level everything beyond
+// Draw distance per tier (0 parks and lawns, 1 main roads, 2 narrow streets); at street level everything beyond
 // LOW_CUTOFF is behind the buildings anyway
 const MAX_DIST = [3000, 1600, 950];
 const LOW_CUTOFF = 1150;
 
-// Placement checks run once, against nearby buildings and bridge structures.
-function createTreeClearance(colliders) {
+/**
+ * Placement check against `colliders`: returns a function telling whether a box { min, max } is clear of them all, by
+ * their real outlines.
+ */
+function createClearance(colliders) {
   const cellSize = 64;
   const cells = new Map();
   for (const c of colliders) {
@@ -843,11 +846,12 @@ function createTreeClearance(colliders) {
 }
 
 /**
- * Builds the instanced tree field for `sites` ({ x, y, z, scale, species, yaw?, sx?, sz?, tier? }). Call
- * `update(cameraPosition)` from the frame loop to keep each tree's level of detail up to date. Returns
+ * Builds the instanced tree field for `sites` ({ x, y, z, scale, species, yaw?, sx?, sz?, tier? }), leaving out those
+ * whose crown would reach into a collider; `start`: where the first view is. Call `update(cameraPosition)` from the
+ * frame loop to keep each tree's level of detail up to date. Returns
  * { group, material, atlas, sites (accepted placements), update(cameraPosition) }.
  */
-function createTreeField(_scene, sites, colliders = []) {
+function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
   const group = new THREE.Group();
   group.name = 'Trees';
   const atlas = createLeafAtlas();
@@ -855,7 +859,7 @@ function createTreeField(_scene, sites, colliders = []) {
 
   // Geometries: [species][variant][lod]
   const geos = SPECIES.map((_, s) => [0, 1].map((v) => buildTreeGeometries(s, v, atlas.tileMeters)));
-  const clearOfBuildings = createTreeClearance(colliders);
+  const clearOfBuildings = createClearance(colliders);
   const treeBounds = geos.map((variants) => variants.map((levels) => {
     const bounds = new THREE.Box3();
     for (const g of levels) bounds.union(g.boundingBox);
@@ -1196,8 +1200,8 @@ function createTreeField(_scene, sites, colliders = []) {
     return changed;
   }
 
-  // Levels for the start-up view (Midtown, 5th Ave), so the precompile pass sees the tree meshes
-  update(new V3(0, 10, 140));
+  // Levels for the view at the start, so the precompile pass sees the tree meshes
+  update(new V3(start.x, 10, start.z));
 
   // Precompile one visible representative per geometry; the other cells use exactly the same pipeline.
   for (const type of types) {
@@ -1220,4 +1224,4 @@ function createTreeField(_scene, sites, colliders = []) {
   return { group, material, atlas, update, meshes: instanced, stats, sites: plantedSites };
 }
 
-export { createTreeField, createLeafAtlas, buildTreeGeometries, SPECIES as TREE_SPECIES };
+export { createTreeField, createClearance, createLeafAtlas, buildTreeGeometries, SPECIES as TREE_SPECIES };

@@ -351,7 +351,7 @@ const threeStub = {
   NoColorSpace: ''
 };
 
-const { createTreeField } = loadModule(treesSource, {
+const { createTreeField, createClearance } = loadModule(treesSource, {
   imports: {
     'three/webgpu': threeStub,
     './tsl-materials.js': { createTreeMaterial: () => ({ name: 'TreeMat' }) },
@@ -440,7 +440,7 @@ function makeBruteForceOracle(sites) {
     return out;
   }
 
-  update(new Vector3(0, 10, 140));
+  update(new Vector3(0, 10, 140)); // the start view given to createTreeField() below
   return { update, totalsByLod };
 }
 
@@ -459,7 +459,7 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     });
   }
 
-  const field = createTreeField({}, sites, []);
+  const field = createTreeField({}, sites, [], { x: 0, z: 140 });
   const oracle = makeBruteForceOracle(sites);
   assert.equal(field.stats.trees, sites.length);
 
@@ -476,7 +476,7 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     return out;
   };
 
-  assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), 'initial Midtown warmup view matches oracle');
+  assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), 'the start view matches the oracle');
 
   // Exercise micro-steps (<4m), street walks across hysteresis bands, altitude climbs (y<40 <-> y>=40), and teleports
   const trajectory = [
@@ -490,10 +490,10 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     new Vector3(180, 38.0, -320), // just below y=40 low cutoff
     new Vector3(180, 44.0, -320), // cross y=40 to aloft MAX_DIST
     new Vector3(180, 210.0, -320),
-    new Vector3(-750, 2.5, 4200), // teleport to Financial District
-    new Vector3(-4000, 120.0, 14000), // far over Upper Bay: all cells hidden (uniformLod = 255)
+    new Vector3(-750, 2.5, 4200), // teleport across the city
+    new Vector3(-4000, 120.0, 14000), // far out at sea: all cells hidden (uniformLod = 255)
     new Vector3(-4020, 120.0, 14020), // move while all cells hidden: 100% O(cells) fast-skip
-    new Vector3(0, 12.0, -2400) // teleport back into Central Park
+    new Vector3(0, 12.0, -2400) // teleport back among the trees
   ];
   for (let step = 0; step < 30; step++) {
     trajectory.push(new Vector3(Math.sin(step * 0.4) * 350, step % 9 === 0 ? 65 : 3.5, -2400 + step * 85));
@@ -505,4 +505,20 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
     assert.equal(gotChanged, wantChanged, `changed flag mismatch at (${pos.x}, ${pos.y}, ${pos.z})`);
     assert.deepEqual(fieldTotalsByLod(), oracle.totalsByLod(), `LOD counts mismatch at (${pos.x}, ${pos.y}, ${pos.z})`);
   }
+});
+
+test('trees are left out where their crown would reach into a building, judged by its real outline', () => {
+  const box = { minX: 20, maxX: 40, minZ: 20, maxZ: 40, maxY: 15 };
+  const corner = { x: 40, z: 40 }, cut = [{ x: 20, z: 40 }, { x: 40, z: 20 }, corner]; // the half beyond the diagonal
+  const triangle = { ...box, polygon: { outer: cut, holes: [] } };
+  const near = { x: 23, y: 0.2, z: 23, scale: 0.4, species: 0 };
+  const sites = [near, { x: 36, y: 0.2, z: 36, scale: 0.4, species: 0 }, { x: 80, y: 0.2, z: 80, scale: 0.4, species: 1 }];
+  assert.deepEqual([...createTreeField({}, sites, [box]).sites], [sites[2]]);
+  assert.deepEqual([...createTreeField({}, sites, [triangle]).sites], [near, sites[2]]);
+
+  const clear = createClearance([triangle]);
+  const at = (x, z, y = 0.3) => clear({ min: { x: x - 0.5, y, z: z - 0.5 }, max: { x: x + 0.5, y: y + 8, z: z + 0.5 } });
+  assert.equal(at(24, 24), true);
+  assert.equal(at(36, 36), false);
+  assert.equal(at(36, 36, 16), true, 'above the roof');
 });

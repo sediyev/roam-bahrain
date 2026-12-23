@@ -4,18 +4,42 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
-const source = readFileSync(join(__dirname, '../js/nyc-map.js'), 'utf8');
+const source = readFileSync(join(__dirname, '../js/bahrain-map.js'), 'utf8');
+
+class Path2D {
+  rings = [];
+  moveTo(x, z) { this.rings.push([[x, z]]); }
+  lineTo(x, z) { this.rings.at(-1).push([x, z]); }
+  closePath() {}
+}
+
+// An empty map, 20 km wide, for the tests of the viewport and its input
+const square = (r) => [-r, -r, r, -r, r, r, -r, r];
+const EMPTY = {
+  './bahrain-geodata.js': { GEO: { roadGraph: { nodes: [], links: [] } } },
+  './country-geodata.js': { COUNTRY: { cell: 1000, cells: [], land: [[square(10000)]], roads: [] } },
+  './city-config.js': {
+    ZONE: { minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 },
+    GROUND: [], BLOCKS: [], GROUNDS: [], ROADS: [], DISTRICTS: [], LANDMARKS: [], FAR_LANDMARKS: [],
+    clampToGround: (x, z) => ({ x, z }),
+    nearestRoads: () => [],
+    getLocationLabel: (x, z) => `${x}, ${z}`,
+    isTypingInField: () => false
+  }
+};
+// The real zone in a country that is one big rectangle around it
+const REAL = {
+  './country-geodata.js': { COUNTRY: { cell: 1000, cells: [], land: [[[-25000, -11000, 25000, -11000, 25000, 60000, -25000, 60000]]], roads: [] } }
+};
+test.before(async () => {
+  REAL['./city-config.js'] = await import('../js/city-config.js');
+  REAL['./bahrain-geodata.js'] = await import('../js/bahrain-geodata.js');
+});
 
 test('surveyed building courtyards remain holes in the map footprint layer', () => {
-  class Path2D {
-    rings = [];
-    moveTo(x, z) { this.rings.push([[x, z]]); }
-    lineTo(x, z) { this.rings.at(-1).push([x, z]); }
-    closePath() {}
-  }
   const { footprintLayers } = loadModule(source + '\nexport { footprintLayers };', {
     globals: { Path2D },
-    imports: { './nyc-geodata.js': { GEO: {} }, './city-config.js': { ROADS: [] } }
+    imports: EMPTY
   });
   const ring = (x0, z0, x1, z1) => [{ x: x0, z: z0 }, { x: x1, z: z0 }, { x: x1, z: z1 }, { x: x0, z: z1 }];
   const layers = footprintLayers([{ footprints: [{ h: 120, pts: ring(0, 0, 20, 20), holes: [ring(5, 5, 15, 15)] }] }]);
@@ -30,11 +54,8 @@ test('surveyed building courtyards remain holes in the map footprint layer', () 
 for (const [width, height, dpr] of [[500, 300, 1], [320, 180, 1.5], [1920, 1080, 2]]) {
   test(`map clicks match rendered world positions at ${width}x${height}, DPR ${dpr}`, () => {
     const window = { innerWidth: width, innerHeight: height, devicePixelRatio: dpr };
-    const { NYCMapSystem } = loadModule(source, {
-      globals: { window, performance: { now: () => 0 } },
-      imports: { './nyc-geodata.js': { GEO: {} }, './city-config.js': { ROADS: [] } }
-    });
-    const map = Object.create(NYCMapSystem.prototype);
+    const { BahrainMapSystem } = loadModule(source, { globals: { window, performance: { now: () => 0 } }, imports: EMPTY });
+    const map = Object.create(BahrainMapSystem.prototype);
     // Capture the production render viewport; drawing primitives are irrelevant to coordinate conversion.
     const context = new Proxy({}, { get: () => () => {} });
     let view;
@@ -88,7 +109,7 @@ function classList() {
   };
 }
 
-function mapHarness() {
+function mapHarness({ imports = EMPTY, activeMode = 'car', position = { x: 1000, z: 2000 } } = {}) {
   const window = { ...eventTarget(), innerWidth: 200, innerHeight: 200 };
   const canvas = {
     ...eventTarget(), style: {}, clientWidth: 200, clientHeight: 200,
@@ -116,27 +137,17 @@ function mapHarness() {
     captured.delete(id);
     canvas.dispatch('lostpointercapture', { pointerId: id });
   };
-  const config = {
-    ROADS: [], BLOCKS: [], NYC_LANDMARKS: [],
-    ISLAND_BOUNDS: { minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 },
-    getIslandBoundsAtZ: () => ({ westX: -10000, eastX: 10000 }),
-    getLocationLabel: (x, z) => `${x}, ${z}`,
-    isTypingInField: () => false
-  };
-  const { NYCMapSystem } = loadModule(source, {
-    globals: { window, document },
-    imports: { './nyc-geodata.js': { GEO: { frame: {} } }, './city-config.js': config }
-  });
+  const { BahrainMapSystem } = loadModule(source, { globals: { window, document, Path2D }, imports });
   const teleports = [], toggles = [];
-  const map = new NYCMapSystem({
-    controllerManager: { getActiveEntity: () => ({ position: { x: 1000, z: 2000 } }) },
+  const map = new BahrainMapSystem({
+    controllerManager: { activeMode, getActiveEntity: () => ({ position, type: activeMode }) },
     onTeleport: (x, z) => teleports.push([x, z]),
     onToggle: (open) => toggles.push(open)
   });
   // Exercise the real viewport/input state without drawing the map's geographic layers.
   map.renderFullMap = () => {};
-  map.viewZoom = 1;
   map.toggleFullMap(true);
+  map.viewZoom = 1;
   return {
     map, canvas, controls, wrapper, window, document, captured, teleports, toggles, zoomIn, zoomOut, hoverInfo,
     pointer(target, type, id, x = 110, y = 120, pointerType = 'touch', button = 0) {
@@ -198,6 +209,7 @@ for (const interruption of ['pointercancel', 'lostpointercapture', 'blur', 'hidd
     if (interruption === 'close') {
       assert.deepEqual(h.toggles, [true, false]);
       h.map.toggleFullMap(true);
+      h.map.viewZoom = 1;
     }
     h.pointer(h.canvas, 'pointerdown', 2);
     h.pointer(h.canvas, 'pointerup', 2);
@@ -224,4 +236,103 @@ test('mouse hover and zoom buttons remain available without a pan', () => {
   assert.equal(h.map.viewZoom, 1.45);
   h.zoomOut.dispatch('click');
   assert.equal(h.map.viewZoom, 1);
+});
+
+test('the map opens on the player and pans and zooms no further than the country', () => {
+  const h = mapHarness({ position: { x: 1000, z: 2000 } });
+  h.map.setView(5, 5, 1);
+  h.map.toggleFullMap(true);
+  assert.deepEqual([h.map.viewCenterX, h.map.viewCenterZ], [1000, 2000]);
+  assert.ok(h.map.viewZoom >= 0.4 && h.map.viewZoom <= 1, 'close enough to show the neighbourhood');
+  h.map.setView(1e6, -1e6, 1e6);
+  assert.deepEqual([h.map.viewCenterX, h.map.viewCenterZ], [10000, -10000]);
+  const closest = h.map.viewZoom;
+  h.map.setView(0, 0, 1e-9);
+  assert.ok(h.map.viewZoom > 0 && h.map.viewZoom < closest);
+});
+
+// What a search leaves: its status text and the streets it lit up
+function search(h, text) {
+  h.map.search(text);
+  return { text: h.hoverInfo.textContent, streets: [...h.map.searchHits].map((s) => s.name), x: h.map.viewCenterX, z: h.map.viewCenterZ };
+}
+
+test('streets are found by number and name in both languages, however they are spelled', () => {
+  const h = mapHarness({ imports: REAL });
+  for (const text of ['Road 1704', 'road 1704', 'Rd 1704', '1704', 'طريق ١٧٠٤']) {
+    const found = search(h, text);
+    assert.deepEqual(found.streets, ['Road 1704'], text);
+    const near = REAL['./city-config.js'].nearestRoads(found.x, found.z, 150).some(({ road }) => road.name === 'Road 1704');
+    assert.ok(near, `${text} brings the street into view`);
+  }
+  for (const text of ['king faisal highway', 'King Faisal Hwy', 'شارع الملك فيصل']) {
+    assert.deepEqual(search(h, text).streets, ['King Faisal Highway'], text);
+  }
+  assert.ok(search(h, 'sheikh hamad').streets.includes('Shaikh Hamad Causeway'));
+});
+
+test('two streets find their corner', () => {
+  const h = mapHarness({ imports: REAL });
+  const { nearestRoads } = REAL['./city-config.js'];
+  for (const text of ['Government Avenue & Isa Al Kabeer Avenue', 'isa al kabeer ave and government ave']) {
+    const found = search(h, text);
+    assert.deepEqual(found.streets.sort(), ['Government Avenue', 'Isa Al Kabeer Avenue'], text);
+    const names = nearestRoads(found.x, found.z, 30).map(({ road }) => road.name);
+    assert.ok(names.includes('Government Avenue') && names.includes('Isa Al Kabeer Avenue'), `${text} goes to the corner`);
+  }
+});
+
+test('landmarks, neighbourhoods and towns are found, unknown names say so and clearing restores the hint', () => {
+  const h = mapHarness({ imports: REAL });
+  h.hoverInfo.textContent = 'hint';
+  const { LANDMARKS, FAR_LANDMARKS, DISTRICTS } = REAL['./city-config.js'];
+  const places = [...LANDMARKS, ...FAR_LANDMARKS, ...DISTRICTS];
+  for (const { name } of places) {
+    const found = search(h, name);
+    // (a neighbourhood may share its name with the short one of the landmark in it)
+    const centred = places.find((p) => p.name === found.text && Math.hypot(p.x - found.x, p.z - found.z) < 1);
+    assert.ok(centred && [centred.name, centred.short].includes(name), `${name} finds ${found.text}`);
+  }
+  assert.equal(search(h, 'Riffa').text, 'Riffa');
+  const missing = search(h, '5th & 42nd');
+  assert.match(missing.text, /^Nothing called/);
+  assert.equal(missing.streets.length, 0);
+  assert.equal(search(h, '').text, 'hint');
+});
+
+test('map clicks land the helicopter anywhere and everyone else on the ground inside the zone', () => {
+  const { ZONE, onGround } = REAL['./city-config.js'];
+  const gulf = { x: -600, z: -800 }, riffa = { x: -1700, z: 11900 }, abroad = { x: 1e5, z: 1e5 };
+  assert.equal(onGround(gulf.x, gulf.z), false);
+  for (const activeMode of ['person', 'car', 'cyclist']) {
+    const { map } = mapHarness({ imports: REAL, activeMode });
+    for (const point of [gulf, riffa, abroad]) {
+      const { x, z } = map.landingPoint(point);
+      assert.ok(x >= ZONE.minX && x <= ZONE.maxX && z >= ZONE.minZ && z <= ZONE.maxZ, `${activeMode} stays in the zone`);
+      assert.ok(onGround(x, z), `${activeMode} lands on the ground`);
+    }
+    assert.match(map.describe(riffa), /Only the helicopter goes there$/);
+  }
+  const { map } = mapHarness({ imports: REAL, activeMode: 'helicopter' });
+  for (const point of [gulf, riffa]) {
+    const { x, z } = map.landingPoint(point);
+    assert.deepEqual({ x, z }, point);
+  }
+  assert.ok(map.landingPoint(abroad).x <= 25000, 'the helicopter stays over the country');
+  assert.match(map.describe(riffa), /^Riffa .*Click to teleport here$/);
+});
+
+test('the GPS route follows the streets to the waypoint, the helicopter flies straight', () => {
+  const { blockAt, onGround, TELEPORT_LOCATIONS } = REAL['./city-config.js'];
+  const { map } = mapHarness({ imports: REAL });
+  const { bab, museum } = TELEPORT_LOCATIONS;
+  map.waypoint = { x: museum.x, z: museum.z, name: '' };
+  const from = { x: bab.x, z: bab.z };
+  const route = map.routeFrom({ position: from, type: 'car' });
+  let length = 0;
+  for (let i = 1; i < route.length; i++) length += Math.hypot(route[i].x - route[i - 1].x, route[i].z - route[i - 1].z);
+  const direct = Math.hypot(museum.x - bab.x, museum.z - bab.z);
+  assert.ok(length > direct && length < direct * 2.5, `${Math.round(length)} m along the streets for ${Math.round(direct)} m`);
+  for (const { x, z } of route.slice(1, -1)) assert.ok(onGround(x, z) && !blockAt(x, z), `(${x}, ${z}) is on the roadway`);
+  assert.equal(map.routeFrom({ position: from, type: 'helicopter' }).length, 2);
 });

@@ -1,15 +1,17 @@
 import * as THREE from 'three/webgpu';
 
-// Spatial culling for the island-wide static geometry. Most of Manhattan's street furniture and building massing is
-// built as a handful of instanced meshes spanning the whole island (bounding spheres ~7 km across), which three.js can
-// never cull: every frame the GPU transformed every lamp post, signal and facade box of the island three times (the
-// view and both sun shadow cascades). This module, run once after the city is built (main.js):
+// Spatial culling for the static geometry. Much of the zone's street furniture is built as a handful of instanced
+// meshes spanning all of it (bounding spheres ~6 km across), which three.js can never cull: every frame the GPU would
+// transform every lamp post and signal three times (the view and both sun shadow cascades). This module, run once after
+// the city is built (main.js):
 // 1. Splits the instanced meshes of small props into spatial chunks, each culled by the view frustum and hidden beyond
 //    the distance where its props shrink below a pixel or two (updateSceneCulling, every frame).
-// 2. Gives the big static shadow casters (facade boxes, piers, viaducts...) position-only stand-ins cut into cells, on
+// 2. Gives the big static shadow casters (buildings, street furniture) position-only stand-ins cut into cells, on
 //    a layer only the shadow cascade cameras render (they cull the cells outside the ~300 m the cascades cover); the
 //    originals stop casting. The stand-ins share one material per face side, so a cell costs one draw.
 // 3. Splits the remaining large batches into cells for view-frustum culling, keeping their full draw distance.
+// Plain meshes come in chunks from their builders and are never split here. Those with a userData.cullDistance (m) are
+// hidden beyond it like the props: the country's buildings and roads (country.js), whose land is drawn at any distance.
 
 const SHADOW_PROXY_LAYER = 3;
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport

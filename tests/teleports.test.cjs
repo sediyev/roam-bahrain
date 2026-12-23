@@ -5,37 +5,59 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
-let TELEPORT_LOCATIONS, LANDMARK_SITES, blockAt, nearestRoads, getIslandBoundsAtZ;
+let TELEPORT_LOCATIONS, LANDMARKS, ZONE, blockAt, onGround, GEO;
 test.before(async () => {
-  ({ TELEPORT_LOCATIONS, LANDMARK_SITES, blockAt, nearestRoads, getIslandBoundsAtZ } = await import('../js/city-config.js'));
+  ({ TELEPORT_LOCATIONS, LANDMARKS, ZONE, blockAt, onGround } = await import('../js/city-config.js'));
+  ({ GEO } = await import('../js/bahrain-geodata.js'));
 });
 
-test('every teleport button has a destination on a real roadway inside Manhattan', () => {
+// The mapped carriageway nearest to a point: { dist, width, name, dir, dx, dz } with (dx, dz) along the line
+function carriagewayAt(x, z) {
+  const { nodes, links, names } = GEO.roadGraph;
+  let best = { dist: Infinity };
+  for (const [a, b, name, width, , dir, inner] of links) {
+    const pts = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
+    for (let i = 2; i < pts.length; i += 2) {
+      const ax = pts[i - 2], az = pts[i - 1], lx = pts[i] - ax, lz = pts[i + 1] - az, len = Math.hypot(lx, lz) || 1;
+      const t = Math.max(0, Math.min(1, ((x - ax) * lx + (z - az) * lz) / (len * len)));
+      const dist = Math.hypot(ax + lx * t - x, az + lz * t - z);
+      if (dist < best.dist) best = { dist, width, name: names[name], dir, dx: lx / len, dz: lz / len };
+    }
+  }
+  return best;
+}
+
+test('every teleport button has a destination on a real roadway, heading along its traffic', () => {
   const buttons = [...read('index.html').matchAll(/data-teleport="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(TELEPORT_LOCATIONS).sort(), buttons.sort());
-  for (const [name, point] of Object.entries(TELEPORT_LOCATIONS)) {
-    assert.ok(Number.isFinite(point.heading), `${name} has a heading`);
-    assert.equal(blockAt(point.x, point.z), null, `${name} lands outside building blocks`);
-    const shore = getIslandBoundsAtZ(point.z);
-    assert.ok(point.x > shore.westX + 8 && point.x < shore.eastX - 8, `${name} stays on the island`);
-    const nearby = nearestRoads(point.x, point.z, 20);
-    assert.ok(nearby.some(({ road, dist }) => dist < road.w / 2), `${name} lands within a street's width`);
+  for (const [name, { x, z, heading }] of Object.entries(TELEPORT_LOCATIONS)) {
+    assert.ok(Number.isFinite(heading), `${name} has a heading`);
+    assert.ok(x > ZONE.minX && x < ZONE.maxX && z > ZONE.minZ && z < ZONE.maxZ, `${name} is inside the zone`);
+    assert.ok(onGround(x, z), `${name} stays out of the water`);
+    assert.equal(blockAt(x, z), null, `${name} lands off the kerb islands`);
+    const road = carriagewayAt(x, z);
+    assert.ok(road.dist < road.width / 2, `${name} lands within the carriageway`);
+    const along = Math.sin(heading) * road.dx + Math.cos(heading) * road.dz;
+    assert.ok((road.dir ? along * road.dir : Math.abs(along)) > 0.9, `${name} doesn't face the traffic or the kerb`);
   }
 });
 
-test('One World Trade Center arrives on Vesey Street facing the tower', () => {
-  const point = TELEPORT_LOCATIONS.owtc;
-  const tower = LANDMARK_SITES['One World Trade Center'];
-  assert.ok(nearestRoads(point.x, point.z, 20).some(({ road, dist }) => road.name === 'Vesey St' && dist < 1));
-  const distance = Math.hypot(tower.x - point.x, tower.z - point.z);
-  assert.ok(distance > 100 && distance < 220, 'leave space for the tower view');
-  const alignment = ((tower.x - point.x) * Math.sin(point.heading) + (tower.z - point.z) * Math.cos(point.heading)) / distance;
-  assert.ok(alignment > 0.999, 'face the tower rather than the neighboring buildings');
+test('arrivals at the landmarks are close by, with the gate and the twin towers in view', () => {
+  const sights = { bab: 'bab', bwtc: 'bwtc', harbour: 'bfh_east', bahrainbay: 'fourseasons', avenues: 'avenues', museum: 'museum', souq: 'goldcity' };
+  for (const [name, id] of Object.entries(sights)) {
+    const { x, z, heading } = TELEPORT_LOCATIONS[name];
+    const sight = LANDMARKS.find((l) => l.id === id);
+    const distance = Math.hypot(sight.x - x, sight.z - z);
+    assert.ok(distance > 15 && distance < 320, `${name} arrives ${Math.round(distance)} m from it`);
+    // The mall and the museum are passed on the main road right beside them; the others lie ahead
+    const ahead = ((sight.x - x) * Math.sin(heading) + (sight.z - z) * Math.cos(heading)) / distance;
+    assert.ok(ahead > (name === 'avenues' || name === 'museum' ? -0.05 : 0.7), `${name} is ahead or abreast (${ahead.toFixed(2)})`);
+  }
 });
 
 test('preset and map teleports share arrival resets and mark the resolved landing point', () => {
   const main = read('js/main.js');
-  const start = main.indexOf('  function teleportTo(');
+  const start = main.indexOf('  function headingAlongStreet(');
   const end = main.indexOf('  const openMapBtn', start);
   const handlers = new Map();
   const calls = [];
@@ -51,8 +73,9 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     cameraSystem: { resetForTeleport: () => calls.push(['camera']) },
     selectCamera: (...args) => calls.push(['selectCamera', ...args]),
     getLocationLabel: (x, z) => `${x}, ${z}`,
+    nearestRoads: () => [{ dx: 0.6, dz: 0.8 }],
     cityBlocks: { allBlocks: [] },
-    NYCMapSystem: class {
+    BahrainMapSystem: class {
       constructor(options) { this.onTeleport = options.onTeleport; map = this; }
     },
     teleportButtons: Object.keys(TELEPORT_LOCATIONS).map((key) => ({
@@ -72,7 +95,9 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     assert.equal(map.waypoint.z, landed.z);
   }
   map.waypoint = { x: 100, z: 200, name: 'inside a building' };
+  calls.length = 0;
   map.onTeleport(100, 200);
+  assert.ok(Math.abs(calls[0][3] - Math.atan2(0.6, 0.8)) < 1e-9, 'arrivals by map face along the street');
   assert.equal(map.waypoint.x, landed.x, 'map marker follows the safe position returned by the controller');
   assert.equal(map.waypoint.z, landed.z);
   assert.equal(map.waypoint.name, `${landed.x}, ${landed.z}`);

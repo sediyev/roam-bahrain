@@ -40,4 +40,58 @@ function distToSegment(px, pz, ax, az, bx, bz) {
   return Math.sqrt(cx * cx + cz * cz);
 }
 
-export { pointInPolygon, polygonArea, polygonBounds, distToSegment };
+/**
+ * Outline pts moved `d` metres to its outside, with mitred corners at most twice as far out. The outside is that of a
+ * polygon with positive area; an open line's (closed = false) lies on the same hand, and its ends stay square.
+ */
+function offsetOutline(pts, d, closed = true) {
+  const n = pts.length;
+  const normal = (a, b) => {
+    const l = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    return { x: (b.z - a.z) / l, z: (a.x - b.x) / l };
+  };
+  return pts.map((p, i) => {
+    const before = closed || i > 0 ? normal(pts[(i + n - 1) % n], p) : null;
+    const after = closed || i < n - 1 ? normal(p, pts[(i + 1) % n]) : null;
+    const a = before || after, b = after || before;
+    const k = d / Math.max(0.5, 1 + a.x * b.x + a.z * b.z);
+    return { x: p.x + (a.x + b.x) * k, z: p.z + (a.z + b.z) * k };
+  });
+}
+
+/** Cuts convex polygon pts along the line where its `axis` ('x' or 'z') is `at`: [the part below, the part above] */
+function cutConvex(pts, axis, at) {
+  const below = [], above = [];
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    let a = pts[j], b = pts[i];
+    if ((a[axis] < at && b[axis] > at) || (a[axis] > at && b[axis] < at)) {
+      // from the same end whichever way the edge runs, so that polygons sharing it are cut at the very same point
+      if (a.x > b.x || (a.x === b.x && a.z > b.z)) [a, b] = [b, a];
+      const t = (at - a[axis]) / (b[axis] - a[axis]);
+      const p = axis === 'x' ? { x: at, z: a.z + (b.z - a.z) * t } : { x: a.x + (b.x - a.x) * t, z: at };
+      below.push(p);
+      above.push(p);
+    }
+    const p = pts[i];
+    if (p[axis] <= at) below.push(p);
+    if (p[axis] >= at) above.push(p);
+  }
+  return [below, above];
+}
+
+/** Calls emit(piece) with the parts of convex polygon pts in each square of a `cell` metre grid (pts itself if in one) */
+function splitByGrid(pts, cell, emit) {
+  const { minX, maxX, minZ, maxZ } = polygonBounds(pts);
+  const slice = (piece, axis, lo, hi, next) => {
+    let rest = piece;
+    for (let k = Math.floor(lo / cell) + 1; k * cell < hi; k++) {
+      const [below, above] = cutConvex(rest, axis, k * cell);
+      if (below.length > 2) next(below);
+      rest = above;
+    }
+    if (rest.length > 2) next(rest);
+  };
+  slice(pts, 'x', minX, maxX, (column) => slice(column, 'z', minZ, maxZ, emit));
+}
+
+export { pointInPolygon, polygonArea, polygonBounds, distToSegment, offsetOutline, splitByGrid };
