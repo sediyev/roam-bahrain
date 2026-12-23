@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { createRenderPath } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
-import { getLocationLabel, isTypingInField, nearestRoads, ROADS, TELEPORT_LOCATIONS } from './city-config.js';
+import { getLocationLabel, inZone, isTypingInField, nearestRoads, roadsideArrival, ROADS, TELEPORT_LOCATIONS } from './city-config.js';
 import { buildCityGrid } from './city-grid.js';
 import { buildCountry } from './country.js';
 import { buildCityBlocks } from './buildings.js';
@@ -482,6 +482,7 @@ async function initApp() {
   }
 
   function selectMode(mode) {
+    const { x, z } = controllerManager.getActiveEntity().position;
     controllerManager.setMode(mode);
     touchControls.setMode(controllerManager.activeMode);
     phoneUI.showHint(controllerManager.activeMode);
@@ -494,6 +495,12 @@ async function initApp() {
     const ent = controllerManager.getActiveEntity();
     if (elMode) elMode.textContent = ent.label;
     renderControlHints(mode);
+    // Everything waits where it was last left, but not in the other zone, kilometres away: from there it comes along
+    if (inZone(x, z) && Math.hypot(ent.position.x - x, ent.position.z - z) > 3000) {
+      const at = mode === 'car' || mode === 'cyclist' ? roadsideArrival(x, z, { minWidth: 5 }) : { x, z, heading: ent.heading };
+      controllerManager.teleportActiveTo(at.x, at.z, at.heading, 0.5); // (the helicopter on its skids)
+      cameraSystem.resetForTeleport();
+    }
 
     // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
     const currentCam = cameraSystem.getActivePreset();

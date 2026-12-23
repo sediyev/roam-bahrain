@@ -434,7 +434,7 @@ function getLocationLabel(x, z) {
   }
   const near = nearestRoads(x, z, 160);
   const district = districtOf(x, z).name;
-  const mark = LANDMARKS.find((l) => (l.h ? Math.hypot(x - l.x, z - l.z) < Math.max(60, Math.min(l.w, l.d) * 0.6) : beachAt(x, z, 12)?.name === l.name));
+  const mark = LANDMARKS.find((l) => (l.h ? Math.hypot(x - l.x, z - l.z) < Math.max(60, Math.min(l.w, l.d) * 0.6) : beachAt(x, z, 18)?.name === l.name));
   if (mark) return near.length ? `${mark.name} · ${near[0].road.name}` : mark.name;
   if (groundDistance(x, z) < -6) return near.length ? `Offshore · near ${near[0].road.name}` : 'Arabian Gulf';
   if (!near.length) return district;
