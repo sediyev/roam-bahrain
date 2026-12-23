@@ -139,3 +139,13 @@ test('nobody steps off the curb in front of the player driving up to the crosswa
   advance(2, 'car');
   assert.ok(p.t > 1.2, 'crossed once it had gone');
 });
+
+test('on the road nobody waits behind someone standing in the way: they edge past and get off it', () => {
+  const { system, advance } = sidewalk({ room: 0.2 });
+  const node = { curb: [], walkers: [], len: 12, vehicles: 0 };
+  const onto = (i, t, dir) => Object.assign(system.peds[i], { placed: true, node, ax: 0, az: 0, ux: 0, uz: 1, len: 16, t, x: 0, z: t,
+    dir, v: 0, line: 0, route: null, walkDelay: 0, goalTime: Infinity, restTime: Infinity, socialTime: Infinity });
+  const walker = onto(0, 6, 1), other = standStill(onto(1, 9, 1));
+  advance(9, 'person');
+  assert.ok(walker.t > other.t + 1, `walked on past them (at ${walker.t.toFixed(1)} of ${walker.len} m)`);
+});

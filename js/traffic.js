@@ -59,6 +59,9 @@ const AVOID_STEP = 0.1;
 const AVOID_REACH = 3.6;
 const AVOID_SWITCH = 1.0;
 const AVOID_TURN = 1.2;
+const STANDOFF = 5; // s both it and the player have stood before a vehicle edges past
+const EDGE_SPEED = 1.2;
+const EDGE_ASIDE = [0.6, -0.6, 1.2, -1.2]; // m to the right of its lane it may keep to, to get past
 const AVOID_BRAKE = 1.5; // m/s²: braking while swerving round a player coming at it (more takes the speed it steers with)
 // Crashes: the change of velocity (m/s) beyond which a hit driver stops and gathers itself, hazards on, for 4 to 7 s
 // (less is a nudge it drives on from); and the tyres' grip stopping a car shoved sideways (m/s²) or spun (rad/s²)
@@ -219,9 +222,10 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       bus, half, halfWidth, axle, driver, pace, v0: 10,
       edge: null, lane: 0, s: 0, speed: 0, acc: 0, gap: Infinity, leaderSpeed: 0,
       move: null, out: 0, conn: null, way: null, cs: 0, trail: null, commit: null, claimed: false, yielding: false, yieldAt: 0, held: -Infinity,
+      kept: -Infinity, keptSince: 0,
       wait: 0, laneTimer: Math.random() * 0.5,
       dl: 0, dlv: 0, blink: 0, blinkPhase: Math.random() * 0.8,
-      evade: 0, evadeSide: 0, alarm: 0, panic: false, panicAcc: 0, lastDanger: -Infinity, warning: false, shaken: 0,
+      evade: 0, evadeSide: 0, alarm: 0, panic: false, panicAcc: 0, lastDanger: -Infinity, warning: false, shaken: 0, slow: false, near: false, past: false,
       reaction: 0.6 + Math.random() * 0.4,
       x: 0, z: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
       pitch: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
@@ -482,7 +486,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // 3. PEDESTRIAN SYSTEM
   // =========================================================================
   const player = { active: false, entity: null, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0,
-    halfW: 0.86, halfL: 2.18 };
+    still: 0, halfW: 0.86, halfL: 2.18 }; // still: s it has stood
   const nearEdges = [];
   const nearCrossings = [];
   // The vehicles around the focus as the people they knock down see them (ragdoll.js): the player's taxi and traffic,
@@ -767,7 +771,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     wanted = total / SPACING;
   }
 
-  // Where the player is relative to v: metres ahead, metres to the right, and how fast it moves v's way
+  // Where the player is relative to v: metres ahead, metres to the right, how fast it moves v's way
   function relateToPlayer(v) {
     v.pAhead = Infinity;
     if (!player.active) return;
@@ -779,6 +783,10 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     v.pAhead = dx * fx + dz * fz;
     v.pRight = dz * fx - dx * fz;
     v.pSpeed = Math.max(0, player.vx * fx + player.vz * fz);
+    // how far the player reaches along and across v's way, as it is turned
+    const c = Math.abs(player.fx * fx + player.fz * fz), s = Math.abs(player.fz * fx - player.fx * fz);
+    v.pLong = player.halfL * c + player.halfW * s;
+    v.pWide = player.halfL * s + player.halfW * c;
   }
 
   // Gap to anyone knocked down (lying, getting up or walking back to the sidewalk) ahead in v's way
@@ -800,8 +808,78 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // Gap to the player if it is ahead in the lane whose centre is `off` metres to the right of v
   function playerGap(v, off) {
     if (v.pAhead < 0 || v.pAhead > LOOKAHEAD) return Infinity;
-    if (Math.abs(v.pRight - off) > v.halfWidth + player.halfW + 0.4) return Infinity;
-    return v.pAhead - v.half - player.halfL;
+    if (Math.abs(v.pRight - off) > v.halfWidth + v.pWide + 0.4) return Infinity;
+    return v.pAhead - v.half - v.pLong;
+  }
+
+  // Close by a player standing still, a vehicle at walking pace has nothing to dodge: it looks whether its body would
+  // clear the player's all along its way, and if so edges past (v.past), else it stands. With the player ahead in its
+  // way it waits for STANDOFF s before it does, and then keeps to a side of its lane if it takes that
+  function edgePast(v) {
+    v.slow = player.active && player.still > 1 && v.speed < 2;
+    const near = v.slow && Math.abs(v.pAhead) < v.half + v.pLong + 4
+      && (v.past || Math.abs(v.pRight) < v.halfWidth + v.pWide + AVOID_MARGIN + 0.1);
+    const from = v.past ? v.evade : 0;
+    let aside;
+    if (near) {
+      const gap = playerGap(v, 0);
+      const waited = v.wait > STANDOFF;
+      // (back in its lane or, if that would swing its side into the player, straight on as far off it as it is)
+      if (v.past || waited || !(gap > 0 && gap < LOOKAHEAD)) aside = [from, v.dl].find((o) => passes(v, o));
+      if (aside === undefined && (v.past || waited)) {
+        aside = EDGE_ASIDE.find((o) => passes(v, o) && clearTo(v, o, 0.7) && clearTo(v, o, 2));
+      }
+    }
+    if (near || v.past) {
+      calm(v);
+      v.evade = aside || 0;
+    }
+    v.near = near;
+    v.past = aside !== undefined;
+  }
+
+  // Would v clear the standing player on the next `reach` metres of its path, going over to `aside` metres right of it?
+  // (Closer to it than `spare` already, it may go where it gets no closer still.)
+  function passes(v, aside, reach = 2 * (v.half + player.halfL) + 1) {
+    const a = contactA, b = contactB;
+    b.x = player.x; b.z = player.z; b.sin = player.fx; b.cos = player.fz;
+    const spare = v.past ? 0.06 : v.wait > STANDOFF ? 0.1 : 0.2; // (less once it has stood for a while)
+    b.halfW = player.halfW + spare; b.halfL = player.halfL + spare;
+    a.halfW = v.halfWidth; a.halfL = v.half;
+    a.x = v.x; a.z = v.z; a.sin = Math.sin(v.yaw); a.cos = Math.cos(v.yaw);
+    const now = vehicleContact(a, b, vehicleHit) ? vehicleHit.depth + 0.01 : 0;
+    let off = v.dl, lean = Math.tan(clamp(v.nose, -0.6, 0.6)); // m right of its path, and how fast that grows per metre
+    for (let d = 0.5; d < reach; d += 0.5) {
+      previewPoint(v, (v.conn ? v.cs : v.s) + d, bendA);
+      // (it goes over as it goes along, its wheels turning it round a circle of about 5 m at most)
+      lean += clamp(clamp(0.6 * (aside - off), -0.4, 0.4) - lean, -0.1, 0.1);
+      off += lean * 0.5;
+      const yaw = Math.atan2(bendA.dx - bendA.dz * lean, bendA.dz + bendA.dx * lean);
+      a.x = bendA.x - bendA.dz * off; a.z = bendA.z + bendA.dx * off;
+      a.sin = Math.sin(yaw); a.cos = Math.cos(yaw);
+      if (vehicleContact(a, b, vehicleHit) && vehicleHit.depth > now) return false;
+    }
+    return true;
+  }
+
+  // Is the player on curve c across the junction, or will it be within 2 s, other than going v's way? A player standing
+  // there for good is no reason to wait if v can get past
+  function playerOn(v, c) {
+    if (!player.active || Math.hypot(player.x - v.x, player.z - v.z) > c.len + 25) return false;
+    if (player.still > STANDOFF) return !passes(v, 0, c.len) && !EDGE_ASIDE.some((o) => passes(v, o, c.len));
+    const speed = Math.hypot(player.vx, player.vz);
+    const clear = (v.halfWidth + player.halfW + 0.5) ** 2, reach = player.halfL - player.halfW;
+    for (let t = 0; t <= (speed < 0.3 ? 0 : 2); t += 0.5) {
+      predictPlayer(t, course);
+      for (let s = 0; s < c.len; s += 1.5) {
+        curvePoint(c, s, bendA);
+        const x = bendA.x - course.x, z = bendA.z - course.z;
+        if (speed > 1 && course.fx * bendA.dx + course.fz * bendA.dz > 0.7) continue; // (someone to follow)
+        const along = clamp(x * course.fx + z * course.fz, -reach, reach);
+        if ((x - course.fx * along) ** 2 + (z - course.fz * along) ** 2 < clear) return true;
+      }
+    }
+    return false;
   }
 
   // =========================================================================
@@ -917,15 +995,20 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   const order = (a, b) => a.edge.priority - b.edge.priority || TURNS[a.move.turn] - TURNS[b.move.turn];
   // s at a line (a cycle of the lights more at those) after which anyone who can stop comfortably lets a driver out
   const PATIENCE = 20;
+  const KEPT = 5; // s kept from going by those already crossing its way after which nobody else goes ahead of it
   const JAMMED = 75; // s standing after which a vehicle out of sight is taken off the road (see update)
   const presses = (v) => v.edge.to.ring < 0 && v.wait > (v.edge.signal ? PATIENCE + SIGNAL_TIMING.cycle : PATIENCE);
+
+  // Does u, du metres before its line, let v out, who has lost patience? If it is standing there itself, whoever has been
+  // for longer goes first.
+  const yields = (v, u, du) => (u.speed < 0.5 ? v.wait > u.wait : canStopBefore(u, du));
 
   // Does v, d metres before its line, go before u, du metres before its own? Of two with the same right of way, whoever
   // has been standing at the line longer, else is nearer to it.
   function goesFirst(v, c, d, u, o, du) {
     const pressing = presses(v);
-    if (pressing !== presses(u)) return pressing ? canStopBefore(u, du) : !canStopBefore(v, d);
-    const first = order(c, o);
+    if (pressing !== presses(u)) return pressing ? yields(v, u, du) : !yields(u, v, d);
+    const first = pressing ? 0 : order(c, o); // (both waiting for that long, they take turns, whichever road they are on)
     if (first) return first < 0;
     const turn = (w, dist) => (w.speed < 0.5 && dist < 3 ? 1000 + w.wait : -dist);
     return turn(v, d) - turn(u, du) > 0 || (turn(v, d) === turn(u, du) && v.blinkPhase < u.blinkPhase);
@@ -988,7 +1071,8 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
           if (u.speed > 1 && timeTo(u, k.otherTo + u.half - ut) + 0.4 < tIn) continue;
         }
         if (tOut + 1 < timeTo(u, k.otherFrom - u.half - ut)) continue;
-        v.held = clock;
+        if (v.kept < clock - 0.5) v.keptSince = clock;
+        v.held = v.kept = clock;
         return true;
       }
       if (coming || a === v.edge) continue; // (lanes of one road merging: see mergingAhead)
@@ -996,7 +1080,8 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       const next = nextOf(a, k.c.lane), u = next.v;
       if (!u || u === v || (red && !u.isPolice)) continue;
       if (u.edge === a && (!u.move || u.move !== o.move || u.move.out[u.lane] !== o.out)) continue;
-      if (u.held > clock - 0.3 && u.speed < 3) continue; // it can't go now anyway
+      // it can't go now anyway (but kept by one vehicle after another passing through, it would never get to)
+      if (u.held > clock - 0.3 && u.speed < 3 && !(u.kept > clock - 0.3 && u.kept - u.keptSince > KEPT)) continue;
       if (!running && (red || goesFirst(v, c, d, u, o, next.d))) continue;
       const tu = timeTo(u, next.d + k.otherFrom);
       const waits = presses(u) && next.d < 3; // (standing there for so long, it gets more than the gaps it can't use)
@@ -1052,7 +1137,8 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       if (!next.v) continue;
       const u = next.v;
       if (c.marked || p.waited > PATIENCE) {
-        if (next.d < 0 || (u.speed >= 0.5 && !canStopBefore(u, next.d))) return false;
+        // (standing right at the line, it may read as a hair past it)
+        if (next.d < -0.1 || (u.speed >= 0.5 && !canStopBefore(u, next.d))) return false;
       } else {
         const toGo = Math.abs(l.at - p.coord);
         if (timeTo(u, next.d) < (toGo + 2.5) / p.speed + 1 && timeTo(u, next.d + 2 * u.half + 3) > (toGo - 2.5) / p.speed - 0.5) return false;
@@ -1064,11 +1150,12 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // Will anyone on crossing c be within reach of the lane meeting it at `coord` between t0 and t1 seconds from now?
   // Unless `onIt`, so is anyone waiting at the kerb to step off, however far away: they only wait for the vehicles
   // already holding the crossing (where nothing is marked, they wait for everyone). If those don't get off it, others
-  // stop holding back for the people: they may be what keeps them there.
+  // stop holding back for the people for a while, as they may be what keeps them there, and then do so again.
   function pedestrianOn(c, coord, t0, t1, onIt = false) {
     if (!c) return false;
     for (const p of c.walkers) {
-      if (p.waiting && (onIt || !c.marked || !walkOn(c) || (c.vehicles > 0 && p.waited > 12))) continue;
+      if (p.waiting && (onIt || !c.marked || !walkOn(c) || (c.vehicles > 0 && p.waited % 30 > 12))) continue;
+      if ((p.dir > 0 ? p.coord - c.len : -p.coord) > 0) continue; // across, and up on the sidewalk again
       const toGo = (coord - p.coord) * p.dir; // metres p still has to walk to get there
       const avoiding = clock < p.avoidUntil;
       // Runners may enter a lane sooner, then slow or stop before clearing it.
@@ -1172,7 +1259,8 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       if (v.wait > 8) v.move = elsewhere(v);
       return held();
     }
-    if (e.ring < 0 && f.ring >= 0 && !ringRoom(f, j)) return held();
+    if (e.ring < 0 && f.ring >= 0 && !ringRoom(f, j, v)) return held();
+    if (playerOn(v, c)) return held();
     if (mustYield(v, c, at, wait < 0 ? Infinity : wait + v.half)) return false;
     if (mergingAhead(v, f, j)) return false;
     v.out = j;
@@ -1194,7 +1282,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     if (!v.then || v.then.edge !== f || v.then.lane !== j) v.then = { edge: f, lane: j, move: chooseMove(v, true, f, j, 0) };
     const m = v.then.move, k = m ? m.out[j] : -1;
     if (k < 0) return true;
-    if (m.to.ring >= 0 ? ringRoom(m.to, k) : room(m.to, k, v)) return true;
+    if (m.to.ring >= 0 ? ringRoom(m.to, k, v) : room(m.to, k, v)) return true;
     v.then = null; // (another way next time, maybe)
     return false;
   }
@@ -1205,13 +1293,22 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     return open[Math.floor(Math.random() * open.length)] || v.move;
   }
 
-  // Is there room in lane j of the roundabout edge f belongs to? Filled up, nobody on it could get out past those
-  // waiting to
-  const rounds = network.rings.map((len, r) => ({ len, edges: edges.filter((e) => e.ring === r) }));
-  function ringRoom(f, j) {
-    const { len, edges: round } = rounds[f.ring];
+  // Is there room for v in lane j of the roundabout edge f belongs to? Filled up, nobody on it could get out past those
+  // waiting to. Whoever has been waiting at another of its arms for long, and longer than v, counts as already on it:
+  // else the busiest arm would take every place that comes free
+  const rounds = network.rings.map((len, r) => ({
+    len, edges: edges.filter((e) => e.ring === r), arms: edges.filter((e) => e.ring < 0 && e.to.ring === r)
+  }));
+  function ringRoom(f, j, v) {
+    const { len, edges: round, arms } = rounds[f.ring];
     let taken = 0;
     for (const e of round) for (const o of e.occ[j] || []) if (o.v.edge === e || o.v.edge.ring !== f.ring) taken += 2 * o.v.half + o.v.driver.s0;
+    for (const a of arms) {
+      for (const list of a.occ) {
+        const o = leadOf(list);
+        if (o && o.v !== v && !o.v.claimed && o.v.edge === a && o.v.wait > PATIENCE && o.v.wait > v.wait) taken += 2 * o.v.half + o.v.driver.s0;
+      }
+    }
     return taken < len * 0.55;
   }
 
@@ -1267,8 +1364,8 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       if (gap < 1.5 || freeAcc(f) + brake(f, gap, v.speed) < bSafe) return false;
     }
     const off = v.edge.lanes[t] - v.edge.lanes[v.lane] - v.dl;
-    const reach = v.half + player.halfL + 6;
-    return !(Math.abs(v.pRight - off) < v.halfWidth + player.halfW + 0.4 && v.pAhead > -reach && v.pAhead < reach);
+    const reach = v.half + v.pLong + 6;
+    return !(Math.abs(v.pRight - off) < v.halfWidth + v.pWide + 0.4 && v.pAhead > -reach && v.pAhead < reach);
   }
 
   // Acceleration v would have in lane t behind the vehicle (or player) ahead there
@@ -1357,9 +1454,18 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
         if (peds) worst = Math.min(worst, stopAt(v, d, 0.5));
       }
       cap = Math.min(bendSpeed(v, v.conn), f.limit * 1.15);
+      // hardly any road before the next junction: slowing down in time for its way across that one already
+      const then = v.then?.edge === f && v.then.move, k = then ? then.out[v.out] : -1;
+      if (k >= 0) {
+        const vt = bendSpeed(v, connector(f, v.out, then.to, k));
+        cap = Math.min(cap, Math.sqrt(vt * vt + 5 * Math.max(0, f.len - vs - v.half - v.speed / 2)));
+      }
     }
-    // (a player alongside, not yet clear ahead, isn't one to follow; nor is one it is swerving round: dodge brakes then)
-    const pg = v.panic && v.evadeSide ? Infinity : playerGap(v, 0);
+    // (a player alongside, not yet clear ahead, isn't one to follow; nor is one it is swerving round: dodge brakes then,
+    // or edging past)
+    if (v.past) cap = Math.min(cap, EDGE_SPEED);
+    const pg = v.past || (v.panic && v.evadeSide) ? Infinity : playerGap(v, 0);
+    if (v.near && !v.past && !(pg > 0 && pg < LOOKAHEAD)) worst = -v.driver.bMax; // it would run into its side
     if (pg > 0 && pg < LOOKAHEAD) {
       worst = Math.min(worst, brake(v, pg, v.pSpeed));
       if (pg < v.gap) {
@@ -1390,7 +1496,12 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
   // out. From behind, it floors it instead. It sounds its horn as it reacts, and re-judges every frame, so a player
   // who swerves the same way is not driven into; it keeps up its manoeuvre until the danger has passed for AVOID_HOLD.
   function react(v, dt) {
-    if (!player.active || v.impactTime > 0 || clock < v.shaken) {
+    if (v.near) return;
+    // (at walking pace there is nothing to dodge about a player standing still, see edgePast; faster, it just stops for
+    // one in its way as long as it can do so comfortably)
+    const pg = player.active && player.still > 0.5 ? playerGap(v, 0) : Infinity;
+    const stops = pg < LOOKAHEAD && v.speed * v.speed < 2 * v.driver.b * (pg - 1);
+    if (!player.active || v.slow || stops || v.impactTime > 0 || clock < v.shaken) {
       calm(v);
       return;
     }
@@ -1952,12 +2063,13 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
     v.yielding = false;
     v.wait = 0;
     v.speed = Math.min(v.v0, roadSpeed(v)) * 0.6;
-    v.held = -Infinity;
+    v.held = v.kept = -Infinity;
     v.acc = 0;
     v.impactTime = 0;
     v.dl = v.dlv = 0;
     calm(v);
     v.shaken = 0;
+    v.near = v.past = false;
     v.vx = v.vz = v.yawOffset = v.yawVel = v.pitch = v.pitchVel = v.roll = v.rollVel = 0;
     locate(v);
     v.prevX = v.x;
@@ -2285,6 +2397,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       player.heading = heading;
       player.vx = player.fx * speed + (playerEntity.vx || 0);
       player.vz = player.fz * speed + (playerEntity.vz || 0);
+      player.still = Math.hypot(player.vx, player.vz) < 0.3 ? player.still + dt : 0;
     }
     player.halfW = activeMode === 'cyclist' ? 0.35 : activeMode === 'person' ? 0.32 : 0.86;
     player.halfL = activeMode === 'cyclist' ? 0.85 : activeMode === 'person' ? 0.32 : 2.18;
@@ -2325,6 +2438,7 @@ function createTrafficSystem(scene, sidewalks, obstacles) {
       v.prevX = v.x;
       v.prevZ = v.z;
       relateToPlayer(v);
+      edgePast(v);
       react(v, dt);
       drive(v, dt);
       if (!v.edge) continue;

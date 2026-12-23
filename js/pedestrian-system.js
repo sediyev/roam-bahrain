@@ -115,6 +115,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       shift: 0, // off its walking line, passing someone (to the track's right), and where it is heading
       shiftTarget: 0,
       blocked: 0, // seconds stood behind someone or something standing in its way
+      squeezeUntil: 0, // until when it edges through between people (clock)
       steerAt: 0, // when it may next choose a side to pass on
       steerRoom: Infinity, // the room & speed limit its last look ahead found
       steerCap: Infinity,
@@ -281,7 +282,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       p.avoidUntil = 0;
       p.resumeDir = 0;
       p.shift = p.shiftTarget = 0;
-      p.blocked = 0;
+      p.blocked = p.squeezeUntil = 0;
       p.steerAt = 0;
       p.steerRoom = p.steerCap = Infinity;
       p.fall = null;
@@ -468,6 +469,8 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   const ROUND_CAR = 3.8; // ... on a crosswalk, walking round a car standing across it
   const SLOW_PLAYER = 1.5; // m/s: a player vehicle slower than this is walked round, not run from
   const BLOCKED_TURN = 3; // s waiting behind someone standing still before turning back
+  const SQUEEZE = 1; // s ... before edging through between them, on the road, where a car may be waiting for it
+  const SQUEEZE_SPEED = 0.6; // m/s doing that
   // Who is around the walker in its own frame (f metres ahead, l to its right): the band of l its centre must keep out
   // of, over a stretch of f
   const MAX_NEAR = 48;
@@ -507,7 +510,14 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     if (!q._curbNode || q._curbNode !== p._curbNode) return false;
     const a = p.node ? null : nextCrossingLeg(p), b = q.node ? null : nextCrossingLeg(q);
     const ta = p.node ? p : a?.track, tb = q.node ? q : b?.track;
-    return !!ta && !!tb && (p.node ? p.dir : a.dir) === (q.node ? q.dir : b.dir);
+    if (!ta || !tb || (p.node ? p.dir : a.dir) !== (q.node ? q.dir : b.dir)) return false;
+    // (coming to the kerb from two sides, each has the other ahead of it: only the nearer one is)
+    return !a || q.node || entranceDistance(q, b) < entranceDistance(p, a);
+  }
+  // Metres (squared) from p to where leg `leg` of its route steps off the kerb
+  function entranceDistance(p, { track: { ax, az, ux, uz, len }, dir }) {
+    const at = dir < 0 ? len : 0;
+    return (p.x - ax - ux * at) ** 2 + (p.z - az - uz * at) ** 2;
   }
 
   function steer(p, dt, ahead) {
@@ -524,12 +534,14 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     // it moves the walker's way, and what it is (0 a walker, 1 someone queuing ahead of it, 2 the player, 3 someone
     // waiting to cross elsewhere, who lets it through)
     let block = -1, blockF = Infinity, blockV = 0, blockKind = 0, blockFacing = false;
+    const squeezing = clock < p.squeezeUntil;
+    if (squeezing) steerCap = SQUEEZE_SPEED;
     const cx = gridCol(p.x), cz = gridRow(p.z);
     for (let gz = Math.max(0, cz - 1); gz <= Math.min(GRID_N - 1, cz + 1); gz++) {
       for (let gx = Math.max(0, cx - 1); gx <= Math.min(GRID_N - 1, cx + 1); gx++) {
         for (let k = gridHead[gz * GRID_N + gx]; k >= 0 && nearCount < MAX_NEAR; k = gridNext[k]) {
           const q = peds[k];
-          if (q === p) continue;
+          if (q === p || squeezing) continue;
           const ox = q.x - p.x, oz = q.z - p.z;
           const f = ox * fx + oz * fz;
           if (f < -1.2 || f > look) continue;
@@ -648,6 +660,14 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       return;
     }
     p.blocked += dt;
+    // On the road or between two sidewalks there is no turning back, and in a crowd at a corner everyone may be waiting
+    // for someone else: it edges through
+    const onRoad = p.node && p.coord > 0 && p.coord < p.node.len;
+    if (blockKind !== 2 && (onRoad ? p.blocked > SQUEEZE : p.blocked > BLOCKED_TURN && !p.route?.block)) {
+      p.blocked = 0;
+      p.squeezeUntil = clock + (onRoad ? ahead / SQUEEZE_SPEED : 1.5);
+      return;
+    }
     const canTurn = !p.node ? !!p.route?.block : curbProgress(p) <= KERB + 0.2;
     if (p.blocked > BLOCKED_TURN && canTurn) {
       p.blocked = 0;
@@ -739,6 +759,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
       if (crossing) {
         const entranceX = crossing.track.ax + (crossing.dir < 0 ? crossing.track.ux * crossing.track.len : 0);
         const entranceZ = crossing.track.az + (crossing.dir < 0 ? crossing.track.uz * crossing.track.len : 0);
+        const own = entranceDistance(p, crossing); // (those further from it than p are behind it, whatever way they come)
         let leader = null, nearestSq = Infinity;
         for (const q of crossing.track.node.curb) {
           const next = q.node ? null : nextCrossingLeg(q);
@@ -748,7 +769,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
           const edx = q.x - entranceX, edz = q.z - entranceZ;
           const distSq = edx * edx + edz * edz;
           if (!q.node && distSq < nearestSq) { leader = q; nearestSq = distSq; }
-          if (q === p) continue;
+          if (q === p || (!q.node && distSq > own)) continue;
           const dx = q.x - p.x, dz = q.z - p.z;
           const forward = (dx * p.ux + dz * p.uz) * p.dir;
           const lateral2 = Math.max(0, dx * dx + dz * dz - forward * forward);
@@ -796,8 +817,9 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     if (!avoiding && vMax > 0 && !(p.node && curbProgress(p) <= KERB + 0.5)) {
       // (beyond 70 m, a third of them a frame, holding the room they found, less the ground covered since)
       const fdx = p.x - focusX, fdz = p.z - focusZ;
-      if (fdx * fdx + fdz * fdz < 4900 || (frame + p.index) % 3 === 0) {
-        steer(p, dt, ahead);
+      const near = fdx * fdx + fdz * fdz < 4900;
+      if (near || (frame + p.index) % 3 === 0) {
+        steer(p, near ? dt : 3 * dt, ahead);
         p.steerRoom = steerRoom;
         p.steerCap = steerCap;
       } else {

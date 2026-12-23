@@ -164,6 +164,51 @@ test('lanes going different ways do not overlap', () => {
   }
 });
 
+// Do two polylines [[x, z], ...] cross?
+function cross(a, b) {
+  const side = ([x, z], [ax, az], [bx, bz]) => (bx - ax) * (z - az) - (bz - az) * (x - ax);
+  return a.slice(1).some((p, i) => b.slice(1).some((q, j) => side(p, b[j], q) * side(a[i], b[j], q) < 0 && side(q, a[i], p) * side(b[j], a[i], p) < 0));
+}
+const centreline = (e) => Array.from(e.line.x, (x, i) => [x, e.line.z[i]]);
+
+test('no road runs through another without a junction', () => {
+  // (as those do that pass over it on a bridge, on the map)
+  const lines = edges.filter((e) => !e.opposite || e.id < e.opposite.id).map((e) => {
+    const pts = centreline(e), xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
+    return { e, pts, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+  });
+  for (const [i, a] of lines.entries()) {
+    for (const b of lines.slice(i + 1)) {
+      if (a.minX > b.maxX || b.minX > a.maxX || a.minZ > b.maxZ || b.minZ > a.maxZ || a.e.street === b.e.street) continue;
+      assert.ok(!cross(a.pts, b.pts), `${a.e.name} / ${b.e.name} at (${a.e.start.x | 0}, ${a.e.start.z | 0})`);
+    }
+  }
+});
+
+test('roads arriving side by side keep to their sides across a junction', () => {
+  // (where they lead to the same roads, one's cars would drive through the other's: a few are left where there is no
+  // other way to a road)
+  let pairs = 0, across = 0;
+  for (const n of nodes) {
+    for (const a of n.in) {
+      for (const b of n.in) {
+        const dir = Math.hypot(a.end.dx, a.end.dz) * Math.hypot(b.end.dx, b.end.dz);
+        if (a.id >= b.id || Math.hypot(a.end.x - b.end.x, a.end.z - b.end.z) > 14) continue;
+        if ((a.end.dx * b.end.dx + a.end.dz * b.end.dz) / dir < 0.85) continue;
+        pairs++;
+        const ways = (e) => e.moves.flatMap((m) => m.out.map((j, i) => (j < 0 ? null : { m, j, c: connector(e, i, m.to, j) }))).filter(Boolean);
+        const pts = ({ c }) => Array.from({ length: Math.ceil(c.len / 1.5) + 1 }, (_, k) => {
+          curvePoint(c, Math.min(c.len, k * 1.5), point);
+          return [point.x, point.z];
+        });
+        if (ways(a).some((p) => ways(b).some((q) => !(p.m.to === q.m.to && p.j === q.j) && cross(pts(p), pts(q))))) across++;
+      }
+    }
+  }
+  assert.ok(pairs > 40, `${pairs} pairs`);
+  assert.ok(across <= pairs * 0.1, `${across} of ${pairs} cross`);
+});
+
 test('lanes too narrow for two cars to pass carry no traffic, but people cross them', () => {
   const narrow = paintEdges.filter((s) => !(s.lanes[0] + s.lanes[1]));
   assert.ok(narrow.length > 200, `${narrow.length}`);
