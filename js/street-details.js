@@ -5,6 +5,7 @@ import { cityUniforms, createTreePitMaterial } from './tsl-materials.js';
 import { createTreeField, createClearance } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeTrees, PIT } from './tree-placements.js';
+import { marassiPalms } from './marassi-map.js';
 import { FURNITURE, createSpots, placeLamps, placeFurniture, placeRailings } from './street-placements.js';
 import {
   createFurnitureParts, createGlobeLamp, createLampModels, createPropChunks, createRailingMaterial, createRailingPanel, createStreetMaterial
@@ -53,7 +54,7 @@ function buildStreetDetails(scene, colliders = []) {
   }
 
   // Mapped trees, thinned out where a lamp has their place
-  const treeSites = placeTrees(REAL_TREES, (x, z) => posts.near(x, z, TREE_CLEARANCE).length === 0);
+  const treeSites = [...placeTrees(REAL_TREES, (x, z) => posts.near(x, z, TREE_CLEARANCE).length === 0), ...marassiPalms()];
   const treeField = createTreeField(scene, treeSites, colliders, SPAWN);
   group.add(treeField.group);
   buildTreePits(group, treeSites.filter((t) => t.pitRot !== undefined && treeField.sites.has(t)));

@@ -137,7 +137,9 @@ test('every building the map leaves to this module has something standing in its
   const { REAL_BUILDINGS } = await import('../js/building-geodata.js');
   globalThis.fetch = fetchURL;
   const { GEO } = await import('../js/bahrain-geodata.js');
-  const mapped = REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark);
+  const { zoneAt } = await import('../js/city-config.js');
+  // (those of Marassi are modelled in marassi.js)
+  const mapped = REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark && zoneAt(b.cx, b.cz).id === 'manama');
   assert.equal(mapped.length, 6);
   for (const b of mapped) {
     for (const { outer } of b.polygons) {

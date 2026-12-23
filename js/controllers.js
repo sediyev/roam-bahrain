@@ -8,6 +8,7 @@ import {
   inZone,
   isTypingInField
 } from './city-config.js';
+import { beachHeight, beachReach } from './marassi-map.js';
 import { countryRoofAt } from './country.js';
 import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
 import {
@@ -55,6 +56,8 @@ const SKIDS = 0.25; // the skids' height under the helicopter's origin
 // How far the players keep from the edge of the ground (the shore or the zone's border): the pedestrian's and the
 // bicycle's middle, the corners of the car
 const EDGE_MARGIN = { person: 0.6, cyclist: 1.1, car: 0.35 };
+// On a beach, walkers go on down the sand to the water
+const edgeMargin = (mode, x, z) => EDGE_MARGIN[mode] - (mode === 'person' ? beachReach(x, z) : 0);
 const CAR_HALF = { x: 0.86, z: 2.18 };
 const CAR_REACH = Math.hypot(CAR_HALF.x, CAR_HALF.z);
 const CAR_CORNERS = [[1, 1], [-1, 1], [1, -1], [-1, -1]]; // left (+) or right, front (+) or rear
@@ -812,7 +815,7 @@ class ThirdPersonControllerManager {
 
   // The ground in the full-detail zone: raised curb islands and roads
   getGroundHeight(x, z) {
-    return blockAt(x, z) ? SIDEWALK_HEIGHT : 0;
+    return blockAt(x, z) ? SIDEWALK_HEIGHT : beachHeight(x, z) ?? 0;
   }
 
   // The roof over (x, z) in the low-detail country outside the zone; the zone's buildings are colliders
@@ -894,7 +897,7 @@ class ThirdPersonControllerManager {
   // Nobody leaves the ground: its edge (the shore, the zone's border) stops the players without a bounce, and they
   // slide along it. Moves `pos` back from it and takes the car's speed towards it. Returns whether it had to.
   keepOnGround(pos, mode, car = null) {
-    const margin = EDGE_MARGIN[mode];
+    const margin = edgeMargin(mode, pos.x, pos.z);
     if (groundDistance(pos.x, pos.z) >= margin + (car ? CAR_REACH : 0)) return false;
     // A push away from one shore may run into another
     for (let k = 0; k < 4; k++) {
@@ -1006,7 +1009,7 @@ class ThirdPersonControllerManager {
     const last = entity.lastStand ??= { x: NaN, z: NaN, heading: 0 };
     if (touched && !Number.isNaN(last.x)) {
       const fits = carEntity ? this.outermostPoint(carEntity, pos.x, pos.z).d >= 0.1
-        : groundDistance(pos.x, pos.z) >= EDGE_MARGIN[mode] - 0.05;
+        : groundDistance(pos.x, pos.z) >= edgeMargin(mode, pos.x, pos.z) - 0.05;
       const thrown = Math.hypot(pos.x - last.x, pos.z - last.z) > Math.hypot(wantedX - last.x, wantedZ - last.z) + 0.6;
       const walled = near.some((c) => buildingContact(c, pos.x, pos.y, pos.z, body, contact) && contact.depth > 0.1);
       if (!fits || thrown || walled) {

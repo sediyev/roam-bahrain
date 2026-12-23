@@ -38,7 +38,7 @@ function squareGround(half) {
   };
 }
 
-function keyboardHarness(city = {}, country = {}) {
+function keyboardHarness(city = {}, country = {}, beach = {}) {
   const window = eventTarget();
   const document = { ...eventTarget(), hidden: false };
   const config = {
@@ -60,6 +60,7 @@ function keyboardHarness(city = {}, country = {}) {
       './pedestrians.js': {},
       './vehicle-lights.js': {},
       './country.js': { countryRoofAt: () => 0, ...country },
+      './marassi-map.js': { beachHeight: () => null, beachReach: () => 0, ...beach },
       './building-collision.js': polygonCollision
     }
   });
@@ -415,8 +416,8 @@ test('car turning, handbraking and impact recovery agree across display rates', 
   }
 });
 
-function teleportHarness(mode, colliders = [], city = squareGround(500), country = {}) {
-  const harness = keyboardHarness(city, country);
+function teleportHarness(mode, colliders = [], city = squareGround(500), country = {}, beach = {}) {
+  const harness = keyboardHarness(city, country, beach);
   const { controller } = harness;
   const position = (x = 0, y = 0, z = 0) => ({ x, y, z, copy(p) { this.x = p.x; this.y = p.y; this.z = p.z; } });
   const pivot = () => ({ position: position(), rotation: { x: 0.1, y: 0, z: -0.2 } });
@@ -779,6 +780,37 @@ test('nobody gets into the sea or out of the zone on the real map, whatever the 
       }
       assert.ok(reached[mode] > 11, `most throws reach the edge (${mode}: ${reached[mode]})`);
       assert.equal(city.zoneAt(ent.position.x, ent.position.z), zone);
+    }
+  }
+});
+
+test('walkers go down the sand of Marassi to the water, and back; cars and cyclists stay on the land', async () => {
+  const city = await import('../js/city-config.js'), beach = await import('../js/marassi-map.js');
+  for (const [x, z, heading] of [[7095, -7700, Math.PI / 2], [6930, -7480, Math.PI / 2], [6850, -7300, Math.PI / 2]]) {
+    for (const mode of ['person', 'car', 'cyclist']) {
+      const { controller, ent } = teleportHarness(mode, [], city, {}, beach);
+      controller.teleportActiveTo(x, z, heading);
+      const run = (seconds) => {
+        let out = -Infinity, height = 0;
+        for (let t = 0; t < seconds; t += 1 / 60) {
+          update(controller, mode, 1 / 60);
+          const { x: px, z: pz } = ent.position, d = -city.groundDistance(px, pz);
+          if (d > out) { out = d; height = controller.getGroundHeight(px, pz); }
+        }
+        return { out, height };
+      };
+      controller.keys.forward = true;
+      const { out, height } = run(30);
+      if (mode !== 'person') {
+        assert.ok(out < 0, `a ${mode} from ${x}, ${z} got ${out.toFixed(1)} m out`);
+        continue;
+      }
+      assert.ok(out > 9 && out < 13.5, `${out.toFixed(1)} m down the sand from ${x}, ${z}`);
+      assert.ok(height > -2.2 && height < -1, `at the water's edge, not in it: ${height.toFixed(2)} m`);
+      controller.teleportActiveTo(x + 12, z, heading);
+      ent.heading = heading + Math.PI;
+      run(20);
+      assert.ok(city.groundDistance(ent.position.x, ent.position.z) > 3, 'back on the flat');
     }
   }
 });

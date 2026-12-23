@@ -6,6 +6,7 @@ import { buildCityGrid } from './city-grid.js';
 import { buildCountry } from './country.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
+import { buildMarassi } from './marassi.js';
 import { buildStreetDetails } from './street-details.js';
 import { buildRoadNetwork } from './road-network.js';
 import { createTrafficSystem } from './traffic.js';
@@ -207,8 +208,9 @@ async function initApp() {
   await showLoadingStage('Generating building footprints and facades...', 'blocks');
   const cityBlocks = buildCityBlocks(scene, []);
   const landmarks = buildLandmarks(scene);
+  const marassi = buildMarassi(scene);
   markInit('blocks');
-  const allColliders = [...cityBlocks.colliders, ...landmarks.colliders, ...cityGrid.colliders];
+  const allColliders = [...cityBlocks.colliders, ...landmarks.colliders, ...marassi.colliders, ...cityGrid.colliders];
 
   await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
   const streetDetails = buildStreetDetails(scene, allColliders);
@@ -304,7 +306,7 @@ async function initApp() {
   // City-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
   // (scene-culling.js)
   await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['CityGrid', 'CityBlocks', 'Landmarks', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
+  const cullingRoots = ['CityGrid', 'CityBlocks', 'Landmarks', 'Marassi', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
   setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
@@ -874,6 +876,7 @@ async function initApp() {
     cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
     if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
     landmarks.update(elapsed, cameraSystem.camera);
+    marassi.update(elapsed, cameraSystem.camera);
     if (streetDetails.update) streetDetails.update(cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     mapSystem.update();

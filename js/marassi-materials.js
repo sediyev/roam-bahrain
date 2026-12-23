@@ -285,7 +285,7 @@ function signMaterial() {
     ctx.font = `${rtl ? 700 : 500} ${size}px ${rtl ? ARABIC_FACE : LATIN_FACE}`;
     ctx.fillText(text, SIGN.width / 2, y, SIGN.width - 40);
   };
-  line('مراسي غاليريا', true, 62, 92);
+  line('مراسي جاليريا', true, 62, 92);
   line('Marassi Galleria', false, 194, 104);
   const map = new THREE.CanvasTexture(canvas);
   map.anisotropy = 8;
