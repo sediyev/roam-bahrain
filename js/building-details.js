@@ -1,4 +1,4 @@
-import { polygonContains, polygonBoxOverlaps } from './building-collision.js';
+import { polygonBoxOverlaps } from './building-collision.js';
 import { distToSegment } from './polygon.js';
 import { STYLE } from './building-styles.js';
 import { WALL_KINDS } from './tsl-materials.js';
@@ -135,33 +135,10 @@ function boxCorners(x, z, w, d, cs, sn) {
     ({ x: x + u * cs + v * sn, z: z - u * sn + v * cs }));
 }
 
-// Corners alone miss concave notches and holes enclosed by the rectangle.
-function containsBox(polygon, x, z, w, d, cs, sn) {
-  if (!boxCorners(x, z, w, d, cs, sn).every((p) => polygonContains(polygon, p.x, p.z))) return false;
-  const hx = w / 2, hz = d / 2;
-  for (const ring of [polygon.outer, ...polygon.holes]) {
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i], b = ring[(i + 1) % ring.length];
-      const ax = (a.x - x) * cs - (a.z - z) * sn, az = (a.x - x) * sn + (a.z - z) * cs;
-      const bx = (b.x - x) * cs - (b.z - z) * sn, bz = (b.x - x) * sn + (b.z - z) * cs;
-      if (Math.abs(ax) < hx && Math.abs(az) < hz) return false;
-      for (const u of [-hx, hx]) {
-        const t = (u - ax) / (bx - ax);
-        if (t >= 0 && t <= 1 && Math.abs(az + (bz - az) * t) < hz) return false;
-      }
-      for (const v of [-hz, hz]) {
-        const t = (v - az) / (bz - az);
-        if (t >= 0 && t <= 1 && Math.abs(ax + (bx - ax) * t) < hx) return false;
-      }
-    }
-  }
-  return true;
-}
-
-// Roof ledges and air conditioners, and the awnings of the shops on b.walls (streetWalls). `groundFloor`: the height of
-// the building's shop fronts, the top of its storefronts. Returns the space the awnings take up, for the neighbours'.
-function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor }) {
-  const roofY = b.height + 0.22;
+// The awnings of the shops on b.walls (streetWalls). `groundFloor`: the height of the building's shop fronts, the top of
+// its storefronts. Returns the space the awnings take up, for the neighbours'. What stands on the roofs and hangs on the
+// upper walls: roof-placements.js.
+function addBuildingDetails(b, detail, { rand, neighbours, groundFloor }) {
   const streetReserves = [];
   const edges = b.polygons.flatMap((polygon) => polygon.outer.map((a, i, ring) => {
     const c = ring[(i + 1) % ring.length], dx = c.x - a.x, dz = c.z - a.z;
@@ -171,45 +148,8 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
   })).filter((edge) => edge.length >= 4).sort((a, b) => b.length - a.length);
   if (!edges.length || b.height < 6) return streetReserves;
 
-  function blocked(x, z, w, d, cs, sn, roof = false) {
-    return neighbours.some((r) => (!roof || (r.polygons !== b.polygons && (r.height ?? Infinity) > roofY - 0.1))
-      && r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
-  }
-
-  if (masonry) {
-    for (const e of edges.slice(0, 16)) {
-      const x = e.x - e.nx * 0.1, z = e.z - e.nz * 0.1;
-      const cs = -e.nz, sn = -e.nx;
-      if (blocked(x, z, e.length - 0.1, 0.65, cs, sn, true)) continue;
-      detail.cornices.push({ x, y: roofY, z, w: e.length - 0.1, h: 0.55, d: 0.65, ry: Math.atan2(sn, cs) });
-    }
-  }
-
-  const polygon = b.polygons.reduce((a, c) => footprintArea(a) > footprintArea(c) ? a : c);
-  const edge = edges.find((e) => e.polygon === polygon);
-  if (edge) {
-    const cs = -edge.nz, sn = -edge.nx, ry = Math.atan2(sn, cs);
-    const us = polygon.outer.map((p) => (p.x - b.cx) * cs - (p.z - b.cz) * sn);
-    const vs = polygon.outer.map((p) => (p.x - b.cx) * sn + (p.z - b.cz) * cs);
-    const minU = Math.min(...us), maxU = Math.max(...us), minV = Math.min(...vs), maxV = Math.max(...vs);
-    const occupied = [];
-    function roofSpot(w, d) {
-      if (maxU - minU < w + 1 || maxV - minV < d + 1) return null;
-      for (let i = 0; i < 8; i++) {
-        const u = minU + w / 2 + 0.5 + rand() * (maxU - minU - w - 1);
-        const v = minV + d / 2 + 0.5 + rand() * (maxV - minV - d - 1);
-        const x = b.cx + u * cs + v * sn, z = b.cz - u * sn + v * cs;
-        if (!containsBox(polygon, x, z, w + 0.6, d + 0.6, cs, sn) || blocked(x, z, w, d, cs, sn, true)
-          || occupied.some((p) => polygonBoxOverlaps(p, x, z, w / 2 + 0.3, d / 2 + 0.3, cs, sn))) continue;
-        occupied.push({ outer: boxCorners(x, z, w, d, cs, sn), holes: [] });
-        return { x, y: roofY, z, ry };
-      }
-      return null;
-    }
-    if (rand() < 0.35) {
-      const w = 2.4 + rand() * 2.6, d = 2.4 + rand() * 2.6, spot = roofSpot(w, d);
-      if (spot) detail.hvacUnits.push({ ...spot, w, d, h: masonry ? 2.4 : 3.4 });
-    }
+  function blocked(x, z, w, d, cs, sn) {
+    return neighbours.some((r) => r.polygons.some((p) => polygonBoxOverlaps(p, x, z, w / 2, d / 2, cs, sn)));
   }
 
   let count = 0;
@@ -244,4 +184,4 @@ function addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor 
   return streetReserves;
 }
 
-export { createStreetIndex, streetWalls, wallKey, addBuildingDetails, shopsAlong, shopAt, AWNING_PROJECTION };
+export { createStreetIndex, streetWalls, wallKey, addBuildingDetails, boxCorners, shopsAlong, shopAt, AWNING_PROJECTION };

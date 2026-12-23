@@ -1,30 +1,17 @@
 import * as THREE from 'three/webgpu';
-import {
-  Fn,
-  vec2,
-  color,
-  uv,
-  normalWorldGeometry,
-  abs,
-  fract,
-  step,
-  smoothstep,
-  fwidth,
-  max,
-  min,
-  mix,
-  length
-} from 'three/tsl';
 import { ROADS, SPAWN, ZONE, districtOf } from './city-config.js';
-import { createStorefrontMaterial, filteredPulse } from './tsl-materials.js';
-import { facadeBuckets, facadeOf, isCurtainWall } from './facade-materials.js';
+import { createStorefrontMaterial } from './tsl-materials.js';
+import { facadeBuckets, facadeOf } from './facade-materials.js';
 import { STYLE } from './building-styles.js';
 import { GEO } from './bahrain-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
-import { addBuildingDetails, createStreetIndex, streetWalls } from './building-details.js';
+import { addBuildingDetails, boxCorners, createStreetIndex, streetWalls } from './building-details.js';
 import { createBuildingFootprints } from './building-footprints.js';
 import { polygonContains } from './building-collision.js';
 import { createStorefrontDetails } from './storefront-details.js';
+import { polygonBounds } from './polygon.js';
+import { placeFixtures } from './roof-placements.js';
+import { createRoofDetails } from './roof-details.js';
 import { mulberry32 } from './random.js';
 
 // Mapped footprints define buildings and collisions; architectural details stream around the player.
@@ -186,7 +173,7 @@ function buildCityBlocks(scene) {
     surveyed.push(record);
     const detail = {
       cx: b.cx, cz: b.cz, minX: b.minX, maxX: b.maxX, minZ: b.minZ, maxZ: b.maxZ,
-      cornices: [], hvacUnits: [], awnings: [], footprints: []
+      awnings: [], footprints: []
     };
     // Filled by addBuildingDetails below: shops under an awning leave the name to it (createBuildingFootprints)
     record.awnings = detail.awnings;
@@ -200,13 +187,11 @@ function buildCityBlocks(scene) {
       detail.footprints.push({ h: top, pts: polygon.outer, holes: polygon.holes });
     }
     allBlocks.push(detail);
-    if (!landmark) {
-      detailsToPlace.push({ b: record, detail, masonry: !isCurtainWall(b.style), rand, groundFloor: record.facade.ground });
-    }
+    if (!landmark) detailsToPlace.push({ b: record, detail, rand, groundFloor: record.facade.ground });
   }
-  for (const { b, detail, masonry, rand, groundFloor } of detailsToPlace) {
+  for (const { b, detail, rand, groundFloor } of detailsToPlace) {
     const neighbours = nearbyReserves(b, 6);
-    for (const reserve of addBuildingDetails(b, detail, { masonry, rand, neighbours, groundFloor })) addReserve(reserve);
+    for (const reserve of addBuildingDetails(b, detail, { rand, neighbours, groundFloor })) addReserve(reserve);
     quadtree.insert(detail);
   }
   // Shop walls draw their ground floor with the storefront material, as high as each building's own
@@ -215,64 +200,34 @@ function buildCityBlocks(scene) {
   // ============================================================================
   // STREAMED ARCHITECTURAL DETAILS
   // ============================================================================
-  const MAX_CORNICES = 7000;
-  const MAX_HVAC = 1600;
+  // Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
+  // lights under the nearest awnings
   const MAX_AWNINGS = 1800;
-  const unitBox = new THREE.BoxGeometry(1, 1, 1);
-  const dummy = new THREE.Object3D();
-
-  // 1. Projecting stone cornices & parapet ledges
-  const corniceMat = new THREE.MeshStandardNodeMaterial({ color: 0xc8bca6, roughness: 0.78, metalness: 0.08 });
-  const corniceInst = new THREE.InstancedMesh(unitBox, corniceMat, MAX_CORNICES);
-  corniceInst.castShadow = true;
-  corniceInst.receiveShadow = true;
-  corniceInst.frustumCulled = false;
-  group.add(corniceInst);
-
-  // 2. Rooftop mechanical penthouses & HVAC chillers with top exhaust fans & side louvers
-  const hvacMat = new THREE.MeshStandardNodeMaterial({ roughness: 0.52, metalness: 0.45 });
-  hvacMat.colorNode = Fn(() => {
-    const u = uv();
-    const isTop = step(0.7, normalWorldGeometry.y);
-    const fan1 = length(u.sub(vec2(0.3, 0.5)));
-    const fan2 = length(u.sub(vec2(0.7, 0.5)));
-    const fanDist = min(fan1, fan2);
-    const inFanWell = smoothstep(0.19, 0.17, fanDist);
-    // Average subpixel slats and fan rings instead of letting them shimmer at a distance.
-    const fanCoord = fanDist.mul(16.0);
-    const fanRing = filteredPulse(fract(fanCoord), 0.4835, 0.5165, fwidth(fanCoord)).mul(inFanWell);
-    const topCol = mix(color(0x889098), color(0x1b2026), inFanWell.mul(0.82).sub(fanRing.mul(0.45)));
-
-    const inLouverBox = step(0.12, u.x).mul(step(u.x, 0.88)).mul(step(0.18, u.y)).mul(step(u.y, 0.82));
-    const slatCoord = u.y.mul(14.0);
-    const louverSlat = filteredPulse(fract(slatCoord), 0.45, 1.0, fwidth(slatCoord)).mul(inLouverBox);
-    const panelSeam = smoothstep(0.03, 0.0, abs(fract(u.x.mul(3.0)).sub(0.5)));
-    const sideCol = mix(color(0x7c848c), color(0x282e36), max(louverSlat.mul(0.72), panelSeam.mul(0.35)));
-    return mix(sideCol, topCol, isTop);
-  })();
-  const hvacInst = new THREE.InstancedMesh(unitBox, hvacMat, MAX_HVAC);
-  hvacInst.castShadow = hvacInst.receiveShadow = true;
-  hvacInst.frustumCulled = false;
-  group.add(hvacInst);
-
-  // 3. Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
-  //    lights under the nearest awnings
   const storefrontDetails = createStorefrontDetails(group, scene, MAX_AWNINGS);
+
+  // Everything on the roofs and on the upper walls: parapets, water tanks, balconies, minarets
+  const roofRecords = detailsToPlace.map(({ b, detail, groundFloor }, i) => {
+    detail.record = i;
+    const rand = mulberry32(Math.round(b.cx * 31 + b.cz * 17) ^ 0x526f6f66);
+    return { b, fixtures: placeFixtures(b, { neighbours: nearbyReserves(b, 6), storey: groundFloor, street: faced, rand }) };
+  });
+  const roofDetails = createRoofDetails(group, roofRecords);
+  // The helicopter flies round the minarets and domes, which stand far above the traffic
+  for (const { fixtures: { dome, minaret } } of roofRecords) {
+    const tower = (x, z, w, ry, minY, maxY) => {
+      const outer = boxCorners(x, z, w, w, Math.cos(ry), Math.sin(ry));
+      colliders.push({ ...polygonBounds(outer), minY, maxY, polygon: { outer, holes: [] } });
+    };
+    if (minaret) tower(minaret.x, minaret.z, minaret.size * 1.2, minaret.ry, minaret.y, minaret.y + minaret.h * 1.07);
+    if (dome) tower(dome.x, dome.z, dome.r * 1.7, dome.ry, dome.y, dome.y + dome.r * 1.5);
+  }
 
   // ============================================================================
   // STREAMING AROUND THE PLAYER / CAMERA
   // ============================================================================
   let lastStreamX = Infinity;
   let lastStreamZ = Infinity;
-  const STREAM_RADIUS = 560; // High-detail architectural radius around player in meters
-
-  // Streaming rewrites only the active prefix; unused pool capacity need not cross the GPU queue.
-  function flagRange(attribute, count) {
-    if (count === 0) return;
-    attribute.clearUpdateRanges();
-    attribute.addUpdateRange(0, count * attribute.itemSize);
-    attribute.needsUpdate = true;
-  }
+  const STREAM_RADIUS = 640; // High-detail architectural radius around player in meters
 
   function update(focusX, focusZ, force = false) {
     const dx = focusX - lastStreamX;
@@ -285,56 +240,25 @@ function buildCityBlocks(scene) {
     lastStreamZ = focusZ;
 
     const nearbyBlocks = quadtree.queryRange(focusX, focusZ, STREAM_RADIUS);
-    // Sort closest blocks first so if any pool hits capacity, closest blocks around the player always win
-    nearbyBlocks.sort((a, b) => {
-      const da = (a.cx - focusX) * (a.cx - focusX) + (a.cz - focusZ) * (a.cz - focusZ);
-      const db = (b.cx - focusX) * (b.cx - focusX) + (b.cz - focusZ) * (b.cz - focusZ);
-      return da - db;
-    });
-
-    let corniceCount = 0;
-    let hvacCount = 0;
-    let awningBlocks = 0;
-    storefrontDetails.begin();
-
+    // Closest blocks first, by their nearest wall, so if any pool hits capacity they always win
     for (const blk of nearbyBlocks) {
+      blk.distance = Math.hypot(Math.max(blk.minX - focusX, 0, focusX - blk.maxX),
+        Math.max(blk.minZ - focusZ, 0, focusZ - blk.maxZ));
+    }
+    nearbyBlocks.sort((a, b) => a.distance - b.distance);
+
+    let awningBlocks = 0, awningsLeft = true;
+    storefrontDetails.begin();
+    roofDetails.begin();
+    for (const blk of nearbyBlocks) {
+      roofDetails.add(blk.record, blk.distance);
       const collectNearLights = blk.awnings.length > 0 && awningBlocks++ < 20;
-
-      // 1. Stone cornices & setback ledges, hung just below their roof line (top 0.1h under it, so no two ledges or
-      //    roofs share a plane) so roofs & terraces keep their own roofing instead of a stone lid
-      for (let i = 0; i < blk.cornices.length && corniceCount < MAX_CORNICES; i++) {
-        const c = blk.cornices[i];
-        dummy.rotation.set(0, c.ry || 0, 0);
-        dummy.position.set(c.x, c.y - c.h * 0.6, c.z);
-        dummy.scale.set(c.w, c.h, c.d);
-        dummy.updateMatrix();
-        corniceInst.setMatrixAt(corniceCount++, dummy.matrix);
-      }
-
-      // 2. Rooftop HVAC & mechanical bulkheads
-      for (let i = 0; i < blk.hvacUnits.length && hvacCount < MAX_HVAC; i++) {
-        const u = blk.hvacUnits[i];
-        dummy.rotation.set(0, u.ry || 0, 0);
-        dummy.position.set(u.x, u.y + u.h * 0.5, u.z);
-        dummy.scale.set(u.w, u.h, u.d);
-        dummy.updateMatrix();
-        hvacInst.setMatrixAt(hvacCount++, dummy.matrix);
-      }
-
-      // 3. Shop awnings & blade signs
-      for (let i = 0; i < blk.awnings.length; i++) {
-        if (!storefrontDetails.add(blk.awnings[i], collectNearLights)) break;
+      for (let i = 0; i < blk.awnings.length && awningsLeft; i++) {
+        awningsLeft = storefrontDetails.add(blk.awnings[i], collectNearLights);
       }
     }
-    dummy.rotation.set(0, 0, 0);
-
-    corniceInst.count = corniceCount;
-    flagRange(corniceInst.instanceMatrix, corniceCount);
-
-    hvacInst.count = hvacCount;
-    flagRange(hvacInst.instanceMatrix, hvacCount);
-
     storefrontDetails.end();
+    roofDetails.end();
   }
 
   update(SPAWN.x, SPAWN.z, true);
