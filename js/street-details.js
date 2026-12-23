@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, color, smoothstep, mix } from 'three/tsl';
 import { SIDEWALK_HEIGHT, SPAWN } from './city-config.js';
-import { cityUniforms, createTreeGrateMaterial } from './tsl-materials.js';
+import { cityUniforms, createTreePitMaterial } from './tsl-materials.js';
 import { createTreeField, createClearance } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeTrees, PIT } from './tree-placements.js';
@@ -171,38 +171,60 @@ function buildRailings(group, railings) {
   chunks.build(group);
 }
 
-// Kerbed beds with cast-iron grates round the trees that stand in paving, turned along the kerb
+// Beds of dry soil round the trees that stand in paving, edged with a low kerb: square and turned along the road, or
+// round in the plazas
 function buildTreePits(group, trees) {
-  if (!trees.length) return;
-  const width = PIT.across * 2, length = PIT.along * 2, dummy = new THREE.Object3D();
-  const layers = [
-    {
-      geometry: new THREE.BoxGeometry(width, 0.1, length),
-      y: 0.21,
-      material: new THREE.MeshStandardNodeMaterial({ color: 0x8d877b, roughness: 0.88 })
-    },
-    {
-      geometry: new THREE.BoxGeometry(width - 0.35, 0.1, length - 0.35),
-      y: 0.215,
-      material: new THREE.MeshStandardNodeMaterial({ color: 0x3b2f21, roughness: 0.96 })
-    },
-    { geometry: new THREE.RingGeometry(0.24, 0.82, 12, 1).rotateX(-Math.PI / 2), y: 0.272, material: createTreeGrateMaterial() }
-  ];
-  for (const { geometry, y, material } of layers) {
-    const mesh = new THREE.InstancedMesh(geometry, material, trees.length);
+  const material = createTreePitMaterial(), dummy = new THREE.Object3D();
+  for (const [sides, sites] of [[4, trees.filter((t) => !t.pitRound)], [14, trees.filter((t) => t.pitRound)]]) {
+    if (!sites.length) continue;
+    const mesh = new THREE.InstancedMesh(createPitGeometry(sides), material, sites.length);
     mesh.name = 'TreePits';
     mesh.receiveShadow = true;
-    trees.forEach((t, i) => {
-      dummy.position.set(t.x, y, t.z);
+    sites.forEach((t, i) => {
+      dummy.position.set(t.x, SIDEWALK_HEIGHT, t.z);
       dummy.rotation.set(0, t.pitRot, 0);
       dummy.updateMatrix();
       mesh.setMatrixAt(i, dummy.matrix);
     });
-    // Their spread would keep these low boxes drawn at any distance (scene-culling.js)
+    // Their spread would keep these low edges drawn at any distance (scene-culling.js)
     mesh.computeBoundingSphere();
-    mesh.userData.cullDistance = 700;
+    mesh.userData.cullDistance = 420;
     group.add(mesh);
   }
+}
+
+// The kerb as a ring of `sides`, 7 cm high, with the soil inside it. uv.x: 0 soil, 1 kerb; uv.y: metres round the ring
+function createPitGeometry(sides) {
+  const outer = PIT / (sides === 4 ? Math.SQRT1_2 : 1), inner = outer * (1 - 0.12 / PIT), step = 2 * Math.PI / sides;
+  const pos = [], nrm = [], uvs = [], idx = [];
+  const point = (r, k, y) => [Math.sin((k + 0.5) * step) * r, y, Math.cos((k + 0.5) * step) * r];
+  const quad = (a, b, c, d, n, length) => { // counter-clockwise from the front
+    const at = pos.length / 3;
+    pos.push(...a, ...b, ...c, ...d);
+    for (const v of [0, length, length, 0]) {
+      nrm.push(...n);
+      uvs.push(1, v);
+    }
+    idx.push(at, at + 1, at + 2, at, at + 2, at + 3);
+  };
+  for (let k = 0; k < sides; k++) {
+    const m = (k + 1) * step, out = [Math.sin(m), 0, Math.cos(m)], length = 2 * outer * Math.sin(step / 2);
+    const [a, b, c, d] = [outer, inner].flatMap((r) => [point(r, k, 0.07), point(r, k + 1, 0.07)]);
+    quad(point(outer, k, 0), point(outer, k + 1, 0), b, a, out, length);
+    quad(a, b, d, c, [0, 1, 0], length);
+    quad(point(inner, k + 1, 0), point(inner, k, 0), c, d, out.map((v) => -v), length);
+    const at = pos.length / 3;
+    pos.push(0, 0.05, 0, ...point(inner, k, 0.02), ...point(inner, k + 1, 0.02));
+    nrm.push(0, 1, 0, 0, 1, 0, 0, 1, 0);
+    uvs.push(0, 0, 0, 0, 0, 0);
+    idx.push(at, at + 1, at + 2);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(idx);
+  return geometry;
 }
 
 /** Pools of real lights for the lamps round the camera after dusk. Returns the per-frame update(camera). */

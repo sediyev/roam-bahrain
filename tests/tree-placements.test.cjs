@@ -25,7 +25,7 @@ const load = async () => ({
   ...await import('../js/city-config.js'), ...await import('../js/street-placements.js'), ...await import('../js/tree-placements.js')
 });
 const clear = () => true;
-const CROWN = 5.1; // m, radius of a crown at scale 1 but for a few stray twigs (trees.js)
+const DATE_PALM = 0, FAN_PALM = 1, GHAF = 4; // TREE_SPECIES in trees.js
 
 test('nearly every mapped tree is planted, on its block and off the kerb', async () => {
   const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load();
@@ -39,34 +39,53 @@ test('nearly every mapped tree is planted, on its block and off the kerb', async
   }
 });
 
-test('crowns are small and reach less than 2.5 m over the roadway', async () => {
-  const { placeTrees, kerbs } = await load();
-  const kinds = { kerb: 0, lawn: 0 };
-  for (const site of placeTrees(points, clear)) {
-    assert.ok(site.scale >= 0.45 && site.scale <= 0.8);
-    assert.ok(site.species === 0 || site.species === 1);
-    assert.ok(site.tier === 0 || site.tier === 1);
-    const kerb = kerbs.nearest(site.x, site.z, 3);
-    kinds[kerb ? 'kerb' : 'lawn']++;
-    if (!kerb) continue;
-    assert.ok(CROWN * site.scale * 1.1 * site.sx - kerb.distance < 2.5);
-    // The crown's narrow side points across the road
-    assert.ok(Math.abs(Math.sin(site.yaw) * kerb.edge.nx + Math.cos(site.yaw) * kerb.edge.nz) < 1e-9);
+test('palms are the commonest trees, above all along the main roads', async () => {
+  const { placeTrees, blockAt, kerbs, groundKindAt } = await load();
+  const sites = placeTrees(points, clear), share = (list, ...species) => list.filter((t) => species.includes(t.species)).length / list.length;
+  for (const site of sites) {
+    assert.ok(site.scale >= 0.4 && site.scale <= 1.25);
+    assert.ok(Number.isInteger(site.species) && site.species >= 0 && site.species <= 4);
+    assert.ok([0, 1, 2].includes(site.tier));
   }
-  assert.ok(kinds.kerb > 2000 && kinds.lawn > 2000, JSON.stringify(kinds));
+  const medians = sites.filter((t) => blockAt(t.x, t.z).median), kerbside = sites.filter((t) => kerbs.nearest(t.x, t.z, 3));
+  assert.ok(kerbside.length > 2000 && sites.length - kerbside.length > 2000);
+  assert.ok(share(sites, DATE_PALM) > 0.5, `${share(sites, DATE_PALM)}`);
+  assert.ok(share(medians, DATE_PALM, FAN_PALM) > 0.6, `${share(medians, DATE_PALM, FAN_PALM)}`);
+  assert.ok(share(kerbside, DATE_PALM, FAN_PALM) > 0.6, `${share(kerbside, DATE_PALM, FAN_PALM)}`);
+  const bare = sites.filter((t) => !kerbs.nearest(t.x, t.z, 3) && groundKindAt(t.x, t.z) === 'dirt');
+  assert.ok(share(bare, GHAF) > 0.5, `${share(bare, GHAF)}`);
 });
 
-test('only trees in the paving beside main roads have a pit, whole on their sidewalk', async () => {
-  const { placeTrees, blockAt, kerbs, roadNear, groundKindAt, PIT, MAIN_RANK } = await load();
-  const pits = placeTrees(points, clear).filter((t) => t.pitRot !== undefined);
-  assert.ok(pits.length > 100 && pits.length < 1000, `${pits.length} pits`);
-  for (const { x, z, pitRot } of pits) {
-    const block = blockAt(x, z), cs = Math.cos(pitRot), sn = Math.sin(pitRot), kerb = kerbs.nearest(x, z, 3);
-    for (const u of [-PIT.across, PIT.across]) for (const v of [-PIT.along, PIT.along]) {
-      assert.equal(blockAt(x + u * cs + v * sn, z - u * sn + v * cs), block); // as drawn: turned about y
+test('neighbours along a road are of one kind and nearly one height', async () => {
+  const { placeTrees, kerbs, createSpots } = await load();
+  const rows = placeTrees(points, clear).filter((t) => t.tier === 1), spots = createSpots();
+  for (const site of rows) spots.add(site.x, site.z, site);
+  let alike = 0, pairs = 0;
+  for (const site of rows) {
+    const { edge } = kerbs.nearest(site.x, site.z, 5);
+    for (const { item } of spots.near(site.x, site.z, 14)) {
+      // the next one along the same kerb
+      if (item === site || Math.abs((item.x - site.x) * edge.nx + (item.z - site.z) * edge.nz) > 1) continue;
+      pairs++;
+      if (item.species === site.species && Math.abs(item.scale - site.scale) < 0.05) alike++;
     }
-    assert.ok(roadNear(kerb.x, kerb.z).road.rank <= MAIN_RANK);
-    assert.ok(['paved', 'plaza'].includes(groundKindAt(kerb.x + kerb.edge.nx * 3.2, kerb.z + kerb.edge.nz * 3.2)));
+  }
+  assert.ok(pairs > 3000 && alike / pairs > 0.85, `${alike} of ${pairs}`);
+});
+
+test('trees in the paving have a pit, whole on their block', async () => {
+  const { placeTrees, blockAt, groundKindAt, kerbs } = await load();
+  const sites = placeTrees(points, clear), pits = sites.filter((t) => t.pitRot !== undefined);
+  assert.ok(pits.length > 2000 && pits.length < 5000, `${pits.length} pits`);
+  for (const { x, z, pitRot } of pits) {
+    const block = blockAt(x, z), cs = Math.cos(pitRot), sn = Math.sin(pitRot);
+    assert.ok(!block.median);
+    for (const u of [-0.75, 0.75]) for (const v of [-0.75, 0.75]) {
+      const px = x + u * cs + v * sn, pz = z - u * sn + v * cs; // as drawn: turned about y
+      assert.equal(blockAt(px, pz), block);
+      assert.ok([null, 'paved', 'plaza'].includes(groundKindAt(px, pz)));
+      assert.ok(!kerbs.nearest(px, pz, 0.05));
+    }
   }
 });
 

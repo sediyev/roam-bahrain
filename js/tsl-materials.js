@@ -614,7 +614,9 @@ class FoliageLightingModel extends THREE.PhysicalLightingModel {
     if (translucency) {
       const scatter = normalize(lightDirection.add(normalView.mul(0.3)));
       const through = pow(clamp(dot(positionViewDirection, scatter.negate()), 0.0, 1.0), 3.0);
-      reflectedLight.directDiffuse.addAssign(lightColor.mul(translucency).mul(through));
+      // and what a leaf scatters evenly, seen from its shaded side
+      const even = clamp(dot(normalView, lightDirection).negate(), 0.0, 1.0).mul(0.2);
+      reflectedLight.directDiffuse.addAssign(lightColor.mul(translucency).mul(through.add(even)));
     }
     super.direct(lightData, builder);
   }
@@ -639,20 +641,24 @@ class TreeNodeMaterial extends THREE.MeshStandardNodeMaterial {
 const TREE_WIND = vec2(0.86, 0.51);
 
 /**
- * Instanced street & park tree material (js/trees.js): bark tubes and alpha-tested leaf cards in ONE draw per mesh.
+ * Instanced palm & street tree material (js/trees.js): trunks, fronds and alpha-tested leaf cards in ONE draw per mesh.
  * Geometry attributes:
- * - uv: leaf-atlas coordinates on the cards; on the bark (metres round the stem, metres along it)
- * - normal: on the cards, crown-shell normals (out from the crown centre, blended with the card face), so a crown
- *   shades as one leafy volume and both sides of a card light alike (the back faces keep them unflipped)
- * - aTree (vec4): x = 1 on leaf cards / 0 on bark, y = crown occlusion (0 deep inside .. 1 on the outer shell),
- *   z = sway weight (0 on the trunk .. 1 at the twig tips & cards), w = per-card random (leaf flutter phase)
+ * - uv: leaf-atlas coordinates on the foliage; on the bark (metres round the stem, for palms the count of leaf bases
+ *   round it; metres along it)
+ * - normal: on the leaf cards, crown-shell normals (out from the crown centre, blended with the card face), so a crown
+ *   shades as one leafy volume and both sides of a card light alike (the back faces keep them unflipped); fronds have
+ *   their own, and their lower sides lie in their own shade
+ * - aTree (vec4): x = 0 bark, 1 leaf card, 1.25 solid mass of leaves, 2 palm frond, 3 dead frond, 4 dates; y = crown occlusion (0 deep inside .. 1
+ *   on the outer shell), z = sway weight (0 on the trunk .. 1 at the twig tips & cards, 2.4 at the tips of the fronds),
+ *   w = per-card random (leaf flutter phase; which palms bear dates)
  * - aTreeData (instanced vec4): rgb = per-tree linear foliage tint, w = species index + per-tree random fraction
- *   (species 0 London plane: flaking camouflage bark, 1 honey locust & 2 elm: dark furrowed bark)
+ *   (species 0 date palm: diamonds of old leaf bases, 1 fan palm: a fissured, faintly ringed stem, 2 & 3 ficus: smooth
+ *   pale grey, 4 ghaf: dark furrowed bark)
  * Leaf atlas texels: r = leaf brightness, g = per-leaf hue jitter, b = twig / stalk mask, a = coverage (its mipmaps
  * keep the coverage, so distant crowns stay full).
- * Shading: per-tree tint with sun-yellowed & cooler leaves, deep leaves darker and occluded from the sky, sunlight
- * shining through the leaves toward the camera (FoliageLightingModel), alpha-to-coverage leaf edges on the MSAA scene
- * pass (alpha-tested in the shadow maps: dappled shadows). Wind: gusts rolling across the city sway the crowns
+ * Shading: per-tree tint with dry, yellowed & cooler leaves, deep leaves darker and occluded from the sky, sunlight
+ * shining through the leaves toward the camera (FoliageLightingModel), alpha-to-coverage leaves on the MSAA scene
+ * pass (cut out in the shadow maps: dappled shadows). Wind: gusts rolling across the city sway the crowns
  * (shadows follow), branches bob and leaves flutter.
  */
 function createTreeMaterial(leafAtlas) {
@@ -665,7 +671,11 @@ function createTreeMaterial(leafAtlas) {
 
   const aTree = attribute('aTree', 'vec4');
   const aData = attribute('aTreeData', 'vec4');
-  const isLeaf = aTree.x;
+  const isLeaf = step(0.5, aTree.x);
+  const isSolid = step(1.1, aTree.x).sub(step(1.4, aTree.x));
+  const isFrond = step(1.5, aTree.x);
+  const isDry = step(2.5, aTree.x);
+  const isDate = step(3.5, aTree.x);
   const crownAO = aTree.y;
   const rnd = fract(aData.w);
   const species = floor(aData.w);
@@ -692,42 +702,76 @@ function createTreeMaterial(leafAtlas) {
     return p.add(sway).add(vec3(0.0, bob, 0.0)).add(normalLocal.mul(flutter));
   })();
 
-  // Coverage: leaf cards from the atlas; bark is opaque from outside (its back faces are dropped)
-  const alpha = mix(float(frontFacing), leaf.a, isLeaf);
-  mat.alphaTest = 0.5;
+  // Coverage: foliage from the atlas, dates on a third of the date palms; bark is opaque from outside (its back faces
+  // are dropped)
+  const fruiting = float(1.0).sub(isDate.mul(step(0.34, rnd)));
+  const alpha = mix(float(frontFacing), max(leaf.a.mul(fruiting), isSolid), isLeaf);
+  mat.maskShadowNode = alpha.greaterThan(0.5);
+  // Leaves larger than a texel get an edge one pixel wide. Smaller ones cover a share of the pixel's samples: a cutoff
+  // would dissolve the thin arms of a distant palm and leave a ball. (More than their share: the layers of a crown pick
+  // the same samples, so the sky would show through them all.) Without samples to share out, cut off as well
+  const coverage = ({ renderer }) => {
+    const a = alpha.toVar();
+    if (!(renderer.currentSamples > 0)) return step(0.5, a);
+    const texels = fwidth(uv()).mul(leafAtlas.image.width).toVar();
+    const edge = clamp(a.sub(0.5).div(max(fwidth(a), 0.0001)).add(0.5), 0.0, 1.0);
+    return mix(edge, smoothstep(0.08, 0.68, a), smoothstep(2.0, 8.0, max(texels.x, texels.y)).mul(isLeaf));
+  };
 
-  mat.colorNode = Fn(() => {
-    // Leaves: per-tree tint x atlas brightness, a share of sun-yellowed and of cooler leaves, brown twigs & stalks,
+  mat.colorNode = Fn((builder) => {
+    const covered = coverage(builder).toVar();
+    covered.lessThan(0.1).discard();
+    // Leaves: per-tree tint x atlas brightness, a share of dry yellowed and of cooler leaves, brown twigs & pale stalks,
     // darker deep in the crown
-    const tint = aData.xyz;
-    const base = tint.mul(leaf.r.mul(1.4));
-    const warm = smoothstep(0.62, 1.0, leaf.g).mul(0.55);
+    const pigment = mix(mix(aData.xyz, color(0xb09468), isDry), color(0xd98a2e), isDate);
+    const base = pigment.mul(leaf.r.mul(1.4));
+    const warm = smoothstep(0.66, 1.0, leaf.g).mul(0.4);
     const cool = smoothstep(0.38, 0.0, leaf.g).mul(0.45);
-    const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool);
-    const foliage = mix(leafCol, color(0x4a3b2c), leaf.b).mul(crownAO.mul(0.45).add(0.55));
+    const leafCol = mix(mix(base, base.mul(vec3(1.3, 1.1, 0.7)), warm), base.mul(vec3(0.82, 0.92, 1.05)), cool);
+    const stalk = mix(color(0x57493a), color(0xa3985f), isFrond).mul(leaf.r.mul(0.7).add(0.45));
+    const foliage = mix(leafCol, stalk, leaf.b).mul(crownAO.mul(0.45).add(0.55)).toVar();
 
-    // Bark (uv in metres): furrowed grey-brown ridges, or the London plane's olive bark flaking to cream & tan
-    const bu = uv();
-    const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
-    const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
-    const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
-    const furrowed = mix(color(0x2e261f), color(0x5c5043), smoothstep(0.35, 0.9, ridge));
-    const planeBark = mix(mix(color(0x645e4b), color(0x948c73), smoothstep(0.56, 0.66, n2)), color(0x4a3f31), smoothstep(0.3, 0.22, n2));
-    const bark = mix(furrowed, planeBark, step(species, 0.5)).mul(crownAO.mul(0.4).add(0.6));
-
-    return vec4(mix(bark, foliage, isLeaf), alpha);
+    // Bark, skipped where there is foliage
+    const bu = uv().toVar();
+    const footprint = fwidth(bu).toVar();
+    const out = foliage.toVar();
+    If(isLeaf.lessThan(0.5), () => {
+      const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
+      const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
+      const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
+      // Date palm: rows of leaf bases like the scales of a fir cone, each with a pale cut end at its upper corner and
+      // the shadow of the next ones on its foot. s, t run along the diagonals of the lattice, up the stem
+      const row = bu.y.div(0.17);
+      const s = row.add(bu.x).add(n1.mul(0.28)).toVar(), t = row.sub(bu.x).add(n2.mul(0.28)).toVar();
+      const cell = vec2(fract(s), fract(t));
+      const rise = cell.x.add(cell.y).mul(0.5);
+      const edge = min(min(cell.x, cell.y), min(cell.x.oneMinus(), cell.y.oneMinus()));
+      const tone = hash2D(vec2(floor(s).add(floor(t)), mod(floor(s).sub(floor(t)), 18.0)));
+      const scale = smoothstep(0.0, 0.24, edge).mul(smoothstep(0.0, 0.5, rise)).mul(tone.mul(0.6).add(0.55));
+      const scales = mix(color(0x645541), color(0xab987d), scale).add(color(0x453b2c).mul(smoothstep(0.66, 0.9, rise)).mul(tone));
+      // too fine to resolve: its mean
+      const datePalm = mix(scales, color(0x8d7c63), smoothstep(0.14, 0.6, max(footprint.x, footprint.y.div(0.17))));
+      const fanPalm = mix(color(0x776b5d), color(0xa4988a), smoothstep(0.35, 0.9, ridge)).mul(n2.mul(0.2).add(0.86));
+      const smooth = mix(color(0x6a6256), color(0x9a9384), n2).mul(ridge.mul(0.3).add(0.76))
+        .mul(noise2D(bu.mul(vec2(9.0, 38.0))).mul(0.24).add(0.88));
+      const furrowed = mix(color(0x3a3128), color(0x6d6050), smoothstep(0.35, 0.9, ridge));
+      const palm = mix(datePalm, fanPalm, step(0.5, species));
+      out.assign(mix(palm, mix(smooth, furrowed, step(3.5, species)), step(1.5, species)).mul(crownAO.mul(0.4).add(0.6)));
+    });
+    return vec4(out, covered);
   })();
 
-  mat.roughnessNode = mix(float(0.93), float(0.72).sub(leaf.r.mul(0.1)), isLeaf);
+  mat.roughnessNode = mix(float(0.93), float(0.78).sub(leaf.r.mul(0.1)), isLeaf);
 
-  // Card normals are crown-shell normals on both faces: no back-face flip
-  mat.normalNode = normalViewGeometry;
+  // Card normals are crown-shell normals on both faces: no back-face flip. Fronds are flipped
+  mat.normalNode = normalViewGeometry.mul(mix(float(1.0), float(frontFacing).mul(2.0).sub(1.0), isFrond));
 
   // Sky light: street-canyon occlusion, deep inside the crown far less
   mat.aoNode = canyonSkyAONode().mul(crownAO.mul(0.75).add(0.25));
 
-  // Light through the leaves: yellow-green, strongest out on the thin shell
-  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.2, 0.45)).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
+  // Light through the leaves: yellow-green, strongest out on the thin shell; the leathery fronds let less through
+  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.1, 0.5)).mul(leaf.r).mul(crownAO.mul(0.8).add(0.2))
+    .mul(isLeaf.sub(isFrond.mul(0.35))).mul(isDry.mul(0.7).oneMinus()).mul(isSolid.mul(0.8).oneMinus());
 
   return mat;
 }
@@ -797,21 +841,22 @@ function createParkLampPoolMaterial() {
 }
 
 /**
- * Concentric Cast-Iron Sidewalk Tree Pit Grate TSL Material (ported from StreetTreeGenerator.js)
+ * Tree pits (street-details.js): dry, clodded soil inside an edge of pale concrete kerbstones, both dusty. uv.x: 0 soil,
+ * 1 kerb; uv.y: metres along the kerb.
  */
-function createTreeGrateMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.45,
-    roughness: 0.68
-  });
+function createTreePitMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.95 });
 
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
-    const r = length(positionLocal.xz);
-    const concentricSlots = smoothstep(0.35, 0.52, fract(r.mul(11.0)));
-    const radialRibs = smoothstep(0.25, 0.45, abs(sin(positionLocal.x.mul(14.0)).mul(cos(positionLocal.z.mul(14.0)))));
-    return mix(color(0x141312), color(0x3b3936), max(concentricSlots, radialRibs));
+    const p = positionWorld.xz;
+    const blotch = noise2D(p.mul(2.3));
+    const clods = mix(noise2D(p.mul(19.0)), float(0.5), smoothstep(12.0, 45.0, length(positionWorld.sub(cameraPosition))));
+    const soil = mix(color(0x7a6549), color(0xb39a74), blotch.mul(0.6).add(clods.mul(0.4)));
+    const joints = gridLine(uv().y, 0.5, 0.006);
+    const kerb = color(0xbdb4a2).mul(blotch.mul(0.18).add(0.86)).mul(float(1.0).sub(joints.mul(0.4)));
+    return mix(soil, kerb, step(0.5, uv().x));
   })();
 
   return mat;
@@ -1616,7 +1661,7 @@ export {
   createIronFenceMaterial,
   createParkLampGlobeMaterial,
   createParkLampPoolMaterial,
-  createTreeGrateMaterial,
+  createTreePitMaterial,
   createRoadSurfaceMaterial,
   createRoadPaintMaterial,
   createSidewalkMaterial,

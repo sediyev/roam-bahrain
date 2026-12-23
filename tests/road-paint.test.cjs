@@ -468,7 +468,7 @@ test('road paint keeps the colour of its vertices and fades out before its chunk
   env.camPos = [0, 8, 120];
   const opMid = m1.opacityNode.eval()[0];
   assert.ok(opMid > 0, 'visible at 120 m');
-  assert.equal(m1.colorNode, undefined, 'the colour of its vertices');
+  assert.deepEqual(m1.colorNode.eval(), [1, 1, 1], 'the colour of its vertices');
 
   // Smoothly fades to 0 by the 1,650 m chunk cull distance
   env.camPos = [0, 40, 1660];

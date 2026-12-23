@@ -24,7 +24,10 @@ function makeStubDocument() {
     lineTo: noop,
     bezierCurveTo: noop,
     closePath: noop,
-    arc: noop,
+    rect: noop,
+    clip: noop,
+    save: noop,
+    restore: noop,
     fill: noop,
     stroke: noop,
     getImageData: () => ({ data: buf })
@@ -351,7 +354,7 @@ const threeStub = {
   NoColorSpace: ''
 };
 
-const { createTreeField, createClearance } = loadModule(treesSource, {
+const { createTreeField, createClearance, buildTreeGeometries, treeShape, TREE_SPECIES } = loadModule(treesSource, {
   imports: {
     'three/webgpu': threeStub,
     './tsl-materials.js': { createTreeMaterial: () => ({ name: 'TreeMat' }) },
@@ -377,10 +380,6 @@ const { createTreeField, createClearance } = loadModule(treesSource, {
 
 // Brute-force per-tree reference for the LOD and hysteresis rules.
 function makeBruteForceOracle(sites) {
-  const hashPos = (x, y, z) => {
-    const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453;
-    return s - Math.floor(s);
-  };
   const MAX_DIST = [3000, 1600, 950];
   const LOW_CUTOFF = 1150;
   const LOD_NEAR = 105;
@@ -391,21 +390,13 @@ function makeBruteForceOracle(sites) {
   const py = new Float32Array(N);
   const pz = new Float32Array(N);
   const tier = new Uint8Array(N);
-  const spArr = new Uint8Array(N);
-  const varArr = new Uint8Array(N);
   const lod = new Uint8Array(N).fill(255);
 
   sites.forEach((t, i) => {
-    const sp = Math.min(2, Math.max(0, t.species || 0));
-    const r1 = hashPos(t.x, 1.3, t.z);
-    const variant = hashPos(t.x, 5.9, t.z) < 0.5 ? 0 : 1;
-    const s = t.scale * (0.9 + r1 * 0.2);
     px[i] = t.x;
-    py[i] = (t.y || 0) + 6 * s;
+    py[i] = (t.y || 0) + 6 * t.scale;
     pz[i] = t.z;
     tier[i] = Math.min(2, t.tier || 0);
-    spArr[i] = sp;
-    varArr[i] = variant;
   });
 
   const last = new Vector3(Infinity, Infinity, Infinity);
@@ -454,7 +445,7 @@ test('createTreeField picks the same LOD for every tree as a brute-force check a
       y: (i % 7 === 0) ? 3.5 : 0.2,
       z: gz * 72 + ((i * 53) % 31),
       scale: 0.85 + (i % 5) * 0.08,
-      species: i % 3,
+      species: i % 5,
       tier: i % 3
     });
   }
@@ -521,4 +512,68 @@ test('trees are left out where their crown would reach into a building, judged b
   assert.equal(at(24, 24), true);
   assert.equal(at(36, 36), false);
   assert.equal(at(36, 36, 16), true, 'above the roof');
+});
+
+const variants = TREE_SPECIES.flatMap((sp, species) =>
+  Array.from({ length: (sp.trunk?.heights || sp.shapes || [0]).length }, (_, variant) => ({ sp, species, variant })));
+// The foliage of a full-detail tree: [x, y, z] of every vertex that is not bark
+const foliage = new Map(variants.map(({ species, variant }) => {
+  const { position, aTree } = buildTreeGeometries(species, variant)[0].attributes, points = [];
+  for (let i = 0; i < position.count; i++) if (aTree.array[i * 4] > 0) points.push(position.array.subarray(i * 3, i * 3 + 3));
+  return [`${species},${variant}`, points];
+}));
+
+test('every tree has three levels of detail that cost no more than they should', () => {
+  assert.deepEqual(Array.from(TREE_SPECIES, (sp) => sp.name), ['date', 'fan', 'ficus', 'clipped', 'ghaf']);
+  for (const { sp, species, variant } of variants) {
+    const levels = buildTreeGeometries(species, variant), triangles = levels.map((g) => g.index.array.length / 3);
+    assert.equal(levels.length, 3);
+    triangles.forEach((n, l) => assert.ok(n > 0 && n <= [1100, 230, 20][l], `${sp.name}, level ${l}: ${n} triangles`));
+    for (const { attributes: { position, normal, uv, aTree }, index } of levels) {
+      assert.ok([position, normal, uv, aTree].every((a) => a.count === position.count && a.array.every(Number.isFinite)));
+      assert.ok(index.array.every((i) => i < position.count));
+      for (let i = 0; i < normal.array.length; i += 3) {
+        assert.ok(Math.abs(Math.hypot(...normal.array.subarray(i, i + 3)) - 1) < 1e-3);
+      }
+      for (let i = 0; i < uv.count; i++) { // foliage stays within the atlas
+        if (aTree.array[i * 4] > 0) assert.ok(uv.array.subarray(i * 2, i * 2 + 2).every((v) => v >= 0 && v <= 1));
+      }
+    }
+  }
+});
+
+test('fronds lie with their upper side to the front, so that the lower one is shaded as such', () => {
+  const { attributes: { position, normal, aTree }, index } = buildTreeGeometries(0, 0)[0];
+  const at = (i) => new Vector3(...position.array.subarray(i * 3, i * 3 + 3));
+  for (let i = 0; i < index.array.length; i += 3) {
+    const [a, b, c] = index.array.subarray(i, i + 3);
+    if (aTree.array[a * 4] !== 2) continue;
+    const face = new Vector3().crossVectors(at(b).sub(at(a)), at(c).sub(at(a)));
+    for (const v of [a, b, c]) assert.ok(face.dot(new Vector3(...normal.array.subarray(v * 3, v * 3 + 3))) > 0);
+  }
+});
+
+test('no frond hangs into a roadway below 4.5 m, and low trees hardly reach over the kerb', async () => {
+  const { placeTrees } = await import('../js/tree-placements.js');
+  const { kerbs } = await import('../js/street-placements.js');
+  const { BLOCKS } = await import('../js/city-config.js');
+  // Trees all round the kerbs, 0.6 to 4 m from them
+  const points = BLOCKS.flatMap(({ poly }, k) => poly.map((p, i) => {
+    const q = poly[(i + 1) % poly.length], edge = kerbs.nearest((p.x + q.x) / 2, (p.z + q.z) / 2, 0.01)?.edge, d = 0.6 + ((k + i) % 18) * 0.2;
+    return edge ? [(p.x + q.x) / 2 + edge.nx * d, (p.z + q.z) / 2 + edge.nz * d] : [];
+  })).flat();
+  const seen = new Set();
+  for (const site of placeTrees(points, () => true)) {
+    const kerb = kerbs.nearest(site.x, site.z, 5);
+    if (!kerb) continue;
+    const { species, variant, yaw, sx, sy, sz } = treeShape(site), cs = Math.cos(yaw), sn = Math.sin(yaw), { edge } = kerb;
+    seen.add(species);
+    for (const [x, y, z] of foliage.get(`${species},${variant}`)) {
+      const over = -(x * sx * cs + z * sz * sn) * edge.nx - (z * sz * cs - x * sx * sn) * edge.nz - kerb.distance;
+      if (over <= 0) continue;
+      if (species < 2) assert.ok(site.y + y * sy > 4.6, `${TREE_SPECIES[species].name}: ${site.y + y * sy} m over the road`);
+      else assert.ok(over < 1.4, `${TREE_SPECIES[species].name}: ${over} m beyond the kerb`);
+    }
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2, 3, 4]);
 });
