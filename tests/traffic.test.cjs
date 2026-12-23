@@ -3,110 +3,41 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const vm = require('node:vm');
+const { makeLine, linePoint } = require('./helpers/road-lines.cjs');
 
 const source = ['traffic.js', 'pedestrian-system.js']
   .map((file) => readFileSync(join(__dirname, '../js', file), 'utf8')).join('\n');
-// Exercise the production lane query and player snapshot without creating the WebGPU scene.
-const laneQuery = source.match(/  function playerInLane\(lane, pl\) \{[\s\S]*?\n  \}/)?.[0];
-const boxRun = source.match(/const HWY_BOX_RUN = \d+;/)?.[0];
-const playerSnapshot = source.match(/    const pl = entity[\s\S]*?\n    \} : null;/)?.[0];
-assert.ok(laneQuery, 'traffic lane query is present');
-assert.ok(boxRun, 'traffic lane bounds run length is present');
-assert.ok(playerSnapshot, 'traffic player snapshot is present');
-const { playerInLane, snapshot, HWY_BOX_RUN } = vm.runInNewContext(`
-  ${boxRun}
-  ${laneQuery}
-  function snapshot(entity, mode) {
-    ${playerSnapshot}
-    return pl;
-  }
-  ({ playerInLane, snapshot, HWY_BOX_RUN });
-`);
-
-function lane(points) {
-  const cum = [0];
-  for (let i = 1; i < points.length; i++) {
-    const a = points[i - 1], b = points[i];
-    cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
-  }
-  // Bounds per run of HWY_BOX_RUN segments, as createHighwayTraffic lays them out
-  const box = [];
-  for (let s = 0; s + 1 < points.length; s += HWY_BOX_RUN) {
-    const run = points.slice(s, Math.min(points.length, s + HWY_BOX_RUN + 1));
-    box.push(Math.min(...run.map((p) => p.x)), Math.max(...run.map((p) => p.x)),
-      Math.min(...run.map((p) => p.z)), Math.max(...run.map((p) => p.z)));
-  }
-  return { pts: points, cum, box };
-}
-
-function player(x, y, z, mode = 'car') {
-  return snapshot({ position: { x, y, z }, heading: Math.PI / 2, speed: 10 }, mode);
-}
-
-function close(actual, expected) {
-  assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} should equal ${expected}`);
-}
-
-test('viaduct traffic ignores players below it and recognizes players at deck height', () => {
-  const road = lane([{ x: 0, y: 7.6, z: 0 }, { x: 100, y: 7.6, z: 0 }]);
-  assert.equal(playerInLane(road, player(50, 0, 0)), null);
-  const result = playerInLane(road, player(50, 7.6, 0));
-  close(result.u, 50);
-  close(result.v, 10);
-});
-
-test('sloped lanes use horizontal projection and compare interpolated road height', () => {
-  const road = lane([{ x: 0, y: 0, z: 0 }, { x: 100, y: 7.6, z: 0 }]);
-  for (const t of [0, 0.5, 1]) {
-    const result = playerInLane(road, player(100 * t, 7.6 * t, 0));
-    close(result.u, road.cum[1] * t);
-    close(result.v, road.cum[1] / 10);
-  }
-  assert.equal(playerInLane(road, player(50, 0, 0)), null);
-  assert.equal(playerInLane(road, player(100.1, 7.6, 0)), null);
-  assert.equal(playerInLane(road, player(50, 3.8, 2.001)), null);
-});
-
-test('long lanes find the player in any run of segments and ignore players inside their overall bounds', () => {
-  // A U-shaped lane (up one shore, back down the other) with many segments: its overall bounds cover the middle
-  const pts = [];
-  for (let i = 0; i <= 40; i++) pts.push({ x: 0, y: 0, z: i * 10 });
-  for (let i = 0; i <= 40; i++) pts.push({ x: 200, y: 0, z: 400 - i * 10 });
-  const road = lane(pts);
-  assert.ok(road.box.length > 4, 'the lane is bounded in several runs');
-  const late = playerInLane(road, player(200, 0, 55));
-  close(late.u, road.cum[75] + 5);
-  close(playerInLane(road, player(0, 0, 333)).u, 333);
-  assert.equal(playerInLane(road, player(100, 0, 200)), null);
-});
-
 function trafficFunction(name, context) {
   const match = source.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`));
   assert.ok(match, `${name} is present`);
   return vm.runInNewContext(`(${match[0].trim()})`, context);
 }
 
+// One car 18 m before the line of a junction with lights, everything else it asks about made up
 function intersectionHarness() {
-  const n = { signal: true, in: [] };
-  const exit = { lanes: [0], outSide: 1 };
-  const edge = { to: n, axisIndex: 0, occ: [[]], opposite: null, inSide: 0, len: 100 };
+  const n = { signal: true, in: [], ring: -1 };
+  const exit = { lanes: [0], ring: -1, len: 100, crossOut: 'out', outAt: [0] };
+  const edge = { to: n, axisIndex: 0, signal: true, occ: [[]], opposite: null, crossIn: 'in', inAt: [0], len: 100, ring: -1 };
   const car = { edge, move: { to: exit, out: [0], turn: 'S' }, lane: 0, s: 80, speed: 4,
     driver: { b: 3 }, half: 2.25, wait: 0, commit: null, isPolice: false };
-  const state = { phase: 'red', occupied: false, pedestrians: false, space: true, conflict: false };
+  const state = { phase: 'red', pedestrians: null, space: true, conflict: false };
   const context = {
-    LOOKAHEAD: 70,
+    LOOKAHEAD: 70, clock: 10,
     phaseOf: () => state.phase,
     canStopBefore: () => true,
     stopAt: () => -3,
-    boxBusy: () => state.occupied,
     ahead: () => null,
     connector: () => ({ len: 20 }),
-    yieldToCrossTraffic: () => state.conflict,
-    pedestrianOn: () => state.pedestrians,
-    laneCoord: () => 0,
+    conflicts: () => [{}],
+    waitingPoint: () => 6,
+    mustYield: () => state.conflict,
+    pedestrianOn: (c) => state.pedestrians === c,
     timeTo: () => 1,
     room: () => state.space,
-    alongside: () => false,
+    roomBeyond: () => true,
+    ringRoom: () => true,
+    elsewhere: (v) => v.move,
+    claim: () => {},
     mergingAhead: () => null
   };
   return { car, state, mayEnter: trafficFunction('mayEnter', context), signalAhead: trafficFunction('signalAhead', context) };
@@ -125,24 +56,71 @@ test('police pass red and amber signals while ordinary cars stop', () => {
   }
 });
 
+test('on green, a car waits at the line for people, for others\' right of way and for room to leave the junction', () => {
+  const { car, state, mayEnter } = intersectionHarness();
+  state.phase = 'green';
+  assert.equal(mayEnter(car, 18), true);
+  assert.equal(car.yielding, false);
+  for (const [key, value] of [['pedestrians', 'in'], ['pedestrians', 'out'], ['conflict', true], ['space', false]]) {
+    const before = state[key];
+    state[key] = value;
+    assert.equal(mayEnter(car, 18), false, `${key} ${value}`);
+    state[key] = before;
+  }
+  // turning, it pulls into the junction all the same and waits there for the people on its way out
+  car.move.turn = 'L';
+  state.pedestrians = 'out';
+  assert.equal(mayEnter(car, 18), true);
+  assert.ok(car.yielding && car.yieldAt === 6);
+});
+
 test('police running a red yield to fast cross traffic regardless of how long they waited', () => {
-  const car = { edge: { axisIndex: 0 }, wait: 20 };
-  const lead = { s: 85, v: { speed: 10 } };
-  const side = { axisIndex: 1, occ: [[lead]], len: 100 };
-  const node = { signal: true, in: [{ axisIndex: 0, occ: [[lead]] }, side] };
+  const node = { users: [], ring: -1 };
+  const car = { edge: { axisIndex: 0, signal: true, priority: 0, to: node }, wait: 20, half: 2.25, speed: 4, driver: { a: 1.6 } };
+  const side = { axisIndex: 1, signal: true, priority: 0, to: node, len: 100 };
+  const across = { edge: side, lane: 0 };
+  const other = { half: 2.25, speed: 10, wait: 0, held: -Infinity, driver: { a: 1.6 } };
+  const next = { v: other, d: 5 };
   const context = {
-    leadOf: (list) => list.at(-1),
-    canStopBefore: () => true
+    clock: 50, phaseOf: (e) => (e === side ? 'green' : 'red'), nextOf: () => next,
+    conflicts: () => [{ c: across, from: 4, to: 8, otherFrom: 4, otherTo: 8, merges: false }],
+    goesFirst: () => true, // (even so)
+    presses: () => false, along: (u) => u.cs
   };
-  lead.v.half = 2.25;
-  context.canStop = trafficFunction('canStop', context);
-  const yieldToCrossTraffic = trafficFunction('yieldToCrossTraffic', context);
-  assert.equal(yieldToCrossTraffic(car, node), true);
-  lead.v.speed = 0;
-  assert.equal(yieldToCrossTraffic(car, node), false);
-  lead.v.speed = 10;
-  lead.s = 10;
-  assert.equal(yieldToCrossTraffic(car, node), false);
+  context.timeTo = vm.runInNewContext(source.match(/const timeTo = ([^\n]*);/)[1]);
+  const mustYield = trafficFunction('mustYield', context);
+  assert.equal(mustYield(car, {}, -3), true);
+  next.d = 85; // still far off
+  assert.equal(mustYield(car, {}, -3), false);
+  next.d = 5;
+  context.phaseOf = () => 'red'; // held at a red itself
+  assert.equal(mustYield(car, {}, -3), false);
+  // already crossing its way
+  Object.assign(other, { way: across, cs: 1 });
+  node.users.push(other);
+  assert.equal(mustYield(car, {}, -3), true);
+});
+
+test('where ways cross, whoever has the right of way goes first, then straight on before turning, then the first there', () => {
+  const context = { SIGNAL_TIMING: { cycle: 60 }, canStopBefore: () => true, clock: 0 };
+  for (const name of ['TURNS', 'order', 'PATIENCE', 'presses']) {
+    context[name] = vm.runInNewContext(`(${source.match(new RegExp(`const ${name} = ([^\\n]*?);`))[1]})`, context);
+  }
+  const goesFirst = trafficFunction('goesFirst', context);
+  const node = { ring: -1 };
+  const way = (priority, turn) => ({ edge: { priority, to: node }, move: { turn } });
+  const first = (a, b, da = 10, db = 10, va = {}, vb = {}) => {
+    const v = { edge: a.edge, wait: 0, speed: 8, blinkPhase: 0, ...va }, u = { edge: b.edge, wait: 0, speed: 8, blinkPhase: 1, ...vb };
+    assert.notEqual(goesFirst(v, a, da, u, b, db), goesFirst(u, b, db, v, a, da), 'one of the two');
+    return goesFirst(v, a, da, u, b, db);
+  };
+  assert.equal(first(way(0, 'L'), way(1, 'S')), true, 'the major road');
+  assert.equal(first(way(1, 'L'), way(1, 'S')), false, 'straight on before turning left');
+  assert.equal(first(way(1, 'S'), way(1, 'S'), 6, 9), true, 'the nearer one');
+  assert.equal(first(way(1, 'S'), way(1, 'S'), 1, 1, { speed: 0, wait: 3 }, { speed: 0, wait: 8 }), false, 'who has waited longer');
+  assert.equal(first(way(1, 'S'), way(0, 'S'), 1, 30, { speed: 0, wait: 25 }), true, 'let out after a long wait');
+  assert.equal(first(way(0, 'S'), { edge: { priority: 1, to: { ring: 0 } }, move: { turn: 'R' } }, 10, 1, {}, { speed: 0, wait: 99 }), true,
+    'never onto a roundabout before those on it');
 });
 
 function populationContext() {
@@ -151,45 +129,63 @@ function populationContext() {
     clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)),
     hasView: true, camX: 0, camY: 10, camZ: 0, visible: () => true,
     focusX: 0, focusZ: 0, player: { active: false },
-    clock: 0,
-    VEHICLE_SPAWN_DISTANCE: 250, PED_SPAWN_DISTANCE: 150, NEAR_RADIUS: 350, PED_AVOID_INTERVAL: 0.12,
-    nearEdges: [], nearSignals: [], track: {}, KERB: 1.6, QUEUE_GAP: 0.62,
+    clock: 0, linePoint, spot: { x: 0, z: 0, dx: 0, dz: 0 }, shares: [], wanted: 0,
+    VEHICLE_SPAWN_DISTANCE: 250, PED_SPAWN_DISTANCE: 150, NEAR_RADIUS: 350, PED_AVOID_INTERVAL: 0.12, SPACING: 33, BUSY: {},
+    nearEdges: [], nearCrossings: [], nearSpots: [{}], track: {}, KERB: 1.2, APRON: 2, QUEUE_GAP: 0.62,
     atCurb: () => {}, laneClear: () => true,
     place: (v, e, lane, s) => Object.assign(v, { edge: e, lane, s })
   };
   context.nearView = trafficFunction('nearView', context);
+  context.lanePoint = (e, i, s, out) => linePoint(e.line, s, e.lanes[i], out);
   // spawnPed's neighbours: the busyness-weighted sidewalk pick & spot, the crowd check and the neighbour grid
-  Object.assign(context, { spawnEdge: () => context.nearEdges[0], densityAccepts: () => true, crowdDensity: () => 1,
-    crowdAt: () => 0, gridAdd: () => {} });
+  Object.assign(context, { spawnSpot: () => ({}), crowdDensity: () => 1, crowdAt: () => 0, gridAdd: () => {} });
   return context;
 }
 
-function straightEdge(z, len = 20) {
-  return { sx: 0, sz: z, dx: 0, dz: 1, rx: -1, rz: 0, len, lanes: [0], occ: [[]] };
+// A street of one lane along +z from (0, z)
+function straightEdge(z, len = 20, lanes = [0]) {
+  return { line: makeLine([{ x: 0, z }, { x: 0, z: z + len }]), len, lanes, occ: lanes.map(() => []), rank: 5, ring: -1,
+    minX: 0, maxX: 0, minZ: z, maxZ: z + len };
 }
+const near = (context, ...edges) => {
+  context.nearEdges.splice(0, Infinity, ...edges);
+  context.shares.splice(0, Infinity, ...edges.map((_, i) => i + 1));
+};
 
 test('cars replenish the road ahead while nearby visible spawning stays blocked', () => {
   const context = populationContext();
-  const edge = straightEdge(140);
-  context.nearEdges.push(edge);
+  near(context, straightEdge(140));
   const spawnVehicle = trafficFunction('spawnVehicle', context);
   const car = { half: 2.25 };
   assert.equal(spawnVehicle(car, 100, 350, true), false);
-  edge.sz = 290;
+  near(context, straightEdge(290));
   assert.equal(spawnVehicle(car, 100, 350, true), true);
-  assert.equal(edge.sz + car.s, 300);
-  edge.sz = 140;
+  assert.equal(290 + car.s, 300);
+  near(context, straightEdge(140));
   context.visible = () => false;
   assert.equal(spawnVehicle(car, 100, 350, true), true);
 });
 
+test('nobody appears on a roundabout, and buses only on wide main roads', () => {
+  const context = populationContext();
+  const spawnVehicle = trafficFunction('spawnVehicle', context);
+  near(context, { ...straightEdge(120, 40), ring: 0 });
+  assert.equal(spawnVehicle({ half: 2.25 }, 100, 350, false), false);
+  const bus = { half: 6, bus: true };
+  near(context, straightEdge(120, 60, [-1.7, 1.7]));
+  assert.equal(spawnVehicle(bus, 100, 350, false), false, 'a side street');
+  near(context, { ...straightEdge(120, 60, [-1.7, 1.7]), rank: 3 });
+  assert.equal(spawnVehicle(bus, 100, 350, false), true);
+  near(context, { ...straightEdge(120, 60), rank: 3 });
+  assert.equal(spawnVehicle(bus, 100, 350, false), false, 'a single lane');
+});
+
 test('pedestrians replenish visible sidewalks ahead without appearing nearby', () => {
   const context = populationContext();
-  context.nearEdges.push(straightEdge(0));
   let z = 100;
   context.sidewalkTrack = () => {
     Object.assign(context.track, { ax: 0, az: z - 10, ux: 0, uz: 1, len: 20, node: null });
-    return true;
+    return 10;
   };
   const spawnPed = trafficFunction('spawnPed', context);
   const ped = { crossesStreets: false, speed: 1.4, rig: {} };
@@ -203,12 +199,18 @@ test('pedestrians replenish visible sidewalks ahead without appearing nearby', (
 test('long roads are available near their ends and spawn only in the local section', () => {
   const context = populationContext();
   const edge = straightEdge(100, 2000);
-  Object.assign(context, { edges: [edge, straightEdge(2000)], nodes: [], nearX: Infinity, nearZ: Infinity });
+  Object.assign(context, { edges: [edge, straightEdge(2000)], network: { crossings: [{ ax: 0, az: 90 }, { ax: 0, az: 900 }] },
+    nearX: Infinity, nearZ: Infinity });
+  context.around = vm.runInNewContext(`(${source.match(/const around = ([^\n]*);/)[1]})`, context);
   trafficFunction('refreshNear', context)();
   assert.deepEqual(context.nearEdges, [edge]);
+  assert.equal(context.nearCrossings.length, 1);
+  // (as many cars as the street within reach has room for)
+  assert.ok(Math.abs(context.wanted - (2 * 350 * 0.3) / 33) < 1e-9);
   const car = { half: 2.25 };
+  context.Math.random = () => 0.1;
   assert.equal(trafficFunction('spawnVehicle', context)(car, 0, 350, false), true);
-  assert.ok(edge.sz + car.s <= 350);
+  assert.ok(100 + car.s <= 350);
   assert.ok(car.s >= car.half + 5);
 });
 
@@ -216,19 +218,19 @@ test('long roads are available near their ends and spawn only in the local secti
 // the player moves. Closed loop: the production react() deciding, steer() turning the car down a straight road (and
 // back onto it), the car braking or speeding up as it decided, and the player keeping on or swerving
 const avoidConsts = ['CAR_DRIVER', 'AVOID_NOTICE', 'AVOID_MARGIN', 'AVOID_HOLD', 'AVOID_STEP', 'AVOID_REACH', 'AVOID_SWITCH',
-  'AVOID_TURN', 'AVOID_BRAKE', 'SPIN_FRICTION'].map((name) => source.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0])
-  .concat(['bendA', 'bendB', 'at', 'danger', 'course'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
+  'AVOID_TURN', 'AVOID_BRAKE', 'SPIN_FRICTION', 'LOOK'].map((name) => source.match(new RegExp(`^ *const ${name} = .*$`, 'm'))?.[0])
+  .concat(['bendA', 'bendB', 'at', 'danger', 'course', 'lanePoint'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
 assert.ok(avoidConsts.every(Boolean), 'dodging constants are present');
 
 function dodgeHarness({ road = (x) => Math.abs(x) <= 6.65, others = [] } = {}) {
-  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, connector() {}, curvePoint() {},
+  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, connector() {}, curvePoint() {}, linePoint,
     network: { isRoadClear: (x, z) => road(x, z) } };
   vm.runInNewContext(avoidConsts.join('\n').replace(/^\s*const /gm, 'var '), context);
-  for (const name of ['react', 'calm', 'predictPlayer', 'assess', 'spread', 'dodge', 'clearTo', 'steer', 'previewPoint', 'lanePoint',
+  for (const name of ['react', 'calm', 'predictPlayer', 'assess', 'spread', 'dodge', 'clearTo', 'steer', 'previewPoint',
     'pathPoint', 'locate']) context[name] = trafficFunction(name, context);
   context.player = { active: true, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0, halfW: 0.86, halfL: 2.18 };
   // a car heading +z (its right is -x) down the middle of the road at 12 m/s
-  const edge = { sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 5000, lanes: [0] };
+  const edge = { line: makeLine([{ x: 0, z: 0 }, { x: 0, z: 5000 }]), len: 5000, lanes: [0] };
   const car = { half: 2.25, halfL: 2.18, halfWidth: 0.86, axle: 1.38, driver: context.CAR_DRIVER, edge, lane: 0, s: 0,
     conn: null, trail: null, speed: 12, dl: 0, dlv: 0, delta: 0, yaw: 0, nose: 0, yawRate: 0, yawVel: 0, yawOffset: 0,
     tx: 0, tz: 1, x: 0, z: 0, vx: 0, vz: 0, move: { out: [0], to: null }, impactTime: 0, shaken: 0, reaction: 0.8 };
@@ -366,15 +368,15 @@ test('a turning player is expected on its arc', () => {
 
 // Steering: cars turn only as fast as their front wheels turn them, the wheels as fast as a person turns them
 function steeringHarness() {
-  const consts = ['CAR_DRIVER', 'BUS_DRIVER', 'SPIN_FRICTION'].map((name) => source.match(new RegExp(`^const ${name} = .*$`, 'm'))?.[0])
-    .concat(['bendA', 'bendB', 'at'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
+  const consts = ['CAR_DRIVER', 'BUS_DRIVER', 'SPIN_FRICTION', 'LOOK'].map((name) => source.match(new RegExp(`^ *const ${name} = .*$`, 'm'))?.[0])
+    .concat(['bendA', 'bendB', 'at', 'lanePoint'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
   assert.ok(consts.every(Boolean), 'steering constants are present');
-  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {} };
+  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {}, linePoint };
   vm.runInNewContext(consts.join('\n').replace(/^\s*const /gm, 'var '), context);
-  for (const name of ['steer', 'previewPoint', 'lanePoint', 'pathPoint', 'locate']) {
+  for (const name of ['steer', 'previewPoint', 'pathPoint', 'locate']) {
     context[name] = trafficFunction(name, context);
   }
-  const edge = { sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 5000, lanes: [-1.8, 1.8] };
+  const edge = { line: makeLine([{ x: 0, z: 0 }, { x: 0, z: 5000 }]), len: 5000, lanes: [-1.8, 1.8] };
   const car = (speed, extra = {}) => {
     const v = { half: 2.25, axle: 1.38, driver: context.CAR_DRIVER, edge, lane: 0, s: 10, conn: null, trail: null,
       speed, dl: 0, dlv: 0, delta: 0, evade: 0, yaw: 0, nose: 0, yawRate: 0, yawVel: 0, tx: 0, tz: 1, x: 0, z: 0,

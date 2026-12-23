@@ -1,12 +1,15 @@
-# Porting plan: Slop Bahrain
+# Slop Bahrain: plan and status
 
-A plan for turning this repository into an explorable 1:1 Bahrain. It is based on reading the generators and the runtime,
-and on pulling the real Bahrain data and measuring it (Overture Maps release 2026-12-16.0). Nothing in the game has been
-changed yet.
+How this repository is being turned into an explorable 1:1 Bahrain. The plan is based on reading the generators and the
+runtime of Slop New York, and on measuring the real Bahrain data (Overture Maps release 2026-12-16.0).
+
+**Status:** Phase 1 is done on this branch: central Manama can be driven, walked, cycled and flown. What it turned out to
+be, and where it differs from the plan, is in [section 4](#phase-1-drivable-central-manama-done). Phases 2 to 5 have not
+been started, so the facades, the trees and the vehicles are still New York's.
 
 ![Proposed zones](docs/bahrain-zones.png)
 
-## 1. How New York is made today
+## 1. How New York is made
 
 There are no textures, models or map tiles to swap. Everything is real geometry data plus code that draws it.
 
@@ -79,11 +82,22 @@ substitute and it failed: towers above 100 m read about 5 m. The plan is therefo
 footprint size and district, with a small overrides file for anything you know is wrong. About 98% of heights in Zone 2
 will be estimates.
 
+**Update:** heights now come from [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) (TU Munich),
+corrected by a model trained on the 1,760 heights and floor counts on record. Tested on recorded buildings it had not
+seen, the estimate is within 30% for 67% of them, with a typical error of 2.5 m. The atlas on its own manages 42% and
+4.4 m. Towers without a record remain the weak spot: above 60 m the estimate is typically 23 m too low.
+[`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the 124 tallest estimates with a map link each, and
+`tools/data/bahrain/height-overrides.csv` takes corrections. The atlas lists its heights as CC BY-NC 4.0, so this map is
+for non-commercial use as long as it relies on them.
+
+The atlas also has outlines that Overture leaves out, mostly in the old town, whose blocks would stand half empty without
+them. They were compared with Sentinel-2 images of autumn 2026. Shades over parked cars and shapes on roads are left out.
+
 ## 3. Decisions
 
 | Decision | Choice | Why |
 |---|---|---|
-| Origin | Bab Al Bahrain (26.2338, 50.5753) | Historic centre, near the first zone |
+| Origin | Bab Al Bahrain (26.2340, 50.5756) | Historic centre, near the first zone |
 | Bearing | 0, true north | No dominant grid |
 | Data source | Overture Maps | Most complete, and downloadable from this environment |
 | Full-detail area | Grows zone by zone | Keeps load time and frame rate under control |
@@ -92,26 +106,48 @@ will be estimates.
 
 ## 4. Phases
 
-### Phase 1: Drivable Central Manama
+### Phase 1: Drivable Central Manama (done)
 
-The goal is to spawn at Bab Al Bahrain and drive, walk, cycle and fly through real streets with real footprints.
+Spawn at Bab Al Bahrain and drive, walk, cycle and fly through real streets with real footprints.
 
-1. `tools/fetch-overture.py`: download the Bahrain area and save trimmed inputs in `tools/data/`.
-2. `tools/build-bahrain.mjs`: write buildings, trees and a new `js/bahrain-geodata.js` (coastlines, blocks, road graph,
-   parks, landmarks). It reuses the packing code in `build-osm.mjs` and the raster method in `geo-blocks.mjs`.
-3. `city-config.js`: rewrite for Bahrain. The key change is the shoreline. Today it assumes one west shore and one east
-   shore for every z, which cannot describe islands, bays and reclaimed land. A land test and a distance-to-shore grid
-   replace it in `road-network.js`, `controllers.js`, `tsl-materials.js` and the map.
-4. `city-grid.js`: keep water, ground and blocks. Remove Times Square, Central Park, the piers and the highways. Add plain
-   parks, sand lots and the corniche.
-5. `road-network.js`: handle roundabouts and dual carriageways. Nearly all main roads are mapped as two one-way lines, and
-   the builder merges junctions closer than 14 m, which can swallow a small roundabout.
-6. Signals and crossings: place them at mapped junctions of any angle. Today they assume four square arms.
-7. Swap the map, HUD names, teleports, spawn point and title. Show km/h and metres.
-8. Remove `landmarks.js`, `boroughs.js`, the subway and the steam stacks. Update the tests.
+| In the detailed area | |
+|---|---|
+| Size | 4.9 × 3.7 km, from Reef Island to the Corniche |
+| Buildings | 6,650 |
+| Road graph | 5,850 links, 231 km open to cars |
+| Signals | 109 mapped junctions, which make 56 signalled ones after merging |
+| Rest of the country | 174,761 buildings at low detail |
 
-**Done when:** the tests pass, you can drive from Bab Al Bahrain to the Diplomatic Area without leaving the road, traffic
-circulates, and nobody can drive into the sea.
+How it is made:
+
+1. `tools/fetch-bahrain.py` downloads the open data, estimates the heights and saves a trimmed snapshot (16 MB) in
+   `tools/data/bahrain/`. It only has to run again to update the data.
+2. `tools/build-bahrain.py` turns the snapshot into `js/bahrain-geodata.js` (land, blocks, road graph, landmarks) and the
+   packed buildings, trees and country. It takes half a minute. Kerbs are exact outlines, not a 1 m grid.
+3. `js/city-config.js` answers what is ground, block or water anywhere, from outlines and a distance grid. There is no
+   list of shores any more.
+4. The road network, signals, paint and walks are built from the road graph when the page loads.
+
+**Checked by simulation**, with traffic, people, street furniture and signal poles in place:
+
+- The drive from Bab Al Bahrain to the Diplomatic Area arrived in all three runs, without touching a wall or leaving the
+  ground. It is 3.3 km the way traffic may go.
+- About 1,420 attempts at full speed to get into the sea all failed.
+- Traffic circulates at eight places for three minutes each. Nobody waits longer than 90 s, but cars out of sight are
+  taken away after 75 s at a standstill, and without that a few would stay stuck.
+- 90% of the road length open to cars is connected, and so are all ten places in the teleport menu.
+
+**Decided along the way:**
+
+- The western edge moved 400 m out, to 50.5560° E, because the only road to Reef Island leaves just outside it.
+- The ground is flat, so 40 flyovers cross other roads at grade, with a junction where they meet. Three of those are
+  crossings of three roads that two signal phases cannot part: (-18, -297), (1709, -1061) and (1436, -1383).
+- The generators of New York, its data and `js/nyc-geodata.js` are still in the repository, for reference and for their
+  test. The game loads none of it.
+
+**Left for later:** cars, buses and plates are New York's; only about two thirds of the mapped crossings are usable, since
+walls stand too close to the others; the water does not reflect the city at night; nine bridge lamps stand within 12 cm of
+a parapet.
 
 ### Phase 2: Make it look like Bahrain
 
@@ -143,12 +179,12 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** 246 of 247 pass today. The failure predates this plan: the geodata test copies the project without
-  `js/polygon.js`, which `city-config.js` now imports. Phase 1 fixes it.
-- **In the cloud session:** the game logic, HUD and minimap run headless, but the 3D view rendered black on the software
-  GPU. The look has to be checked in a real browser with WebGPU, by you or on a deployed preview.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 314 pass.
+- **In the cloud session:** the game logic runs headless, and single pictures can be rendered off screen on the software
+  GPU, at a few minutes each. Frame rate, handling and sound have to be judged in a real browser with WebGPU.
 
 ## 6. Credits to carry
 
-Map data © OpenStreetMap contributors and Microsoft building footprints, both under the ODbL, via Overture Maps. If the
-canopy raster is used, credit Meta and WRI after confirming its licence. The MIT licence of this project stays.
+Map data © OpenStreetMap contributors and Microsoft building footprints, both under the ODbL, via Overture Maps. Building
+heights from GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0. If the canopy raster is used, credit Meta and WRI after
+confirming its licence. The MIT licence of this project stays.

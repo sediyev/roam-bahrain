@@ -4,16 +4,17 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
+// Sidewalks enough around for everyone to be out, but with no room to put anybody else there
+const spots = [{ block: {}, s: 0, x: 0, z: 0, length: 1e5 }];
 
 // A straight 60 m sidewalk line along +z at x = 0. `room` is how far off its line the sidewalk lets anyone stand.
 function sidewalk({ room = 1.3, player = { active: false } } = {}) {
-  const edge = {};
   const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
     imports: {
       './random.js': random,
-      './city-config.js': { blockAt: () => null },
+      './city-config.js': { BLOCKS: [], blockAt: () => null, nearestRoads: () => [] },
       './pedestrian-routes.js': {
-        createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: (p, offset) => Math.abs(offset) <= room })
+        createPedestrianRoutes: () => ({ next: () => null, across: () => [], spots, trackAt: () => null, canDodge: (p, offset) => Math.abs(offset) <= room })
       },
       './ragdoll.js': { Ragdoll: class {}, RAGDOLL_POINTS: {}, moverLocal: () => {} },
       './pedestrians.js': {
@@ -22,11 +23,11 @@ function sidewalk({ room = 1.3, player = { active: false } } = {}) {
       }
     }
   });
-  const system = createPedestrianSystem({ nodes: [] }, {
-    player, nearEdges: [], nearSignals: [], mayCross: () => true, walkOn: () => true,
+  const system = createPedestrianSystem({ crossings: [] }, {
+    player, nearCrossings: [], mayCross: () => true, walkOn: () => true,
     visible: () => false, nearView: () => false
   });
-  const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, side: 0, line: 0, edge };
+  const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, line: 0, block: {} };
   const place = (i, t, dir, v = null) => {
     const p = system.peds[i];
     Object.assign(p, track, {
@@ -120,21 +121,21 @@ test('a car parked on the sidewalk is walked round where there is room, else tur
 });
 
 test('nobody steps off the curb in front of the player driving up to the crosswalk', () => {
-  const node = { curb: [], walkers: [] };
+  const node = { curb: [], walkers: [], len: 12 };
   const player = { active: true, entity: { position: { y: 0 } }, x: -40, z: 8, vx: 12, vz: 0, fx: 1, fz: 0,
     halfW: 0.86, halfL: 2.18 };
   const { system, advance } = sidewalk({ player });
   // a crosswalk over the road along +z, the car driving along +x over it at z = 8
   const p = system.peds[0];
-  Object.assign(p, { placed: true, node, ax: 0, az: 0, ux: 0, uz: 1, len: 16, t: 1.6, x: 0, z: 1.6, dir: 1, v: 0,
-    side: 2, line: 0, route: null, walkDelay: 0, goalTime: Infinity, restTime: Infinity, socialTime: Infinity });
+  Object.assign(p, { placed: true, node, ax: 0, az: 0, ux: 0, uz: 1, len: 16, t: 1.2, x: 0, z: 1.2, dir: 1, v: 0,
+    line: 0, route: null, walkDelay: 0, goalTime: Infinity, restTime: Infinity, socialTime: Infinity });
   for (let k = 0; k < 40; k++) {
     player.x += player.vx * 0.05;
     advance(0.05, 'car');
-    if (player.x < -player.halfL - 1) assert.equal(p.t, 1.6, `waited while the car came (car at x ${player.x.toFixed(1)})`);
+    if (player.x < -player.halfL - 1) assert.equal(p.t, 1.2, `waited while the car came (car at x ${player.x.toFixed(1)})`);
   }
   player.vx = 0;
   player.x = 40;
   advance(2, 'car');
-  assert.ok(p.t > 1.6, 'crossed once it had gone');
+  assert.ok(p.t > 1.2, 'crossed once it had gone');
 });

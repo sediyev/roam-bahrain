@@ -1,4 +1,4 @@
-import { blockAt } from './city-config.js';
+import { BLOCKS, blockAt, nearestRoads } from './city-config.js';
 import { createPedestrianRoutes } from './pedestrian-routes.js';
 import { PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE, RISE_BLEND } from './pedestrians.js';
 import { Ragdoll, RAGDOLL_POINTS, moverLocal } from './ragdoll.js';
@@ -16,36 +16,26 @@ const PED_SPAWN_DISTANCE = 150;
 const PED_AVOID_INTERVAL = 0.12;
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
-// How busy the sidewalks are around (x, z), relative to an ordinary midtown block (5th Ave is x = 0, 42nd St z = 0,
-// north is -z): the places crowds gather, as segments [x0, z0, x1, z1, reach (m), weight], over a level that falls
-// off uptown, towards the rivers and below the Midtown core. Spawning, people's destinations and how often they stop
+// How busy the sidewalks are around (x, z), relative to an ordinary street (Bab Al Bahrain is the origin, north is -z):
+// the places crowds gather, as segments [x0, z0, x1, z1, reach (m), weight], over a level that is highest in the old
+// town and falls off towards the reclaimed land in the north. Spawning, people's destinations and how often they stop
 // all follow it, so a crowd builds up where it should and stays there.
 const HOTSPOTS = [
-  [-532, 0, -630, -402, 140, 3.2], // Times Square & Duffy Square, 42nd to 47th St
-  [-357, 556, -288, 726, 150, 2.2], // Herald Square
-  [-760, 700, -700, 860, 140, 1.9], // Penn Station & Madison Square Garden
-  [311, -67, 311, -67, 200, 1.9], // Grand Central
-  [-310, 82, -83, 82, 140, 1.5], // Bryant Park & the Library
-  [0, -560, 0, -1180, 90, 1.8], // Fifth Avenue's shops, Rockefeller Center to the Plaza
-  [-300, -560, -130, -640, 140, 1.6], // Rockefeller Center
-  [-860, -1375, -860, -1375, 160, 1.4], // Columbus Circle
-  [-1135, 0, 470, 0, 45, 1.3], // 42nd St
-  [-860, 641, 155, 641, 45, 1.3], // 34th St
-  [180, 1990, 300, 2210, 170, 1.9], // Union Square
-  [29, 1566, 29, 1566, 170, 1.3], // Madison Square & the Flatiron
-  [-20, 2870, -20, 2870, 170, 1.4], // Washington Square
-  [345, 3300, 305, 3950, 90, 1.7], // Broadway through SoHo
-  [-100, 3550, 400, 3700, 220, 1.3], // SoHo
-  [-100, 4080, 1050, 4225, 60, 1.4], // Canal St
-  [650, 4250, 650, 4250, 220, 1.5], // Chinatown
-  [300, 5300, 300, 5300, 200, 1.3], // Fulton St & the Oculus
-  [-204, 5255, -204, 5255, 180, 1.3], // the World Trade Center
-  [265, 5753, 265, 5753, 220, 1.4], // Wall St
-  [-900, -6723, 470, -6723, 50, 1.5] // 125th St
+  [0, 0, 60, 60, 110, 2.8], // Bab Al Bahrain and its square
+  [-40, 90, 90, 320, 170, 2.6], // the lanes of the souq behind it
+  [-252, 179, -180, 240, 120, 2.2], // Gold City
+  [-350, 200, 300, -190, 60, 1.7], // Government Avenue
+  [-400, 350, 560, -330, 60, 1.6], // Al Khalifa Avenue
+  [-1018, 464, -1018, 464, 150, 1.9], // the central market
+  [560, -590, 690, -560, 130, 1.6], // Moda Mall and the World Trade Center
+  [560, -1110, 960, -1230, 130, 1.8], // The Avenues' promenade
+  [1500, -510, 2030, 670, 70, 1.6], // Exhibitions Avenue
+  [2310, -120, 2330, 700, 90, 1.5], // the corniche
+  [2274, -775, 2309, -963, 130, 1.3], // the National Museum and the theatre
+  [1290, -800, 1290, -800, 200, 1.2] // the Diplomatic Area
 ];
 function crowdDensity(x, z) {
-  let level = z < -5300 ? 0.7 : z < -1300 ? 0.75 : z > 750 ? 0.95 : 1.15; // Harlem, uptown, downtown, Midtown
-  if (x < -1250 || x > 900) level *= 0.85; // out towards the rivers
+  const level = z < -560 ? 0.6 : x > -500 && x < 1500 ? 1.1 : 0.85; // the reclaimed land; the old town; around it
   let boost = 0;
   for (const [x0, z0, x1, z1, reach, weight] of HOTSPOTS) {
     const sx = x1 - x0, sz = z1 - z0;
@@ -56,8 +46,8 @@ function crowdDensity(x, z) {
   }
   return level * (1 + boost);
 }
-// Avenues & the wide crosstown streets are busier than side streets
-const roadBusyness = (e) => (e.axis === 'ave' || e.general ? 1.3 : e.half >= 7 ? 1.15 : 0.8);
+// The avenues are busier than the lanes between them; nobody strolls along the highways
+const ROAD_BUSYNESS = [0.15, 0.15, 0.4, 1.3, 1.2, 1, 0.8, 0.8];
 
 // Falls: how fast a vehicle must be going (against the person) to knock them down, how long they lie before getting up
 // (longer after a harder hit) and how long at most before they do anyway
@@ -65,18 +55,18 @@ const KNOCK_SPEED = 1.8;
 const LIE_MIN = 1.2, LIE_MAX = 6, LIE_LIMIT = 14;
 const RAGDOLL_RANGE = 160; // m from the focus: further off, a fallen person is just left lying (or respawned)
 
-function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCross, walkOn, visible, nearView, movers = [] }) {
+function createPedestrianSystem(network, { player, nearCrossings, mayCross, walkOn, visible, nearView, movers = [] }) {
   let clock = 0;
-  let focusX = 0, focusZ = 140;
+  let focusX = 0, focusZ = 0;
   let hasView = false;
   let pedRange = 0;
   let pedCursor = 0;
   let mode = '';
   let frame = 0;
 
-  for (const n of network.nodes) {
-    n.walkers = []; // pedestrians on its crosswalks
-    n.curb = []; // pedestrians at or approaching its curbs
+  for (const c of network.crossings) {
+    c.walkers = []; // pedestrians on it
+    c.curb = []; // pedestrians at or approaching its curbs
   }
 
   // One instanced draw per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
@@ -98,11 +88,11 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       len: 1,
       t: 0,
       dir: 1,
-      node: null, // the intersection of its crosswalk, which side of it, where along it
-      side: 0,
+      node: null, // the crossing it is on (see road-network.js), and how far over the road (m from the curb at its start)
       coord: 0,
       line: 0, // its line over the crosswalk, off the centre line
       waiting: false,
+      waited: 0, // s, at this curb
       walkDelay: 0.2 + prand(i, 8) * 1.3,
       walkAt: -1,
       speed: 1.22 + (i % 5) * 0.1 + prand(i, 3) * 0.08, // preferred walking speed
@@ -145,27 +135,20 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     });
   }
 
-  const KERB = 1.6; // how far along a crosswalk track pedestrians wait to cross (the curb is 2 m along)
-  const pedRoutes = createPedestrianRoutes(network, blockAt);
-  const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 1, node: null, side: 0, line: 0, route: null };
+  const APRON = 2; // m of sidewalk at both ends of a crossing's track
+  const KERB = 1.2; // how far along such a track pedestrians wait to cross (out of reach of a car cutting the corner)
+  const pedRoutes = createPedestrianRoutes(network, BLOCKS, blockAt);
+  const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 1, node: null, line: 0, block: null, route: null };
 
-  function sidewalkTrack(e) {
-    const choices = pedRoutes.along(e);
+  function crosswalkTrack(c) {
+    const choices = pedRoutes.across(c);
     if (!choices.length) return false;
     const route = choices[Math.floor(Math.random() * choices.length)];
     Object.assign(track, route, { route });
     return true;
   }
 
-  function crosswalkTrack(n) {
-    const choices = pedRoutes.across(n);
-    if (!choices.length) return false;
-    const route = choices[Math.floor(Math.random() * choices.length)];
-    Object.assign(track, route, { route });
-    return true;
-  }
-
-  // Who is at (or just past) the curbs of each intersection's crosswalks, for whoever comes up behind to queue
+  // Who is at (or just past) the curbs of each crossing, for whoever comes up behind to queue
   const QUEUE_GAP = 0.62; // m from one person standing in a queue to the next
   const curbNodes = [];
   const curbProgress = (p) => (p.dir > 0 ? p.t : p.len - p.t); // m along its way over (the curb it waits at is KERB)
@@ -197,42 +180,34 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     }
   }
 
-  // Sidewalks to spawn on (and walk to) are picked by how much of them lies around the focus (each road once, as both
-  // edges of a two-way road share its sidewalks) and how busy they are: the busiest stretch of each (sampled every
-  // 40 m) for the road, then a spot along it in proportion to how busy that is (densityAccepts)
+  // Where to spawn (and walk to) is picked among the spots round the blocks near the focus (about every 40 m, see
+  // pedestrian-routes.js), by how busy it is there and how much of a kerb each stands for
+  const spots = pedRoutes.spots;
+  const nearSpots = [];
   const spawnWeights = [];
-  const edgePeak = new Map();
-  let spawnTotal = 0, spawnCount = -1, spawnFirst = null, spawnLast = null;
+  let spawnTotal = 0, spawnX = Infinity, spawnZ = Infinity;
   let pedTarget = PED_BASE; // how many people are out: more where it's busier on the whole, fewer where it's quiet
   function refreshSpawnWeights() {
-    if (nearEdges.length !== spawnCount || nearEdges[0] !== spawnFirst || nearEdges[nearEdges.length - 1] !== spawnLast) {
-      spawnCount = nearEdges.length;
-      spawnFirst = nearEdges[0];
-      spawnLast = nearEdges[nearEdges.length - 1];
-      spawnWeights.length = 0;
-      spawnTotal = 0;
-      let sidewalk = 0;
-      for (const e of nearEdges) {
-        // the stretch of e within NEAR_RADIUS of the focus, and its busiest point
-        const s = (focusX - e.sx) * e.dx + (focusZ - e.sz) * e.dz;
-        const ox = e.sx + e.dx * s - focusX, oz = e.sz + e.dz * s - focusZ;
-        const half = Math.sqrt(Math.max(0, NEAR_RADIUS * NEAR_RADIUS - ox * ox - oz * oz));
-        const s0 = Math.max(0, s - half), s1 = Math.min(e.len, s + half);
-        let peak = 0;
-        const samples = Math.max(1, Math.ceil((s1 - s0) / 40));
-        for (let k = 0; k <= samples; k++) {
-          const sk = s0 + ((s1 - s0) * k) / samples;
-          peak = Math.max(peak, crowdDensity(e.sx + e.dx * sk, e.sz + e.dz * sk));
-        }
-        edgePeak.set(e, peak);
-        spawnTotal += Math.max(0, s1 - s0) * pedRoutes.share(e) * peak * roadBusyness(e);
-        spawnWeights.push(spawnTotal);
-        sidewalk += Math.max(0, s1 - s0) * pedRoutes.share(e);
+    if (Math.hypot(focusX - spawnX, focusZ - spawnZ) < 40) return;
+    spawnX = focusX;
+    spawnZ = focusZ;
+    nearSpots.length = spawnWeights.length = 0;
+    spawnTotal = 0;
+    let sidewalk = 0;
+    for (const o of spots) {
+      if ((o.x - focusX) * (o.x - focusX) + (o.z - focusZ) * (o.z - focusZ) > NEAR_RADIUS * NEAR_RADIUS) continue;
+      if (o.weight === undefined) {
+        const [near] = nearestRoads(o.x, o.z, 30);
+        o.weight = o.length * crowdDensity(o.x, o.z) * (near ? ROAD_BUSYNESS[near.road.rank] : 0.5);
       }
-      pedTarget = Math.round(PED_BASE * clamp(spawnTotal / Math.max(sidewalk, 1) / 1.2, 0.65, NUM_PEDS / PED_BASE));
+      sidewalk += o.length;
+      nearSpots.push(o);
+      spawnWeights.push(spawnTotal += o.weight);
     }
+    // (at most one person per 16 m of an ordinary kerb)
+    pedTarget = Math.round(Math.min(PED_BASE * clamp(spawnTotal / Math.max(sidewalk, 1), 0.65, NUM_PEDS / PED_BASE), spawnTotal / 16));
   }
-  function spawnEdge() {
+  function spawnSpot() {
     refreshSpawnWeights();
     const r = Math.random() * spawnTotal;
     let lo = 0, hi = spawnWeights.length - 1;
@@ -241,10 +216,15 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       if (spawnWeights[mid] < r) lo = mid + 1;
       else hi = mid;
     }
-    return nearEdges[lo];
+    return nearSpots[lo];
   }
-  // Keep a spot on edge e in proportion to how busy it is against the busiest of the edge
-  const densityAccepts = (e, x, z) => Math.random() * (edgePeak.get(e) || 1) <= crowdDensity(x, z);
+  // Somewhere on the kerb around a spot: the track passing there and how far along it, if people can walk there
+  function sidewalkTrack(spot) {
+    const found = pedRoutes.trackAt(spot.block, spot.s + (Math.random() - 0.5) * spot.length);
+    if (!found) return -1;
+    Object.assign(track, found.track, { route: found.track });
+    return found.t;
+  }
   // People within r of (x, z) (from the neighbour grid)
   function crowdAt(x, z, r) {
     let count = 0;
@@ -264,23 +244,20 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   function spawnPed(p, rMin, rMax, protectView) {
     const rMinSq = rMin * rMin, rMaxSq = rMax * rMax, gapSq = QUEUE_GAP * QUEUE_GAP;
     for (let attempt = 0; attempt < 10; attempt++) {
-      const crosswalk = p.crossesStreets && nearSignals.length > 0 && attempt < 5;
-      const edge = crosswalk || !nearEdges.length ? null : spawnEdge();
-      const ok = crosswalk
-        ? crosswalkTrack(nearSignals[Math.floor(Math.random() * nearSignals.length)])
-        : !!edge && sidewalkTrack(edge);
-      if (!ok) continue;
-      const along = (focusX - track.ax) * track.ux + (focusZ - track.az) * track.uz;
-      const minT = Math.max(0, along - rMax), maxT = Math.min(track.len, along + rMax);
-      if (minT > maxT) continue;
-      const t = crosswalk ? (Math.random() < 0.5 ? Math.random() * KERB : track.len - Math.random() * KERB) : minT + Math.random() * (maxT - minT);
+      const crosswalk = p.crossesStreets && nearCrossings.length > 0 && attempt < 5;
+      const place = crosswalk || !nearSpots.length ? null : spawnSpot();
+      let t = place ? sidewalkTrack(place) : -1;
+      if (crosswalk && crosswalkTrack(nearCrossings[Math.floor(Math.random() * nearCrossings.length)])) {
+        t = Math.random() < 0.5 ? Math.random() * KERB : track.len - Math.random() * KERB;
+      }
+      if (t < 0) continue;
       const x = track.ax + track.ux * t;
       const z = track.az + track.uz * t;
       const dx = x - focusX, dz = z - focusZ;
       const d2 = dx * dx + dz * dz;
       if (d2 < rMinSq || d2 > rMaxSq || (protectView && nearView(x, z, 2, PED_SPAWN_DISTANCE))) continue;
       if (player.active && (x - player.x) * (x - player.x) + (z - player.z) * (z - player.z) < 100) continue;
-      if (!crosswalk && (!densityAccepts(edge, x, z) || crowdAt(x, z, 4) >= 2)) continue;
+      if (!crosswalk && crowdAt(x, z, 4) >= 2) continue;
       if (crosswalk) {
         let crowded = false;
         const curb = track.node.curb;
@@ -293,7 +270,8 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       if (p.conversation) endConversation(p.conversation);
       Object.assign(p, track);
       p.t = t;
-      p.dir = t < track.len * 0.5 ? 1 : -1;
+      p.coord = t - APRON;
+      p.dir = crosswalk ? (t < track.len * 0.5 ? 1 : -1) : Math.random() < 0.5 ? 1 : -1;
       p.x = x;
       p.z = z;
       p.v = crosswalk ? 0 : p.speed;
@@ -427,13 +405,13 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
 
     const forward = escapeRoom(p, p.dir);
     const stop = playerContactTime(p, 0, forward);
-    const inRoad = p.node && p.t > 2 && p.t < p.len - 2;
+    const inRoad = p.node && p.t > APRON && p.t < p.len - APRON;
     let dir = p.dir, speed = 0, room = forward;
     if ((inRoad && player.vx * player.vx + player.vz * player.vz > 1) || stop !== Infinity) {
       speed = PED_ESCAPE_SPEED;
       let best = playerContactTime(p, dir * speed, forward);
       // Corner connectors need their pending route; only full sidewalk/crosswalk tracks can turn around.
-      if (p.node || p.route?.edge) {
+      if (p.node || p.route?.block) {
         const back = escapeRoom(p, -dir);
         const retreat = playerContactTime(p, -dir * speed, back);
         if (retreat > best + (avoiding ? 0.2 : 0)
@@ -529,11 +507,16 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     if (!q._curbNode || q._curbNode !== p._curbNode) return false;
     const a = p.node ? null : nextCrossingLeg(p), b = q.node ? null : nextCrossingLeg(q);
     const ta = p.node ? p : a?.track, tb = q.node ? q : b?.track;
-    return !!ta && !!tb && ta.side === tb.side && (p.node ? p.dir : a.dir) === (q.node ? q.dir : b.dir);
+    return !!ta && !!tb && (p.node ? p.dir : a.dir) === (q.node ? q.dir : b.dir);
   }
 
   function steer(p, dt, ahead) {
     steerRoom = steerCap = Infinity;
+    // beside its line, back onto it in time where the sidewalk gets narrower
+    if (p.shiftTarget !== 0 && !p.node && !shiftFits(p, p.shiftTarget, 1.2, true)) {
+      p.shiftTarget = 0;
+      p.steerAt = clock + 0.4;
+    }
     const fx = p.ux * p.dir, fz = p.uz * p.dir, rx = -fz, rz = fx;
     const look = Math.min(GRID, 3 + p.speed * 1.4); // (within the 3 x 3 grid cells around)
     nearCount = 0;
@@ -665,7 +648,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       return;
     }
     p.blocked += dt;
-    const canTurn = !p.node ? !!p.route?.edge : curbProgress(p) <= KERB + 0.2;
+    const canTurn = !p.node ? !!p.route?.block : curbProgress(p) <= KERB + 0.2;
     if (p.blocked > BLOCKED_TURN && canTurn) {
       p.blocked = 0;
       p.shiftTarget = 0;
@@ -684,7 +667,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       for (const q of track.node.curb) {
         const leg = q.node ? null : nextCrossingLeg(q);
         if (!q.node && !leg) continue;
-        if ((q.node ? q.side : leg.track.side) === track.side && (q.node ? q.dir : leg.dir) === path[i].dir) queued++;
+        if ((q.node ? q.dir : leg.dir) === path[i].dir) queued++;
       }
       return queued > 4 ? (queued - 4) * 0.6 : 0;
     }
@@ -725,12 +708,10 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
           found = Math.random() * p.busy <= crowdDensity(p.goalX, p.goalZ);
         }
       }
-      const destination = found || !nearEdges.length ? null : spawnEdge();
-      for (let k = 0; destination && k < 4; k++) {
-        const s = Math.random() * destination.len;
-        p.goalX = destination.sx + destination.dx * s;
-        p.goalZ = destination.sz + destination.dz * s;
-        if (densityAccepts(destination, p.goalX, p.goalZ)) break;
+      const destination = found || !nearSpots.length ? null : spawnSpot();
+      if (destination) {
+        p.goalX = destination.x;
+        p.goalZ = destination.z;
       }
       if (!found && !destination) { p.goalX = p.x; p.goalZ = p.z; }
     }
@@ -740,7 +721,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       if (!p.node && p.nextRoute) atCurb(p);
     }
     // (stopping for a moment on its walking line, away from anyone)
-    if (!p.node && p.route?.edge && p.t > 6 && p.t < p.len - 6 && clock >= p.restTime && p.shift === 0 && p.shiftTarget === 0
+    if (!p.node && p.route?.block && p.t > 6 && p.t < p.len - 6 && clock >= p.restTime && p.shift === 0 && p.shiftTarget === 0
       && crowdAt(p.x, p.z, 1.2) <= 1) {
       // (more often, and longer, where it's busy: looking about, waiting for someone)
       p.busy = crowdDensity(p.x, p.z);
@@ -762,7 +743,8 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
         for (const q of crossing.track.node.curb) {
           const next = q.node ? null : nextCrossingLeg(q);
           const queued = q.node ? q : next?.track;
-          if (!queued || queued.node !== crossing.track.node || queued.side !== crossing.track.side || (q.node ? q.dir : next.dir) !== crossing.dir || Math.abs(queued.line - crossing.track.line) > 0.55) continue;
+          if (!queued || queued.node !== crossing.track.node || (q.node ? q.dir : next.dir) !== crossing.dir) continue;
+          if (Math.abs(queued.line - crossing.track.line) > 0.55) continue;
           const edx = q.x - entranceX, edz = q.z - entranceZ;
           const distSq = edx * edx + edz * edz;
           if (!q.node && distSq < nearestSq) { leader = q; nearestSq = distSq; }
@@ -795,7 +777,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       // room to walk before standing: up to the curb unless p may cross, and up to the back of whoever is ahead
       const s = curbProgress(p);
       if (s <= KERB + 1e-6) {
-        const walk = walkOn(p.side);
+        const walk = walkOn(p.node);
         if (!walk) p.walkAt = -1;
         else if (p.walkAt < 0) p.walkAt = clock + p.walkDelay;
         // React to WALK independently of the queue or vehicles still clearing the crossing.
@@ -803,7 +785,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       }
       room = s <= KERB + 1e-6 && !canCross ? Math.max(0, KERB - s) : Infinity;
       for (const q of p.node.curb) {
-        if (q === p || q.node !== p.node || q.side !== p.side || q.dir !== p.dir || Math.abs(q.line - p.line) > 0.55) continue;
+        if (q === p || q.node !== p.node || q.dir !== p.dir || Math.abs(q.line - p.line) > 0.55) continue;
         const gap = curbProgress(q) - s;
         if (gap > 0) room = Math.min(room, Math.max(0, gap - QUEUE_GAP));
       }
@@ -834,6 +816,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     let t = p.t + p.dir * movement;
     const reachesCurb = !!p.node && curbProgress(p) <= KERB + 1e-6 && (p.dir > 0 ? t : p.len - t) >= KERB - 1e-6;
     p.waiting = reachesCurb && !canCross;
+    p.waited = p.waiting ? p.waited + dt : 0;
     if (p.waiting) {
       t = p.dir > 0 ? Math.min(t, KERB) : Math.max(t, p.len - KERB);
       p.v = 0;
@@ -856,7 +839,10 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
         p.dir = leg.dir;
         t = p.dir > 0 ? 0 : p.len;
         p.t = t;
-        if (p.node) atCurb(p); // later arrivals this frame must see the newly occupied entrance
+        if (p.node) {
+          p.coord = t - APRON;
+          atCurb(p); // later arrivals this frame must see the newly occupied entrance
+        }
         if (p.nextLeg === p.nextRoute.length) p.nextRoute = null;
       } else if (!avoiding) {
         p.dir = -p.dir;
@@ -870,8 +856,8 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     p.shift += clamp(p.shiftTarget - p.shift, -shiftStep, shiftStep);
     p.x = p.ax + p.ux * t + p.uz * p.shift;
     p.z = p.az + p.uz * t - p.ux * p.shift;
-    if (p.node && ((t > KERB && t < p.len - KERB) || (p.waiting && walkOn(p.side)))) {
-      p.coord = p.side >= 2 ? p.x : p.z;
+    if (p.node) p.coord = t - APRON;
+    if (p.node && ((t > KERB && t < p.len - KERB) || (p.waiting && walkOn(p.node)))) {
       if (!p.node.walkers.length) walkedNodes.push(p.node);
       p.node.walkers.push(p);
     }
@@ -909,7 +895,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
     meetingCells.clear();
     for (let i = 0; i < peds.length; i++) {
       const p = peds[i];
-      if (!p.placed || p.fall || p.node || !p.route?.edge || p.conversation || clock < p.socialTime || p.t < 6 || p.t > p.len - 6) continue;
+      if (!p.placed || p.fall || p.node || !p.route?.block || p.conversation || clock < p.socialTime || p.t < 6 || p.t > p.len - 6) continue;
       const ix = Math.floor(p.x * 0.5), iz = Math.floor(p.z * 0.5);
       let partner = null;
       for (let dx = -1; dx <= 1 && !partner; dx++) {
@@ -950,7 +936,7 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
   function pedGround(p, x, z) {
     if (!p.node) return SIDEWALK_Y;
     const t = (x - p.ax) * p.ux + (z - p.az) * p.uz;
-    return t > 2 && t < p.len - 2 ? CROSSWALK_Y : SIDEWALK_Y;
+    return t > APRON && t < p.len - APRON ? CROSSWALK_Y : SIDEWALK_Y;
   }
 
   // Visible people (and hidden ones within footstep/turn range) advance their gait; only those the camera may see
@@ -1151,7 +1137,9 @@ function createPedestrianSystem(network, { player, nearEdges, nearSignals, mayCr
       // lie still a while (not on top of a car, nor under one), then get up
       f.lie = ragdoll.asleep ? f.lie + dt : 0;
       const wait = Math.min(LIE_MAX, LIE_MIN + ragdoll.impact * 0.22);
-      if ((f.lie > wait || f.time > LIE_LIMIT) && !ragdoll.contact.includes(2) && !ragdoll.covered(movers)) startRise(p);
+      const free = !ragdoll.contact.includes(2) && !ragdoll.covered(movers);
+      // (one still under a vehicle after twice that crawls out: it waits for them, and they'd wait for it for ever)
+      if (((f.lie > wait || f.time > LIE_LIMIT) && free) || f.time > 2 * LIE_LIMIT) startRise(p);
     } else if (f.mode === 'rise') {
       const t = clock - f.start;
       const rise = f.rise;

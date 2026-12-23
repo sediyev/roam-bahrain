@@ -833,8 +833,11 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   const { createPedestrianSystem } = loadModule(readFileSync(join(__dirname, '../js/pedestrian-system.js'), 'utf8'), {
     imports: {
       './random.js': random,
-      './city-config.js': { blockAt: () => null },
-      './pedestrian-routes.js': { createPedestrianRoutes: () => ({ next: () => null, share: () => 1, canDodge: () => true }) },
+      './city-config.js': { BLOCKS: [], blockAt: () => null, nearestRoads: () => [] },
+      './pedestrian-routes.js': {
+        createPedestrianRoutes: () => ({ next: () => null, across: () => [], canDodge: () => true, trackAt: () => null,
+          spots: [{ block: {}, s: 0, x: 0, z: 0, length: 1e5 }] })
+      },
       './pedestrians.js': pedestriansModule,
       './ragdoll.js': ragdollModule
     }
@@ -850,12 +853,12 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   });
   const car = Object.assign(ragdollModule.createMover(), { shape, x: 0, z: 34, heading: Math.PI, vz: -10, mass: 1600 });
   const movers = [car];
-  const system = createPedestrianSystem({ nodes: [] }, {
-    player: { active: false }, nearEdges: [], nearSignals: [], mayCross: () => true, walkOn: () => true,
+  const system = createPedestrianSystem({ crossings: [] }, {
+    player: { active: false }, nearCrossings: [], mayCross: () => true, walkOn: () => true,
     visible: () => true, nearView: () => false, movers
   });
   const p = system.peds[0];
-  Object.assign(p, { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, side: 0, line: 0, edge: {} }, {
+  Object.assign(p, { ax: 0, az: 0, ux: 0, uz: 1, len: 60, node: null, line: 0, block: {} }, {
     placed: true, t: 20, dir: 1, x: 0, z: 20, v: p.speed, pause: 0,
     goalX: 0, goalZ: 1e4, goalTime: Infinity, restTime: Infinity, socialTime: Infinity, avoidCheck: 0
   });

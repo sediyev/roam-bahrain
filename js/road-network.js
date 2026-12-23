@@ -1,1063 +1,1302 @@
-import {
-  ALL_AVENUES,
-  ALL_STREETS,
-  ISLAND_BOUNDS,
-  getIslandBoundsAtZ,
-  BLOCKS
-} from './city-config.js';
-import { GEO } from './nyc-geodata.js';
+import { GEO } from './bahrain-geodata.js';
+import { onGround } from './city-config.js';
 import { polygonBoxOverlaps } from './building-collision.js';
+import { pointInPolygon, distToSegment } from './polygon.js';
 
-// Drivable road graph derived from the ground layout that city-grid.js actually builds: avenue corridors
-// between the raised curbs, cross-street gaps between curb rows, lanes that keep clear of medians, plazas
-// and steam stacks, intersections (signalized where street-details.js mounts signal heads) and the
-// lane-to-lane curves used to drive straight through them or turn.
+// Drivable road network, from the mapped centrelines (GEO.roadGraph) and the kerbs of the raised blocks.
 //
-// Conventions: north = -z, east = +x. Every directed edge has a unit direction (dx, dz) and a right normal
-// (rx, rz) = (-dz, dx). Lanes are lateral offsets to the right of the centreline, sorted left to right.
+// The map's links become streets: chains of links without a junction in between, their bends rounded. Main roads are
+// mapped as two parallel one-way carriageways with their own turning lanes, so one real crossroads is a cluster of map
+// nodes: nodes too close together to queue between become one junction. Every street running between two junctions
+// gives an edge per direction of travel, a (curved) centreline from the junction it leaves to the stop line it ends
+// at, with its lanes as offsets to the right of it. Across a junction, vehicles follow curves from lane to lane
+// (makeCurve). A roundabout stays what it is: a ring of short one-way edges with right of way over those joining it.
+//
+// Conventions: north = -z, east = +x, traffic keeps right. A direction (dx, dz) has its right at (-dz, dx).
 
-const CELL = 32;
-const Z_MIN = Math.floor(ISLAND_BOUNDS.minZ) - 20; // the detailed island, ~129th St to the Battery
-const Z_MAX = Math.ceil(ISLAND_BOUNDS.maxZ) + 20;
-const LANE_CLEAR = 1.2; // half width each lane keeps free of obstacles
-const CROSSWALK = 2.5; // depth between an intersection box and its stop lines
-const SHORE_MARGIN = 6;
+const CROSSWALK = 2.5; // depth of the crossing between a junction and its stop lines
+const CAR_ROOM = 7; // m: a street with less room to queue on than this is part of the junction around it
+const LANE_WIDTH = 3.65; // at most
+const LANE_APART = 2.9; // m between lane centres for two vehicles side by side
+const STORAGE = 30; // m: vehicles queue on a street within a junction only if it has room for several
+const MERGE_REACH = 45; // m: how far out two roads merging or forking are kept apart
+const JUNCTION_SPAN = 42; // m: the largest unsignalled junction, and with signals (larger, the lights change before the
+const SIGNAL_SPAN = 60; // last ones are across, and the queues grow)
+const SPAN_MAX = 28; // m: the widest roadway people cross in one go
+const SPAN_INFORMAL = 12.5; // ... where no crossing is marked
+const EDGE_OF_MAP = 1.5; // m
+// Speed limits by the map's road rank (0 motorway ... 7 living street), m/s: 80 km/h on the highways, 50 in the
+// streets, and what one actually drives in the lanes of the old town
+const LIMITS = [22.2, 22.2, 18, 14, 12.5, 10, 8.5, 6];
+const SIDE_ACC = 3.5; // m/s²: sideways, in bends (traffic.js scales it for buses)
 
-function buildRoadNetwork(sidewalks, obstacles, signalIntersections = []) {
-  // 1. Spatial hash of ground footprints: curbs bound the roads, everything else also blocks pedestrians
-  const hash = new Map();
-  const cellKey = (ix, iz) => (ix + 512) * 1024 + iz + 512;
+const DEG = Math.PI / 180;
+const length = (x, z) => Math.sqrt(x * x + z * z); // (several times as fast as Math.hypot, where that counts)
 
-  function insert(r) {
-    for (let ix = Math.floor(r.minX / CELL); ix <= Math.floor(r.maxX / CELL); ix++) {
-      for (let iz = Math.floor(r.minZ / CELL); iz <= Math.floor(r.maxZ / CELL); iz++) {
-        const k = cellKey(ix, iz);
-        if (!hash.has(k)) hash.set(k, []);
-        hash.get(k).push(r);
+// =====================================================================================================================
+// Ground: kerbs and obstacles by cell
+// =====================================================================================================================
+const KERB_CELL = 16;
+const key = (ix, iz) => (ix + 4096) * 8192 + iz + 4096;
+
+function indexKerbs(sidewalks) {
+  // The kerbs in each cell: { edges: [ax, az, bx, bz, ...], owners: [the sidewalk each belongs to], centre: the sidewalk at
+  // its middle (undefined until asked for) }; of a cell without any, just the latter
+  const cells = new Map();
+  const areas = new Map();
+  const put = (map, k, item) => {
+    const list = map.get(k);
+    if (list) list.push(item);
+    else map.set(k, [item]);
+  };
+  for (const s of sidewalks) {
+    const P = s.polygon;
+    for (let ix = Math.floor(s.minX / 128); ix <= Math.floor(s.maxX / 128); ix++) {
+      for (let iz = Math.floor(s.minZ / 128); iz <= Math.floor(s.maxZ / 128); iz++) put(areas, key(ix, iz), s);
+    }
+    for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+      const a = P[j], b = P[i];
+      for (let ix = Math.floor(Math.min(a.x, b.x) / KERB_CELL); ix <= Math.floor(Math.max(a.x, b.x) / KERB_CELL); ix++) {
+        for (let iz = Math.floor(Math.min(a.z, b.z) / KERB_CELL); iz <= Math.floor(Math.max(a.z, b.z) / KERB_CELL); iz++) {
+          const k = key(ix, iz);
+          let c = cells.get(k);
+          if (!c) cells.set(k, (c = { edges: [], owners: [], centre: undefined }));
+          c.edges.push(a.x, a.z, b.x, b.z);
+          c.owners.push(s);
+        }
       }
     }
   }
-  for (const r of sidewalks) insert({ minX: r.minX, maxX: r.maxX, minZ: r.minZ, maxZ: r.maxZ, curb: true });
-  for (const r of obstacles) insert(r);
+  const none = [];
+  // The sidewalk (one per block) at (x, z), or null on the roadway or over water: the one at the middle of the cell, but
+  // for the kerbs crossed on the way from there
+  function at(x, z) {
+    const ix = Math.floor(x / KERB_CELL), iz = Math.floor(z / KERB_CELL), k = key(ix, iz);
+    const cx = (ix + 0.4871) * KERB_CELL, cz = (iz + 0.5233) * KERB_CELL; // (on no kerb: these like round numbers)
+    let c = cells.get(k);
+    if (!c) cells.set(k, (c = { edges: none, owners: none, centre: undefined }));
+    if (c.centre === undefined) {
+      const list = areas.get(key(Math.floor(cx / 128), Math.floor(cz / 128))) || none;
+      c.centre = list.find((s) => cx >= s.minX && cx <= s.maxX && cz >= s.minZ && cz <= s.maxZ && pointInPolygon(s.polygon, cx, cz)) || null;
+    }
+    const E = c.edges, dx = x - cx, dz = z - cz;
+    let on = c.centre;
+    for (let i = 0; i < E.length; i += 4) {
+      const ax = E[i], az = E[i + 1], bx = E[i + 2], bz = E[i + 3];
+      if (dx * (az - cz) - dz * (ax - cx) > 0 === dx * (bz - cz) - dz * (bx - cx) > 0) continue;
+      const ex = bx - ax, ez = bz - az;
+      if (ex * (cz - az) - ez * (cx - ax) > 0 === ex * (z - az) - ez * (x - ax) > 0) continue;
+      flips.push(c.owners[i / 4]);
+    }
+    if (flips.length) {
+      // (off one block and maybe onto another)
+      const odd = (s) => flips.filter((o) => o === s).length % 2 === 1;
+      if (on && odd(on)) on = null;
+      if (!on) on = flips.find((s) => s !== c.centre && odd(s)) || null;
+      flips.length = 0;
+    }
+    return on;
+  }
+  const flips = [];
+  // Metres to the nearest kerb, `reach` if none is as near as that
+  function distance(x, z, reach) {
+    let best = reach;
+    for (let ix = Math.floor((x - reach) / KERB_CELL); ix <= Math.floor((x + reach) / KERB_CELL); ix++) {
+      for (let iz = Math.floor((z - reach) / KERB_CELL); iz <= Math.floor((z + reach) / KERB_CELL); iz++) {
+        const E = cells.get(key(ix, iz))?.edges;
+        if (E) for (let k = 0; k < E.length; k += 4) best = Math.min(best, distToSegment(x, z, E[k], E[k + 1], E[k + 2], E[k + 3]));
+      }
+    }
+    return best;
+  }
+  return { at, distance };
+}
 
-  // Calls fn(rect) for every footprint overlapping the box until fn returns true
-  function query(minX, maxX, minZ, maxZ, fn) {
-    for (let ix = Math.floor(minX / CELL); ix <= Math.floor(maxX / CELL); ix++) {
-      for (let iz = Math.floor(minZ / CELL); iz <= Math.floor(maxZ / CELL); iz++) {
-        const list = hash.get(cellKey(ix, iz));
-        if (!list) continue;
-        for (const r of list) {
-          if (r.minX < maxX && r.maxX > minX && r.minZ < maxZ && r.maxZ > minZ && fn(r)
-            && (!r.polygon || polygonBoxOverlaps(r.polygon, (minX + maxX) / 2, (minZ + maxZ) / 2, (maxX - minX) / 2, (maxZ - minZ) / 2))) return true;
+const OBSTACLE_CELL = 32;
+function indexObstacles(obstacles) {
+  const cells = new Map();
+  for (const r of obstacles) {
+    if (r.curb) continue;
+    for (let ix = Math.floor(r.minX / OBSTACLE_CELL); ix <= Math.floor(r.maxX / OBSTACLE_CELL); ix++) {
+      for (let iz = Math.floor(r.minZ / OBSTACLE_CELL); iz <= Math.floor(r.maxZ / OBSTACLE_CELL); iz++) {
+        const k = key(ix, iz);
+        if (!cells.has(k)) cells.set(k, []);
+        cells.get(k).push(r);
+      }
+    }
+  }
+  // Does r's real outline (a building's polygon, a turned box, else its bounds) reach into the box?
+  function overlaps(r, minX, maxX, minZ, maxZ) {
+    const x = (minX + maxX) / 2, z = (minZ + maxZ) / 2, hx = (maxX - minX) / 2, hz = (maxZ - minZ) / 2;
+    if (r.polygon) return polygonBoxOverlaps(r.polygon, x, z, hx, hz);
+    if (!r.obb) return true;
+    const o = r.obb, ex = x - o.cx, ez = z - o.cz;
+    const ac = Math.abs(o.cs), as = Math.abs(o.sn);
+    return Math.abs(ex * o.cs - ez * o.sn) < o.hx + hx * ac + hz * as && Math.abs(ex * o.sn + ez * o.cs) < o.hz + hx * as + hz * ac;
+  }
+  return function blocked(minX, maxX, minZ, maxZ) {
+    for (let ix = Math.floor(minX / OBSTACLE_CELL); ix <= Math.floor(maxX / OBSTACLE_CELL); ix++) {
+      for (let iz = Math.floor(minZ / OBSTACLE_CELL); iz <= Math.floor(maxZ / OBSTACLE_CELL); iz++) {
+        for (const r of cells.get(key(ix, iz)) || []) {
+          if (r.minX < maxX && r.maxX > minX && r.minZ < maxZ && r.maxZ > minZ && overlaps(r, minX, maxX, minZ, maxZ)) return true;
         }
       }
     }
     return false;
-  }
+  };
+}
 
-  function onLand(minX, maxX, minZ, maxZ) {
-    for (const z of [minZ, maxZ]) {
-      const shore = getIslandBoundsAtZ(z);
-      if (minX < shore.westX + SHORE_MARGIN || maxX > shore.eastX - SHORE_MARGIN) return false;
-    }
-    return true;
-  }
-
-  const blocked = (minX, maxX, minZ, maxZ) => !onLand(minX, maxX, minZ, maxZ) || query(minX, maxX, minZ, maxZ, (r) => !r.pedestrianOnly);
-  const walkable = (minX, maxX, minZ, maxZ) => onLand(minX, maxX, minZ, maxZ) && !query(minX, maxX, minZ, maxZ, (r) => !r.curb);
-  const onSidewalk = (x, z) => query(x, x, z, z, (r) => r.curb);
-  // The same test for the centreline streets (4b), which follow the real streets: the rectangles standing in for
-  // irregular sidewalks may reach a little past their curbs, a whole park's bounds take in the streets around it and a
-  // median mall's bounds (Allen St, Chrystie St...) both its roadways, so only a curb right at (x, z), median malls by
-  // their real outline and other obstacles under 50 m across count
-  const MEDIANS = BLOCKS.filter((b) => b.median);
-  const medianBox = (r) => MEDIANS.some((b) => Math.abs(b.minX - r.minX) < 0.6 && Math.abs(b.maxX - r.maxX) < 0.6 && Math.abs(b.minZ - r.minZ) < 0.6 && Math.abs(b.maxZ - r.maxZ) < 0.6);
-  const medianCells = new Map(); // 64 m cells -> the medians reaching into them
-  for (const b of MEDIANS) {
-    for (let ix = Math.floor((b.minX - 2) / 64); ix <= Math.floor((b.maxX + 2) / 64); ix++) {
-      for (let iz = Math.floor((b.minZ - 2) / 64); iz <= Math.floor((b.maxZ + 2) / 64); iz++) {
-        const k = ix * 100000 + iz;
-        if (!medianCells.has(k)) medianCells.set(k, []);
-        medianCells.get(k).push(b);
+// =====================================================================================================================
+// Lines
+// =====================================================================================================================
+// A polyline with its corners rounded, up to `room` metres off the corner, and further (a car needs a radius of over 4 m)
+// where `clear(x, z)` says the kerbs leave room for it
+const WIDE_ROOM = 5; // m off a corner, at most
+function roundCorners(pts, room, clear) {
+  const P = pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.05);
+  const out = [P[0]];
+  for (let i = 1; i + 1 < P.length; i++) {
+    const a = P[i - 1], b = P[i], c = P[i + 1];
+    const l0 = Math.hypot(b.x - a.x, b.z - a.z), l1 = Math.hypot(c.x - b.x, c.z - b.z);
+    const ux = (b.x - a.x) / l0, uz = (b.z - a.z) / l0, vx = (c.x - b.x) / l1, vz = (c.z - b.z) / l1;
+    const turn = Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz);
+    const half = Math.abs(turn) / 2;
+    if (half < 1 * DEG) { out.push(b); continue; }
+    if (half > 80 * DEG) { out.push(b); continue; }
+    // tangent length: an arc of radius r cuts the corner by r (1 / cos - 1) and leaves the lines r tan before it
+    const most = Math.min(l0 * (i === 1 ? 0.9 : 0.49), l1 * (i + 2 === P.length ? 0.9 : 0.49));
+    const n = Math.max(1, Math.ceil(Math.abs(turn) / (7 * DEG)));
+    const side = Math.sign(turn); // centre to the right (+) or left
+    for (let off = half > 20 * DEG ? Math.max(room, WIDE_ROOM) : room; ; off -= 0.5) {
+      const t = Math.min(most, (Math.max(off, room) / (1 / Math.cos(half) - 1)) * Math.tan(half), 60), r = t / Math.tan(half);
+      const sx = b.x - ux * t, sz = b.z - uz * t;
+      const cx = sx - uz * r * side, cz = sz + ux * r * side;
+      const arc = [];
+      for (let k = 0; k <= n; k++) {
+        const w = (turn * k) / n, cs = Math.cos(w), sn = Math.sin(w);
+        const px = sx - cx, pz = sz - cz;
+        arc.push({ x: cx + px * cs - pz * sn, z: cz + px * sn + pz * cs });
       }
+      if (off > room && !arc.every((p) => clear(p.x, p.z))) continue;
+      out.push(...arc);
+      break;
     }
   }
-  function nearMedian(x, z, clear) {
-    for (const b of medianCells.get(Math.floor(x / 64) * 100000 + Math.floor(z / 64)) || []) {
-      if (x < b.minX - clear || x > b.maxX + clear || z < b.minZ - clear || z > b.maxZ + clear) continue;
-      let inside = false;
-      const P = b.poly;
-      for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
-        const a = P[i];
-        const c = P[j];
-        if ((a.z > z) !== (c.z > z) && x < ((c.x - a.x) * (z - a.z)) / (c.z - a.z) + a.x) inside = !inside;
-        const ex = c.x - a.x;
-        const ez = c.z - a.z;
-        const t = Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / (ex * ex + ez * ez || 1)));
-        if (Math.hypot(a.x + ex * t - x, a.z + ez * t - z) < clear) return true;
-      }
-      if (inside) return true;
-    }
-    return false;
+  if (P.length > 1) out.push(P[P.length - 1]);
+  return easeBends(out.filter((p, i) => i === 0 || Math.hypot(p.x - out[i - 1].x, p.z - out[i - 1].z) > 0.02), room, clear);
+}
+
+// Corners mapped as several little ones a few metres apart are still too sharp to drive then: these stretches get
+// smoothed until a point of them has moved by `room`, or more where that is clear
+function easeBends(pts, room, clear) {
+  const L = makeLine(pts), tight = [];
+  const p = { x: 0, z: 0, dx: 0, dz: 0 }, q = { x: 0, z: 0, dx: 0, dz: 0 };
+  for (let i = 1; i + 1 < L.n; i++) {
+    if (tight.length && L.s[i] < tight[tight.length - 1] + 1) continue;
+    linePoint(L, Math.max(0, L.s[i] - 2), 0, p);
+    linePoint(L, Math.min(L.len, L.s[i] + 2), 0, q);
+    if (p.dx * q.dx + p.dz * q.dz < 0.84) tight.push(L.s[i]); // tighter than a radius of about 7 m
   }
-  const blockedOnStreet = (x, z, clear) => !onLand(x - clear, x + clear, z - clear, z + clear) ||
-    query(x - 0.3, x + 0.3, z - 0.3, z + 0.3, (r) => r.curb) ||
-    nearMedian(x, z, clear) ||
-    query(x - clear, x + clear, z - clear, z + clear, (r) => !r.curb && !r.pedestrianOnly && (r.maxX - r.minX < 50 || r.maxZ - r.minZ < 50) && !medianBox(r));
-
-  // 2. Avenue corridors: the most common curb-to-curb gap around each avenue's nominal x along its own stretches
-  //    (CSCL: an avenue only exists between its ends, e.g. Irving Pl 14th-20th St, so it never claims a neighbour's
-  //    roadway), and the stretches of z (at least 30 m long) where at least one of its lanes is clear. Each stretch
-  //    keeps its real direction: two-way stretches (Central Park West, West End Ave, York Ave...) carry half of the
-  //    lanes each way
-  const laneOffsets = (half) => (half >= 10.0 ? [-7.2, -3.6, 0, 3.6, 7.2]
-    : half >= 8.5 ? [-5.4, -1.8, 1.8, 5.4]
-      : half >= 6.8 ? [-3.6, 0, 3.6]
-        : half >= 4.4 ? [-1.8, 1.8] : null);
-  const avenues = [];
-  for (const ave of ALL_AVENUES) {
-    if (ave.isHighway) continue;
-    const segs = ave.segs || [{ z0: ave.minZ, z1: ave.maxZ, dir: ave.dir }];
-    // the avenue's stretch at z (or the nearest one within an intersection's reach of its ends)
-    const segAt = (z) => {
-      let best = null;
-      let bestD = 15;
-      for (const s of segs) {
-        const d = z < s.z0 ? s.z0 - z : z > s.z1 ? z - s.z1 : 0;
-        if (d <= bestD) {
-          bestD = d;
-          best = s;
-        }
-      }
-      return best;
-    };
-    const votes = new Map();
-    for (let z = Z_MIN; z <= Z_MAX; z += 2) {
-      if (!segAt(z)) continue;
-      let left = -Infinity;
-      let right = Infinity;
-      let inside = false;
-      query(ave.x - 20, ave.x + 20, z, z, (r) => {
-        if (!r.curb) return false;
-        if (r.maxX <= ave.x) left = Math.max(left, r.maxX);
-        else if (r.minX >= ave.x) right = Math.min(right, r.minX);
-        else inside = true;
-        return false;
-      });
-      if (inside || left === -Infinity || right === Infinity) continue;
-      const k = `${left}:${right}`;
-      votes.set(k, (votes.get(k) || 0) + 1);
+  if (!tight.length) return pts;
+  const out = [];
+  let from = 0;
+  const upTo = (s) => { for (let i = 0; i < L.n; i++) if (L.s[i] >= from && L.s[i] < s) out.push(pts[i]); };
+  for (let k = 0; k < tight.length; k++) {
+    let last = k;
+    while (last + 1 < tight.length && tight[last + 1] - tight[last] < 16) last++;
+    const s0 = Math.max(from, tight[k] - 9), s1 = Math.min(L.len, tight[last] + 9), n = Math.ceil((s1 - s0) / 0.75);
+    const at = Array.from({ length: n + 1 }, (_, i) => { linePoint(L, s0 + ((s1 - s0) * i) / n, 0, p); return { x: p.x, z: p.z }; });
+    let to = at;
+    for (let round = 0; round < 80; round++) {
+      const next = to.map((b, i) => (i % n ? { x: (to[i - 1].x + b.x + to[i + 1].x) / 3, z: (to[i - 1].z + b.z + to[i + 1].z) / 3 } : b));
+      const off = (b, i) => length(b.x - at[i].x, b.z - at[i].z);
+      if (next.some((b, i) => off(b, i) > room && (off(b, i) > WIDE_ROOM || !clear(b.x, b.z)))) break;
+      to = next;
     }
-    let best = null;
-    for (const [k, n] of votes) if (!best || n > votes.get(best)) best = k;
-    if (!best) continue;
-    const [left, right] = best.split(':').map(Number);
-    const half = (right - left) / 2;
-
-    // Physical lane offsets from the corridor centre for southbound (+z) and northbound (-z) traffic, by direction
-    // of the stretch (1: southbound, -1: northbound, 0: two-way)
-    let byDir;
-    if (ave.hasMedian) {
-      // Park Ave: three lanes each way either side of the planted malls (lanes in the malls drop out below)
-      const both = { south: [-11.4, -7.8, -4.2], north: [4.2, 7.8, 11.4] };
-      byDir = { 1: both, '-1': both, 0: both };
-    } else {
-      // Real curb-to-curb roadways (CSCL): 21.3 m (8th, 3rd, 1st, 11th Aves) carry five lanes, 18.3 m (7th, 9th,
-      // 10th, 2nd Aves) four, 14.6-15.8 m (5th, Madison, Lexington Aves) three
-      const lanes = laneOffsets(half);
-      if (!lanes) continue;
-      byDir = {
-        1: { south: lanes, north: [] },
-        '-1': { south: [], north: lanes },
-        0: { south: lanes.filter((o) => o < -0.5), north: lanes.filter((o) => o > 0.5) }
-      };
-    }
-    const lanesAt = (z) => {
-      const s = segAt(z);
-      return s ? byDir[Math.sign(s.dir || 0)] : null;
-    };
-
-    const x = (left + right) / 2;
-    const free = new Uint8Array(Z_MAX - Z_MIN + 1);
-    for (let i = 0; i < free.length; i++) {
-      const z = Z_MIN + i;
-      const set = lanesAt(z);
-      if (!set) continue;
-      free[i] = [...set.south, ...set.north].some((o) => !blocked(x + o - LANE_CLEAR, x + o + LANE_CLEAR, z - 0.5, z + 0.5)) ? 1 : 0;
-    }
-    for (let i = 0; i < free.length;) {
-      let j = i;
-      while (j < free.length && free[j] === free[i]) j++;
-      if (free[i] && j - i < 30) free.fill(0, i, j);
-      i = j;
-    }
-    avenues.push({ index: avenues.length, name: ave.short, x, half, lanesAt, free, nodes: [] });
+    upTo(s0 - 0.05);
+    out.push(...to);
+    from = s1 + 0.05;
+    k = last;
   }
-  avenues.sort((a, b) => a.x - b.x);
-  console.info('[roads] avenues', avenues.map((a) => `${a.name} x=${a.x.toFixed(1)} half=${a.half.toFixed(1)} free=${(a.free.reduce((s, v) => s + v, 0) / 1000).toFixed(1)}km`).join(' | '));
+  upTo(Infinity);
+  return out;
+}
 
-  // 3. Cross streets: free z intervals of the line joining two neighbouring active avenue corridors
-  const pieces = [];
-  const runs = new Map();
-  for (let i = 0; i <= Z_MAX - Z_MIN; i++) {
-    const z = Z_MIN + i;
-    const seen = new Set();
-    let prev = null;
-    for (const a of avenues) {
-      if (!a.free[i]) continue;
-      if (prev && !blocked(prev.x + prev.half, a.x - a.half, z - 0.5, z + 0.5)) {
-        const k = prev.index * 64 + a.index;
-        seen.add(k);
-        if (!runs.has(k)) runs.set(k, { a: prev, b: a, z0: z });
-      }
-      prev = a;
-    }
-    for (const [k, run] of runs) {
-      if (seen.has(k)) continue;
-      runs.delete(k);
-      const gap = z - run.z0;
-      if (gap >= 7) pieces.push({ a: run.a, b: run.b, z: (run.z0 + z - 1) / 2, gap }); // streets are ~9-10 m curb to curb
-    }
+/**
+ * A line to measure along: points (x, z), distance s from its start, unit tangents (tx, tz) and the offset (nx, nz) of
+ * a line 1 m to the right of it (longer than 1 at a corner, so that lines beside it keep their distance).
+ */
+function makeLine(pts) {
+  const n = pts.length, L = { n, len: 0 };
+  for (const k of ['x', 'z', 's', 'tx', 'tz', 'nx', 'nz']) L[k] = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    L.x[i] = pts[i].x;
+    L.z[i] = pts[i].z;
+    if (i) L.s[i] = L.s[i - 1] + length(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
   }
+  L.len = L.s[n - 1];
+  for (let i = 0; i < n; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    let ux = pts[i].x - pts[a].x, uz = pts[i].z - pts[a].z, vx = pts[b].x - pts[i].x, vz = pts[b].z - pts[i].z;
+    const lu = length(ux, uz), lv = length(vx, vz);
+    if (lu) { ux /= lu; uz /= lu; } else { ux = vx / lv; uz = vz / lv; }
+    if (lv) { vx /= lv; vz /= lv; } else { vx = ux; vz = uz; }
+    const l = length(ux + vx, uz + vz) || 1;
+    const tx = (ux + vx) / l, tz = (uz + vz) / l;
+    const miter = 1 / Math.max(0.5, tx * ux + tz * uz);
+    L.tx[i] = tx; L.tz[i] = tz;
+    L.nx[i] = -tz * miter; L.nz[i] = tx * miter;
+  }
+  return L;
+}
 
-  // One-way or two-way from the nearest named street inside the gap (majors and wide gaps are two-way)
-  for (const p of pieces) {
-    let st = null;
-    for (const s of ALL_STREETS) {
-      if (Math.abs(s.z - p.z) <= p.gap / 2 && (!st || Math.abs(s.z - p.z) < Math.abs(st.z - p.z))) st = s;
-    }
-    const twoWay = !st || st.dir === 0 || p.gap >= 20;
-    const pair = p.gap >= 17 ? [1.8, 5.4] : [1.8];
-    p.east = twoWay ? pair : st.dir > 0 ? [-1.8, 1.8] : [];
-    p.west = twoWay ? pair : st.dir < 0 ? [-1.8, 1.8] : [];
+/** Point and unit direction s metres along line L, `o` metres to the right of it; straight on beyond its ends */
+function linePoint(L, s, o, out) {
+  let lo = 0, hi = L.n - 1;
+  const S = L.s;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (S[mid] <= s) lo = mid;
+    else hi = mid;
   }
+  const t = (s - S[lo]) / (S[hi] - S[lo] || 1), c = t < 0 ? 0 : t > 1 ? 1 : t;
+  const over = s < 0 ? s : s > L.len ? s - L.len : 0;
+  const dx = L.tx[lo] + (L.tx[hi] - L.tx[lo]) * c, dz = L.tz[lo] + (L.tz[hi] - L.tz[lo]) * c;
+  const l = length(dx, dz) || 1;
+  out.dx = dx / l;
+  out.dz = dz / l;
+  out.x = L.x[lo] + (L.x[hi] - L.x[lo]) * c + (L.nx[lo] + (L.nx[hi] - L.nx[lo]) * c) * o + out.dx * over;
+  out.z = L.z[lo] + (L.z[hi] - L.z[lo]) * c + (L.nz[lo] + (L.nz[hi] - L.nz[lo]) * c) * o + out.dz * over;
+  return out;
+}
 
-  // 4. Intersections: street ends on avenue corridors (merged within 6 m)
-  let nodes = [];
-  function nodeAt(a, z) {
-    for (const n of a.nodes) if (Math.abs(n.z - z) < 6) return n;
-    const n = { x: a.x, z, avenue: a, hx: a.half, hz: 0, signal: false, in: [], out: [] };
-    a.nodes.push(n);
-    nodes.push(n);
-    return n;
-  }
-  for (const p of pieces) {
-    p.half = (p.gap + 1) / 2; // the gap counts the free 1 m steps between the curbs
-    p.from = nodeAt(p.a, p.z);
-    p.to = nodeAt(p.b, p.z);
-    for (const n of [p.from, p.to]) n.hz = Math.max(n.hz, Math.abs(p.z - n.z) + Math.min(p.half, 13));
-  }
+// The stretch of line L from s0 to s1, turned round if `back`
+function cutLine(L, s0, s1, back) {
+  const at = { x: 0, z: 0, dx: 0, dz: 0 };
+  const pts = [];
+  const add = (s) => { linePoint(L, s, 0, at); pts.push({ x: at.x, z: at.z }); };
+  add(s0);
+  for (let i = 0; i < L.n; i++) if (L.s[i] > s0 + 0.05 && L.s[i] < s1 - 0.05) pts.push({ x: L.x[i], z: L.z[i] });
+  add(s1);
+  return makeLine(back ? pts.reverse() : pts);
+}
 
-  // 4b. Non-grid streets: Lower Manhattan, Broadway and the curved avenues farther north, from
-  //     the street centreline graph (GEO.roadGraph, tools/geo-roadgraph.mjs), minus the links the grid corridors above
-  //     already carry. Its junctions join the grid where they meet it (at a grid intersection, on an avenue corridor or a
-  //     cross street); a street's bends get shape nodes, so every edge stays straight.
-  const genRuns = centrelineStreets();
-  function centrelineStreets() {
-    const RG = GEO.roadGraph;
-    const runs = [];
-    if (!RG) return runs;
-    const pos = [];
-    for (let i = 0; i < RG.nodes.length; i += 2) pos.push({ x: RG.nodes[i], z: RG.nodes[i + 1] });
-    const pieceRows = new Map();
-    for (const p of pieces) {
-      const k = Math.floor(p.z / 16);
-      for (const kk of [k - 1, k, k + 1]) {
-        if (!pieceRows.has(kk)) pieceRows.set(kk, []);
-        pieceRows.get(kk).push(p);
-      }
+// =====================================================================================================================
+// Streets: chains of the map's links without a junction in between
+// =====================================================================================================================
+const LINK_WIDTH = 7.6; // the map's slip roads and turning lanes: one lane
+
+// Lanes each way: [along the link, against it], none on two-way lanes too narrow for two cars to pass
+function laneCounts({ w, lanes, dir }) {
+  if (!lanes) return [0, 0];
+  if (dir === 0) return w >= 12.5 ? [2, 2] : [1, 1];
+  return [w === LINK_WIDTH || w < 7.5 ? 1 : w < 9.9 ? 2 : 3, 0];
+}
+
+// Offsets of `count` lanes between two lines `left` and `right` metres to the right of the centreline
+function laneOffsets(count, left, right) {
+  const wide = Math.min(LANE_WIDTH, (right - left) / count), mid = (left + right) / 2;
+  return Array.from({ length: count }, (_, i) => mid + (i - (count - 1) / 2) * wide);
+}
+
+// Lane offsets of every street, both ways: s.offsets = [along it, against it (to the right of someone driving that
+// way)]. Where no median parts two carriageways, they overlap on the map: each keeps to its side of the middle.
+function layLanes(streets, kerbs) {
+  const at = { x: 0, z: 0, dx: 0, dz: 0 };
+  const cells = new Map();
+  const samples = streets.map((s) => {
+    const list = [];
+    for (let i = 0, n = Math.max(1, Math.round(s.line.len / 5)); i < n; i++) {
+      linePoint(s.line, ((i + 0.5) / n) * s.line.len, 0, at);
+      const p = { s, x: at.x, z: at.z, dx: at.dx, dz: at.dz };
+      list.push(p);
+      const k = key(Math.floor(p.x / 16), Math.floor(p.z / 16));
+      if (cells.has(k)) cells.get(k).push(p);
+      else cells.set(k, [p]);
     }
-    // The grid corridor at (x, z): an avenue's free stretch, or a cross street between two avenues (`inner`: clear of
-    // the avenues' roadways)
-    const aveAt = (x, z, margin) => {
-      const i = Math.round(z) - Z_MIN;
-      for (const a of avenues) if (Math.abs(x - a.x) <= a.half + margin && i >= 0 && i < a.free.length && a.free[i]) return a;
-      return null;
-    };
-    const pieceAt = (x, z, margin, inner) => {
-      for (const p of pieceRows.get(Math.floor(z / 16)) || []) {
-        if (Math.abs(z - p.z) > p.half + margin) continue;
-        if (inner ? x > p.a.x + p.a.half + 4 && x < p.b.x - p.b.half - 4 : x > p.a.x - 2 && x < p.b.x + 2) return p;
-      }
-      return null;
-    };
-    // Points every 4 m along a polyline, 7 m clear of its ends, with the direction there
-    function samples(pts, fn) {
-      let total = 0;
-      for (let k = 0; k + 1 < pts.length; k++) total += Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
-      const from = Math.min(7, total / 2);
-      let s0 = 0;
-      for (let k = 0; k + 1 < pts.length; k++) {
-        const a = pts[k];
-        const b = pts[k + 1];
-        const L = Math.hypot(b.x - a.x, b.z - a.z);
-        if (L < 1e-6) continue;
-        for (let s = Math.max(from, Math.ceil(s0 / 4) * 4); s <= Math.min(s0 + L, total - from); s += 4) {
-          const t = (s - s0) / L;
-          fn(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, (b.x - a.x) / L, (b.z - a.z) / L);
-        }
-        s0 += L;
-      }
-      return total;
-    }
-    // Links the grid already carries: most of their length runs along an avenue (north-south) or a cross street
-    const links = [];
-    for (const [a, b, ni, w, lanes, dir, inner] of RG.links) {
-      const pts = [pos[a]];
-      for (let k = 0; k < inner.length; k += 2) pts.push({ x: inner[k], z: inner[k + 1] });
-      pts.push(pos[b]);
-      let n = 0;
-      let hit = 0;
-      const len = samples(pts, (x, z, dx, dz) => {
-        n++;
-        if ((Math.abs(dz) > 0.94 && aveAt(x, z, 1.5)) || (Math.abs(dx) > 0.94 && pieceAt(x, z, 1.5, false))) hit++;
-      });
-      if (n && hit > n * 0.5) continue;
-      links.push({ a, b, name: RG.names[ni], w, lanes, dir, pts, len });
-    }
-    // Junctions a few metres apart (divided roads, offset corners) are one: collapse links under 14 m
-    const parent = pos.map((_, i) => i);
-    const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-    for (const l of links) if (l.len < 14) parent[find(l.a)] = find(l.b);
-    const sum = new Map();
-    const counted = new Set();
-    for (const l of links) {
-      for (const i of [l.a, l.b]) {
-        if (counted.has(i)) continue;
-        counted.add(i);
-        const r = find(i);
-        const s = sum.get(r) || { x: 0, z: 0, n: 0 };
-        s.x += pos[i].x;
-        s.z += pos[i].z;
-        s.n++;
-        sum.set(r, s);
-      }
-    }
-    // A junction joins the grid at a grid intersection within 12 m, on an avenue corridor or a cross street it lies on,
-    // or stands on its own
-    const junctions = new Map();
-    const gridCells = new Map(); // 32 m cells -> grid nodes
-    const indexNode = (g) => {
-      const k = Math.floor(g.x / 32) * 100000 + Math.floor(g.z / 32);
-      if (!gridCells.has(k)) gridCells.set(k, []);
-      gridCells.get(k).push(g);
-    };
-    for (const g of nodes) indexNode(g);
-    function junction(r) {
-      if (junctions.has(r)) return junctions.get(r);
-      const s = sum.get(r);
-      const x = s.x / s.n;
-      const z = s.z / s.n;
-      let node = null;
-      let bd = 12;
-      for (let ix = Math.floor((x - 12) / 32); ix <= Math.floor((x + 12) / 32); ix++) {
-        for (let iz = Math.floor((z - 12) / 32); iz <= Math.floor((z + 12) / 32); iz++) {
-          for (const g of gridCells.get(ix * 100000 + iz) || []) {
-            const d = Math.hypot(g.x - x, g.z - z);
-            if (d < bd) {
-              bd = d;
-              node = g;
+    return list;
+  });
+  streets.forEach((s, index) => {
+    const reach = (side) => {
+      const gaps = samples[index].map((p) => {
+        let gap = s.half;
+        const ix = Math.floor(p.x / 16), iz = Math.floor(p.z / 16);
+        for (let i = ix - 1; i <= ix + 1; i++) {
+          for (let j = iz - 1; j <= iz + 1; j++) {
+            for (const q of cells.get(key(i, j)) || []) {
+              if (q.s === s || Math.abs(p.dx * q.dx + p.dz * q.dz) < 0.94) continue;
+              const ex = q.x - p.x, ez = q.z - p.z, off = (-ex * p.dz + ez * p.dx) * side;
+              if (Math.abs(ex * p.dx + ez * p.dz) >= 3 || off <= 0.5 || off >= s.half + q.s.half) continue;
+              gap = Math.min(gap, off - Math.min(q.s.half, off / 2));
             }
           }
         }
+        return gap;
+      }).sort((a, b) => a - b);
+      return gaps[Math.floor(gaps.length * 0.3)];
+    };
+    const left = s.oneWay ? reach(-1) : s.half, right = reach(1);
+    if (!s.oneWay) {
+      const across = Math.min(left, right);
+      s.offsets = s.lanes.map((n) => laneOffsets(n, 0, across));
+      keepOff(s, samples[index]);
+      return;
+    }
+    // (roundabouts are driven in a single file: from an inner lane there would be no way out)
+    const count = s.ring >= 0 ? 1 : Math.max(1, Math.min(s.lanes[0], Math.floor((left + right) / LANE_APART)));
+    s.lanes = [count, 0];
+    s.offsets = [laneOffsets(count, -left, right), []];
+    keepOff(s, samples[index]);
+  });
+
+  // Where a kerb stands further out into the roadway than the map's width says, the lanes move over (all of them, all
+  // the way: it is a matter of decimetres)
+  function keepOff(s, list) {
+    const across = [...s.offsets[0], ...s.offsets[1].map((o) => -o)], right = Math.max(...across), left = Math.min(...across);
+    const free = (o) => {
+      let least = 1.2;
+      for (const p of list) {
+        const x = p.x - p.dz * o, z = p.z + p.dx * o;
+        least = Math.min(least, kerbs.at(x, z) ? -kerbs.distance(x, z, 2) : kerbs.distance(x, z, least > 0 ? least : 0.01));
       }
-      if (!node) {
-        const a = aveAt(x, z, 3);
-        if (a) {
-          node = nodeAt(a, z);
-          node.hz = Math.max(node.hz, 7);
-          indexNode(node);
+      return least;
+    };
+    const r = free(right), l = free(left);
+    if (Math.min(r, l) >= 1) return;
+    const by = Math.max(-1.2, Math.min(1.2, r < l ? r - Math.min(1.2, (r + l) / 2) : Math.min(1.2, (r + l) / 2) - l));
+    s.offsets = [s.offsets[0].map((o) => o + by), s.offsets[1].map((o) => o - by)];
+  }
+}
+
+// The map's links as { a, b (nodes), pts, w, lanes: [along, against], rank, name, slip, ring, len }, one-way ones
+// along their direction of travel. Their road's rank is the one of the named line of GEO.roads they were cut from.
+function readLinks({ roadGraph, roads = [] }) {
+  const { nodes, links, names } = roadGraph;
+  const cells = new Map();
+  for (const [, , , , rank, flat] of roads) {
+    for (let i = 0; i + 3 < flat.length; i += 2) {
+      const [ax, az, bx, bz] = flat.slice(i, i + 4);
+      for (let ix = Math.floor((Math.min(ax, bx) - 1) / 64); ix <= Math.floor((Math.max(ax, bx) + 1) / 64); ix++) {
+        for (let iz = Math.floor((Math.min(az, bz) - 1) / 64); iz <= Math.floor((Math.max(az, bz) + 1) / 64); iz++) {
+          const k = key(ix, iz);
+          if (!cells.has(k)) cells.set(k, []);
+          cells.get(k).push([ax, az, bx, bz, rank]);
         }
       }
-      if (!node) {
-        const p = pieceAt(x, z, 3, true);
-        if (p) {
-          node = { x, z: p.z, hx: 7, hz: p.half, signal: false, in: [], out: [] };
-          nodes.push(node);
-          (p.mids || (p.mids = [])).push(node);
-          indexNode(node);
-        }
-      }
-      if (!node) {
-        node = { x, z, hx: 0, hz: 0, signal: false, in: [], out: [], general: true };
-        nodes.push(node);
-      }
-      junctions.set(r, node);
-      return node;
     }
-    // Lanes by the street's real curb-to-curb width and direction of travel: one-way streets as wide as the grid's
-    // (two lanes from ~9 m), two-way ones a lane each way (two each way from 17 m). Wide or named avenues are major.
-    const MAJOR = /\bAVE\b|AVENUE|BROADWAY|BOWERY|BLVD|PARK ROW/;
-    function lanesOf(l) {
-      const w = l.w > 3 ? l.w : MAJOR.test(l.name) ? 18 : 9.1;
-      const half = w / 2;
-      const axis = w >= 14.5 || l.lanes >= 3 || MAJOR.test(l.name) ? 'ave' : 'st';
-      if (l.dir !== 0) {
-        const lanes = laneOffsets(half) || [0];
-        return { half, axis, fwd: l.dir > 0 ? lanes : [], back: l.dir < 0 ? lanes : [] };
-      }
-      const each = half >= 8.5 ? [1.8, 5.4] : [1.8];
-      return { half, axis, fwd: each, back: each };
+  }
+  const rankAt = (x, z, w) => {
+    let best = 1.5, rank = w >= 10.6 ? 2 : w >= 9 ? 3 : w >= 7.6 ? 4 : 6;
+    for (const [ax, az, bx, bz, r] of cells.get(key(Math.floor(x / 64), Math.floor(z / 64))) || []) {
+      const d = distToSegment(x, z, ax, az, bx, bz);
+      if (d < best) { best = d; rank = r; }
     }
-    const DEG = Math.PI / 180;
-    for (const l of links) {
-      const A = junction(find(l.a));
-      const B = junction(find(l.b));
-      if (A === B) continue;
-      const pts = [{ x: A.x, z: A.z }, ...l.pts.slice(1, -1), { x: B.x, z: B.z }];
-      // stations along it: the ends and every bend over 12° at least 15 m from the last station and from the far end
-      const stations = [A];
-      let last = pts[0];
-      let rest = l.len;
-      for (let k = 1; k < pts.length - 1; k++) {
-        const p1 = pts[k];
-        const p2 = pts[k + 1];
-        const d0 = Math.hypot(p1.x - last.x, p1.z - last.z);
-        rest -= Math.hypot(p1.x - pts[k - 1].x, p1.z - pts[k - 1].z);
-        let turn = Math.abs(Math.atan2(p2.z - p1.z, p2.x - p1.x) - Math.atan2(p1.z - last.z, p1.x - last.x));
-        if (turn > Math.PI) turn = 2 * Math.PI - turn;
-        if (turn < 12 * DEG || d0 < 15 || rest < 15) continue;
-        const s = { x: p1.x, z: p1.z, hx: 0, hz: 0, signal: false, in: [], out: [], general: true, shape: true };
-        nodes.push(s);
-        stations.push(s);
-        last = p1;
-      }
-      stations.push(B);
-      const lanes = lanesOf(l);
-      for (let k = 0; k + 1 < stations.length; k++) runs.push({ from: stations[k], to: stations[k + 1], ...lanes });
+    return rank;
+  };
+  return links.map(([a, b, name, w, lanes, dir, inner]) => {
+    let pts = [{ x: nodes[a * 2], z: nodes[a * 2 + 1] }];
+    for (let i = 0; i < inner.length; i += 2) pts.push({ x: inner[i], z: inner[i + 1] });
+    pts.push({ x: nodes[b * 2], z: nodes[b * 2 + 1] });
+    if (dir < 0) { [a, b] = [b, a]; pts = pts.reverse(); }
+    let len = 0, mid = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+      len += l;
+      if (l > Math.hypot(pts[mid + 1].x - pts[mid].x, pts[mid + 1].z - pts[mid].z)) mid = i - 1;
     }
-    console.info(`[roads] centreline streets: ${links.length} links not on the grid, ${runs.length} straight runs`);
-    return runs;
+    const rank = rankAt((pts[mid].x + pts[mid + 1].x) / 2, (pts[mid].z + pts[mid + 1].z) / 2, w);
+    return {
+      a, b, pts, w, len, rank, name: names[name], ring: -1,
+      lanes: laneCounts({ w, lanes, dir }), oneWay: dir !== 0, slip: w === LINK_WIDTH && dir !== 0
+    };
+  });
+}
+
+// Roundabouts: rounds of one-way links turning left all the way (counterclockwise from above, traffic keeping right),
+// about as round as a circle and at most ~45 m across. Marks their links with their number and returns their lengths.
+function findRings(links, nodeCount) {
+  const out = Array.from({ length: nodeCount }, () => []);
+  for (const l of links) if (l.oneWay && l.lanes[0]) out[l.a].push(l);
+  const heading = (p, q) => Math.atan2(q.z - p.z, q.x - p.x);
+  const rings = [];
+  for (const first of links) {
+    if (!first.oneWay || !first.lanes[0] || first.ring >= 0) continue;
+    const path = [first], seen = new Set([first.a]);
+    let len = first.len, l = first;
+    while (l && l.b !== first.a && len < 145 && !seen.has(l.b)) {
+      seen.add(l.b);
+      const h = heading(l.pts[l.pts.length - 2], l.pts[l.pts.length - 1]);
+      let next = null, least = 9;
+      for (const m of out[l.b]) { // the leftmost way on
+        const turn = Math.atan2(Math.sin(heading(m.pts[0], m.pts[1]) - h), Math.cos(heading(m.pts[0], m.pts[1]) - h));
+        if (turn < least) { least = turn; next = m; }
+      }
+      if (next) { path.push(next); len += next.len; }
+      l = next;
+    }
+    if (!l || l.b !== first.a || len >= 145) continue;
+    const outline = path.flatMap((m) => m.pts.slice(0, -1));
+    let area = 0;
+    for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) area += (outline[j].x * outline[i].z - outline[i].x * outline[j].z) / 2;
+    if (-area * 4 * Math.PI < 0.9 * len * len) continue;
+    for (const m of path) m.ring = rings.length;
+    rings.push(len);
+  }
+  return rings;
+}
+
+// Join links end to end where nothing else meets them. `stays(node)`: keep a node there anyway. Streets: { a, b, line, w,
+// half, lanes, oneWay, rank, name, slip, ring }
+function joinLinks(links, nodeCount, kerbs, stays) {
+  const ends = Array.from({ length: nodeCount }, () => []);
+  for (const l of links) { ends[l.a].push({ l, end: 0 }); ends[l.b].push({ l, end: 1 }); }
+  const through = (n) => {
+    if (ends[n].length !== 2 || stays(n)) return false;
+    const [p, q] = ends[n];
+    if (p.l === q.l || p.l.oneWay !== q.l.oneWay || p.l.ring !== q.l.ring || p.l.slip !== q.l.slip || p.l.lanes[0] !== q.l.lanes[0]) return false;
+    return !p.l.oneWay || p.end !== q.end;
+  };
+  const done = new Set(), streets = [];
+  const chain = (start, l0) => {
+    const parts = [];
+    let n = start, l = l0;
+    do {
+      done.add(l);
+      parts.push({ l, back: l.a !== n });
+      n = l.a !== n ? l.a : l.b;
+      if (!through(n)) break;
+      l = ends[n][0].l === l ? ends[n][1].l : ends[n][0].l;
+    } while (!done.has(l));
+    let pts = [];
+    for (const { l: m, back } of parts) {
+      const p = back ? m.pts.slice().reverse() : m.pts;
+      pts.push(...(pts.length ? p.slice(1) : p));
+    }
+    let a = start, b = n;
+    if (l0.oneWay && parts[0].back) { [a, b] = [b, a]; pts = pts.reverse(); }
+    const w = Math.min(...parts.map((p) => p.l.w)), main = parts.reduce((p, q) => (q.l.len > p.l.len ? q : p)).l;
+    // (round a corner, a single lane may run anywhere between the kerbs, several only in the middle)
+    const need = l0.lanes[0] + l0.lanes[1] === 1 ? 1.25 : w / 2 - 0.6;
+    const clear = (x, z) => !kerbs.at(x, z) && kerbs.distance(x, z, need) >= need;
+    const line = makeLine(roundCorners(pts, Math.max(0.4, Math.min(1.8, w / 2 - 1.2)), clear));
+    streets.push({
+      a, b, line, w, half: w / 2, lanes: l0.lanes, oneWay: l0.oneWay, slip: l0.slip, ring: l0.ring,
+      rank: main.rank, name: main.name, stops: [1, 1], crossing: [null, null]
+    });
+  };
+  for (let n = 0; n < nodeCount; n++) if (!through(n)) for (const { l } of ends[n]) if (!done.has(l)) chain(n, l);
+  for (const l of links) if (!done.has(l)) chain(l.a, l); // a round without any junction
+  return streets;
+}
+
+// The point of line L nearest to (x, z): { s, d (m), side (m to the right of L), end: beyond an end of it }
+function nearestOn(L, x, z, from = 0, to = L.len) {
+  const best = { s: 0, d: Infinity, side: 0, end: true };
+  for (let i = 0; i + 1 < L.n; i++) {
+    if (L.s[i + 1] < from || L.s[i] > to) continue;
+    const l = L.s[i + 1] - L.s[i], ux = (L.x[i + 1] - L.x[i]) / l, uz = (L.z[i + 1] - L.z[i]) / l;
+    const px = x - L.x[i], pz = z - L.z[i];
+    const t = px * ux + pz * uz, c = t < 0 ? 0 : t > l ? l : t;
+    const d = length(px - ux * c, pz - uz * c);
+    if (d >= best.d) continue;
+    best.d = d;
+    best.s = L.s[i] + c;
+    best.side = pz * ux - px * uz;
+    best.end = (i === 0 && t < 0) || (i + 2 === L.n && t > l);
+  }
+  return best;
+}
+
+// =====================================================================================================================
+// Junctions: map nodes with too little road between them for a car to wait on, as one
+// =====================================================================================================================
+const point = { x: 0, z: 0, dx: 0, dz: 0 };
+// The point t metres into street s from one of its ends (0, 1) and o metres to the right, looking away from that end
+function fromEnd(s, end, t, o, out) {
+  if (!end) return linePoint(s.line, t, o, out);
+  linePoint(s.line, s.line.len - t, -o, out);
+  out.dx = -out.dx;
+  out.dz = -out.dz;
+  return out;
+}
+
+// Groups the ends of the streets into junctions { nodes, ends: [{ street, end }], signal, ring }, sets every street's
+// `junctions` (at its ends), `trims` (m from its ends to where it is clear of the roads crossing or joining it there)
+// and `inner` (too short to queue on: part of a junction)
+function groupJunctions(streets, pos, signals) {
+  const parent = pos.map((_, i) => i);
+  const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
+  const groups = new Map(); // root -> junction
+  const ringNodes = new Set();
+  const join = (n, end) => {
+    if (!groups.has(n)) groups.set(n, { nodes: [n], ends: [], signal: signals.has(n), ring: -1, stale: true });
+    groups.get(n).ends.push(end);
+  };
+  for (const s of streets) {
+    s.tracks = [...s.offsets[0], ...s.offsets[1].map((o) => -o)]; // lanes across it, to the right of its line
+    s.trims = [1, 1];
+    join(s.a, { street: s, end: 0 });
+    join(s.b, { street: s, end: 1 });
+    if (s.ring >= 0) for (const n of [s.a, s.b]) { ringNodes.add(n); groups.get(n).ring = s.ring; }
+  }
+  const width = (nodes) => {
+    let most = 0;
+    for (const a of nodes) for (const b of nodes) most = Math.max(most, Math.hypot(pos[a].x - pos[b].x, pos[a].z - pos[b].z));
+    return most;
+  };
+  function unite(a, b, stretch = 1) {
+    a = root(a);
+    b = root(b);
+    if (a === b) return false;
+    const A = groups.get(a), B = groups.get(b);
+    if (A.ring >= 0 || B.ring >= 0) return false;
+    const nodes = [...A.nodes, ...B.nodes], signal = A.signal || B.signal;
+    if (width(nodes) > (signal ? SIGNAL_SPAN : JUNCTION_SPAN) * stretch) return false;
+    parent[b] = a;
+    groups.set(a, { nodes, ends: [...A.ends, ...B.ends], signal, ring: -1, stale: true });
+    groups.delete(b);
+    return true;
+  }
+  const junctionOf = (s, end) => groups.get(root(end ? s.b : s.a));
+
+  // Is street s, t metres from the end where it meets junction g, still in the way of q, another street there?
+  // Of a road crossing it: any of its width on that road's; of one leaving the junction alongside: vehicles in their
+  // lanes could touch
+  const P = { x: 0, z: 0, dx: 0, dz: 0 }, C = { x: 0, z: 0, dx: 0, dz: 0 }, D = { x: 0, z: 0, dx: 0, dz: 0 };
+  function meets(s, end, t, q, g) {
+    const starts = junctionOf(q, 0) === g, stops = junctionOf(q, 1) === g;
+    const from = starts ? 0 : q.line.len - 75, to = stops ? q.line.len : 75;
+    fromEnd(s, end, t, 0, P);
+    const near = nearestOn(q.line, P.x, P.z, from, to);
+    if (near.d > s.half + q.half + 4) return false;
+    linePoint(q.line, near.s, 0, D);
+    const along = P.dx * D.dx + P.dz * D.dz;
+    if (starts !== stops && q.ring < 0 && Math.abs(along) > 0.9) {
+      if (along * (starts ? 1 : -1) < 0 || near.end) return false; // (the road going on beyond the junction)
+      const flip = (end ? -1 : 1) * Math.sign(along);
+      return s.tracks.some((a) => q.tracks.some((b) => Math.abs(near.side + a * flip - b) < LANE_APART));
+    }
+    for (const o of [0, s.half - 0.4, 0.4 - s.half]) {
+      fromEnd(s, end, t, o, C);
+      const n = nearestOn(q.line, C.x, C.z, from, to);
+      if (!n.end && n.d < q.half - 0.2) return true;
+    }
+    return false;
+  }
+  function trim(s, end) {
+    const g = junctionOf(s, end);
+    if (s.ring >= 0) return Math.min(1, s.line.len * 0.2);
+    let last = -1;
+    const others = [...new Set(g.ends.map((e) => e.street))].filter((q) => q !== s);
+    if (!others.length) return 1;
+    for (let t = 0; t <= Math.min(MERGE_REACH, s.line.len) && t - last < 5; t += 1) if (others.some((q) => meets(s, end, t, q, g))) last = t;
+    return last < 0 ? 0.8 : last + 1;
   }
 
-  // 5. Directed edges between intersections, keeping only the lanes clear of obstacles node to node
+  const ringEnd = (s) => ringNodes.has(s.a) || ringNodes.has(s.b);
+  const free = streets.filter((s) => s.ring < 0 && !ringEnd(s)).sort((p, q) => p.line.len - q.line.len);
+  for (const s of free) if (s.line.len < (signals.has(s.a) && signals.has(s.b) ? 36 : 12)) unite(s.a, s.b);
+  for (let round = 0, changed = true; changed && round < 10; round++) {
+    changed = false;
+    const stale = [...groups.values()].filter((g) => g.stale);
+    for (const g of stale) {
+      g.stale = false;
+      for (const { street, end } of g.ends) street.trims[end] = trim(street, end);
+    }
+    // (where that takes a larger junction than most, only once no car at all fits)
+    for (const s of free) {
+      const left = s.line.len - s.trims[0] - s.trims[1];
+      if (left < CAR_ROOM && unite(s.a, s.b, round > 1 && left < 4 ? 1.6 : 1)) changed = true;
+    }
+  }
+  for (const s of streets) {
+    s.junctions = [junctionOf(s, 0), junctionOf(s, 1)];
+    s.inner = s.junctions[0] === s.junctions[1] && s.ring < 0 && s.line.len - s.trims[0] - s.trims[1] < STORAGE;
+  }
+  return [...groups.values()];
+}
+
+// =====================================================================================================================
+// Crossings: where people get from kerb to kerb, at the ends of the streets
+// =====================================================================================================================
+// One per street end (or one for two carriageways without a median between them), square to the street, just outside
+// the junction: { ax, az, bx, bz (kerb to kerb), len, ux, uz, a, b (blocks), node, marked, signal, lanes: [] }, and more
+// over the lanes too narrow for traffic (node null). Where one meets a street s: s.crossing[end] = { crossing, t (m from
+// that end), at (m along the crossing), side (+1: the street's right, looking away from that end, is its way) }.
+const LANE_CORNER = 4; // m along such a lane, from the kerb of the street it leaves
+const LANE_CROSSED = 45; // m between the crossings of one
+function layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) {
+  const crossings = [];
+  // From (x, z) on the roadway towards (nx, nz) to the kerb there: metres, or Infinity beyond `most`
+  const toKerb = (x, z, nx, nz, most) => {
+    let d = 0;
+    while (d <= most) {
+      const px = x + nx * d, pz = z + nz * d;
+      if (kerbs.at(px, pz)) return d;
+      d += Math.max(0.12, kerbs.distance(px, pz, 6) * 0.98);
+    }
+    return Infinity;
+  };
+  // Streets by cell, to find all of those a crossing leads across
+  const cells = new Map();
+  for (const s of streets) {
+    for (let i = 0; i + 1 < s.line.n; i++) {
+      const { x, z } = s.line;
+      for (let ix = Math.floor(Math.min(x[i], x[i + 1]) / 32); ix <= Math.floor(Math.max(x[i], x[i + 1]) / 32); ix++) {
+        for (let iz = Math.floor(Math.min(z[i], z[i + 1]) / 32); iz <= Math.floor(Math.max(z[i], z[i + 1]) / 32); iz++) {
+          const k = key(ix, iz);
+          if (!cells.has(k)) cells.set(k, new Set());
+          cells.get(k).add(s);
+        }
+      }
+    }
+  }
+  // Every street c leads across, as [street, end, { crossing, t, at, side }], or null if one can't stop for it: it has
+  // to meet c shortly before or after a junction, and no other crossing there
+  function across(c) {
+    const found = new Set(), hits = [];
+    for (let ix = Math.floor(Math.min(c.ax, c.bx) / 32); ix <= Math.floor(Math.max(c.ax, c.bx) / 32); ix++) {
+      for (let iz = Math.floor(Math.min(c.az, c.bz) / 32); iz <= Math.floor(Math.max(c.az, c.bz) / 32); iz++) {
+        for (const s of cells.get(key(ix, iz)) || []) found.add(s);
+      }
+    }
+    for (const s of found) {
+      const L = s.line;
+      for (let i = 0; i + 1 < L.n; i++) {
+        const ex = L.x[i + 1] - L.x[i], ez = L.z[i + 1] - L.z[i], qx = L.x[i] - c.ax, qz = L.z[i] - c.az;
+        const det = c.ux * ez - c.uz * ex;
+        if (Math.abs(det) < 1e-6) continue;
+        const at = (qx * ez - qz * ex) / det, u = (qx * c.uz - qz * c.ux) / det;
+        if (u < 0 || u > 1 || at < 0 || at > c.len) continue;
+        if (s.inner || s.ring >= 0) return null;
+        const along = L.s[i] + u * (L.s[i + 1] - L.s[i]);
+        const beyond = [along - s.trims[0], L.len - along - s.trims[1]]; // m past the junctions at its ends
+        const end = beyond[0] < beyond[1] ? 0 : 1;
+        if (beyond[end] < 0 || beyond[end] > 12 || beyond[1 - end] < 5 || s.crossing[end]) return null;
+        hits.push([s, end, { crossing: c, t: end ? L.len - along : along, at, side: Math.sign(det) * (end ? 1 : -1) }]);
+      }
+    }
+    return hits;
+  }
+
+  // Those with signals first, then the marked ones, so that others make room for them
+  const wanted = [];
+  for (const g of junctions) {
+    const ends = g.ends.filter(({ street }) => !street.inner && street.ring < 0);
+    if (g.nodes.length === 1 && g.ends.length === 1) continue;
+    const at = ({ street: s, end }) => ({ x: 0, z: 0, dx: 0, dz: 0, s, end, t: s.trims[end] + 0.3 + CROSSWALK / 2 });
+    const places = ends.map(at).filter((p) => p.t < p.s.line.len - 1);
+    for (const p of places) fromEnd(p.s, p.end, p.t, 0, p);
+    // a crossing marked on the map belongs to the nearest end of a street there
+    const zebra = new Set();
+    for (const n of g.nodes) {
+      if (!marks.has(n)) continue;
+      const near = places.reduce((best, p) => {
+        const d = Math.hypot(p.x - pos[n].x, p.z - pos[n].z);
+        return d < best.d ? { d, p } : best;
+      }, { d: 25, p: null }).p;
+      if (near) zebra.add(near);
+    }
+    const only = g.nodes.length === 1 && marks.has(g.nodes[0]) && !g.signal && ends.length === 2; // nothing but a crossing
+    for (const p of places) {
+      const signal = g.signal && p.s.trims[p.end] < 25;
+      if (zebra.has(p) || signal) wanted.push({ p, g, signal, marked: true });
+      else if (!only && p.s.line.len - p.s.trims[0] - p.s.trims[1] > 12) wanted.push({ p, g, signal: false, marked: false });
+    }
+  }
+  // A lane without traffic can be crossed anywhere: at both ends of it, and on the way
+  for (const s of lanes) {
+    const from = (onWide.get(s.a) || 0) + LANE_CORNER, to = s.line.len - (onWide.get(s.b) || 0) - LANE_CORNER;
+    const n = Math.ceil((to - from) / LANE_CROSSED);
+    for (let i = 0; i <= n && to > from; i++) {
+      const p = { x: 0, z: 0, dx: 0, dz: 0, s, end: -1 };
+      fromEnd(s, 0, from + ((to - from) * i) / n, 0, p);
+      wanted.push({ p, g: null, signal: false, marked: false });
+    }
+  }
+  const rank = (w) => (w.signal ? 0 : w.marked ? 1 : 2);
+  for (const { p, g, signal, marked } of wanted.sort((a, b) => rank(a) - rank(b))) {
+    const { s, end, x, z, dx, dz } = p;
+    if (s.crossing[end]) continue;
+    const most = marked ? SPAN_MAX : SPAN_INFORMAL;
+    const r = toKerb(x, z, -dz, dx, most), l = toKerb(x, z, dz, -dx, most - r);
+    if (!(l + r <= most)) continue;
+    const c = {
+      ax: x + dz * l, az: z - dx * l, bx: x - dz * r, bz: z + dx * r, len: l + r, ux: -dz, uz: dx,
+      a: null, b: null, node: g, marked, signal, lanes: []
+    };
+    c.a = kerbs.at(c.ax - c.ux * 0.15, c.az - c.uz * 0.15);
+    c.b = kerbs.at(c.bx + c.ux * 0.15, c.bz + c.uz * 0.15);
+    if (!c.a || !c.b) continue;
+    // not another one right beside one there is
+    const cx = (c.ax + c.bx) / 2, cz = (c.az + c.bz) / 2;
+    const reach = marked ? 9 : 14;
+    const close = (o) => {
+      const ex = (o.ax + o.bx) / 2 - cx, ez = (o.az + o.bz) / 2 - cz;
+      return ex * ex + ez * ez < reach * reach && Math.abs(o.ux * c.ux + o.uz * c.uz) > 0.8;
+    };
+    if (crossings.some(close)) continue;
+    // ...nor one that runs over another (at a corner, their ends may meet)
+    const into = (o) => {
+      for (let d = 1.5; d <= c.len - 1.5; d++) {
+        const ex = c.ax + c.ux * d - o.ax, ez = c.az + c.uz * d - o.az, t = Math.max(1.5, Math.min(o.len - 1.5, ex * o.ux + ez * o.uz));
+        if (Math.hypot(ex - o.ux * t, ez - o.uz * t) < 1.5) return true;
+      }
+      return false;
+    };
+    if (crossings.some((o) => Math.abs(o.ax - cx) < 40 && Math.abs(o.az - cz) < 40 && into(o))) continue;
+    const hits = across(c);
+    if (!hits || (end < 0 ? hits.length : !hits.some(([q]) => q === s))) continue;
+    for (const [q, qe, hit] of hits) q.crossing[qe] = hit;
+    crossings.push(c);
+  }
+  return crossings;
+}
+
+// The speed bends leave on an edge, every SPEED_STEP metres from its start, braking for them in time (m/s)
+const SPEED_STEP = 4;
+function speedsAlong(e) {
+  const n = Math.max(2, Math.ceil(e.len / SPEED_STEP) + 1), out = new Float32Array(n).fill(e.limit * 1.15);
+  const p = { x: 0, z: 0, dx: 0, dz: 0 }, q = { x: 0, z: 0, dx: 0, dz: 0 };
+  const right = Math.max(...e.lanes), left = Math.max(...e.lanes.map((o) => -o));
+  for (let s = 0; s <= e.len; s += SPEED_STEP / 2) {
+    const s0 = Math.max(0, s - 2), s1 = Math.min(e.len, s + 2);
+    linePoint(e.line, s0, 0, p);
+    linePoint(e.line, s1, 0, q);
+    const turn = Math.atan2(p.dx * q.dz - p.dz * q.dx, p.dx * q.dx + p.dz * q.dz) / Math.max(1, s1 - s0);
+    if (Math.abs(turn) < 0.005) continue;
+    // (on the inside of the bend, a lane bends the more)
+    const bend = Math.abs(turn) / Math.max(0.4, 1 - Math.abs(turn) * Math.max(0, turn > 0 ? right : left));
+    const v = Math.sqrt(SIDE_ACC / bend);
+    for (const i of [Math.floor(s / SPEED_STEP), Math.ceil(s / SPEED_STEP)]) if (i < n) out[i] = Math.min(out[i], v);
+  }
+  for (let i = n - 2; i >= 0; i--) out[i] = Math.min(out[i], Math.sqrt(out[i + 1] ** 2 + 2 * 2 * SPEED_STEP));
+  return out;
+}
+
+// =====================================================================================================================
+// The network
+// =====================================================================================================================
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
+  const kerbs = indexKerbs(sidewalks);
+  const blocked = indexObstacles(obstacles);
+  const isRoadClear = (x, z, clear = 0.15) => !kerbs.at(x, z) && kerbs.distance(x, z, clear + 0.01) >= clear && onGround(x, z, clear);
+  const onSidewalk = (x, z) => !!kerbs.at(x, z);
+  const walkable = (minX, maxX, minZ, maxZ) => !blocked(minX, maxX, minZ, maxZ) &&
+    (onSidewalk((minX + maxX) / 2, (minZ + maxZ) / 2) || onGround((minX + maxX) / 2, (minZ + maxZ) / 2, Math.min(maxX - minX, maxZ - minZ) / 2));
+
+  // 1. Streets and junctions
+  const links = readLinks(source);
+  const flat = source.roadGraph.nodes;
+  const pos = Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2], z: flat[i * 2 + 1] }));
+  const nodeAt = new Map(pos.map((p, i) => [`${p.x},${p.z}`, i]));
+  const mapNode = ([x, z]) => nodeAt.get(`${x},${z}`) ?? pos.findIndex((p) => Math.hypot(p.x - x, p.z - z) < 0.6);
+  const signals = new Set((source.signals || []).map(mapNode));
+  const marks = new Set((source.crossings || []).map(mapNode));
+  signals.delete(-1);
+  marks.delete(-1);
+  const rings = findRings(links, pos.length); // their lengths
+  const Z = source.zone;
+  const atEdge = (n) => !!Z &&
+    Math.min(pos[n].x - Z.minX, Z.maxX - pos[n].x, pos[n].z - Z.minZ, Z.maxZ - pos[n].z) < EDGE_OF_MAP;
+  // (a marked crossing between two junctions is a junction of its own: of the street with the people crossing it)
+  const wide = links.filter((l) => l.lanes[0]);
+  const streets = joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n));
+  layLanes(streets, kerbs);
+  // (those too narrow for traffic take no part in what follows: people cross them, that is all)
+  const onWide = new Map();
+  for (const l of wide) for (const n of [l.a, l.b]) onWide.set(n, Math.max(onWide.get(n) || 0, l.w / 2));
+  const lanes = joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n));
+  const junctions = groupJunctions(streets, pos, signals);
+
+  // 2. Crossings and stop lines
+  const crossings = layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide });
+  streets.forEach((s) => {
+    if (s.inner) return;
+    for (const end of [0, 1]) s.stops[end] = Math.max(s.trims[end] + 0.5, s.crossing[end] ? s.crossing[end].t + CROSSWALK / 2 + 1 : 0);
+    const over = s.line.len - s.stops[0] - s.stops[1];
+    const least = Math.min(4, s.line.len * 0.6);
+    if (over < least) {
+      // hardly any street left between two junctions: the stop lines give way, those at a roundabout last
+      let lack = least - over;
+      for (const end of s.junctions[0].ring >= 0 ? [1, 0] : [0, 1]) {
+        const give = Math.min(lack, Math.max(0, s.stops[end] - 1));
+        s.stops[end] -= give;
+        lack -= give;
+      }
+    }
+  });
+
+  // 3. Nodes and edges: one edge per street and direction of travel, between the stop lines at its ends
+  let nodes = junctions.map((g) => {
+    const at = { x: 0, z: 0 };
+    for (const n of g.nodes) { at.x += pos[n].x / g.nodes.length; at.z += pos[n].z / g.nodes.length; }
+    const n = { id: 0, x: at.x, z: at.z, signal: g.signal, ring: g.ring, outside: g.nodes.some(atEdge), in: [], out: [], reach: 0 };
+    for (const i of g.nodes) n.reach = Math.max(n.reach, Math.hypot(pos[i].x - n.x, pos[i].z - n.z));
+    g.node = n;
+    return n;
+  });
   let edges = [];
-  function addEdge(from, to, axis, x0, z0, x1, z1, lanes, half) {
-    const span = Math.hypot(x1 - x0, z1 - z0);
-    const dx = (x1 - x0) / span;
-    const dz = (z1 - z0) / span;
-    const open = lanes.filter((o) => {
-      const ax = x0 - dz * o;
-      const az = z0 + dx * o;
-      const cx = Math.abs(dz) * LANE_CLEAR;
-      const cz = Math.abs(dx) * LANE_CLEAR;
-      return !blocked(Math.min(ax, ax + dx * span) - cx, Math.max(ax, ax + dx * span) + cx,
-        Math.min(az, az + dz * span) - cz, Math.max(az, az + dz * span) + cz);
-    });
-    if (!open.length) return;
-    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz, rz: dx, span, half, lanes: open.sort((p, q) => p - q), moves: [] });
-  }
-  for (const a of avenues) {
-    a.nodes.sort((m, n) => m.z - n.z);
-    for (let k = 0; k + 1 < a.nodes.length; k++) {
-      const n0 = a.nodes[k];
-      const n1 = a.nodes[k + 1];
-      let connected = true;
-      for (let z = Math.ceil(n0.z); z <= n1.z && connected; z++) connected = a.free[z - Z_MIN] === 1;
-      if (!connected) continue;
-      const set = a.lanesAt((n0.z + n1.z) * 0.5) || a.lanesAt(n0.z) || a.lanesAt(n1.z);
-      if (!set) continue;
-      addEdge(n0, n1, 'ave', a.x, n0.z, a.x, n1.z, set.south.map((o) => -o), a.half);
-      addEdge(n1, n0, 'ave', a.x, n1.z, a.x, n0.z, set.north, a.half);
+  const at = { x: 0, z: 0, dx: 0, dz: 0 };
+  for (const s of streets) {
+    s.edges = [null, null];
+    if (s.inner) continue;
+    for (const back of [0, 1]) {
+      if (!s.offsets[back].length) continue;
+      const a = back ? 1 : 0, b = 1 - a;
+      const line = cutLine(s.line, s.stops[0], s.line.len - s.stops[1], back === 1);
+      const e = {
+        id: 0, from: s.junctions[a].node, to: s.junctions[b].node, street: s, back, line, len: line.len, half: s.half,
+        lanes: s.offsets[back], rank: s.rank, name: s.name, slip: s.slip, ring: s.ring, limit: s.ring >= 0 ? 8 : LIMITS[s.rank] || 10,
+        start: linePoint(line, 0, 0, { x: 0, z: 0, dx: 0, dz: 0 }), end: linePoint(line, line.len, 0, { x: 0, z: 0, dx: 0, dz: 0 }),
+        startNode: back ? s.b : s.a, endNode: back ? s.a : s.b, opposite: null, moves: [],
+        inside: s.junctions[0] === s.junctions[1] && line.len < 60, // (a longer one is a way round the block)
+        crossIn: s.crossing[b], crossOut: s.crossing[a], priority: 0, signal: false, axisIndex: 0, outAxis: 0
+      };
+      e.speeds = speedsAlong(e);
+      s.edges[back] = e;
+      edges.push(e);
     }
+    if (s.edges[1] && s.edges[0]) { s.edges[0].opposite = s.edges[1]; s.edges[1].opposite = s.edges[0]; }
   }
-  for (const p of pieces) {
-    // a cross street runs between its two avenue nodes, through any centreline junctions on it (see 4b)
-    const chain = [p.from, ...(p.mids || []).sort((m, n) => m.x - n.x), p.to];
-    for (let k = 0; k + 1 < chain.length; k++) {
-      const m = chain[k];
-      const n = chain[k + 1];
-      addEdge(m, n, 'st', m.x, p.z, n.x, p.z, p.east, p.half);
-      addEdge(n, m, 'st', n.x, p.z, m.x, p.z, p.west, p.half);
-    }
+
+  // 4. Ways across the junctions: from the map node an edge arrives at, along the links inside the junction, to every
+  //    edge leaving it
+  const leaving = new Map(), within = new Map();
+  const add = (map, n, item) => { if (map.has(n)) map.get(n).push(item); else map.set(n, [item]); };
+  for (const e of edges) add(leaving, e.startNode, e);
+  for (const s of streets) {
+    if (!s.inner) continue;
+    if (s.lanes[0]) add(within, s.a, { street: s, back: 0, to: s.b });
+    if (s.lanes[1]) add(within, s.b, { street: s, back: 1, to: s.a });
   }
-  // Centreline streets: any direction, so their lanes are checked for obstacles every 2.5 m (clear of the junctions,
-  // where neighbouring corners would get in the way of the test) instead of over one bounding box
-  const laneOpen = (x0, z0, dx, dz, span, o) => {
-    const clear = Math.min(12, span / 2);
-    for (let t = clear; t <= span - clear + 1e-6; t += 2.5) {
-      if (blockedOnStreet(x0 + dx * t - dz * o, z0 + dz * t + dx * o, LANE_CLEAR)) return false;
-    }
-    return true;
-  };
-  function addEdgeGeneral(from, to, axis, lanes, half, divided) {
-    const x0 = from.x;
-    const z0 = from.z;
-    const span = Math.hypot(to.x - x0, to.z - z0);
-    if (span < 8) return;
-    const dx = (to.x - x0) / span;
-    const dz = (to.z - z0) / span;
-    const open = lanes.filter((o) => laneOpen(x0, z0, dx, dz, span, o));
-    if (!open.length) return;
-    edges.push({ from, to, axis, x0, z0, dx, dz, rx: -dz, rz: dx, span, half, lanes: open.sort((p, q) => p - q), moves: [], general: true, cand: lanes, divided: !!divided });
-  }
-  // A divided road drawn as two one-way roadways between the same two junctions (most of the Bowery) runs both ways
-  // along one centreline here: each way keeps to the right of it, as on a two-way street, and the road is as wide as
-  // both roadways
-  const travel = (r) => (r.fwd.length ? [r.from, r.to] : [r.to, r.from]);
-  const oneWays = new Map(); // node -> next node -> the one-way run from one to the other
-  for (const r of genRuns) {
-    if (!r.fwd.length === !r.back.length) continue;
-    const [a, b] = travel(r);
-    if (!oneWays.has(a)) oneWays.set(a, new Map());
-    oneWays.get(a).set(b, r);
-  }
-  for (const r of genRuns) {
-    if (!r.fwd.length === !r.back.length || r.divided) continue;
-    const [a, b] = travel(r);
-    const o = oneWays.has(b) && oneWays.get(b).get(a);
-    if (!o || o.divided) continue;
-    for (const q of [r, o]) {
-      const lanes = q.fwd.length ? q.fwd : q.back;
-      const right = lanes.map((x) => x - lanes[0] + 1.8); // as on a two-way street, from 1.8 m right of the centreline
-      if (q.fwd.length) q.fwd = right;
-      else q.back = right;
-      q.divided = true;
-    }
-    r.half = o.half = r.half + o.half;
-    if (r.half >= 7.25) r.axis = o.axis = 'ave'; // as wide as a major road (see lanesOf)
-  }
-  for (const r of genRuns) {
-    if (r.fwd.length) addEdgeGeneral(r.from, r.to, r.axis, r.fwd, r.half, r.divided);
-    if (r.back.length) addEdgeGeneral(r.to, r.from, r.axis, r.back, r.half, r.divided);
-  }
-  // Two edges from one node to the same next one (a service road whose ends were drawn onto its main road's junctions)
-  // would drive through each other: keep the grid's, else the one with the most lanes
-  const keptEdge = new Map();
-  const edgeRank = (e) => (e.general ? 0 : 1000) + e.lanes.length * 10 + e.half / 100;
   for (const e of edges) {
-    let to = keptEdge.get(e.from);
-    if (!to) keptEdge.set(e.from, (to = new Map()));
-    const o = to.get(e.to);
-    if (!o || edgeRank(e) > edgeRank(o)) to.set(e.to, e);
-  }
-  edges = edges.filter((e) => keptEdge.get(e.from).get(e.to) === e);
-  // ...and where only some of the junctions on both sides of its median became one (Pike St), the stretches of its two
-  // roadways that run on top of each other the same way
-  {
-    const oneWay = edges.filter((e) => e.general && !e.divided && e.cand[0] <= 0); // lanes about its centreline
-    const cells = new Map(); // 16 m cells -> the one-way edges passing within 4 m
-    oneWay.forEach((e, i) => {
-      e.oneWay = i;
-      for (let t = 0; t <= e.span; t += 8) {
-        const x = e.x0 + e.dx * t;
-        const z = e.z0 + e.dz * t;
-        for (let ix = Math.floor((x - 4) / 16); ix <= Math.floor((x + 4) / 16); ix++) {
-          for (let iz = Math.floor((z - 4) / 16); iz <= Math.floor((z + 4) / 16); iz++) {
-            const k = (ix + 4096) * 8192 + (iz + 4096);
-            const list = cells.get(k);
-            if (!list) cells.set(k, [e]);
-            else if (list[list.length - 1] !== e) list.push(e);
-          }
+    const reached = new Map([[e.endNode, { len: 0, path: [] }]]);
+    const open = [e.endNode];
+    while (open.length) {
+      open.sort((p, q) => reached.get(p).len - reached.get(q).len);
+      const n = open.shift(), r = reached.get(n);
+      for (const w of within.get(n) || []) {
+        const len = r.len + w.street.line.len;
+        if (len > 140 || (reached.has(w.to) && reached.get(w.to).len <= len)) continue;
+        reached.set(w.to, { len, path: [...r.path, w] });
+        open.push(w.to);
+      }
+    }
+    const h = Math.atan2(e.end.dz, e.end.dx);
+    for (const [n, { path }] of reached) {
+      for (const f of leaving.get(n) || []) {
+        if (f === e || (f === e.opposite && !path.length && f.startNode === e.endNode)) continue;
+        // the way it bends, all told, from arriving to leaving (left -, right +)
+        let bend = 0, last = h, most = 0;
+        const turnTo = (d) => { const a = wrap(Math.atan2(d.dz, d.dx) - last); bend += a; last += a; most = Math.max(most, Math.abs(a)); };
+        for (const w of path) {
+          const L = w.street.line;
+          turnTo(fromEnd(w.street, w.back, 0, 0, at));
+          fromEnd(w.street, w.back, L.len, 0, at);
+          turnTo(at);
         }
-      }
-    });
-    // metres of e along f whose lanes come within 3 m of f's (e's right is f's left)
-    const onTop = (e, f) => {
-      let hits = 0;
-      for (let t = 0; t <= e.span; t += 2) {
-        const px = e.x0 + e.dx * t - f.x0;
-        const pz = e.z0 + e.dz * t - f.z0;
-        const u = px * f.dx + pz * f.dz;
-        if (u < 0 || u > f.span) continue;
-        const side = px * f.rx + pz * f.rz;
-        if (e.lanes.some((a) => f.lanes.some((b) => Math.abs(side - a - b) < 3))) hits += 2;
-      }
-      return hits;
-    };
-    const partner = new Map(); // edge -> half width of the widest roadway running the other way on top of it
-    const tested = new Set();
-    for (const list of cells.values()) {
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) {
-          const e = list[i];
-          const f = list[j];
-          if (e.dx * f.dx + e.dz * f.dz > -0.94) continue; // the other way, within 20°
-          const key = Math.min(e.oneWay, f.oneWay) * 65536 + Math.max(e.oneWay, f.oneWay);
-          if (tested.has(key)) continue;
-          tested.add(key);
-          if (Math.max(onTop(e, f), onTop(f, e)) < 6) continue;
-          partner.set(e, Math.max(partner.get(e) || 0, f.half));
-          partner.set(f, Math.max(partner.get(f) || 0, e.half));
-        }
+        turnTo(f.start);
+        const net = Math.abs(bend);
+        if (net > 3.5 || (most > 2.6 && !path.length)) continue;
+        if (f === e.opposite && net < 2) continue;
+        const turn = net < 0.6 ? 'S' : bend > 0 ? (net > 2.7 ? null : 'R') : net > 2.6 ? 'U' : 'L';
+        if (turn) e.moves.push({ to: f, turn, bend, path, out: new Array(e.lanes.length).fill(-1) });
       }
     }
-    for (const [e, other] of partner) {
-      e.lanes = e.cand.map((o) => o - e.cand[0] + 1.8).filter((o) => laneOpen(e.x0, e.z0, e.dx, e.dz, e.span, o));
-      e.half += other;
-      if (e.half >= 7.25) e.axis = 'ave'; // as wide as a major road (see lanesOf)
-      e.divided = true;
-    }
-    edges = edges.filter((e) => e.lanes.length);
   }
-  // Edges no vehicle could both reach and leave (dead ends, and roads reached only from them) are dropped once the
-  // moves are known (7.); know them already, so that no road keeps clear of a dead one merging with it or forking off it
-  {
-    const outsOf = new Map();
-    for (const e of edges) {
-      if (!outsOf.has(e.from)) outsOf.set(e.from, []);
-      outsOf.get(e.from).push(e);
-    }
-    const live = largestComponent(edges, (e) => (outsOf.get(e.to) || []).filter((f) => f.to !== e.from && e.dx * f.dx + e.dz * f.dz >= -0.5));
-    for (const e of edges) e.live = live.has(e);
-  }
-  const liveArm = (a) => !!((a.in && a.in.live) || (a.out && a.out.live));
 
-  // The roads meeting at each node ("arms": one per direction a road leaves it in), from the edges into and out of it:
-  // { ux, uz } (unit, away from the node), half (the widest roadway's half width), ave (a major road's), and its edge
-  // `in` and edge `out`, if any. The two ways of a two-way street share an arm, and so do the two one-way roadways of a
-  // divided road (within 20° of each other); a second road arriving or leaving within 20° of another (where streets
-  // merge or fork) gets an arm of its own. With `only`, for just the nodes in that set.
-  function computeArms(list, only = null) {
-    for (const n of only || nodes) n.arms = [];
-    const ends = new Map(); // node -> the edge ends there, in the order the edges come
-    list.forEach((e, i) => {
-      for (const [n, role, ux, uz] of [[e.from, 'out', e.dx, e.dz], [e.to, 'in', -e.dx, -e.dz]]) {
-        if (only && !only.has(n)) continue;
-        if (role === 'out') e.outArm = null;
-        else e.inArm = null;
-        if (!ends.has(n)) ends.set(n, []);
-        ends.get(n).push({ e, role, ux, uz, order: 2 * i + (role === 'in' ? 1 : 0) });
-      }
-    });
-    const armed = (q) => (q.role === 'out' ? q.e.outArm : q.e.inArm);
-    for (const [n, at] of ends) {
-      // arms in the order of their first edge end, each pointing along it
-      const newArm = (q) => {
-        const a = { ux: q.ux, uz: q.uz, half: 0, ave: false, in: null, out: null, order: q.order };
-        n.arms.push(a);
-        return a;
-      };
-      const join = (a, q) => {
-        a[q.role] = q.e;
-        if (q.role === 'out') q.e.outArm = a;
-        else q.e.inArm = a;
-        a.half = Math.max(a.half, q.e.half);
-        a.ave = a.ave || q.e.axis === 'ave';
-        a.order = Math.min(a.order, q.order);
-      };
-      // both ways of a two-way street
-      for (const q of at) {
-        if (q.role !== 'out') continue;
-        const r = at.find((p) => p.role === 'in' && p.e.from === q.e.to);
-        if (!r) continue;
-        const a = newArm(q.order < r.order ? q : r);
-        join(a, q);
-        join(a, r);
-      }
-      // one-way roadways within 20°, one each way: a divided road's, the best aligned first
-      const pairs = [];
-      for (const q of at) {
-        if (q.role !== 'out' || armed(q)) continue;
-        for (const r of at) {
-          const d = q.ux * r.ux + q.uz * r.uz;
-          if (r.role === 'in' && !armed(r) && d > 0.94) pairs.push([d, q, r]);
-        }
-      }
-      pairs.sort((p, q) => q[0] - p[0]);
-      for (const [, q, r] of pairs) {
-        if (armed(q) || armed(r)) continue;
-        const a = newArm(q.order < r.order ? q : r);
-        join(a, q);
-        join(a, r);
-      }
-      // and every other road alone
-      for (const q of at) if (!armed(q)) join(newArm(q), q);
-      n.arms.sort((a, b) => a.order - b.order);
-      // an arm within 20° of an earlier one (where roads merge or fork) crosses the other roads as one with it (its
-      // lead), as wide as the widest of them
-      for (const a of n.arms) {
-        a.lead = n.arms.find((b) => b.lead === b && b.ux * a.ux + b.uz * a.uz > 0.94) || a;
-        a.lead.wide = Math.max(a.lead === a ? 0 : a.lead.wide, a.half);
-      }
-    }
-  }
-  computeArms(edges);
-  // A centreline node where just one road goes on, bending less than 35°, is a shape node: no corner to stop at (nor a
-  // fork: a road splitting in two live ones within 20°)
-  const bends = (n) => {
-    const leads = n.arms.filter((a) => a.lead === a);
-    const forks = leads.some((l) => n.arms.filter((a) => a.lead === l && liveArm(a)).length > 1);
-    return leads.length === 2 && leads[0].ux * leads[1].ux + leads[0].uz * leads[1].uz < -0.82 && !forks;
-  };
-  for (const n of nodes) if (n.general && !n.shape && bends(n)) n.shape = true;
-  // Where two roads leave a node within 20° of each other (they merge or fork there), how far out every lane of one
-  // first keeps 3 m (a car's width and some) from every lane of the other
-  const lanesOut = (a, r, out) => {
-    out.length = 0;
-    for (const e of [a.in, a.out]) {
-      if (!e || !e.live) continue;
-      const t = e === a.out ? r : e.span - r; // r from its start leaving, r before its end arriving
-      for (const o of e.lanes) out.push(e.x0 + e.dx * t + e.rx * o, e.z0 + e.dz * t + e.rz * o);
-    }
-    return out;
-  };
-  const lanesA = [];
-  const lanesB = [];
-  function apart(a, b) {
-    for (let r = 2; r < 45; r++) {
-      lanesOut(a, r, lanesA);
-      lanesOut(b, r, lanesB);
-      let near = Infinity;
-      for (let i = 0; i < lanesA.length; i += 2) {
-        for (let j = 0; j < lanesB.length; j += 2) near = Math.min(near, Math.hypot(lanesA[i] - lanesB[j], lanesA[i + 1] - lanesB[j + 1]));
-      }
-      if (near >= 3) return r;
-    }
-    return 45;
-  }
-  // How far before node n an edge arriving along `arm` stops: clear of every road crossing it (at whatever angle: its
-  // curb corner reaches past the crossing road's far side by half its own width over the tangent) plus the crosswalk,
-  // and clear of the lanes of a road merging with it or forking off it
-  const goesOn = (p, q) => p.ux * q.ux + p.uz * q.uz < 0 && Math.abs(p.ux * q.uz - p.uz * q.ux) < 0.26; // q within 15° of straight on from p
-  function stopBack(n, arm) {
-    if (n.shape) return 1;
-    const a = arm.lead;
-    let ext = 0;
-    let fork = 0;
-    for (const b of n.arms) {
-      if (b === arm) continue;
-      if (b.lead === a) {
-        if (liveArm(arm) && liveArm(b)) fork = Math.max(fork, apart(arm, b) + 1); // side by side rather than across
-        continue;
-      }
-      if (b.lead !== b) continue; // crossing as one with its lead
-      // the same road going on (into either of two roads forking there, or out of either of two merging)
-      if (n.arms.some((p) => p.lead === a && n.arms.some((q) => q.lead === b && goesOn(p, q)))) continue;
-      const cos = a.ux * b.ux + a.uz * b.uz;
-      const sin = Math.abs(a.ux * b.uz - a.uz * b.ux);
-      ext = Math.max(ext, (b.wide + a.wide * Math.abs(cos)) / sin);
-    }
-    return Math.max(ext > 0 ? Math.min(ext, 20) + CROSSWALK : 2, fork);
-  }
-  // nodes where grid and centreline roads meet: grid edges stop no closer than the centreline arms need either
-  for (const e of edges) if (e.general) e.from.mixed = e.to.mixed = true;
+  // Curves from lane to lane are built on first use and kept with their move
+  const connect = (e, m, i, j) => (m.curves[i * 8 + j] ??= makeCurve(e, m, i, j, kerbs));
+  const connector = (e, i, f, j) => connect(e, e.moves.find((m) => m.to === f), i, j);
 
-  // Edges run between stop lines: past the intersection box and its crosswalk at both ends (grid edges by the box,
-  // centreline ones by the roads crossing them; where both meet, the further of the two). On a short centreline link
-  // between acute corners the two pull in together, keeping at least 10 m (or half the link) to queue on.
-  function place(e) {
-    const back = (n, arm) => {
-      if (e.general) return stopBack(n, arm);
-      const grid = (e.axis === 'ave' ? n.hz : n.hx) + CROSSWALK;
-      return n.mixed && !n.general ? Math.max(grid, stopBack(n, arm)) : grid;
-    };
-    let b0 = back(e.from, e.outArm);
-    let b1 = back(e.to, e.inArm);
-    const keep = Math.min(10, e.span * 0.5);
-    e.squeezed = false;
-    if (e.general && e.span - b0 - b1 < keep) {
-      const k = (e.span - keep) / (b0 + b1);
-      b0 *= k;
-      b1 *= k;
-      e.squeezed = !e.to.shape; // its stop line closer to the roads crossing ahead than they need (see the end of 6.)
-    }
-    e.sx = e.x0 + e.dx * b0;
-    e.sz = e.z0 + e.dz * b0;
-    e.len = e.span - b0 - b1;
-  }
-  for (const e of edges) place(e);
-  const placed = edges; // (see 7.)
-  const genCreated = edges.filter((e) => e.general).length;
-  edges = edges.filter((e) => e.len > (e.general ? 4 : 6));
-
-  // Paint describes the physical streets, including dead ends and roads AI traffic cannot circulate through.
-  // Snapshot their geometry before routing moves stop lines, drops edges and renumbers the surviving junctions.
-  const paintNodes = new Map(nodes.map((n, id) => [n, { id, x: n.x, z: n.z, shape: n.shape }]));
-  const paintEdges = edges.map(({ from, to, axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes }) => ({
-    from: paintNodes.get(from), to: paintNodes.get(to), axis, x0, z0, sx, sz, dx, dz, rx, rz, span, len, half, lanes
+  // 5. The lane each lane leads to: straight on, lane i keeps to lane i + k ahead, k chosen to use as many lanes there
+  //    as possible with the least sideways shift; turns go from the lane nearest the turn into the lane nearest it.
+  //    Lanes left with no way on (where the road ends or narrows) turn alongside the turn lane, or merge. Lanes always
+  //    fan out in the order of the ways on, so no two paths from one approach cross.
+  const inOrder = (e, m, i, j) => e.moves.every((o) => o.out.every((to, k) => {
+    if (k === i || to < 0) return true;
+    const right = o === m ? to - j : o.bend - m.bend; // lane k leads further right than i?
+    return k < i ? right <= 0 : right >= 0;
   }));
-
-  // 6. Movements at each intersection (no U-turns) and the lane each lane leads to, along obstacle-free curves:
-  //    straight on, lane i keeps to lane i + k ahead, k chosen to use as many lanes there as possible with the least
-  //    sideways shift; turns go from the lane nearest the turn into the lane nearest it. Lanes left with no way on
-  //    (where the road ends or narrows) turn alongside the turn lane, or merge. Across the road, lanes always run
-  //    left turns, straight on, right turns, into lanes in the same order, so no two paths from one approach cross.
-  const lateral = (e, i) => e.x0 * e.rx + e.z0 * e.rz + e.lanes[i];
-  const ORDER = { L: 0, S: 1, R: 2 };
-  function pathClear(e, i, f, j) {
-    const c = makeCurve(e, i, f, j);
-    const p = { x: 0, z: 0, dx: 0, dz: 0 };
-    const street = e.general || f.general; // through a centreline junction: tested like its lanes
-    for (let k = 1; k < 10; k++) {
-      curvePoint(c, c.len * k / 10, p);
-      if (street ? blockedOnStreet(p.x, p.z, 0.8) : blocked(p.x - 1, p.x + 1, p.z - 1, p.z + 1)) return false;
-    }
-    return true;
-  }
-  function inOrder(e, m, i, j) {
-    for (const o of e.moves) {
-      for (let k = 0; k < e.lanes.length; k++) {
-        if (k === i || o.out[k] < 0) continue;
-        // o from k is right of m from i: by its kind of turn, then (two of a kind, where a road forks) by how far right
-        // it bends
-        const right = ORDER[o.turn] - ORDER[m.turn] || (o === m ? o.out[k] - j : Math.sign(o.cross - m.cross));
-        if (k < i ? right > 0 : right < 0) return false;
-      }
-    }
-    return true;
-  }
-  function nearestLane(e, i, f) {
-    let j = 0;
-    for (let k = 1; k < f.lanes.length; k++) {
-      if (Math.abs(lateral(f, k) - lateral(e, i)) < Math.abs(lateral(f, j) - lateral(e, i))) j = k;
-    }
-    return j;
-  }
+  const shift = (e, i, f, j) => (f.start.x - e.end.x - f.start.dz * f.lanes[j]) * -e.end.dz +
+    (f.start.z - e.end.z + f.start.dx * f.lanes[j]) * e.end.dx - e.lanes[i];
+  const nearestLane = (e, i, f) => f.lanes.reduce((best, _, j) => (Math.abs(shift(e, i, f, j)) < Math.abs(shift(e, i, f, best)) ? j : best), 0);
+  const fits = (m, c) => c.room > 0.9 && (m.turn !== 'U' || c.curv < 0.24); // (a car turns round in about 9 m)
   // Let lane i of e make move m into lane j of its edge (clamped to the lanes there), if the way is clear
   function link(e, m, i, j) {
     j = Math.max(0, Math.min(m.to.lanes.length - 1, j));
-    if (m.out[i] < 0 && inOrder(e, m, i, j) && pathClear(e, i, m.to, j)) m.out[i] = j;
+    if (m.out[i] < 0 && inOrder(e, m, i, j) && fits(m, connect(e, m, i, j))) m.out[i] = j;
     return m.out[i] >= 0;
   }
   function serveEveryLane(e) {
     const n = e.lanes.length;
     for (let i = 0; i < n; i++) {
       if (e.moves.some((m) => m.out[i] >= 0)) continue;
-      const turnLane = (m, k) => link(e, m, i, m.turn === 'L' ? k : m.to.lanes.length - 1 - k);
-      const side = (m) => (m.turn === 'L' ? i : n - 1 - i); // lanes between i and the turn's side of the road
-      e.moves.some((m) => m.turn !== 'S' && side(m) <= (n - 1) / 2 && turnLane(m, side(m))) ||
+      const left = (m) => m.turn === 'L' || m.turn === 'U';
+      const side = (m) => (left(m) ? i : n - 1 - i); // lanes between i and the turn's side of the road
+      const turnLane = (m) => link(e, m, i, left(m) ? side(m) : m.to.lanes.length - 1 - side(m));
+      e.moves.some((m) => m.turn !== 'S' && side(m) <= (n - 1) / 2 && turnLane(m)) ||
         e.moves.some((m) => m.turn === 'S' && link(e, m, i, nearestLane(e, i, m.to))) ||
-        e.moves.some((m) => m.turn !== 'S' && turnLane(m, side(m))) ||
+        e.moves.some((m) => m.turn !== 'S' && turnLane(m)) ||
         e.moves.some((m) => m.to.lanes.some((_, j) => link(e, m, i, j)));
+    }
+    // Lanes still leading nowhere (every curve out of them grazes a kerb) go on to the nearest lane of the straightest
+    // move anyway, so every lane always has a way on
+    for (let i = 0; i < n; i++) {
+      if (!e.moves.length || e.moves.some((m) => m.out[i] >= 0)) continue;
+      const m = e.moves.reduce((p, q) => (Math.abs(q.bend) < Math.abs(p.bend) ? q : p));
+      m.out[i] = nearestLane(e, i, m.to);
     }
     e.moves = e.moves.filter((m) => m.out.some((j) => j >= 0));
   }
-  for (const e of edges) e.from.out.push(e);
-  for (const e of edges) {
+  function assignLanes(e) {
     const n = e.lanes.length;
-    for (const f of e.to.out) {
-      if (f.to === e.from || e.dx * f.dx + e.dz * f.dz < -0.5) continue;
-      const cross = e.dx * f.dz - e.dz * f.dx;
-      e.moves.push({ to: f, turn: cross > 0.5 ? 'R' : cross < -0.5 ? 'L' : 'S', cross, out: new Array(n).fill(-1) });
-    }
+    for (const m of e.moves) { m.out.fill(-1); m.curves ||= []; }
     // the straightest first: where a road forks, the branch going most nearly straight on keeps most of its lanes
-    const ahead = (m) => e.dx * m.to.dx + e.dz * m.to.dz;
-    for (const m of e.moves.slice().sort((p, q) => ahead(q) - ahead(p))) {
+    for (const m of e.moves.slice().sort((p, q) => Math.abs(p.bend) - Math.abs(q.bend))) {
       const f = m.to;
-      if (m.turn === 'L') link(e, m, 0, 0);
+      if (m.turn === 'L' || m.turn === 'U') link(e, m, 0, 0);
       else if (m.turn === 'R') link(e, m, n - 1, f.lanes.length - 1);
       else {
-        let best = 0;
-        let bestScore = -Infinity;
+        let best = 0, bestScore = -Infinity;
         for (let k = 1 - n; k < f.lanes.length; k++) {
           const used = new Set();
           let score = 0;
           for (let i = 0; i < n; i++) {
             const j = Math.max(0, Math.min(f.lanes.length - 1, i + k));
             used.add(j);
-            score -= Math.abs(lateral(f, j) - lateral(e, i));
+            score -= Math.abs(shift(e, i, f, j));
           }
           score += 100 * used.size;
-          if (score > bestScore) {
-            bestScore = score;
-            best = k;
-          }
+          if (score > bestScore) { bestScore = score; best = k; }
         }
         for (let i = 0; i < n; i++) link(e, m, i, i + best);
       }
     }
     serveEveryLane(e);
   }
+  for (const e of edges) {
+    // off a roundabout and straight back onto it is no way to go
+    // (a short street that leads nowhere else is left out: it would only fill up with the queue for the roundabout)
+    const on = e.moves.filter((m) => !(e.from.ring >= 0 && m.to.to.ring === e.from.ring && e.ring < 0));
+    if (on.length || e.len < 60) e.moves = on;
+  }
+  for (const e of edges) {
+    // nor is a street that leads nowhere but back here (the far side of a gap in the median, for turning round)
+    const on = e.moves.filter((m) => !m.to.moves.length || m.to.moves.some((q) => q.to !== e));
+    if (on.length) e.moves = on;
+  }
+  for (const e of edges) assignLanes(e);
 
-  // Sides & right-of-way groups of node n's arms (see 9.)
-  const CARD = [[1, 0], [-1, 0], [0, 1], [0, -1]];
-  function sidesAndGroups(n) {
-    const arms = n.arms;
-    let next = 4;
-    for (const a of arms) a.side = -1;
-    if (!n.general) {
-      // each compass side goes to the arm best aligned with it, within 15°
-      CARD.forEach(([cx, cz], c) => {
-        let best = null;
-        let bd = 0.966;
-        for (const a of arms) {
-          const d = a.ux * cx + a.uz * cz;
-          if (a.side < 0 && d > bd) {
-            bd = d;
-            best = a;
-          }
+  // 6. Keep the largest strongly connected set of edges, so no vehicle can ever reach a dead end. What leaves over the
+  //    edge of the map comes back somewhere along it.
+  const outside = { moves: edges.filter((e) => e.from.outside).map((e) => ({ to: e })) };
+  const kept = largestComponent([...edges, outside], (e) => (e.to?.outside ? [...e.moves.map((m) => m.to), outside] : e.moves.map((m) => m.to)));
+  edges = edges.filter((e) => kept.has(e));
+  for (const e of edges) {
+    const moves = e.moves.filter((m) => kept.has(m.to));
+    if (moves.length !== e.moves.length) { e.moves = moves; assignLanes(e); }
+    e.exit = !e.moves.length; // over the edge of the map
+    e.entry = e.from.outside;
+  }
+  for (const e of edges) for (const m of e.moves) m.out.forEach((j, i) => { if (j >= 0) connect(e, m, i, j); });
+  edges.forEach((e, i) => (e.id = i));
+  findLoops(edges);
+  for (const e of edges) { e.from.out.push(e); e.to.in.push(e); }
+  nodes = nodes.filter((n) => n.in.length || n.out.length);
+  nodes.forEach((n, i) => (n.id = i));
+  for (const e of edges) if (e.opposite && !kept.has(e.opposite)) e.opposite = null;
+  const ringMain = rings.map((_, r) => edges.filter((e) => e.to.ring === r && e.ring < 0)
+    .reduce((p, q) => (p && weight(p) <= weight(q) ? p : q), null));
+  for (const n of nodes) rightOfWay(n, signals, ringMain[n.ring]);
+  coordinate(nodes);
+  // Where the lanes meet the crossings, in metres along them: e.inAt / e.outAt per lane, and for people about to step
+  // off a crossing's lanes: [{ edge, at, into (arriving at the junction) }]
+  for (const e of edges) {
+    e.inAt = e.lanes.map((o) => (e.crossIn ? e.crossIn.at - e.crossIn.side * o : 0));
+    e.outAt = e.lanes.map((o) => (e.crossOut ? e.crossOut.at + e.crossOut.side * o : 0));
+    e.inAt.forEach((at, lane) => e.crossIn?.crossing.lanes.push({ edge: e, lane, at, into: true }));
+    e.outAt.forEach((at, lane) => e.crossOut?.crossing.lanes.push({ edge: e, lane, at, into: false }));
+    e.crossIn = e.crossIn?.crossing || null;
+    e.crossOut = e.crossOut?.crossing || null;
+  }
+  for (const c of crossings) {
+    c.node = c.node && c.node.node;
+    const into = c.lanes.find((l) => l.into), l = into || c.lanes[0];
+    c.axisIndex = !l ? 0 : into ? l.edge.axisIndex : l.edge.outAxis;
+    // people walk on the lights only where these hold all the traffic arriving over it
+    c.signal = c.signal && c.lanes.every((q) => !q.into || (q.edge.signal && q.edge.axisIndex === c.axisIndex));
+  }
+  return {
+    nodes, edges, paintEdges: [...streets.filter((s) => !s.inner), ...lanes], crossings, rings,
+    connector, conflicts, linePoint, curvePoint,
+    walkable, onSidewalk, isRoadClear, kerbDistance: kerbs.distance
+  };
+}
+
+// e.loop: the shortest way round from e back to it, if it is one of a few short streets round an island or a tiny block
+// (all full, nobody on them could go on: traffic.js leaves room there). As a list of edges, the same for all of them.
+const LOOP_SPAN = 110; // m
+function findLoops(edges) {
+  const cost = (e) => e.len + 10; // (and the junction after it)
+  for (const e of edges) e.loop = null;
+  for (const e of edges) {
+    if (e.ring >= 0 || e.loop) continue;
+    let best = null, most = LOOP_SPAN;
+    const search = (path, len) => {
+      for (const { to } of path[path.length - 1].moves) {
+        if (to === e) { best = path.slice(); most = len; return; }
+        if (path.length < 5 && to.ring < 0 && len + cost(to) < most && !path.includes(to)) search([...path, to], len + cost(to));
+      }
+    };
+    if (cost(e) < most) search([e], cost(e));
+    if (best) for (const q of best) q.loop ||= best;
+  }
+}
+
+// Who goes first at node n: by the lights (e.signal, on the phase of e.axisIndex: 0 the main road's, 1 the other's)
+// and by priority where they don't decide (e.priority: 0 the main road, 1 those giving way to it; -1 whoever is still
+// inside a large junction, or just off a roundabout). f.outAxis: the road (0, 1) an edge leaves along.
+const weight = (e) => e.rank + (e.slip ? 4 : 0) - e.half / 20; // the less the more important
+function rightOfWay(n, signals, ringMain) {
+  if (!n.in.length) return;
+  const heading = (e, d = e.end) => Math.atan2(d.dz, d.dx);
+  const main = ringMain || n.in.reduce((p, q) => (weight(q) < weight(p) ? q : p));
+  // angle between e's road and the main one, whichever way either goes
+  const off = (e, d) => { const a = Math.abs(wrap(heading(e, d) - heading(main))); return Math.min(a, Math.PI - a); };
+  let split = Math.PI / 4;
+  const angles = n.in.map((e) => off(e)).sort((a, b) => a - b);
+  for (let i = 1, gap = 0; i < angles.length; i++) {
+    const mid = (angles[i] + angles[i - 1]) / 2;
+    if (angles[i] - angles[i - 1] > gap && mid > 0.3 && mid < 1.25) { gap = angles[i] - angles[i - 1]; split = mid; }
+  }
+  for (const e of n.in) {
+    const crosses = off(e) > split;
+    e.axisIndex = crosses ? 1 : 0;
+    // a slip road that only joins the road beside it gives way to it instead of waiting for the lights
+    const joins = e.slip && !signals.has(e.endNode) && e.moves.every((m) => !m.path.length && m.turn !== 'L' && m.turn !== 'U');
+    e.signal = n.signal && !e.inside && !joins && e.ring < 0;
+    const minor = n.ring >= 0 ? e.ring < 0 : joins || (!n.signal && (crosses || e.rank > main.rank + 1 || (e.slip && !main.slip)));
+    // (whoever comes off a roundabout has to get away from it)
+    e.priority = e.inside || (e.from.ring >= 0 && e.ring < 0 && e.len < 30) ? -1 : minor ? 1 : 0;
+  }
+  if (n.signal && n.ring < 0) splitPhases(n.in.filter((e) => e.signal), main);
+  for (const e of n.out) e.outAxis = off(e, e.start) > split ? 1 : 0;
+}
+
+// Roads meeting at odd angles: move those from one phase to the other whose ways across the junction cut straight
+// through others of the same phase (left turns across oncoming traffic are fine: they wait for a gap)
+function splitPhases(list, main) {
+  const clash = new Map(list.map((e) => [e, new Map()]));
+  for (const e of list) {
+    for (const m of e.moves) {
+      m.out.forEach((j, i) => {
+        if (j < 0) return;
+        for (const k of conflicts(m.curves[i * 8 + j])) {
+          const o = k.c.edge;
+          if (o === e || !o.signal || k.merges) continue;
+          const turning = [m.turn, k.c.move.turn].filter((t) => t !== 'S').length;
+          clash.get(e).set(o, (clash.get(e).get(o) || 0) + (turning === 0 ? 1 : turning === 1 ? 0.15 : 0.05));
         }
-        if (best) best.side = c;
       });
     }
-    for (const a of arms) if (a.side < 0) a.side = next++;
-    n.sideCount = Math.max(4, next);
-    // roads: arms paired with the one most nearly opposite (beyond 145°), the likeliest pairs first: the straightest,
-    // and of two about as straight, the one about as wide (a side street merging into a road nearly head on doesn't
-    // take over the road's other side)
-    const pairs = [];
-    for (let i = 0; i < arms.length; i++) {
-      for (let j = i + 1; j < arms.length; j++) {
-        const d = arms[i].ux * arms[j].ux + arms[i].uz * arms[j].uz;
-        if (d < -0.82) pairs.push([d + 0.02 * Math.abs(arms[i].half - arms[j].half), arms[i], arms[j]]);
-      }
-    }
-    pairs.sort((p, q) => p[0] - q[0]);
-    const mates = new Map();
-    for (const [, a, b] of pairs) {
-      if (mates.has(a) || mates.has(b)) continue;
-      mates.set(a, b);
-      mates.set(b, a);
-    }
-    const roads = [];
-    const done = new Set();
-    for (const a of arms) {
-      if (done.has(a)) continue;
-      done.add(a);
-      const mate = mates.get(a);
-      if (mate) done.add(mate);
-      const members = mate ? [a, mate] : [a];
-      roads.push({ members, group: -1, rank: Math.max(...members.map((m) => (m.ave ? 100 : 0) + m.half)) });
-    }
-    let groups = 0;
-    if (!n.general) {
-      // on the grid the road with a north-south arm is the avenue (0), the one with an east-west arm the street (1)
-      for (const r of roads) {
-        if (r.members.some((m) => m.side === 2 || m.side === 3)) r.group = 0;
-        else if (r.members.some((m) => m.side === 0 || m.side === 1)) r.group = 1;
-      }
-      groups = 2;
-    }
-    roads.sort((p, q) => q.rank - p.rank);
-    for (const r of roads) if (r.group < 0) r.group = groups++;
-    for (const r of roads) for (const m of r.members) m.group = r.group;
-    n.groupCount = Math.max(2, groups);
   }
+  const cost = (e, phase) => [...clash.get(e)].reduce((sum, [o, c]) => sum + (o.axisIndex === phase ? c : 0), 0);
+  for (let round = 0; round < 6; round++) {
+    let best = null, gain = 0.8;
+    for (const e of list) {
+      const g = cost(e, e.axisIndex) - cost(e, 1 - e.axisIndex);
+      if (e !== main && g > gain) { gain = g; best = e; }
+    }
+    if (!best) break;
+    best.axisIndex = 1 - best.axisIndex;
+  }
+}
 
-  // A short link squeezed between two corners may leave its stop line inside the road crossing ahead, where whoever
-  // waits on it stands in the way of the traffic crossing there (of other roads, which share the junction with it).
-  // Where the link comes off a bend (a shape node: nothing crosses there), its stop line goes back as far as that
-  // takes, as long as a car waiting there still stands on the link (not around the bend, in the way of the next);
-  // a link that can't keep clear even so is dropped.
-  const inOf = new Map();
-  for (const e of edges) {
-    if (!inOf.has(e.to)) inOf.set(e.to, []);
-    inOf.get(e.to).push(e);
+// Lights a short way apart change together for the road between them: where they wouldn't, the lesser junction's two
+// phases trade places
+function coordinate(nodes) {
+  const links = [];
+  for (const n of nodes) for (const e of n.in) if (e.signal && e.from.signal && !e.inside && e.len < 90) links.push(e);
+  const group = new Map(nodes.map((n) => [n, [n]]));
+  for (const e of links.sort((p, q) => p.len - q.len)) {
+    const A = group.get(e.from), B = group.get(e.to);
+    if (A === B) continue;
+    const [large, small] = A.length >= B.length ? [A, B] : [B, A];
+    if (e.outAxis !== e.axisIndex) {
+      for (const n of small) {
+        for (const o of n.in) o.axisIndex = 1 - o.axisIndex;
+        for (const o of n.out) o.outAxis = 1 - o.outAxis;
+      }
+    }
+    large.push(...small);
+    for (const n of small) group.set(n, large);
   }
-  const HALF_CAR = 2.3;
-  const HALF_WIDE = 0.95;
-  const pathPt = { x: 0, z: 0, dx: 0, dz: 1 };
-  function inTheWay(e) {
-    const n = e.to;
-    sidesAndGroups(n);
-    // a car standing at each of its lanes' stop line
-    const cars = e.lanes.map((o) => [e.sx + e.dx * (e.len - HALF_CAR) + e.rx * o, e.sz + e.dz * (e.len - HALF_CAR) + e.rz * o]);
-    for (const o of inOf.get(n)) {
-      if (o === e || o.inArm.group === e.inArm.group) continue;
-      for (const m of o.moves) {
-        for (let i = 0; i < o.lanes.length; i++) {
-          if (m.out[i] < 0) continue;
-          const c = makeCurve(o, i, m.to, m.out[i]);
-          for (let s = 0; s <= c.len; s += 1) {
-            curvePoint(c, s, pathPt);
-            for (const [cx, cz] of cars) {
-              const dx = pathPt.x - cx;
-              const dz = pathPt.z - cz;
-              if (dx * dx + dz * dz > 36) continue;
-              // how deep a car on the path overlaps it (separating axes)
-              let depth = Infinity;
-              for (const [ax, az] of [[e.dx, e.dz], [e.rx, e.rz], [pathPt.dx, pathPt.dz], [-pathPt.dz, pathPt.dx]]) {
-                const ra = HALF_CAR * Math.abs(e.dx * ax + e.dz * az) + HALF_WIDE * Math.abs(e.rx * ax + e.rz * az);
-                const rb = HALF_CAR * Math.abs(pathPt.dx * ax + pathPt.dz * az) + HALF_WIDE * Math.abs(pathPt.dz * ax - pathPt.dx * az);
-                depth = Math.min(depth, ra + rb - Math.abs(dx * ax + dz * az));
-              }
-              if (depth > 0.25) return true;
-            }
+}
+
+// =====================================================================================================================
+// Curves across the junctions
+// =====================================================================================================================
+const CURVE_STEP = 1.5;
+const point0 = { x: 0, z: 0, dx: 0, dz: 0 }, point3 = { x: 0, z: 0, dx: 0, dz: 0 };
+
+// The line from the end of lane i on edge e to the start of lane j on edge m.to: a quarter-circle-like arc round the
+// corner for turns, an S-bend for lane shifts, or, where that would cut across an island or a corner, a smoothed line
+// along the links it follows. With its sharpest bend (curv, 1 / tightest radius) and the room to the kerbs (m).
+function makeCurve(e, m, i, j, kerbs) {
+  const f = m.to;
+  linePoint(e.line, e.len, e.lanes[i], point0);
+  linePoint(f.line, 0, f.lanes[j], point3);
+  let points = null, least = Infinity, curv = 0, room = 0;
+  for (const make of [() => bezier(point0, point3, m, 1), () => alongLinks(e, m, i, j, 160),
+    () => bezier(point0, point3, m, 0.7), () => alongLinks(e, m, i, j, 45), () => alongLinks(e, m, i, j, 12)]) {
+    const pts = make();
+    if (!pts) continue;
+    const bend = sharpest(pts);
+    let free = 2;
+    for (let k = 1; k + 1 < pts.length && free > 0; k++) {
+      const { x, z } = pts[k];
+      free = Math.min(free, kerbs.at(x, z) ? 0 : kerbs.distance(x, z, free));
+    }
+    const cost = 10 * Math.max(0, 1 - free) + 2 * Math.max(0, 1.5 - free) + 20 * Math.max(0, bend - 0.16);
+    if (cost < least - 0.05) { points = pts; least = cost; curv = bend; room = free; }
+    if (cost === 0) break;
+  }
+  const best = Object.assign(makeLine(points), { curv, room });
+  best.minX = Math.min(...best.x); best.maxX = Math.max(...best.x);
+  best.minZ = Math.min(...best.z); best.maxZ = Math.max(...best.z);
+  best.node = e.to;
+  best.edge = e;
+  best.lane = i;
+  best.move = m;
+  best.out = j;
+  best.meets = null;
+  return best;
+}
+
+// The sharpest bend of a line, over two of its segments: 1 / radius
+function sharpest(pts) {
+  let most = 0, last = 0, turn = 0, before = 0, l0 = 0, ux = 0, uz = 0;
+  for (let k = 0; k + 1 < pts.length; k++) {
+    let vx = pts[k + 1].x - pts[k].x, vz = pts[k + 1].z - pts[k].z;
+    const l = length(vx, vz) || 1e-9;
+    vx /= l; vz /= l;
+    const next = k ? Math.atan2(ux * vz - uz * vx, ux * vx + uz * vz) : 0; // the turn at point k
+    if (k > 1) most = Math.max(most, Math.abs(last / 2 + turn + next / 2) / Math.max(0.5, before + l0));
+    if (k + 2 === pts.length) most = Math.max(most, Math.abs(turn / 2 + next) / Math.max(0.5, l0 + l));
+    last = turn; turn = next; before = l0; l0 = l; ux = vx; uz = vz;
+  }
+  return most;
+}
+
+function bezier(p, q, m, scale) {
+  const cross = p.dx * q.dz - p.dz * q.dx, gx = q.x - p.x, gz = q.z - p.z;
+  let k0, k3;
+  if (m.turn === 'U' || Math.abs(m.bend) > 2.6) {
+    const aside = Math.abs(gx * -p.dz + gz * p.dx), ahead = gx * p.dx + gz * p.dz;
+    k0 = 0.667 * aside + Math.max(0, ahead);
+    k3 = 0.667 * aside + Math.max(0, -ahead);
+  } else if (Math.abs(cross) < 0.5) {
+    k0 = k3 = Math.hypot(gx, gz) / 3;
+  } else {
+    const t = (gx * q.dz - gz * q.dx) / cross; // to where the two lines meet
+    k0 = 0.552 * Math.abs(t);
+    k3 = 0.552 * Math.hypot(gx - p.dx * t, gz - p.dz * t);
+  }
+  k0 *= scale;
+  k3 *= scale;
+  const x1 = p.x + p.dx * k0, z1 = p.z + p.dz * k0, x2 = q.x - q.dx * k3, z2 = q.z - q.dz * k3;
+  const n = Math.max(6, Math.min(24, Math.ceil(Math.hypot(gx, gz) / CURVE_STEP))), pts = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n, u = 1 - t;
+    pts.push({
+      x: u * u * u * p.x + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * q.x,
+      z: u * u * u * p.z + 3 * u * u * t * z1 + 3 * u * t * t * z2 + t * t * t * q.z
+    });
+  }
+  return pts;
+}
+
+function alongLinks(e, m, i, j, rounds) {
+  const f = m.to, at = { x: 0, z: 0, dx: 0, dz: 0 }, raw = [];
+  const add = () => { const q = raw[raw.length - 1]; if (!q || Math.hypot(at.x - q.x, at.z - q.z) > 0.3) raw.push({ x: at.x, z: at.z }); };
+  const run = (s, back, from, to, o0, o1) => {
+    for (let k = 0, n = Math.max(1, Math.ceil(Math.abs(to - from) / 3)); k <= n; k++) {
+      const u = k / n;
+      fromEnd(s, back, from + (to - from) * u, o0 + (o1 - o0) * u, at);
+      add();
+    }
+  };
+  const a = e.back ? 0 : 1; // the end of its street e arrives at
+  const o0 = e.lanes[i], o1 = f.lanes[j];
+  run(e.street, 1 - a, e.street.line.len - e.street.stops[a], e.street.line.len, o0, o0);
+  let done = 0;
+  const total = m.path.reduce((sum, w) => sum + w.street.line.len, 0);
+  for (const w of m.path) {
+    const next = done + w.street.line.len;
+    run(w.street, w.back, 0, w.street.line.len, o0 + ((o1 - o0) * done) / total, o0 + ((o1 - o0) * next) / total);
+    done = next;
+  }
+  run(f.street, f.back, 0, f.street.stops[f.back], o1, o1);
+  if (raw.length < 3) return null;
+  // evenly spaced, then smoothed with both ends (and the way they point) kept
+  const L = makeLine(raw), n = Math.max(5, Math.ceil(L.len / CURVE_STEP)), X = new Float64Array(n + 1), Z = new Float64Array(n + 1);
+  for (let k = 0; k <= n; k++) { linePoint(L, (k / n) * L.len, 0, at); X[k] = at.x; Z[k] = at.z; }
+  const step = L.len / n;
+  X[0] = point0.x; Z[0] = point0.z; X[n] = point3.x; Z[n] = point3.z;
+  X[1] = X[0] + point0.dx * step; Z[1] = Z[0] + point0.dz * step;
+  X[n - 1] = X[n] - point3.dx * step; Z[n - 1] = Z[n] - point3.dz * step;
+  for (let r = 0; r < rounds; r++) {
+    for (let k = 2; k < n - 1; k++) {
+      X[k] += 0.5 * ((X[k - 1] + X[k + 1]) / 2 - X[k]);
+      Z[k] += 0.5 * ((Z[k - 1] + Z[k + 1]) / 2 - Z[k]);
+    }
+  }
+  return Array.from(X, (x, k) => ({ x, z: Z[k] }));
+}
+
+// Point and direction s metres along a curve
+const curvePoint = (c, s, out) => linePoint(c, s, 0, out);
+
+// Where curve c meets those of vehicles from other lanes across the same junction, closer than two vehicles can pass:
+// [{ c (the other), from, to (m along c), otherFrom, otherTo, merges (into the same lane) }]
+const TOUCH = 2.35;
+function conflicts(c) {
+  if (c.meets) return c.meets;
+  c.meets = [];
+  const n = Math.floor(c.len) + 1, X = new Float64Array(n), Z = new Float64Array(n); // c, every metre
+  for (let s = 0; s < n; s++) { linePoint(c, s, 0, point); X[s] = point.x; Z[s] = point.z; }
+  for (const e of c.node.in) {
+    for (const m of e.moves) {
+      m.out.forEach((j, i) => {
+        if (j < 0 || (e === c.edge && i === c.lane)) return;
+        const o = m.curves[i * 8 + j];
+        if (o.minX > c.maxX + TOUCH || o.maxX < c.minX - TOUCH || o.minZ > c.maxZ + TOUCH || o.maxZ < c.minZ - TOUCH) return;
+        let from = Infinity, to = -Infinity, otherFrom = Infinity, otherTo = -Infinity;
+        for (let k = 0; k + 1 < o.n; k++) {
+          const ax = o.x[k], az = o.z[k], l = o.s[k + 1] - o.s[k], ux = (o.x[k + 1] - ax) / l, uz = (o.z[k + 1] - az) / l;
+          for (let s = 0; s < n; s++) {
+            const px = X[s] - ax, pz = Z[s] - az, t = px * ux + pz * uz;
+            if (t < -TOUCH || t > l + TOUCH) continue;
+            const u = t < 0 ? 0 : t > l ? l : t, ex = px - ux * u, ez = pz - uz * u;
+            if (ex * ex + ez * ez > TOUCH * TOUCH) continue;
+            if (s < from) from = s;
+            if (s > to) to = s;
+            if (o.s[k] + u < otherFrom) otherFrom = o.s[k] + u;
+            if (o.s[k] + u > otherTo) otherTo = o.s[k] + u;
           }
         }
-      }
-    }
-    return false;
-  }
-  const inTheWayOut = new Set();
-  for (const e of edges) {
-    if (!e.squeezed || !e.from.shape || !inTheWay(e)) continue;
-    while (e.len > 6 && inTheWay(e)) e.len = Math.max(5.5, e.len - 1);
-    if (inTheWay(e)) inTheWayOut.add(e); // even so
-  }
-  if (inTheWayOut.size) {
-    edges = edges.filter((e) => !inTheWayOut.has(e));
-    for (const e of edges) e.moves = e.moves.filter((m) => !inTheWayOut.has(m.to));
-  }
-
-  // 7. Keep the largest strongly connected set of edges so no vehicle can ever reach a dead end
-  const kept = largestComponent(edges, (e) => e.moves.map((m) => m.to));
-  const genShortKept = edges.filter((e) => e.general).length;
-  const genLost = edges.filter((e) => e.general && !kept.has(e));
-  edges = edges.filter((e) => kept.has(e));
-  // Roads kept clear of a road merging with them or forking off them that is gone now (too short, or no way on from it
-  // after all) get their stop lines placed again without it
-  const dropped = placed.filter((e) => e.live && !kept.has(e));
-  if (dropped.length) {
-    const redo = new Set();
-    for (const e of dropped) {
-      e.live = false;
-      redo.add(e.from).add(e.to);
-    }
-    computeArms(placed, redo);
-    for (const n of redo) if (n.general && !n.shape && bends(n)) n.shape = true;
-    for (const e of edges) if (redo.has(e.from) || redo.has(e.to)) place(e);
-  }
-  console.info(`[roads] centreline edges: ${genCreated} with clear lanes, ${genShortKept} long enough, ${genShortKept - genLost.length} connected`);
-  for (const e of edges) {
-    e.moves = e.moves.filter((m) => kept.has(m.to));
-    serveEveryLane(e);
-    // Lanes still leading nowhere (every curve out of them grazes a curb or obstacle): send them on to the nearest lane
-    // of the straightest move anyway, so every lane always has a way on
-    for (let i = 0; i < e.lanes.length; i++) {
-      if (!e.moves.length || e.moves.some((m) => m.out[i] >= 0)) continue;
-      const m = e.moves.find((q) => q.turn === 'S') || e.moves[0];
-      m.out[i] = nearestLane(e, i, m.to);
+        if (from > to) return;
+        const merges = m.to === c.move.to && j === c.out;
+        if (merges) { to = c.len; otherTo = o.len; }
+        c.meets.push({ c: o, from, to, otherFrom, otherTo, merges });
+      });
     }
   }
-  edges.forEach((e, i) => (e.id = i));
-
-  for (const n of nodes) n.in = n.out = null;
-  for (const e of edges) {
-    (e.from.out || (e.from.out = [])).push(e);
-    (e.to.in || (e.to.in = [])).push(e);
-  }
-  nodes = nodes.filter((n) => n.in && n.out);
-  nodes.forEach((n, i) => (n.id = i));
-
-  // 8. Signalized intersections are exactly the ones with signal heads (street-details.js)
-  for (const s of signalIntersections) {
-    const n = nodes.find((m) => Math.abs(m.x - s.x) < 6 && Math.abs(m.z - s.z) < 6); // same tolerance as nodeAt
-    if (n) n.signal = true;
-  }
-
-  // 9. Sides & right of way at each node, for traffic.js. Its arms are its sides (one crosswalk and approach each): a
-  //    grid intersection keeps east 0, west 1, south 2, north 3, any other arm counts from 4. The arms of one road (on
-  //    opposite sides) form a group: vehicles of different groups never share the intersection box, and group 0 has
-  //    the right of way at unsignalised corners (and the avenue phase at signals): the avenue on the grid (north-south
-  //    arms 0, east-west 1), the widest road at a centreline junction.
-  computeArms(edges);
-  for (const n of nodes) sidesAndGroups(n);
-  for (const e of edges) {
-    e.inSide = e.inArm.side; // the side of e.to it arrives over
-    e.outSide = e.outArm.side; // the side of e.from it leaves over
-    e.axisIndex = e.inArm.group; // its right-of-way group at e.to
-    // lateral axis of its road, the same both ways (+x across north-south roads, +z across east-west ones)
-    const flip = e.rx < -1e-6 || (Math.abs(e.rx) <= 1e-6 && e.rz < 0);
-    e.clx = flip ? -e.rx : e.rx;
-    e.clz = flip ? -e.rz : e.rz;
-  }
-  for (const e of edges) {
-    e.opposite = e.to.in.find((o) => o !== e && o.axisIndex === e.axisIndex && o.dx * e.dx + o.dz * e.dz < -0.7) || null;
-  }
-
-  // Lane-to-lane curves are built on first use and cached
-  const curves = new Map();
-  function connector(e, i, f, j) {
-    const k = ((e.id * 8 + i) * 16384 + f.id) * 8 + j;
-    let c = curves.get(k);
-    if (!c) curves.set(k, (c = makeCurve(e, i, f, j)));
-    return c;
-  }
-
-  const isRoadClear = (x, z, clear = 0.15) => !blockedOnStreet(x, z, clear);
-  return { nodes, edges, paintEdges, connector, curvePoint, walkable, onSidewalk, isRoadClear };
+  return c.meets;
 }
 
 // The largest strongly connected set of `list` (a Set), going on from item e to the items next(e)
@@ -1116,68 +1355,4 @@ function largestComponent(list, next) {
   return new Set(list.filter((_, i) => comp[i] === best));
 }
 
-// Cubic Bézier from the end of lane i on edge e to the start of lane j on edge f: a quarter-circle-like
-// arc around the corner for turns, an S-bend for straight lane shifts. Includes an arc-length table and
-// the sharpest curvature along it (1 / tightest radius).
-function makeCurve(e, i, f, j) {
-  const x0 = e.sx + e.dx * e.len + e.rx * e.lanes[i];
-  const z0 = e.sz + e.dz * e.len + e.rz * e.lanes[i];
-  const x3 = f.sx + f.rx * f.lanes[j];
-  const z3 = f.sz + f.rz * f.lanes[j];
-  const cross = e.dx * f.dz - e.dz * f.dx;
-  let k0;
-  let k3;
-  if (Math.abs(cross) < 0.5) {
-    k0 = k3 = Math.hypot(x3 - x0, z3 - z0) / 3;
-  } else {
-    const t = ((x3 - x0) * f.dz - (z3 - z0) * f.dx) / cross;
-    k0 = 0.552 * Math.abs(t);
-    k3 = 0.552 * Math.hypot(x3 - (x0 + e.dx * t), z3 - (z0 + e.dz * t));
-  }
-  const c = {
-    x0, z0, x3, z3,
-    x1: x0 + e.dx * k0, z1: z0 + e.dz * k0,
-    x2: x3 - f.dx * k3, z2: z3 - f.dz * k3,
-    lut: new Float32Array(17),
-    len: 0,
-    curv: 0
-  };
-  let px = x0;
-  let pz = z0;
-  for (let k = 0; k <= 16; k++) {
-    const t = k / 16;
-    const u = 1 - t;
-    const x = u * u * u * x0 + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * x3;
-    const z = u * u * u * z0 + 3 * u * u * t * c.z1 + 3 * u * t * t * c.z2 + t * t * t * z3;
-    c.len += Math.hypot(x - px, z - pz);
-    c.lut[k] = c.len;
-    px = x;
-    pz = z;
-    const dx = 3 * u * u * (c.x1 - x0) + 6 * u * t * (c.x2 - c.x1) + 3 * t * t * (x3 - c.x2);
-    const dz = 3 * u * u * (c.z1 - z0) + 6 * u * t * (c.z2 - c.z1) + 3 * t * t * (z3 - c.z2);
-    const ddx = 6 * u * (c.x2 - 2 * c.x1 + x0) + 6 * t * (x3 - 2 * c.x2 + c.x1);
-    const ddz = 6 * u * (c.z2 - 2 * c.z1 + z0) + 6 * t * (z3 - 2 * c.z2 + c.z1);
-    c.curv = Math.max(c.curv, Math.abs(dx * ddz - dz * ddx) / Math.max(1e-6, Math.hypot(dx, dz) ** 3));
-  }
-  return c;
-}
-
-// Position and unit tangent at arc length s along a curve
-function curvePoint(c, s, out) {
-  let k = 1;
-  while (k < 16 && c.lut[k] < s) k++;
-  const s0 = c.lut[k - 1];
-  const s1 = c.lut[k];
-  const t = (k - 1 + Math.min(1, Math.max(0, (s - s0) / (s1 - s0 || 1)))) / 16;
-  const u = 1 - t;
-  out.x = u * u * u * c.x0 + 3 * u * u * t * c.x1 + 3 * u * t * t * c.x2 + t * t * t * c.x3;
-  out.z = u * u * u * c.z0 + 3 * u * u * t * c.z1 + 3 * u * t * t * c.z2 + t * t * t * c.z3;
-  const dx = 3 * u * u * (c.x1 - c.x0) + 6 * u * t * (c.x2 - c.x1) + 3 * t * t * (c.x3 - c.x2);
-  const dz = 3 * u * u * (c.z1 - c.z0) + 6 * u * t * (c.z2 - c.z1) + 3 * t * t * (c.z3 - c.z2);
-  const l = Math.hypot(dx, dz) || 1;
-  out.dx = dx / l;
-  out.dz = dz / l;
-  return out;
-}
-
-export { buildRoadNetwork, CROSSWALK };
+export { buildRoadNetwork, CROSSWALK, SPEED_STEP, linePoint };
