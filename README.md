@@ -4,7 +4,7 @@
 
 Bahrain at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. All of Manama, Muharraq and its islands, Riffa, the race track at Sakhir, the Tree of Life and the King Fahd Causeway are there in full detail: streets, kerbs, coastline and about 70,000 buildings from open map data, with the landmarks modelled by hand. The rest of the country is around them in low detail, so from the air you can see all of it.
 
-This is a port of [Slop New York](https://github.com/mrdoob/slop-newyork) ([play the original](https://mrdoob.github.io/slop-newyork/)). [BAHRAIN.md](BAHRAIN.md) describes the port: what is done, what comes next, and how the map is made.
+This is a port of [Slop New York](https://github.com/mrdoob/slop-newyork) ([play the original](https://mrdoob.github.io/slop-newyork/)). [BAHRAIN.md](BAHRAIN.md) explains how the map is made, how to correct it, and what in it is estimated.
 
 ## Run it
 

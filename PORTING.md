@@ -1,7 +1,7 @@
 # Porting to another city
 
 > This guide is about the original, [Slop New York](https://github.com/mrdoob/slop-newyork), and names its modules. This
-> repository is one such port: [BAHRAIN.md](BAHRAIN.md) tells how each step was done here. Its generator,
+> repository is one such port: [BAHRAIN.md](BAHRAIN.md) explains how its map is made. Its generator,
 > `tools/build-bahrain.py`, needs no street grid and no city survey, only open data that exists for every country, so it
 > may be the easier starting point for your own city. The New York data tools (`tools/geo-*.mjs`, `build-geodata.mjs`,
 > `build-buildings.py`, `build-trees.py`, `build-subway-entrances.mjs`) are still in `tools/`.
