@@ -148,8 +148,8 @@ link for each. They are the best place to start.
 - **Traffic and people** are only in the area the player is in, and cars turn back at its border. Many lanes of Old Muharraq
   are too narrow for traffic; one can walk there.
 - **Marassi:** satellite images of October 2026 show the northern lagoon closed by a bank. The map has it open.
-- **Speed:** 119 frames a second on a Mac with an Apple chip and a 120 Hz screen, 60 on an iPhone 17. No other phone has been
-  measured.
+- **Speed:** 119 frames a second on a Mac with an Apple chip and a 120 Hz screen, 60 on an iPhone 17, just under 30 on an
+  Android phone with an older chip (Adreno 6xx).
 - **Use:** the heights of GlobalBuildingAtlas are listed as CC BY-NC 4.0, so this build of the map is for non-commercial use.
   `fetch-bahrain.py --no-atlas` does without them, less accurately.
 
