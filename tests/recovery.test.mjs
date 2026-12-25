@@ -28,6 +28,17 @@ test('a page killed while loading or in its first minute is noticed at the next 
   assert.equal(tab.visit().begin(), 'playing', 'the browser starts it again at once');
 });
 
+test('a visit that ended without a word left behind how it was going', () => {
+  const p = phone(), tab = p.tab(), first = tab.visit();
+  first.about = () => ({ area: 'riffa', level: 3, seconds: 41, phase: 'nonsense' });
+  first.begin();
+  assert.equal(first.last, null);
+  first.playing();
+  const next = tab.visit();
+  assert.equal(next.begin(), 'playing');
+  assert.deepEqual([next.last.area, next.last.level, next.last.seconds], ['riffa', 3, 41]);
+});
+
 test('good visits, clean ends and the background leave nothing behind', () => {
   const p = phone(), tab = p.tab();
   const good = tab.visit();

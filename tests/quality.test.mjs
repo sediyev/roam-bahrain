@@ -128,6 +128,19 @@ test('low power mode, which halves the frames of an idle phone, is not slowness'
   assert.equal(g.limited, 0, 'and its end is noticed');
 });
 
+test('a phone starts simple and gets more detail once it has got over the start, a step every six seconds at most', () => {
+  // (as an iPhone 17 told: 5 ms of script, 6.9 ms of GPU)
+  const g = steer(phone), changes = [], tell = g.onChange;
+  g.onChange = (state, why) => { changes.push(state.level); tell(state, why); };
+  assert.equal(g.state.level, 0);
+  const device = { fixed: 3, pixel: 2.5, script: 5 };
+  play(g, device, 5);
+  assert.equal(changes.length, 0, 'nothing in the first seconds');
+  play(g, device, 85, 5000);
+  assert.ok(g.state.level >= 1 && g.state.resolution >= 1.25, JSON.stringify(g.state));
+  assert.ok(changes.length <= 14, `${changes.length} changes in 90 s`);
+});
+
 test('single stutters, a hidden tab and a pause change nothing', () => {
   const start = { resolution: 1.8, level: 2 }, device = { fixed: 1, pixel: 2.2, script: 4 };
   const g = steer(phone, 'auto', start);
@@ -174,7 +187,7 @@ test('a few frames behind the loading screen tell where to start', () => {
     return { ...q.governor.state, fits: fixed + pixel * q.governor.state.resolution ** 2, range: q.range };
   };
   const fast = start(1, 1.5);
-  assert.deepEqual([fast.resolution, fast.half, fast.level], [1.8, false, 1]);
+  assert.deepEqual([fast.resolution, fast.half, fast.level], [1.8, false, 0]);
   const middling = start(3, 4);
   assert.ok(middling.resolution > 1.1 && middling.resolution < 1.6 && middling.fits < 11, JSON.stringify(middling));
   const slow = start(12, 9);
@@ -182,7 +195,7 @@ test('a few frames behind the loading screen tell where to start', () => {
   assert.equal(start(1, 1.5, 25).level, 0, 'its script is slow: less to do');
   const q = createQuality(env, { dpr: 3 });
   q.measured([]);
-  assert.deepEqual(q.governor.state, { resolution: 1.25, level: 1, half: false }, 'nothing measured: as planned');
+  assert.deepEqual(q.governor.state, { resolution: 1.25, level: 0, half: false }, 'nothing measured: as planned');
 });
 
 test('choice and experience are kept, broken storage is no obstacle', () => {
@@ -213,9 +226,9 @@ test('every breakdown makes the next start more careful, down to a floor', () =>
     assert.ok(cost <= last && range.min <= range.start && range.start <= range.max);
     if (i && i < 4) assert.ok(cost < last || i > 2);
     last = cost;
-    memory.brokeDown({ now });
+    memory.brokeDown(now);
   }
   assert.equal(createQuality(env, { storage, dpr: 3, now }).governor.state.level, 0);
-  assert.equal(createQuality(env, { storage, dpr: 3, now: now + 4 * 86400000 }).governor.state.level, 1, 'forgotten after some days');
+  assert.equal(createQuality(env, { storage, dpr: 3, now: now + 4 * 86400000 }).governor.state.resolution, 1.25, 'forgotten after some days');
   assert.equal(careful(rangeOf(desktop), 1).level, FULL - 1);
 });

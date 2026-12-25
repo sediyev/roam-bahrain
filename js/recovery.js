@@ -25,6 +25,8 @@ class VisitGuard {
     this.phase = null; // 'loading', 'playing' or null: nothing to note any more
     this.played = 0;
     this.beatAt = 0;
+    this.about = null; // () => { what is worth knowing of this visit, should it be the last sign of it }
+    this.last = null; // the note of the visit before, if that broke down
   }
 
   read() {
@@ -40,13 +42,14 @@ class VisitGuard {
 
   note() {
     this.beatAt = this.now();
-    this.write({ tab: this.id, phase: this.phase, at: this.beatAt });
+    this.write({ ...this.about?.(), tab: this.id, phase: this.phase, at: this.beatAt });
   }
 
   /** Starts the note of this visit. Returns where the last one broke down: 'loading', 'playing' or null. */
   begin() {
     const last = this.read(), age = last ? this.now() - last.at : 0;
     const broke = last && age < FORGOTTEN_AFTER && (last.tab === this.id || age > DEAD_AFTER) ? last.phase : null;
+    this.last = broke ? last : null;
     this.phase = 'loading';
     this.note();
     return broke;

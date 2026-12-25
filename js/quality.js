@@ -65,11 +65,12 @@ function rangeOf(device, choice = 'auto', dpr = 3) {
   const phone = device.kind === 'phone', canvas = Math.min(dpr, phone ? 2.5 : 2);
   const range = {
     ...(phone ? { floor: 0.8, min: 1, good: 1.25, start: 1.25, max: 1.8 } : { floor: 0.65, min: 0.8, good: 1, start: 1, max: 1.5 }),
-    low: 0, level: device.weak ? 0 : 1, high: 2, cap: true, patience: 2, dpr: canvas
+    low: 0, level: 0, high: 2, cap: true, // (more detail comes once it has got over the start)
+    patience: 2, dpr: canvas
   };
   if (device.weak) range.start = range.min;
   if (choice === 'fast') Object.assign(range, { floor: range.floor * 0.85, min: range.floor, good: range.min, start: range.min, max: range.good, level: 0, high: 1 });
-  if (choice === 'sharp') Object.assign(range, { floor: range.min, min: range.good, good: range.max * 0.85, start: range.max * 0.85, level: 1 });
+  if (choice === 'sharp') Object.assign(range, { floor: range.min, min: range.good, good: range.max * 0.85, start: range.max * 0.85 });
   for (const key of ['floor', 'min', 'good', 'start', 'max']) range[key] = Math.min(range[key], canvas); // (an old screen)
   return range;
 }
@@ -90,7 +91,7 @@ const GAP = 250; // ms: longer than this between two frames is no frame but a pa
 const WINDOW = 1000; // ms of frames judged together
 const LEAST = 8; // of them
 const SETTLE = 600; // ms after a change until its frames count
-const HURRY = 9000; // ms after the start in which a phone looks for its level in quick steps
+const HURRY = 9000; // ms after the start in which a phone that is too slow finds its level in quick steps
 const WARMING = 1500; // ms after the start until frames count: the browser is still compiling the script
 const UP_WAIT = 6000, UP_WAIT_MOST = 240000; // ms of good frames before a step up; doubles with every step that failed
 const REGRET = 12000; // ms in which a step up can turn out to have been one too many
@@ -236,10 +237,10 @@ class Governor {
     }
     this.good += length;
     this.stats.verdict = 'fine';
-    const wait = hurry ? WINDOW : this.upWait;
+    // (never in a hurry: right after the start a phone holds the most memory)
     // Clocks follow the load: a GPU half asleep takes its time. A load over the first threshold may still have room, so
     // that is tried too, but rarely
-    if (late < 0.05 && this.good >= wait && (load < 0.62 || (load < 0.8 && this.good >= 5 * this.upWait))) this.up(now, { load, cpu, target });
+    if (late < 0.05 && this.good >= this.upWait && (load < 0.62 || (load < 0.8 && this.good >= 5 * this.upWait))) this.up(now, { load, cpu, target });
   }
 
   change(patch, why) {
@@ -293,29 +294,25 @@ class Governor {
 // What is kept between visits
 // ---------------------------------------------------------------------------------------------------------------------
 const KEY = 'bahrain-quality-2'; // (what the first one learned came from a start that broke down by itself)
-const LEARNED_DAYS = 30, CAUTION_DAYS = 3, HEAVY_DAYS = 14;
+const LEARNED_DAYS = 30, CAUTION_DAYS = 3;
 const DAY = 86400000;
 
 /**
  * The player's choice and what was learned about this device, in `storage` (localStorage or alike, may be missing or
- * throw). `caution`: how many times in a row the page broke down, which keeps the level lower for a few days. `heavy`: how
- * many simplifications of the build (thrift.js) it took to get through the start; good visits don't take them back, or
- * every other start would fail.
+ * throw). `caution`: how many times in a row the page broke down, which keeps the level lower for a few days.
  */
 class Memory {
   constructor(storage, now = Date.now()) {
     this.storage = storage;
     this.data = {};
     try { this.data = JSON.parse(storage?.getItem(KEY)) || {}; } catch { /* unreadable: start afresh */ }
-    const { learned, caution, heavy } = this.data;
-    if (heavy && !(now - heavy.at < HEAVY_DAYS * DAY)) delete this.data.heavy;
+    const { learned, caution } = this.data;
     if (learned && !(now - learned.at < LEARNED_DAYS * DAY)) delete this.data.learned;
     if (caution && !(now - caution.at < CAUTION_DAYS * DAY)) delete this.data.caution;
   }
 
   get choice() { return CHOICES.includes(this.data.choice) ? this.data.choice : 'auto'; }
   get caution() { return this.data.caution?.times || 0; }
-  get heavy() { return Math.max(this.data.heavy?.times || 0, this.caution - 1); }
   // What this device settled on last time with the same choice
   learned(choice) { return this.data.learned?.choice === choice ? this.data.learned.state : null; }
 
@@ -329,9 +326,8 @@ class Memory {
     if (this.caution) this.save({ caution: { times: this.caution - 1, at: now } });
   }
 
-  brokeDown({ loading = false, now = Date.now() } = {}) {
-    const heavy = loading ? { times: Math.min(2, this.heavy + 1), at: now } : this.data.heavy;
-    this.save({ caution: { times: Math.min(3, this.caution + 1), at: now }, learned: undefined, heavy });
+  brokeDown(now = Date.now()) {
+    this.save({ caution: { times: Math.min(3, this.caution + 1), at: now }, learned: undefined });
   }
 }
 

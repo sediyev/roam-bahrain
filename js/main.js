@@ -111,44 +111,60 @@ async function initApp() {
   const visit = new VisitGuard({ local: attempt(() => localStorage), session: attempt(() => sessionStorage) });
   const brokeDown = visit.begin();
   if (brokeDown && touchDevice) {
-    quality.memory.brokeDown({ loading: true }); // (or in its first minute)
+    quality.memory.brokeDown();
     quality.begin();
   }
-  thrift.level = thriftFor(quality.device, quality.memory.heavy);
+  thrift.level = thriftFor(quality.device, new URLSearchParams(location.search).get('thrift'));
   if (thrift.level) console.info(`[thrift] level ${thrift.level}`);
   let stopped = false, playing = false, renderer = null;
+  // Start-up phase timings (logged once as "[init] ...") to keep load-time regressions traceable
+  const initTimings = [];
+  let initMark = performance.now();
+  const markInit = (label) => {
+    const now = performance.now();
+    initTimings.push(`${label} ${Math.round(now - initMark)}ms`);
+    initMark = now;
+  };
+  // How this visit goes, for reports of it: also of one that ends without a word, which the next visit makes
+  const standing = () => ({
+    level: thrift.level, quality: quality.level.id, area: AREA.id, seconds: performance.now() / 1000,
+    memory: (renderer?.info?.memory?.total || 0) / 1e6, start: initTimings.join(', ').replace(/ms/g, '')
+  });
+  visit.about = standing;
   // What is told of a breakdown (js/crash-report.js)
   const tell = (kind, cause, more) => sendReport({
     kind, cause, device: `${quality.device.kind}${quality.device.weak ? ', weak' : ''}`, gpu: `${adapter.info?.vendor || '?'} ${adapter.info?.architecture || ''}`,
-    level: thrift.level, quality: quality.level.id, ...more
+    ...standing(), ...more
   });
-  if (brokeDown) tell('vanished', `The last visit ended without a word while ${brokeDown}`);
+  if (brokeDown) {
+    const { level, quality: picture, area, seconds, memory, start = '' } = visit.last;
+    tell('vanished', `The last visit ended without a word while ${brokeDown}`, { level, quality: picture, area, seconds, memory, start });
+  }
   // The city cannot go on: say so, over whatever is shown, and offer a fresh start. A phone that gives up while loading
-  // gets it unasked, as long as there is something simpler to try. `cause`: what the browser says, for whoever is to help
+  // gets it unasked, twice, each time with a simpler picture. `cause`: what the browser says, for whoever is to help
   function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics', cause = '', error = null } = {}) {
     if (stopped) return;
     stopped = true;
-    const early = visit.phase !== null; // loading, or in the first minute
     visit.end();
     attempt(savePlace);
     const again = () => {
-      if (careful) quality.memory.brokeDown({ loading: early });
+      if (careful) quality.memory.brokeDown();
       location.reload();
     };
     const { info } = adapter, seconds = Math.round(performance.now() / 1000);
     const report = troubles(attempt(() => sessionStorage), [cause || title,
       `${playing ? 'playing' : `at "${loadingStatus?.textContent || 'start'}"`}, after ${seconds} s, level ${thrift.level}/${quality.level.id}`,
       `${info?.vendor || '?'} ${info?.architecture || ''}, graphics memory ${Math.round((renderer?.info?.memory?.total || 0) / 1e6)} MB`].join('; '));
-    const unasked = careful && !playing && touchDevice && thrift.level < 3 && !document.hidden;
+    const unasked = careful && !playing && touchDevice && quality.memory.caution < 2 && !document.hidden;
     const told = tell(unasked ? 'restarted' : 'stopped', cause || title, {
-      error, stage: playing ? 'playing' : loadingStatus?.textContent || 'start', seconds, area: AREA.id, memory: (renderer?.info?.memory?.total || 0) / 1e6
+      error, stage: playing ? 'playing' : loadingStatus?.textContent || 'start'
     });
     if (unasked) {
       if (loadingStatus) loadingStatus.textContent = 'That was too much for this device. Starting again with simpler graphics...';
       setTimeout(again, 2500);
       return;
     }
-    showStop({ title, lead, lines: told ? [TOLD] : [], report, actions: [[careful && thrift.level >= 3 ? 'Try again' : label, again]] });
+    showStop({ title, lead, lines: told ? [TOLD] : [], report, actions: [[careful && quality.memory.caution >= 2 ? 'Try again' : label, again]] });
   }
   let savePlace = () => {}; // (once there is a player)
   const gpuIdle = () => Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
@@ -182,15 +198,6 @@ async function initApp() {
     };
     return lighting;
   }
-
-  // Start-up phase timings (logged once as "[init] ...") to keep load-time regressions traceable
-  let initTimings = [];
-  let initMark = performance.now();
-  const markInit = (label) => {
-    const now = performance.now();
-    initTimings.push(`${label} ${Math.round(now - initMark)}ms`);
-    initMark = now;
-  };
 
   await renderer.init();
   if (!renderer.backend.isWebGPUBackend) {
@@ -347,7 +354,7 @@ async function initApp() {
   // 5. The way from the scene to the canvas (post-processing.js): ambient occlusion, FSR 1 upscaling, bloom and filmic
   //    toning, at the level and the resolution quality.js finds for this device
   await showLoadingStage('Setting up visual effects, map and interface...', 'ui');
-  const renderPath = createRenderPath(renderer, scene, cameraSystem.camera, { occlusion: quality.level.ao || !touchDevice });
+  const renderPath = createRenderPath(renderer, scene, cameraSystem.camera, { occlusion: thrift.occlusion && (quality.level.ao || !touchDevice) });
   const { scenePass, sceneMRT, colorGrade } = renderPath;
 
   // The size of the canvas's place on the page. The camera follows it at once; the pixels, which mean new textures, wait
@@ -1034,13 +1041,14 @@ async function initApp() {
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
     raiseView(cameraSystem.camera, controllerManager.getActiveEntity().position); // everything below is drawn on the hills
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position, cameraSystem.camera); // the warm-up frame draws every chunk
+    const warming = !warmedUp && thrift.shadows; // (see below)
+    if (!warming) updateSceneCulling(cameraSystem.camera.position, cameraSystem.camera); // the warm-up frame draws every chunk
 
     // Render frame via TSL RenderPipeline (ambient occlusion and bloom)
     applyQuality();
-    if (!warmedUp) {
+    if (warming) {
       // First frame = pipeline warm-up behind the loading screen, for what precompileShaders() can't reach (the shadow
-      // map passes): with frustum culling off, every visible material's pipelines compile now instead of stalling the
+      // map passes; where there are none, nothing is left to do and what is out of view need not be loaded yet): with frustum culling off, every visible material's pipelines compile now instead of stalling the
       // first time the camera turns towards it (one chunk / shadow stand-in per shared pipeline is enough)
       const culled = [];
       const pipelines = new Set();
@@ -1070,7 +1078,6 @@ async function initApp() {
       gpuIdle().then(findResolution).then(() => {
         markInit('gpu');
         console.log(`[init] ${initTimings.join(', ')}`);
-        initTimings = null;
         setLoadingProgress(1);
         if (loadingOverlay) loadingOverlay.classList.add('hidden');
         audioSystem.ready = true;
@@ -1157,7 +1164,7 @@ async function initApp() {
 
   // ?debug: what the frames take, to read out or to copy
   const readout = new URLSearchParams(location.search).has('debug')
-    ? (await import('./readout.js')).createReadout({ quality, renderer, renderPath, brokeDown, adapter, scene }) : null;
+    ? (await import('./readout.js')).createReadout({ quality, renderer, renderPath, brokeDown, adapter, scene, thrift, initTimings }) : null;
 
   let failures = 0, lastDrawn = 0, lastRemembered = 0;
   renderer.setAnimationLoop((now) => {
