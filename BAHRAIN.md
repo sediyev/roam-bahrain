@@ -213,8 +213,12 @@ them are low detail.
   sticks for walking and flying; everything else in a menu sheet. The map has pinch, inertia and "Go here".
 - **Picture** (`js/quality.js`): the resolution of the scene and the amount of detail follow the measured frame time. Auto,
   Fast or Sharp in the menu, or `?quality=fast` in the address.
-- **Trouble** (`js/recovery.js`): a message with a restart when the graphics stop, simpler graphics after a visit that broke
-  off, advice where WebGPU is missing (iPhones need iOS 26).
+- **The start** (`js/thrift.js`) is the hardest moment for a phone, because its driver translates every shader then. Phones get
+  shorter shaders (dark car windows, no goods in the shops) and a few at a time. A phone that gives up all the same starts
+  again by itself, up to twice: first without smoothed edges and small things on the roofs, then without shadows. What it took
+  is remembered for two weeks.
+- **Trouble** (`js/recovery.js`): a message with a restart and the technical details to copy when the graphics stop, advice
+  where WebGPU is missing (iPhones need iOS 26).
 - **Numbers from a device:** add `?debug` to the address; a tap copies them.
 
 ### Phase 4: All of Manama, then Muharraq
@@ -230,7 +234,7 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 454 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 459 pass.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to

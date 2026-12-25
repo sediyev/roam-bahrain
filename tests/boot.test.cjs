@@ -42,3 +42,14 @@ test('native module entry and imports share canonical preloaded URLs on GitHub P
     }
   }
 });
+
+test('the shaders made behind the loading screen are the ones the frames ask for', () => {
+  // three.js's compileAsync() takes over whether there is a depth buffer from the renderer, not from the render target:
+  // with the canvas's `depth: false` it made pipelines nothing could use, and the first frame compiled all of them again
+  // at once, which phones did not survive
+  const main = readFileSync(join(__dirname, '../js/main.js'), 'utf8');
+  const compile = main.slice(main.indexOf('async function precompileShaders()'), main.indexOf('await precompileShaders();'));
+  assert.match(main, /new THREE\.WebGPURenderer\(\{[^}]*depth: false/);
+  const on = compile.indexOf('renderer.depth = true;'), jobs = compile.indexOf('await Promise.all('), off = compile.indexOf('renderer.depth = false;');
+  assert.ok(on > 0 && on < jobs && jobs < off, 'depth is on while they are made, and off again after');
+});

@@ -454,6 +454,7 @@ test('road paint keeps the colour of its vertices and fades out before its chunk
 
   const { createRoadPaintMaterial } = loadModule(readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8'), {
     imports: {
+      './thrift.js': { thrift: { lightShaders: false }, thriftyCanvas: (canvas) => canvas },
       'three/webgpu': orInert({ MeshStandardNodeMaterial: class { constructor(o) { Object.assign(this, o); } } }),
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),

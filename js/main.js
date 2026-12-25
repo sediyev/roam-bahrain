@@ -7,6 +7,7 @@ import { buildCountry } from './country.js';
 import { buildCityBlocks } from './buildings.js';
 import { buildLandmarks } from './landmarks.js';
 import { buildMarassi } from './marassi.js';
+import { thrift, thriftFor, leaveOutSmallThings } from './thrift.js';
 import { buildStreetDetails } from './street-details.js';
 import { buildRoadNetwork } from './road-network.js';
 import { createTrafficSystem } from './traffic.js';
@@ -23,7 +24,7 @@ import { BahrainMapSystem } from './bahrain-map.js';
 import { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads } from './scene-culling.js';
 import { CityAudioSystem } from './audio-system.js';
 import { createQuality } from './quality.js';
-import { VisitGuard, showNote, showNoWebGPU, showStop } from './recovery.js';
+import { VisitGuard, showNote, showNoWebGPU, showStop, troubles } from './recovery.js';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -101,34 +102,49 @@ async function initApp() {
   const visit = new VisitGuard({ local: attempt(() => localStorage), session: attempt(() => sessionStorage) });
   const brokeDown = visit.begin();
   if (brokeDown && touchDevice) {
-    quality.memory.brokeDown();
+    quality.memory.brokeDown({ loading: true }); // (or in its first minute)
     quality.begin();
   }
-  let stopped = false;
-  // The city cannot go on: say so, over whatever is shown, and offer a fresh start
-  function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics' } = {}) {
+  thrift.level = thriftFor(quality.device, quality.memory.heavy);
+  if (thrift.level) console.info(`[thrift] level ${thrift.level}`);
+  let stopped = false, playing = false, renderer = null;
+  // The city cannot go on: say so, over whatever is shown, and offer a fresh start. A phone that gives up while loading
+  // gets it unasked, as long as there is something simpler to try. `cause`: what the browser says, for whoever is to help
+  function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics', cause = '' } = {}) {
     if (stopped) return;
     stopped = true;
+    const early = visit.phase !== null; // loading, or in the first minute
     visit.end();
     attempt(savePlace);
-    showStop({ title, lead, actions: [[label, () => {
-      if (careful) quality.memory.brokeDown();
+    const again = () => {
+      if (careful) quality.memory.brokeDown({ loading: early });
       location.reload();
-    }]] });
+    };
+    const { info } = adapter, seconds = Math.round(performance.now() / 1000);
+    const report = troubles(attempt(() => sessionStorage), [cause || title,
+      `${playing ? 'playing' : `at "${loadingStatus?.textContent || 'start'}"`}, after ${seconds} s, level ${thrift.level}/${quality.level.id}`,
+      `${info?.vendor || '?'} ${info?.architecture || ''}, graphics memory ${Math.round((renderer?.info?.memory?.total || 0) / 1e6)} MB`].join('; '));
+    if (careful && !playing && touchDevice && thrift.level < 3 && !document.hidden) {
+      if (loadingStatus) loadingStatus.textContent = 'That was too much for this device. Starting again with simpler graphics...';
+      setTimeout(again, 2500);
+      return;
+    }
+    showStop({ title, lead, report, actions: [[careful && thrift.level >= 3 ? 'Try again' : label, again]] });
   }
   let savePlace = () => {}; // (once there is a player)
+  const gpuIdle = () => Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
 
   // 1. Initialize Three.js WebGPURenderer with 32-bit float reversedDepthBuffer.
   // Firefox WebGL2 incurs a heavy renderbufferStorageMultisample + blitFramebuffer stall
   // on multisampled floating-point MRT post-processing render targets, so disable MSAA on Firefox.
   const isFirefox = typeof navigator !== 'undefined' && /Firefox\//.test(navigator.userAgent);
-  const renderer = new THREE.WebGPURenderer({
-    antialias: !isFirefox,
+  renderer = new THREE.WebGPURenderer({
+    antialias: !isFirefox && thrift.smoothEdges,
     powerPreference: 'high-performance',
     reversedDepthBuffer: true,
     depth: false // the canvas only gets the finished picture; the scene pass has a depth buffer of its own
   });
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = thrift.shadows;
   renderer.lighting = createLighting();
   // The canvas fills its container by its style; how many pixels it has is settled below (applySize)
   Object.assign(renderer.domElement.style, { display: 'block', width: '100%', height: '100%' });
@@ -170,7 +186,8 @@ async function initApp() {
     // Phones take the graphics back from a page in the background: that is no reason to draw less
     const away = document.hidden || performance.now() - shownAt < 3000;
     stopWith('The graphics stopped', away ? 'Your device took them back while the page was in the background. Your place is saved.'
-      : 'This device could not keep up or ran out of memory. Your place is saved.', away ? { careful: false, label: 'Go on' } : {});
+      : 'This device could not keep up or ran out of memory. Your place is saved.',
+      { cause: `device lost (${info.reason || 'unknown'}): ${info.message || 'no message'}`, ...(away && { careful: false, label: 'Go on' }) });
   };
   // (three.js keeps quiet about a device that was destroyed, supposing the page did it; this one never does)
   renderer.backend.device.lost.then(({ reason, message }) => {
@@ -178,7 +195,7 @@ async function initApp() {
   });
   renderer.onError = (info) => {
     reportError(info);
-    if (info.type === 'GPUOutOfMemoryError') stopWith('Out of graphics memory', 'The city did not fit into this device\'s memory. Your place is saved.');
+    if (info.type === 'GPUOutOfMemoryError') stopWith('Out of graphics memory', 'The city did not fit into this device\'s memory. Your place is saved.', { cause: `out of memory: ${info.message || ''}` });
   };
   // A page nobody sees neither draws nor simulates (the loop below), and goes on where it was
   let shownAt = -Infinity, resumed = false;
@@ -309,9 +326,11 @@ async function initApp() {
   const cullingRoots = ['CityGrid', 'CityBlocks', 'Landmarks', 'Marassi', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
     .map((name) => scene.getObjectByName(name))
     .filter(Boolean);
-  setupSceneCulling(scene, cullingRoots, lightingSystem.sunLight.shadow);
+  if (!thrift.smallThings) leaveOutSmallThings(scene);
+  if (!thrift.shadows) lightingSystem.sunLight.castShadow = false;
+  setupSceneCulling(scene, cullingRoots, thrift.shadows ? lightingSystem.sunLight.shadow : null);
   // On phones the city's vertices are kept once, by the GPU, instead of twice
-  const flushUploads = touchDevice ? releaseUploads(renderer, [...cullingRoots, scene.getObjectByName('ShadowProxies')]) : () => {};
+  const flushUploads = touchDevice ? releaseUploads(renderer, [...cullingRoots, scene.getObjectByName('ShadowProxies')].filter(Boolean)) : () => {};
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -768,7 +787,6 @@ async function initApp() {
 
   // Compile shaders behind the loading screen. Overlapping compileAsync() jobs keep compilation moving
   // while individual jobs yield to the browser.
-  const COMPILE_POOL = 16;
   const nextTask = () => (globalThis.scheduler?.yield ? globalThis.scheduler.yield() : new Promise((resolve) => setTimeout(resolve, 0)));
   async function precompileShaders() {
     await showLoadingStage('Preparing bloom...', 'postFX');
@@ -815,6 +833,9 @@ async function initApp() {
     await showLoadingStage(`Compiling scene shaders... 0 / ${jobs.length} batches`, 'compile', false);
     renderer.setRenderTarget(scenePass.renderTarget);
     renderer.setMRT(sceneMRT);
+    // compileAsync() goes by this instead of by the render target, which does have a depth buffer: with the canvas's
+    // `false` every pipeline made here would be another than the frames ask for, and all would be compiled a second time
+    renderer.depth = true;
     const compile = async (object) => {
       // Each compile starts in a task of its own: compileAsync() keeps one precompilation state on the renderer,
       // which must not be mid-step for two of them in the same microtask checkpoint
@@ -831,12 +852,14 @@ async function initApp() {
       while (next < jobs.length) {
         const job = jobs[next++];
         for (const object of job) await compile(object);
+        if (touchDevice) await gpuIdle(); // what it was sent is worked off before it gets more
         done++;
         if (loadingStatus) loadingStatus.textContent = `Compiling scene shaders... ${done} / ${jobs.length} batches`;
         setStageProgress(done / jobs.length);
       }
     };
-    await Promise.all(Array.from({ length: COMPILE_POOL }, worker));
+    await Promise.all(Array.from({ length: thrift.compileAtOnce }, worker));
+    renderer.depth = false;
     renderer.setMRT(null);
     renderer.setRenderTarget(null);
     for (const o of culled) o.frustumCulled = true;
@@ -933,7 +956,7 @@ async function initApp() {
         visit.playing();
         quality.start();
         playing = true;
-        if (brokeDown && touchDevice) showNote('The last visit broke off, so this one starts with simpler graphics.');
+        if (touchDevice && quality.memory.caution) showNote('The last try broke off, so this one runs with simpler graphics.');
       });
     }
 
@@ -967,7 +990,6 @@ async function initApp() {
 
   // 7. Frame pacing. What a frame takes is measured by the GPU's own clock where the browser lets it be read, else by how
   //    long after the last command the GPU is done
-  const gpuIdle = () => Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
   const gpuTimer = renderer.backend.hasTimestamp ? new THREE.GPUTimer(renderer) : null;
   let timing = false; // one frame at a time
   function timedFrame(now) {
@@ -987,13 +1009,13 @@ async function initApp() {
     return { cpu, gpu };
   }
 
-  let playing = false, turn = null; // turn: what findResolution() waits for
-  // Behind the loading screen a phone draws a few frames at the least and at the most resolution, one after the other:
+  let turn = null; // what findResolution() waits for
+  // Behind the loading screen a phone draws a few frames at the least and at a good resolution, one after the other:
   // from what they take follows the resolution to start with
   async function findResolution() {
     if (!touchDevice || stopped || quality.known) return;
     const samples = [], until = performance.now() + 1500;
-    for (const resolution of [quality.range.min, quality.range.max]) {
+    for (const resolution of new Set([quality.range.min, quality.range.good])) {
       quality.governor.state.resolution = resolution;
       pending.size = true;
       for (let i = 0; i < 5 && !stopped && !document.hidden && performance.now() < until; i++) {
@@ -1041,7 +1063,7 @@ async function initApp() {
     } catch (error) {
       console.error(error);
       // One frame may fail and the next be right again
-      if (++failures > 2 || !warmedUp) stopWith('Something broke', 'The city stopped because of an error in the program. Your place is saved.');
+      if (++failures > 2 || !warmedUp) stopWith('Something broke', 'The city stopped because of an error in the program. Your place is saved.', { cause: String(error?.message || error) });
     }
   });
 }

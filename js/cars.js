@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { cityUniforms } from './tsl-materials.js';
+import { thrift } from './thrift.js';
 import {
   Fn,
   If,
@@ -2255,11 +2256,13 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const distance = positionView.z.negate();
       // (screen derivatives for the view ray, taken here for the glasshouse only: whole quads of it, except along its
       // edge with the body, where there is no glass)
-      const rayDerivatives = viewRayDerivatives(p);
       const cabinCol = vec3(0.02).toVar();
-      If(glass.greaterThan(0.004).and(distance.lessThan(45.0)), () => {
-        cabinCol.assign(mix(cabinInterior(spec, p, objectViewRay(rayDerivatives), interiorHash), vec3(0.02), smoothstep(35.0, 45.0, distance)));
-      });
+      if (!thrift.lightShaders) {
+        const rayDerivatives = viewRayDerivatives(p);
+        If(glass.greaterThan(0.004).and(distance.lessThan(45.0)), () => {
+          cabinCol.assign(mix(cabinInterior(spec, p, objectViewRay(rayDerivatives), interiorHash), vec3(0.02), smoothstep(35.0, 45.0, distance)));
+        });
+      }
       // Green-grey laminated glass; privacy glass behind the B-pillar on SUVs & minivans. Fresnel reflection takes
       // over towards grazing angles
       const tint = spec.privacyGlass

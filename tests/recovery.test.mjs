@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { VisitGuard, browserAdvice } from '../js/recovery.js';
+import { VisitGuard, browserAdvice, troubles } from '../js/recovery.js';
 
 const store = () => {
   const kept = new Map();
@@ -92,4 +92,13 @@ test('each browser without WebGPU gets advice that fits it', () => {
   assert.match(browserAdvice({ userAgent: 'Mozilla/5.0 (Linux; Android 14; K)', hasAPI: true }).lines[0], /no graphics chip/);
   const desktop = browserAdvice({ userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' });
   assert.ok(!desktop.copy && desktop.lines.length === 1);
+});
+
+test('what went wrong is told for every try, the last four', () => {
+  const session = store();
+  assert.equal(troubles(session, 'lost'), 'lost');
+  assert.equal(troubles(session, 'lost again'), '1. lost\n2. lost again');
+  for (const more of ['c', 'd', 'e']) troubles(session, more);
+  assert.equal(troubles(session, 'f'), '1. c\n2. d\n3. e\n4. f');
+  assert.equal(troubles(null, 'without storage'), 'without storage');
 });

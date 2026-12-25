@@ -213,7 +213,7 @@ test('every breakdown makes the next start more careful, down to a floor', () =>
     assert.ok(cost <= last && range.min <= range.start && range.start <= range.max);
     if (i && i < 4) assert.ok(cost < last || i > 2);
     last = cost;
-    memory.brokeDown(now);
+    memory.brokeDown({ now });
   }
   assert.equal(createQuality(env, { storage, dpr: 3, now }).governor.state.level, 0);
   assert.equal(createQuality(env, { storage, dpr: 3, now: now + 4 * 86400000 }).governor.state.level, 1, 'forgotten after some days');

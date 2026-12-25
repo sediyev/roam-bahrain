@@ -2,7 +2,7 @@
 // picture, and a note of visits that broke down, so that the next one starts more carefully instead of breaking the same
 // way. quality.js decides what "more carefully" means.
 
-const VISIT = 'bahrain-visit', TAB = 'bahrain-tab';
+const VISIT = 'bahrain-visit', TAB = 'bahrain-tab', TROUBLES = 'bahrain-troubles';
 const SAFE_AFTER = 60000; // ms of playing after which a visit counts as good
 const BEAT = 5000; // ms between two signs of life
 const DEAD_AFTER = 20000; // ms without one: another tab's visit is over
@@ -113,16 +113,34 @@ const element = (tag, props = {}, ...children) => {
   return el;
 };
 
-/** Fills the screen with a message: { title, lead?, lines?, actions: [[label, onClick]] }. Only one shows, the first. */
-function showStop({ title, lead, lines = [], actions = [] }) {
+/** Adds `text` to what went wrong in this tab before, and returns all of it (the last four), a line each. */
+function troubles(session, text) {
+  let list = [];
+  try { list = JSON.parse(session?.getItem(TROUBLES)) || []; } catch { /* unreadable */ }
+  list = [...list, text].slice(-4);
+  try { session?.setItem(TROUBLES, JSON.stringify(list)); } catch { /* storage may be disabled or full */ }
+  return list.map((line, i) => (list.length > 1 ? `${i + 1}. ${line}` : line)).join('\n');
+}
+
+/**
+ * Fills the screen with a message: { title, lead?, lines?, report?, actions: [[label, onClick]] }. Only one shows, the
+ * first. `report`: the technical side in small print, with a button to copy it.
+ */
+function showStop({ title, lead, lines = [], report = '', actions = [] }) {
   if (document.getElementById('stop-message')) return;
   const buttons = actions.map(([label, run], i) => {
     const button = element('button', { type: 'button', className: i ? 'stop-action' : 'stop-action stop-first', textContent: label });
     button.addEventListener('click', () => run(button));
     return button;
   });
+  if (report) {
+    const copy = element('button', { type: 'button', className: 'stop-action', textContent: 'Copy details' });
+    copy.addEventListener('click', () => copyText(copy, `${report}\n${navigator.userAgent}`, 'Details'));
+    buttons.push(copy);
+  }
   const box = element('div', { className: 'stop-box' }, element('h2', { id: 'stop-title', textContent: title }),
-    ...[lead, ...lines].filter(Boolean).map((text) => element('p', { textContent: text })), element('div', { className: 'stop-actions' }, ...buttons));
+    ...[lead, ...lines].filter(Boolean).map((text) => element('p', { textContent: text })),
+    ...(report ? [element('pre', { className: 'stop-report', textContent: report })] : []), element('div', { className: 'stop-actions' }, ...buttons));
   const message = element('div', { id: 'stop-message' }, box);
   message.setAttribute('role', 'alertdialog');
   message.setAttribute('aria-labelledby', 'stop-title');
@@ -140,15 +158,16 @@ function showNote(text, seconds = 8) {
   setTimeout(() => note.remove(), seconds * 1000 + 600);
 }
 
-async function copyLink(button) {
-  const url = location.href;
+const copyLink = (button) => copyText(button, location.href, 'Address of this page');
+
+async function copyText(button, text, name) {
   try {
-    await navigator.clipboard.writeText(url);
+    await navigator.clipboard.writeText(text);
     button.textContent = 'Copied';
   } catch {
-    // Browsers inside apps often forbid the clipboard: show the address, selected, to copy it by hand
-    const field = element('input', { className: 'stop-link', value: url, readOnly: true });
-    field.setAttribute('aria-label', 'Address of this page');
+    // Browsers inside apps often forbid the clipboard: show the text, selected, to copy it by hand
+    const field = element('input', { className: 'stop-link', value: text, readOnly: true });
+    field.setAttribute('aria-label', name);
     button.replaceWith(field);
     field.focus();
     field.select();
@@ -162,4 +181,4 @@ function showNoWebGPU() {
   showStop({ ...advice, actions: copy ? [['Copy link', copyLink]] : [] });
 }
 
-export { VisitGuard, browserAdvice, showStop, showNote, showNoWebGPU };
+export { VisitGuard, browserAdvice, showStop, showNote, showNoWebGPU, troubles };

@@ -183,7 +183,8 @@ const cars = load('cars.js', {
     'three/addons/geometries/LoftGeometry.js': { LoftGeometry: class {} },
     './tsl-materials.js': { cityUniforms: { uInteriorGlow: wrap([0.48]), uSkyHorizonColor: wrap([0.8, 0.75, 0.7]) } },
     './vehicles.js': { part: (g) => g, mirrorSection: (s) => s, roundedRectShape: () => ({}), roundedBox: () => ({}) },
-    './vehicle-graphics.js': graphics
+    './vehicle-graphics.js': graphics,
+    './thrift.js': { thrift: { lightShaders: false } }
   }
 });
 

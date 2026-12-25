@@ -2110,6 +2110,11 @@ body.touch-enabled .fullmap-modal .map-credits a { display: inline-block; paddin
 
 .stop-box h2 { margin-bottom: 10px; font-size: 21px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.2; }
 .stop-box p { margin-top: 8px; font-size: 15px; line-height: 1.45; color: var(--text-2); user-select: text; -webkit-user-select: text; }
+.stop-report {
+  max-height: 32vh; margin-top: 12px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: rgb(255 255 255 / 0.06);
+  font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: text; -webkit-user-select: text;
+}
 .stop-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
 .stop-actions:empty { display: none; }
 

@@ -59,6 +59,7 @@ import {
   specularColorBlended,
   specularF90
 } from 'three/tsl';
+import { thrift, thriftyCanvas } from './thrift.js';
 import { mulberry32 } from './random.js';
 import { roadMap, shoreMap, coastMap, KERB, LANES } from './ground-maps.js';
 import { drawSigns, SIGN_CELL, SIGN_ROWS, BOARDS, GOODS, SHOP_FRONT } from './shop-signs.js';
@@ -262,7 +263,7 @@ let _signAtlas;
 function signAtlas() {
   if (_signAtlas) return _signAtlas;
   const { canvas, spans } = drawSigns();
-  const map = new THREE.CanvasTexture(canvas);
+  const map = new THREE.CanvasTexture(thriftyCanvas(canvas));
   map.anisotropy = 8; // signs are mostly read along the street
   return (_signAtlas = { map, spans });
 }
@@ -270,7 +271,8 @@ function signAtlas() {
 // How much of a letter of `sign` covers the point at u (0..1 left to right) and v (0..1 down its cell). `across` and
 // `down`: what u and v change by from pixel to pixel, vec2s for screen x and y; the caller may be inside a branch.
 function signInk(sign, u, v, across, down) {
-  const { width, height, columns } = SIGN_CELL;
+  const { columns } = SIGN_CELL, share = thrift.lightShaders ? 0.5 : 1; // (thriftyCanvas)
+  const width = SIGN_CELL.width * share, height = SIGN_CELL.height * share;
   const cell = floor(sign.div(3).add(0.01)), row = floor(cell.div(columns).add(0.01));
   const at = vec2(cell.sub(row.mul(columns)).add(u.clamp(0, 1)).div(columns), float(1).sub(row.add(v.clamp(0, 1)).div(SIGN_ROWS)));
   const dx = vec2(across.x.div(columns), down.x.div(SIGN_ROWS)), dy = vec2(across.y.div(columns), down.y.div(SIGN_ROWS));
@@ -540,9 +542,11 @@ function storefront(wall, shop, y) {
         const average = mix(color(0x6e6353), color(0x86795c), choice);
         const inside = vec4(average, 0.06).toVar();
         const detail = float(1).sub(smoothstep(0.07, 0.24, max(fw.x, fw.y))).toVar();
-        If(detail.greaterThan(0.001), () => {
-          inside.assign(mix(inside, shopInterior(x, y, width, goods, open, choice, fw), detail));
-        });
+        if (!thrift.lightShaders) {
+          If(detail.greaterThan(0.001), () => {
+            inside.assign(mix(inside, shopInterior(x, y, width, goods, open, choice, fw), detail));
+          });
+        }
         const room = inside.rgb.mul(light);
         // Shops are lit by day as well as by night, so their stock still reads through the glass by day
         const power = kept.mul(max(glow, 0.7));

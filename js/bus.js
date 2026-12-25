@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { cityUniforms } from './tsl-materials.js';
+import { thrift } from './thrift.js';
 import {
   Fn,
   If,
@@ -769,7 +770,7 @@ function createLoftedBusMaterial() {
   // 6. Tinted window glass over the saloon, traced along the view ray (only where there is glass): lit from outside by
   // day (less so under the roof than the daylight through the far windows), glowing under its own lights at night
   const busHash = varying(vertexStage(fract(rawIdx.mul(0.618034).add(0.21))));
-  const saloon = Fn(() => {
+  const saloon = thrift.lightShaders ? vec4(0.03, 0.034, 0.038, 0) : Fn(() => {
     const derivatives = viewRayDerivatives(p);
     const c = vec4(0.0).toVar();
     If(glass.greaterThan(0.002), () => {

@@ -286,26 +286,30 @@ class Governor {
 // ---------------------------------------------------------------------------------------------------------------------
 // What is kept between visits
 // ---------------------------------------------------------------------------------------------------------------------
-const KEY = 'bahrain-quality';
-const LEARNED_DAYS = 30, CAUTION_DAYS = 3;
+const KEY = 'bahrain-quality-2'; // (what the first one learned came from a start that broke down by itself)
+const LEARNED_DAYS = 30, CAUTION_DAYS = 3, HEAVY_DAYS = 14;
 const DAY = 86400000;
 
 /**
  * The player's choice and what was learned about this device, in `storage` (localStorage or alike, may be missing or
- * throw). `caution`: how many times in a row the page broke down, which keeps the level lower for a few days.
+ * throw). `caution`: how many times in a row the page broke down, which keeps the level lower for a few days. `heavy`: how
+ * many simplifications of the build (thrift.js) it took to get through the start; good visits don't take them back, or
+ * every other start would fail.
  */
 class Memory {
   constructor(storage, now = Date.now()) {
     this.storage = storage;
     this.data = {};
     try { this.data = JSON.parse(storage?.getItem(KEY)) || {}; } catch { /* unreadable: start afresh */ }
-    const { learned, caution } = this.data;
+    const { learned, caution, heavy } = this.data;
+    if (heavy && !(now - heavy.at < HEAVY_DAYS * DAY)) delete this.data.heavy;
     if (learned && !(now - learned.at < LEARNED_DAYS * DAY)) delete this.data.learned;
     if (caution && !(now - caution.at < CAUTION_DAYS * DAY)) delete this.data.caution;
   }
 
   get choice() { return CHOICES.includes(this.data.choice) ? this.data.choice : 'auto'; }
   get caution() { return this.data.caution?.times || 0; }
+  get heavy() { return Math.max(this.data.heavy?.times || 0, this.caution - 1); }
   // What this device settled on last time with the same choice
   learned(choice) { return this.data.learned?.choice === choice ? this.data.learned.state : null; }
 
@@ -319,8 +323,9 @@ class Memory {
     if (this.caution) this.save({ caution: { times: this.caution - 1, at: now } });
   }
 
-  brokeDown(now = Date.now()) {
-    this.save({ caution: { times: Math.min(3, this.caution + 1), at: now }, learned: undefined });
+  brokeDown({ loading = false, now = Date.now() } = {}) {
+    const heavy = loading ? { times: Math.min(2, this.heavy + 1), at: now } : this.data.heavy;
+    this.save({ caution: { times: Math.min(3, this.caution + 1), at: now }, learned: undefined, heavy });
   }
 }
 
@@ -372,7 +377,7 @@ function createQuality(env, { storage, address = '', dpr = 1, onChange, now = Da
      */
     measured(samples) {
       const { range, governor: { state } } = this, at = (r) => samples.filter((s) => s.resolution === r);
-      const least = at(range.min), most = at(range.max);
+      const top = Math.max(range.min, ...samples.map((s) => s.resolution)), least = at(range.min), most = top > range.min ? at(top) : [];
       Object.assign(state, { resolution: range.start, level: range.level, half: false });
       if (!least.length) return;
       const typical = (list, key) => percentile(list.map((s) => s[key]), 0.4);
@@ -380,8 +385,8 @@ function createQuality(env, { storage, address = '', dpr = 1, onChange, now = Da
       const low = typical(least, 'gpu'), cpu = Math.min(...samples.map((s) => s.cpu));
       // The hurried frames run at full clocks and without a crowd, so only a part of the time is planned with
       const fits = (time) => {
-        if (!most.length || range.max - range.min < 0.05) return low <= time ? range.max : 0;
-        const perPixel = Math.max(0.1, (typical(most, 'gpu') - low) / (range.max ** 2 - range.min ** 2));
+        if (!most.length || top - range.min < 0.05) return low <= time ? range.max : 0;
+        const perPixel = Math.max(0.1, (typical(most, 'gpu') - low) / (top ** 2 - range.min ** 2));
         return Math.sqrt(Math.max(0, range.min ** 2 + (time - low) / perPixel));
       };
       let best = fits(FRAME * 0.6);
@@ -389,7 +394,8 @@ function createQuality(env, { storage, address = '', dpr = 1, onChange, now = Da
         state.half = true;
         best = fits(2 * FRAME * 0.6);
       } else if (best < range.min || cpu > FRAME) state.level = range.low;
-      state.resolution = clamp(best, state.half ? range.floor : range.min, range.max);
+      // (no more than was tried or is good enough: the rest comes step by step once the phone has got over the start)
+      state.resolution = clamp(best, state.half ? range.floor : range.min, Math.max(top, range.good));
     },
     /** The game begins: forget what was measured while it loaded. */
     start() {
