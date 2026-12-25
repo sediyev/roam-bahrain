@@ -1,6 +1,6 @@
 // Reads the packed files tools/build-bahrain.py writes: the buildings (NYB1) and trees (NYT1) of an area and the boxes
-// that stand for the buildings of an area far away (BHA1). Bytes in, plain data out; no imports, so that the tools read
-// their own files with it.
+// that stand for the buildings of an area far away (BHA1); and what tools/build-terrain.py writes, the heights of the land
+// (BHT1). Bytes in, plain data out; no imports, so that the tools read their own files with it.
 
 /** The bytes of a file, unpacked. (Node, for the tests and tools, does not fetch files) */
 async function fetchData(url) {
@@ -120,4 +120,50 @@ function unpackBoxes(data, areas) {
   return boxes;
 }
 
-export { fetchData, inflate, unpackBuildings, unpackTrees, unpackBoxes };
+/**
+ * The land as tools/build-terrain.py packs it, at `cols` by `rows` nodes: { heights: metres; bright and leaves, bytes at every
+ * `tone`th node }. BHT1. The heights come from coarse to fine: those at the corners of squares of `square` cells, then those
+ * in the middle of a line between two that are known, first the squares' diagonals, then their sides, and so on with half the
+ * size. For each of them a number says 0: just between the two, 1: at 0, or how many `steps` of a metre above or below the
+ * mean (2: one below, 3: one above, 4: two below...). All low bytes come first, then the high ones. The bytes of the other
+ * two maps are differences from what the neighbours to the north and west let expect.
+ */
+function unpackTerrain(data, { cols, rows, square, steps, tone }) {
+  const count = cols * rows, across = Math.ceil(cols / tone), down = Math.ceil(rows / tone), view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  if (data.length !== 8 + count * 2 + across * down * 2 || view.getUint32(0, true) !== 0x31544842
+    || view.getUint16(4, true) !== cols || view.getUint16(6, true) !== rows) throw broken('terrain');
+  const heights = new Float32Array(count);
+  let at = 8;
+  const code = () => data[at] | (data[count + at++] << 8);
+  for (let j = 0; j < rows; j += square) for (let i = 0; i < cols; i += square) heights[j * cols + i] = code() / steps;
+  const put = (k, a, b) => {
+    const c = code(), mean = (heights[a] + heights[b]) / 2;
+    heights[k] = c === 0 ? mean : c === 1 ? 0 : mean + (c & 1 ? c - 1 : -c) / 2 / steps;
+  };
+  for (let s = square / 2; s >= 1; s /= 2) {
+    for (let j = s; j < rows; j += 2 * s) {
+      for (let i = s; i < cols; i += 2 * s) {
+        const turn = s < square / 2 && ((j - s + i - s) / (2 * s)) & 1 ? -s : s, k = j * cols + i;
+        put(k, k - s * cols - turn, k + s * cols + turn);
+      }
+    }
+    for (let j = 0; j < rows; j += s) {
+      const odd = (j / s) & 1;
+      for (let i = odd ? 0 : s; i < cols; i += 2 * s) {
+        const k = j * cols + i, d = odd ? s * cols : s;
+        put(k, k - d, k + d);
+      }
+    }
+  }
+  const undo = (first) => {
+    const out = new Uint8Array(across * down);
+    for (let k = 0; k < out.length; k++) {
+      const west = k % across ? out[k - 1] : 0, north = k >= across ? out[k - across] : 0, corner = k % across && k >= across ? out[k - across - 1] : 0;
+      out[k] = west + north - corner + data[first + k];
+    }
+    return out;
+  };
+  return { heights, bright: undo(8 + count * 2), leaves: undo(8 + count * 2 + across * down) };
+}
+
+export { fetchData, inflate, unpackBuildings, unpackTrees, unpackBoxes, unpackTerrain };

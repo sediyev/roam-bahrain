@@ -24,6 +24,7 @@ import { bloom } from 'three/addons/tsl/display/BloomNode.js';
 import { ao } from 'three/addons/tsl/display/GTAONode.js';
 import { denoise } from 'three/addons/tsl/display/DenoiseNode.js';
 import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
+import { standOnTerrain } from './terrain.js';
 
 // From the scene to the screen: the scene pass at a resolution of its own (createRenderPath), then scene-linear color
 // grading and lens bloom, composed in the final render pass.
@@ -140,6 +141,7 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
  * & paint the sky.
  */
 function createRenderPath(renderer, scene, camera, { occlusion: withOcclusion = true } = {}) {
+  standOnTerrain(scene, camera);
   const scenePass = pass(scene, camera);
   // The multisampled colour attachments (output, normal) only need resolving, never storing:
   // discarding them spares the GPU writing 4 x 4 samples per pixel to memory every frame (transient, memoryless

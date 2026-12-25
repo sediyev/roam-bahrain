@@ -24,6 +24,7 @@ import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { cityUniforms } from './tsl-materials.js';
+import { liftOfCamera } from './terrain.js';
 
 // Atmospheric sky, environment lighting, sunlight and time-of-day presets.
 
@@ -230,6 +231,7 @@ class LightingSystem {
     this.sky.mieColor.value.setRGB(...DUST_COLOR);
     this.sky.mieAlbedo.value.setRGB(...DUST_ALBEDO);
     this.sky.cloudCoverage.value = 0;
+    this.sky.material.onTerrain = false; // (js/terrain.js)
 
     // Brings SkyMesh's raw radiance into the range of the lights, tinted by the dust the light has come through
     this.uSkyExposure = uniform(new THREE.Color(0x000000));
@@ -277,7 +279,11 @@ class LightingSystem {
     const origUpdateMatrices = this.sunLight.shadow.updateMatrices;
     this.sunLight.shadow.updateMatrices = function (light, viewCamera) {
       if (viewCamera === undefined) return;
+      // (they are fitted to what the camera sees from where the hills lift it to, js/terrain.js)
+      const { elements } = viewCamera.matrixWorld, y = elements[13];
+      elements[13] = y + liftOfCamera();
       origUpdateMatrices.call(this, light, viewCamera);
+      elements[13] = y;
       const extra = Math.ceil(SHADOW_TOWER / Math.max(SHADOW_MIN_SUN_Y, this.getCamera(0).matrixWorld.elements[9]));
       for (let i = 0; i < this.getViewportCount(); i++) {
         const cam = this.getCamera(i);

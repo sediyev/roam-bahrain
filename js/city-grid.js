@@ -32,7 +32,8 @@ import {
   fadedDetail,
   tableCell,
   tableNoise,
-  tableNoiseFiltered
+  tableNoiseFiltered,
+  weathered
 } from './tsl-materials.js';
 import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { createSurfaceChunks } from './batching.js';
@@ -167,6 +168,7 @@ function createSoilMaterial() {
     const coarse = grit.mul(0.009).add(pebbles.mul(0.008)).sub(ruts.mul(0.012)).mul(smoothstep(0.14, 0.04, pixel));
     return bumpNormal(coarse.add(gravel.mul(0.003).mul(smoothstep(0.026, 0.008, pixel))));
   })();
+  mat.colorNode = weathered(mat.colorNode); // (rock where it is steep, js/terrain.js)
   mat.aoNode = float(OPEN_SKY);
   return mat;
 }

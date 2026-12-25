@@ -40,6 +40,8 @@ function squareGround(half) {
   };
 }
 
+let relief = () => 0; // the height of the hills at (x, z)
+
 // `country`: { countryRoofAt } of js/country.js, `beach`: { beachHeight, beachReach } of js/marassi-map.js
 function keyboardHarness(city = {}, country = {}, beach = {}) {
   const window = eventTarget();
@@ -67,6 +69,7 @@ function keyboardHarness(city = {}, country = {}, beach = {}) {
       'three/webgpu': {},
       './city-config.js': config,
       './ground.js': ground,
+      './relief.js': { terrainHeight: (x, z) => relief(x, z) },
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
@@ -857,6 +860,36 @@ test('the helicopter lands on roofs in the zone and in the country, whose buildi
   controller.keys.up = true;
   for (let i = 0; i < 60 * 12; i++) controller.updateHelicopter(1 / 60, 0);
   assert.ok(ent.position.x > 2060, 'flies on over the roof once it is above it');
+});
+
+test('the helicopter keeps its height over hills and comes down on them, and the ceiling is a height above the sea', () => {
+  const hill = (x, z) => Math.max(0, Math.min(60, (z - 300) * 0.4));
+  relief = hill;
+  try {
+    const { controller, ent } = teleportHarness('helicopter');
+    controller.getGroundHeight = () => 0;
+    controller.teleportActiveTo(0, 0, 0, 100);
+    controller.keys.forward = true;
+    let most = 0, last = ent.position.y;
+    for (let i = 0; i < 60 * 14; i++) {
+      controller.updateHelicopter(1 / 60, 0);
+      most = Math.max(most, Math.abs(ent.position.y + hill(0, ent.position.z) - last));
+      last = ent.position.y + hill(0, ent.position.z);
+    }
+    assert.ok(ent.position.z > 500 && most < 1e-9 && Math.abs(last - 100) < 1e-6, `at ${last} m, 40 m over the hill`);
+    controller.keys.forward = false;
+    controller.keys.up = true;
+    for (let i = 0; i < 60 * 40; i++) controller.updateHelicopter(1 / 60, 0);
+    assert.equal(ent.position.y + 60, 380);
+    // Straight at a hill that is higher than it flies, it goes up along it
+    controller.teleportActiveTo(0, 0, 0, 20);
+    controller.keys.up = false;
+    controller.keys.forward = true;
+    for (let i = 0; i < 60 * 14; i++) controller.updateHelicopter(1 / 60, 0);
+    assert.ok(ent.position.y >= 0.25 && ent.position.y < 1 && ent.position.z > 460);
+  } finally {
+    relief = () => 0;
+  }
 });
 
 test('the helicopter turns back at the end of the country and under the ceiling', () => {

@@ -2,6 +2,12 @@ const vm = require('node:vm');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 
+// A world without hills (js/relief.js, js/terrain.js), wherever a test does not say otherwise
+const PLAIN = {
+  './relief.js': { terrainHeight: () => 0, liftOfView: () => 0 },
+  './terrain.js': { raisedSphere: (sphere) => sphere, liftOfCamera: () => 0, *settle() {} }
+};
+
 // js/slices.js only runs generators: the real one stands in wherever a test does not say otherwise
 let slices = null;
 const loadSlices = () => (slices ??= loadModule(readFileSync(join(__dirname, '../../js/slices.js'), 'utf8'), { globals: { performance }, filename: 'slices.js' }));
@@ -16,6 +22,7 @@ const loadFlyovers = () => (flyovers ??= loadModule(readFileSync(join(__dirname,
 // are adapted; dependencies are explicit namespace stubs, and the production function bodies run unchanged.
 function loadModule(source, { imports = {}, globals = {}, filename = 'module.js' } = {}) {
   const exported = [];
+  imports = { ...PLAIN, ...imports };
   const names = (list) => list.split(',').map((name) => name.trim()).filter(Boolean).map((name) => {
     const match = /^([\w$]+)(?:\s+as\s+([\w$]+))?$/.exec(name);
     if (!match) throw new Error(`Unsupported module binding: ${name}`);

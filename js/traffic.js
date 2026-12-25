@@ -3,6 +3,7 @@ import { buildRoadNetwork, SPEED_STEP, curveHeight, edgeHeight } from './road-ne
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
+import { liftOfView, terrainHeight } from './relief.js';
 import { SIGNAL_TIMING, signalPhase, walkSignal } from './city-config.js';
 import { groundHeight } from './ground.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
@@ -674,9 +675,11 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   let camZ = 0;
   let camFwdX = 0;
   let camFwdZ = 1;
-  function updateView(camera) {
+  let camLift = 0; // how far the hills lift the camera (js/terrain.js)
+  function updateView(camera, followed = null) {
     hasView = !!camera;
     if (!camera) return;
+    camLift = liftOfView(camera.position, followed);
     camera.updateMatrixWorld();
     camX = camera.position.x;
     camY = camera.position.y;
@@ -691,9 +694,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // and far planes depend on depth conventions, and the side planes alone already rule out everything behind the camera.
   function visible(x, z, r, y = 0) {
     if (!hasView) return false;
+    const hill = terrainHeight(x, z) - camLift; // (what is seen is seen on the hills)
     for (let k = 0; k < 4; k++) {
       const { normal, constant } = frustum.planes[k];
-      if (normal.x * x + normal.y * (1 + y) + normal.z * z + constant < -r) return false;
+      if (normal.x * x + normal.y * (1 + y + hill) + normal.z * z + constant < -r) return false;
     }
     return true;
   }
@@ -2376,7 +2380,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     lastFocusX = focusX;
     lastFocusZ = focusZ;
     refreshNear();
-    updateView(camera);
+    updateView(camera, playerEntity?.position);
 
     // (jumping, too, unless they land on something high)
     const { x: px = 0, y: py = 0, z: pz = 0 } = playerEntity?.position || {};

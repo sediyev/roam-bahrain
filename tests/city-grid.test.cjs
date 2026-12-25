@@ -116,7 +116,7 @@ function build(city, triangulate) {
     'three/webgpu': THREE, 'three/tsl': nodes, './bahrain-geodata.js': areaData(), './city-config.js': city, './polygon.js': polygon, './batching.js': batching,
     './tsl-materials.js': {
       ...Object.fromEntries(Object.entries(MATERIALS).map(([k, name]) => [`create${k}Material`, () => ({ name })])),
-      ...Object.fromEntries(['tableNoise', 'tableNoiseFiltered', 'tableCell', 'bumpNormal', 'fadedDetail'].map((k) => [k, node])), PAVING, PAVING_SHIFT
+      ...Object.fromEntries(['tableNoise', 'tableNoiseFiltered', 'tableCell', 'bumpNormal', 'fadedDetail', 'weathered'].map((k) => [k, node])), PAVING, PAVING_SHIFT
     },
     './road-paint.js': { createRoadPaintChunkBuilder: () => ({ strip3D: (...args) => strips.push(args) }) }
   } });

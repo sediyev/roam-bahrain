@@ -761,12 +761,15 @@ function loadLighting(globals = {}) {
       'three/addons/objects/SkyMesh.js': { SkyMesh },
       'three/addons/lights/SunLight.js': { SunLight },
       'three/addons/lights/SunLightNode.js': { SunLightNode: class SunLightNode {} },
-      './tsl-materials.js': { cityUniforms }
+      './tsl-materials.js': { cityUniforms },
+      './terrain.js': { liftOfCamera: () => lift.metres }
     }
   });
 
   return { ...mod, THREE, cityUniforms };
 }
+
+const lift = { metres: 0 }; // what js/terrain.js lifts the camera by
 
 function makeChaseCamera({ x = 830, y = 3.13, z = -1144, yawDeg = 20, reversedDepth = true } = {}) {
   const cam = new PerspectiveCamera(50, 840 / 1070, 0.35, 6000);
@@ -890,6 +893,22 @@ test('extended cascade ceiling preserves texel-snapped X/Y bounds, downstream fa
       }
     }
   }
+});
+
+test('on a hill the shadows are fitted to what is seen from up there', () => {
+  const { LightingSystem, THREE } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true }), { shadow } = lighting.sunLight;
+  shadow.camera.coordinateSystem = WebGPUCoordinateSystem;
+  shadow.camera._reversedDepth = true;
+  const fitted = (camera, metres) => {
+    lift.metres = metres;
+    const before = [...camera.matrixWorld.elements];
+    shadow.updateMatrices(lighting.sunLight, camera);
+    lift.metres = 0;
+    assert.deepEqual([...camera.matrixWorld.elements], before, 'the camera itself stays in the flat world');
+    return [0, 1].map((i) => [...shadow.getMatrix(i).elements]);
+  };
+  assert.deepEqual(fitted(makeChaseCamera({ y: 3 }), 75), fitted(makeChaseCamera({ y: 78 }), 0));
 });
 
 test('sun and moon stand where they do over Manama on one spring day', () => {

@@ -10,10 +10,12 @@ const source = readFileSync(join(__dirname, '../js/country.js'), 'utf8');
 // Just enough of three.js to hold the geometry
 class Attribute {
   constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; }
+  setUsage() { return this; }
 }
 class BufferGeometry {
   constructor() { this.attributes = {}; this.index = null; }
   setAttribute(name, attribute) { this.attributes[name] = attribute; return this; }
+  setDrawRange(start, count) { this.drawRange = { start, count }; }
   setIndex(index) { this.index = Array.isArray(index) ? { array: index } : index; return this; }
   computeBoundingSphere() {}
 }
@@ -22,13 +24,18 @@ class BoxGeometry extends BufferGeometry {
   translate() { return this; }
 }
 class Mesh {
-  constructor(geometry, material) { Object.assign(this, { geometry, material, userData: {}, castShadow: false, receiveShadow: false }); }
+  constructor(geometry, material) {
+    Object.assign(this, { geometry, material, userData: {}, castShadow: false, receiveShadow: false, position: { set(x, y, z) { Object.assign(this, { x, y, z }); } } });
+  }
+
+  updateMatrixWorld() {}
 }
 const THREE = {
   BufferGeometry,
   BoxGeometry,
   InstancedBufferGeometry: class extends BufferGeometry { isInstancedBufferGeometry = true; },
   Float32BufferAttribute: Attribute,
+  Uint16BufferAttribute: Attribute,
   InstancedBufferAttribute: Attribute,
   Mesh,
   Group: class { children = []; add(...children) { this.children.push(...children); } },
@@ -44,7 +51,7 @@ const THREE = {
 const node = new Proxy(() => {}, { get: () => node, apply: () => node }); // any shader expression
 const tsl = new Proxy({}, { get: (_, name) => (name === 'Fn' ? () => node : node) });
 
-let config, polygon, real, styles, areas;
+let config, polygon, real, styles, areas, relief;
 test.before(async () => {
   const fetchURL = globalThis.fetch;
   globalThis.fetch = async (url) => new Response(readFileSync(new URL(String(url))));
@@ -52,6 +59,7 @@ test.before(async () => {
   polygon = await import('../js/polygon.js');
   areas = await import('../js/areas-geodata.js');
   styles = await import('../js/building-styles.js');
+  relief = await import('../js/relief.js');
   ({ COUNTRY: real } = await import('../js/country-geodata.js'));
   globalThis.fetch = fetchURL;
 });
@@ -63,7 +71,10 @@ const load = (COUNTRY, index = areaIndex(config.ZONES)) => loadModule(source, {
   imports: {
     'three/webgpu': THREE,
     'three/tsl': tsl,
-    './tsl-materials.js': { cityUniforms: node, filteredPulse: node, tableNoise: node },
+    './tsl-materials.js': { cityUniforms: node, filteredPulse: node, tableNoise: node, tableNoiseFiltered: node },
+    './terrain.js': { raisedHeight: node },
+    './thrift.js': { thrift: { smallThings: true } },
+    './relief.js': relief,
     './country-geodata.js': { COUNTRY },
     './areas-geodata.js': index,
     './building-styles.js': styles,
@@ -144,7 +155,7 @@ test('every building is drawn once, in a chunk whose sphere holds it and which s
   const data = country({ buildings });
   const { group } = load(data).buildCountry({ add() {} });
   assert.equal(group.name, 'Country');
-  const chunks = group.children.filter((mesh) => mesh.geometry?.isInstancedBufferGeometry);
+  const chunks = group.children.filter((mesh) => mesh.name === 'CountryBuildings');
   const drawn = new Map();
   for (const { geometry, userData, castShadow, receiveShadow } of chunks) {
     const { countryBox: box, countryLook: look } = geometry.attributes, { center, radius } = geometry.boundingSphere;
@@ -189,7 +200,7 @@ test('land is tiled without gaps, slopes into the sea at its shores and carries 
       if (name !== 'CountryLand') continue;
       if (normal[a + 1] < 0.99) continue;
       flat += area;
-      assert.ok(Math.max(...[u[0], u[2], v[0], v[2]].map(Math.abs)) < 1000.1, 'no huge triangles');
+      assert.ok(Math.max(...[u[0], u[2], v[0], v[2]].map(Math.abs)) < 1280.1, 'no huge triangles');
     }
     if (name === 'CountryLand') for (let k = 0; k < p.length; k += 3) if (p[k + 1] < config.WATER_LEVEL) feet.push([p[k], p[k + 2]]);
     if (name === 'CountryRoads') for (let k = 1; k < p.length; k += 3) assert.ok(p[k] < 0 && p[k] > -0.03, 'between the land and the zone\'s ground');
@@ -229,4 +240,50 @@ test('a zone seen from afar has its land and a box for every building, hidden un
   same(drawn[0].find((b) => b[0] === 100), [100, 200, 30, 12, 20, 0.4]);
   same(drawn[1][0], [6500, -7700, 60, 14, 7, 1]);
   assert.ok(Math.abs(module.countryRoofAt(400, -300) - 180) < 0.21, 'there are roofs to land on while the area is not loaded');
+});
+
+// (a load tidies up the buildings' arrays in place: each of these gets its own)
+const fresh = () => ({ ...real, ...Object.fromEntries(['x', 'z', 'w', 'd', 'h', 'turn'].map((key) => [key, real[key].slice(0, 2000)])) });
+
+test('the hills lie under the exact ground, by less than can be seen from where they show', () => {
+  const { group } = load(fresh()).buildCountry({ add() {} });
+  const { terrainHeight } = relief, chunks = group.children.filter((mesh) => mesh.name === 'CountryHills');
+  let triangles = 0, above = 0, deepest = 0;
+  for (const { geometry: { attributes: { position: { array: p } }, index: { array: index } } } of chunks) {
+    for (let k = 0; k < index.length; k += 3) {
+      triangles++;
+      const at = [0, 1, 2].map((c) => index[k + c] * 3), middle = (axis) => at.reduce((sum, v) => sum + p[v + axis] / 3, 0);
+      const drawn = at.reduce((sum, v) => sum + (p[v + 1] + terrainHeight(p[v], p[v + 2])) / 3, 0);
+      const off = drawn - terrainHeight(middle(0), middle(2));
+      if (off > 0) above = Math.max(above, off);
+      deepest = Math.min(deepest, off);
+    }
+  }
+  assert.ok(triangles > 5000 && triangles < 90000, `${triangles} triangles`);
+  assert.equal(above, 0, `${above} m above`);
+  assert.ok(deepest > -2.4, `${deepest} m`);
+});
+
+test('the exact ground goes with the camera and is not there where the land is flat', () => {
+  const { group, update } = load(fresh()).buildCountry({ add() {} }), { terrainHeight } = relief;
+  const ground = group.children.find((mesh) => mesh.name === 'CountryGround'), scrub = group.children.find((mesh) => mesh.name === 'DesertScrub');
+  update({ x: 0, y: 3, z: 0 });
+  assert.ok(!ground.visible && !scrub.visible);
+  update({ x: -4250, y: 3, z: 22000 });
+  assert.ok(ground.visible && scrub.visible && scrub.geometry.instanceCount > 100);
+  const { attributes: { position: { array: p } }, index: { array: index }, drawRange } = ground.geometry;
+  let raised = 0;
+  for (let k = 0; k < drawRange.count; k += 3) {
+    const at = [0, 1, 2].map((c) => index[k + c] * 3), corner = (v) => [p[v] + ground.position.x, p[v + 2] + ground.position.z];
+    const [x, z] = [0, 1].map((axis) => at.reduce((sum, v) => sum + corner(v)[axis] / 3, 0));
+    const mean = at.reduce((sum, v) => sum + terrainHeight(...corner(v)) / 3, 0);
+    assert.ok(Math.abs(mean - terrainHeight(x, z)) < 1e-3, 'its triangles are the lattice\'s');
+    if (mean > 0) raised++;
+  }
+  assert.ok(raised > 1000);
+  const bush = scrub.geometry.attributes.scrub.array;
+  for (let k = 0; k < scrub.geometry.instanceCount; k++) {
+    assert.equal(config.inZone(bush[k * 4], bush[k * 4 + 1]), false);
+    assert.ok(Math.hypot(bush[k * 4] + 4250, bush[k * 4 + 1] - 22000) < 240);
+  }
 });

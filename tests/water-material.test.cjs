@@ -104,6 +104,7 @@ const sandbox = {
   If: (condition, body) => { if (arr(condition)[0]) body(); },
   positionWorld: new TNode(() => env.posWorld),
   cameraPosition: new TNode(() => env.camPos),
+  raisedCameraPosition: new TNode(() => env.camPos),
   cameraViewMatrix: { transformDirection: (n) => n },
   time: new TNode(() => [env.time]),
   Fn,

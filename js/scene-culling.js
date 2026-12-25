@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { finish, inSlices } from './slices.js';
+import { raisedSphere } from './terrain.js';
 
 // Spatial culling for the static geometry. Much of the zone's street furniture is built as a handful of instanced
 // meshes spanning all of it (bounding spheres ~6 km across), which three.js can never cull: every frame the GPU would
@@ -176,7 +177,9 @@ function* layCulling(scene, roots, shadow = null, parent = scene) {
   // 1. Small props & pre-chunked decals: chunked & distance culled
   const chunkable = [];
   const largeMeshes = [];
-  const pushCulled = (mesh, sphere, cullDist) => {
+  // (all spheres here are where the hills lift the things to, js/terrain.js)
+  const pushCulled = (mesh, flat, cullDist) => {
+    const sphere = raisedSphere(flat);
     const maxDist = cullDist + sphere.radius;
     culled.push({
       mesh,
@@ -436,7 +439,7 @@ function separateCasters(scene, roots, cams, set, parent) {
       if (!entry) {
         const bounded = o.isInstancedMesh ? o : o.geometry;
         if (!bounded.boundingSphere) bounded.computeBoundingSphere();
-        const { center: { x, y, z }, radius } = bounded.boundingSphere.clone().applyMatrix4(o.matrixWorld);
+        const { center: { x, y, z }, radius } = raisedSphere(bounded.boundingSphere.clone().applyMatrix4(o.matrixWorld));
         entry = { mesh: o, x, y, z, r: radius, maxDistSq: Infinity };
       }
       set.still.push(entry);
@@ -451,7 +454,7 @@ function separateCasters(scene, roots, cams, set, parent) {
   set.all = [...set.culled, ...set.still];
 
   set.standIns = set.proxies.children.map((mesh) => {
-    const { center: { x, y, z }, radius } = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
+    const { center: { x, y, z }, radius } = raisedSphere(mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere);
     return { mesh, x, y, z, r: radius };
   });
   // The rest of the scene (the sea, the lights) is there for good

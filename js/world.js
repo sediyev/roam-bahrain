@@ -14,6 +14,7 @@ import { layMap } from './bahrain-map.js';
 import { dropCulling, layCulling, startCulling } from './scene-culling.js';
 import { dropGround, raiseGround } from './ground.js';
 import { leaveOutSmallThings } from './thrift.js';
+import { settle } from './terrain.js';
 
 // An area in full detail: everything that is built from its data, as one object that can be built, shown and let go again.
 //
@@ -93,6 +94,7 @@ function* layWorld(kit, id, files, modules) {
 
   yield 'culling';
   if (!kit.smallThings) leaveOutSmallThings(root);
+  yield* settle(root); // bends the ground, the walls and all that lies on them with the hills
   root.traverse((o) => { if (o.isMesh) o.userData.area = id; }); // (which textures it is drawn with)
   yield;
   const culling = yield* layCulling(kit.scene, [...root.children], kit.shadow, root);

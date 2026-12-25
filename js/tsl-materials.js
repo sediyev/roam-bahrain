@@ -62,6 +62,7 @@ import { thrift, thriftyCanvas } from './thrift.js';
 import { mulberry32 } from './random.js';
 import { AreaTexture } from './area-textures.js';
 import { roadMap, shoreMap, coastMap, KERB, LANES } from './ground-maps.js';
+import { cameraLift, raisedCameraPosition, raisedHeight, terrainLift } from './terrain.js';
 import { drawSigns, SIGN_CELL, SIGN_ROWS, BOARDS, GOODS, SHOP_FRONT } from './shop-signs.js';
 
 // Procedural city materials: facades and interiors, vegetation, roads, water and lighting effects.
@@ -1137,7 +1138,8 @@ function createRoadPaintMaterial() {
 
   // How much to widen the strip so it is at least 1.5 px wide on screen (1 when it already is)
   const widen = Fn(() => {
-    const toClip = (p) => cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(p, 1.0)));
+    const lift = vec3(0.0, terrainLift(positionGeometry.xz).sub(cameraLift), 0.0); // (as in js/terrain.js)
+    const toClip = (p) => cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(p.sub(cameraPosition).add(lift), 0.0)).add(vec4(0.0, 0.0, 0.0, 1.0)));
     const edge = toClip(positionGeometry).toVar();
     const centre = toClip(positionGeometry.sub(sideOffset)).toVar();
     const halfWidthPx = length(edge.xy.div(edge.w).sub(centre.xy.div(centre.w)).mul(screenSize).mul(0.5));
@@ -1230,6 +1232,9 @@ function createSidewalkMaterial() {
   const broad = tableNoise(positionWorld.xz.mul(0.057).add(29.0));
   const mottle = tableNoise(positionWorld.xz.mul(0.73).add(11.0));
 
+  // Sand, lawns and parking lots lie on it, a few millimetres higher. From the air, where the corners of triangles are drawn
+  // some millimetres off, it would show through them in patches: so it sinks by 0.1 m a km, which is less than a pixel
+  mat.positionNode = positionGeometry.sub(vec3(0.0, max(length(positionGeometry.sub(cameraPosition)).sub(80.0), 0.0).mul(0.0001), 0.0));
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
@@ -1463,6 +1468,7 @@ const SKYLINE_STEPS = [[28, 0.5], [85, 1.7], [240, 3.0], [680, 4.4]];
  */
 function createWaterMaterial(sky = null) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.25 });
+  mat.onTerrain = false; // (js/terrain.js)
   mat.envMap = sky;
   mat.envMapIntensity = 0.9;
 
@@ -1477,7 +1483,7 @@ function createWaterMaterial(sky = null) {
     const coarse = texture(far.texture, mapUV(vec4(far.x0, far.z0, 1 / far.width, 1 / far.depth), xz)).x;
     return vec2(max(mix(coarse, texture(shoreMaps.node, at).level(0).x, inFine), 0.0), inFine);
   })().toVar();
-  const camDist = length(positionWorld.sub(cameraPosition));
+  const camDist = length(positionWorld.sub(raisedCameraPosition));
 
   // vec4(mean slope x, mean slope z, unresolved slope variance, crest height)
   const waves = Fn(() => {
@@ -1532,7 +1538,7 @@ function createWaterMaterial(sky = null) {
   })();
 
   // The skyline along the reflected ray: rgb = its light (tinted), w = how much of the mirrored sky it hides
-  const viewDir = normalize(cameraPosition.sub(positionWorld));
+  const viewDir = normalize(raisedCameraPosition.sub(positionWorld));
   const fresnel = pow(float(1.0).sub(clamp(dot(waterNormal, viewDir), 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
   const skyline = Fn(() => {
     const out = vec4(0.0).toVar();
@@ -1619,6 +1625,19 @@ function createParkLawnMaterial() {
   return mat;
 }
 
+/**
+ * The colour of bare ground, but where it is as steep as only a cliff is (js/terrain.js turns the normals of what lies on
+ * one): beds of limestone, weathered dark and washed pale by turns, with rubble on them.
+ */
+const weathered = (ground) => {
+  const n = normalWorldGeometry, steep = length(n.xz).div(max(n.y, 0.1));
+  const rough = tableNoise(positionWorld.xz.mul(0.9)).toVar(), beds = tableNoise(vec2(raisedHeight.mul(0.55), dot(positionWorld.xz, vec2(0.021, 0.017)))).x;
+  const ledge = smoothstep(0.35, 0.7, beds.mul(0.7).add(rough.z.mul(0.3)));
+  const stones = tableNoise(positionWorld.xz.mul(3.7)).z.mul(0.35).add(tableNoiseFiltered(positionWorld.xz.mul(13), positionWorld.xz.dFdx().mul(13), positionWorld.xz.dFdy().mul(13)).y.mul(0.4)).add(0.62);
+  const rock = mix(color(0x786957), color(0xcab99c), ledge).mul(stones);
+  return mix(ground, rock, smoothstep(0.1, 0.22, steep.add(rough.x.sub(0.5).mul(0.06))).mul(0.9));
+};
+
 // Transparent decals and effects leave the normals of what lies underneath to the ambient occlusion pass
 const _transparentEffectMRT = mrt({ normal: vec4(0.0, 0.0, 0.0, 0.0) });
 
@@ -1689,6 +1708,7 @@ export {
   createCurbMaterial,
   createWaterMaterial,
   createParkLawnMaterial,
+  weathered,
   createContactShadowMaterial,
   _transparentEffectMRT as transparentEffectMRT
 };

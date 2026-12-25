@@ -462,6 +462,7 @@ test('road paint keeps the colour of its vertices and fades out before its chunk
       './random.js': random,
       './area-textures.js': { AreaTexture: class { node = wrap([0]); place = wrap([0, 0, 1, 1]); } },
       './ground-maps.js': orInert({}),
+      './terrain.js': orInert({ terrainLift: () => wrap([0]), cameraLift: wrap([0]) }),
       './shop-signs.js': orInert({})
     }
   });

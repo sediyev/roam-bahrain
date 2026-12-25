@@ -139,7 +139,8 @@ function world() {
     './street-signs.js': { layStreetSigns: laying('signs', () => ({ colliders: [] })), dropLettering: note('dropLettering') },
     './road-paint.js': { layRoadPaint: laying('roadPaint') }, './bahrain-map.js': { layMap: laying('map') },
     './scene-culling.js': { layCulling: laying('culling', () => 'the set'), startCulling: note('startCulling'), dropCulling: note('dropCulling') },
-    './ground.js': { raiseGround: note('raiseGround'), dropGround: note('dropGround') }, './thrift.js': { leaveOutSmallThings() {} }
+    './ground.js': { raiseGround: note('raiseGround'), dropGround: note('dropGround') }, './thrift.js': { leaveOutSmallThings() {} },
+    './terrain.js': { settle: laying('settle') }
   } });
   return { ...module, calls, mesh, scene: new Group() };
 }

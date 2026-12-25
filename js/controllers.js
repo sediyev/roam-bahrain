@@ -22,6 +22,7 @@ import {
   MAIN_ROTOR,
   TAIL_ROTOR
 } from './helicopter.js';
+import { terrainHeight } from './relief.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
 import { polygonContact, polygonContains } from './building-collision.js';
@@ -1536,6 +1537,7 @@ class ThirdPersonControllerManager {
         -sinH * Math.sign(h.speed), 0, -cosH * Math.sign(h.speed), Math.abs(h.speed));
       h.speed = 0;
     } else {
+      h.position.y += terrainHeight(h.position.x, h.position.z) - terrainHeight(nextX, nextZ); // (level over hills: js/terrain.js)
       h.position.x = nextX;
       h.position.z = nextZ;
     }
@@ -1553,7 +1555,7 @@ class ThirdPersonControllerManager {
       this.reportCollision(h, groundCollider, 'ground', h.position.x, floor, h.position.z, 0, 1, 0, -h.verticalSpeed);
       h.verticalSpeed = Math.max(0, h.verticalSpeed);
     }
-    h.position.y = Math.max(floor, Math.min(CEILING, h.position.y));
+    h.position.y = Math.max(floor, Math.min(CEILING - terrainHeight(h.position.x, h.position.z), h.position.y));
     this.resolveHorizontalCollision(h.position, 4.5, null, h);
 
     const targetPitch = (h.speed / maxHorizSpeed) * 0.24;

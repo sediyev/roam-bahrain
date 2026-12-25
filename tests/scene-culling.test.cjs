@@ -58,7 +58,9 @@ const THREE = {
   Vector3, Matrix4, Mesh, BufferGeometry, Group: Object3D, InstancedMesh: class {}, DynamicDrawUsage: 2,
   Float32BufferAttribute: BufferAttribute, MeshBasicNodeMaterial: Material
 };
-const load = () => loadModule(readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8'), { imports: { 'three/webgpu': THREE } });
+const load = (raisedSphere = (sphere) => sphere) => loadModule(readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8'), {
+  imports: { 'three/webgpu': THREE, './terrain.js': { raisedSphere } }
+});
 
 const look = (C, view) => C.updateSceneCulling(view.position, view);
 
@@ -108,6 +110,20 @@ test('everything is drawn in the warm-up frame, then only what the camera sees',
   look(C, camera(0, 2, -700));
   assert.ok(shown(m.far) && !shown(m.ahead));
   assert.ok(cascades.every((c) => c.layers.mask === 1 << C.SHADOW_PROXY_LAYER));
+});
+
+test('on a hill things are looked for where they are drawn', () => {
+  const up = (sphere) => ({ center: { x: sphere.center.x, y: sphere.center.y + 100, z: sphere.center.z }, radius: sphere.radius });
+  for (const [raise, seen] of [[up, true], [(sphere) => sphere, false]]) {
+    const C = load(raise), scene = new Object3D(), root = new Object3D(), house = lump(0, -50);
+    root.name = 'City';
+    root.add(house);
+    scene.add(root);
+    C.setupSceneCulling(scene, [root], { getViewportCount: () => 1, getCamera: () => camera(0, 0, 0, { ortho: true }) });
+    const view = camera(0, 102, 0); // (its place in the flat world is y 2, but this is what it sees: js/terrain.js)
+    C.updateSceneCulling({ x: 0, y: 2, z: 0 }, view);
+    assert.equal(house.visible, seen);
+  }
 });
 
 test('a shadow pass sees what casts and nothing else, and leaves the view as it was', () => {

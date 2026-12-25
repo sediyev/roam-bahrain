@@ -10,6 +10,7 @@ import { createStreetLights } from './street-details.js';
 import { loadLandmarkModules } from './landmark-modules.js';
 import { STAGES, layWorld, showWorld } from './world.js';
 import { Travel } from './travel.js';
+import { liftWhole, lowerView, raiseView, terrainHeight } from './terrain.js';
 import { Curtain } from './curtain.js';
 import { areaAt } from './ground.js';
 import { thrift, thriftFor } from './thrift.js';
@@ -221,7 +222,7 @@ async function initApp() {
   // 3. Build what is there for good, the country and the lights that all areas share, and then the area the player starts in
   //    (js/world.js), with the traffic on its streets
   await showLoadingStage('Building the rest of Bahrain...', 'country');
-  const sea = buildSea(scene), country = buildCountry(scene).group;
+  const sea = buildSea(scene), { group: country, update: updateCountry } = buildCountry(scene);
   const kit = {
     scene, streetLights: createStreetLights(scene), storeLights: createStoreLights(scene),
     shadow: thrift.shadows ? lightingSystem.sunLight.shadow : null, smallThings: thrift.smallThings
@@ -252,6 +253,7 @@ async function initApp() {
     colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
     contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
   });
+  liftWhole(controllerManager.entities.helicopter.mesh, controllerManager.entities.helicopter.position); // (it doesn't bend over cliffs)
   // Reuse teleport placement so saved players return at rest, close to their last positions. Those in an area that isn't
   // loaded wait there as they were.
   const saved = savedPlaces();
@@ -1010,12 +1012,14 @@ async function initApp() {
       nextPlayerSave = now + 5000;
     }
     travel.update(elapsed, cameraSystem.currentPos, cameraSystem.camera);
+    updateCountry(cameraSystem.currentPos);
     lightingSystem.update(cameraSystem.currentPos);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
-    if (warmedUp) updateSceneCulling(cameraSystem.camera.position, cameraSystem.camera); // the warm-up frame draws every chunk
     // Traffic collisions can move the player after controller updates; finalize moving hierarchies here.
     for (const root of dynamicRoots) root.updateMatrixWorld();
+    raiseView(cameraSystem.camera, controllerManager.getActiveEntity().position); // everything below is drawn on the hills
+    if (warmedUp) updateSceneCulling(cameraSystem.camera.position, cameraSystem.camera); // the warm-up frame draws every chunk
 
     // Render frame via TSL RenderPipeline (ambient occlusion and bloom)
     applyQuality();
@@ -1040,6 +1044,7 @@ async function initApp() {
     }
     timeLaps(dt);
     renderPath.render(dt);
+    lowerView(cameraSystem.camera);
     uploads.flush();
     if (!warmedUp) {
       warmedUp = true;
@@ -1075,7 +1080,7 @@ async function initApp() {
       const activeEnt = controllerManager.getActiveEntity();
       const mode = controllerManager.activeMode;
       const kmh = Math.round(Math.abs(activeEnt.speed) * 3.6);
-      const altitude = Math.max(0, Math.round(activeEnt.position.y));
+      const altitude = Math.max(0, Math.round(activeEnt.position.y + terrainHeight(activeEnt.position.x, activeEnt.position.z)));
 
       if (elFps) {
         elFps.textContent = String(currentFps);
