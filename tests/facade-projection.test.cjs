@@ -20,6 +20,7 @@ class Node {
   sub(v) { return binary(this, v, (a, b) => a - b); }
   mul(v) { return binary(this, v, (a, b) => a * b); }
   negate() { return this.mul(-1); }
+  div(v) { return binary(this, v, (a, b) => a / b); }
   normalize() { const length = Math.hypot(...this.values); return new Node(this.values.map(v => v / length)); }
   toVar() { return this; }
   setInterpolation(sampling, mode) { this.interpolation = { sampling, mode }; return this; }
@@ -35,18 +36,21 @@ function matrix(elements) {
 const source = readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8');
 const frame = source.match(/const facadeNormalVertex =[\s\S]*?const facadeAlongZ =[\s\S]*?\.setInterpolation\([\s\S]*?\);/);
 assert.ok(frame, 'the shared camera-independent facade frame must exist');
-const projectionStart = source.indexOf('function facadeCell(');
-const projection = source.slice(source.indexOf('{', projectionStart) + 1, source.indexOf('let bayWidth', projectionStart));
-const interiorStart = source.indexOf('const rayWorld =', source.indexOf('const evaluateApartmentInterior'));
-const interior = source.slice(interiorStart, source.indexOf('// Slab intersection', interiorStart));
+// The view ray in the frame of the wall, and the light's, from the module that paints the walls
+const walls = readFileSync(join(__dirname, '../js/facade-materials.js'), 'utf8');
+const raysStart = walls.indexOf('function wallRays()');
+const rays = walls.slice(walls.indexOf('{', raysStart) + 1, walls.indexOf('\n}\n', raysStart));
+assert.ok(raysStart > 0);
 const buildFrame = vm.runInNewContext(`(function (normalLocal, modelNormalMatrix, normalWorldGeometry, cameraViewMatrix) {
   ${frame[0]}
   return {
     normal: facadeWorldNormal, axis: facadeAlongZ,
-    project(boxLocal, normalGeometry, positionWorld) { ${projection} return { alongZ, uCoord, isRoof }; },
-    interior(positionWorld, cameraPosition) { ${interior} return { dirX, dirY, dirZ }; }
+    rays(positionWorld, cameraPosition, cityUniforms) { ${rays} }
   };
 })`, {
+  sqrt: unary(Math.sqrt),
+  clamp: (v, a, b) => new Node(values(v).map(x => Math.min(b, Math.max(a, x)))),
+  vec2: (...v) => new Node(v.flatMap(values)),
   THREE: { InterpolationSamplingType: { FLAT: 'flat' }, InterpolationSamplingMode: { EITHER: 'either' } },
   normalize: v => v.normalize(),
   varying: v => new Node(v),
@@ -76,10 +80,11 @@ function roundTrip(normal, camera) {
 
 for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
   test(`45-degree facade (${sx}, ${sz}) keeps its windows and room frame across camera rotations`, () => {
-    // Exact normal of One WTC's fitted diagonal glass shaft, including its slight outward slope.
+    // A tower's diagonal glass face that leans outwards a little, its x and z parts equal but for the rounding
     const normal = new Node([sx * 0.7068521976470947, -0.02683299221098423, sz * 0.7068521976470947]);
     const reference = buildFrame(normal, matrix(identity), normal, matrix(identity));
-    const room = reference.interior(position, eye);
+    const light = { uSkySunDir: new Node([0.3, 0.8, -0.5]).normalize() };
+    const room = reference.rays(position, eye, light);
     const oldAxes = new Set();
     for (let i = 0; i < 720; i++) {
       const camera = cameraMatrix(i * Math.PI / 360);
@@ -88,11 +93,9 @@ for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
       const actual = buildFrame(normal, matrix(identity), unstable, matrix(camera));
       assert.equal(scalar(actual.axis), 1, 'near-equal diagonal components have one deterministic tie-break');
       assert.deepEqual(actual.normal.values, reference.normal.values);
-      const projected = actual.project(false, normal, position);
-      assert.equal(scalar(projected.uCoord), position.values[2], 'the entire window grid must not switch to world X');
-      assert.equal(scalar(projected.isRoof), 0);
-      const directions = actual.interior(position, eye);
-      for (const key of ['dirX', 'dirY', 'dirZ']) assert.deepEqual(directions[key].values, room[key].values);
+      const directions = actual.rays(position, eye, light);
+      for (const key of ['tangent', 'dirZ', 'view', 'sun']) assert.deepEqual(directions[key].values, room[key].values);
+      assert.ok(directions.tangent.values[2] > 0, 'the wall runs along world Z, as its bays do, whatever the camera');
     }
     assert.equal(oldAxes.size, 2, 'the fixture must expose the original camera-dependent axis flip');
     assert.equal(reference.axis.interpolation.sampling, 'flat', 'projection choice is constant across each triangle');
@@ -100,22 +103,17 @@ for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
   });
 }
 
-test('surveyed storefronts remain glazed above the sidewalk while cut-off storeys stay solid', () => {
-  const masks = source.slice(source.indexOf('let partial =', projectionStart), source.indexOf('const solid =', projectionStart));
-  const evaluate = vm.runInNewContext(`(function (vCoord, fromTop, wallH, floorHeight, gridV, footprintLocal) {
-    const boxLocal = true, wall = float(1);
-    ${masks}
-    return partial;
-  })`, {
-    float: v => new Node(v), floor: unary(Math.floor),
-    step: (edge, v) => binary(edge, v, (a, b) => b < a ? 0 : 1)
-  });
-  const partial = (y, bottom, height, footprintLocal) => scalar(evaluate(
-    new Node(y), new Node(bottom + height - y), new Node(height), new Node(3.5), new Node(y / 3.5), footprintLocal));
-
-  assert.equal(partial(2, 0.22, 10, true), 0, 'the sidewalk offset must not blank the ground floor');
-  assert.equal(partial(5, 0.22, 10, true), 0, 'complete upper storeys retain their windows');
-  assert.equal(partial(8, 0.22, 10, true), 1, 'the roof still masks an incomplete top storey');
-  assert.equal(partial(6, 5.4, 10, false), 1, 'a raised authored box masks its incomplete bottom storey');
-  assert.equal(partial(8, 5.4, 10, false), 0, 'complete storeys in raised boxes remain glazed');
+test('the rays behind a wall run along the wall and up it as the pixel and the sun do', () => {
+  for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0], [0.6, 0.8], [-0.8, 0.6]]) {
+    const frame = buildFrame(new Node([nx, 0, nz]), matrix(identity), null, null);
+    const along = Math.abs(nx) > Math.abs(nz) ? [-nz * Math.sign(nx), nx * Math.sign(nx)] : [nz * Math.sign(nz), -nx * Math.sign(nz)];
+    // The eye 4 m in front of the wall's point (0, 3, 0), 1 m to the left along the wall and 2 m below it
+    const from = new Node([nx * 4 - along[0], 1, nz * 4 - along[1]]);
+    const sun = [nx * 0.5 + along[0] * 0.25, 0.75, nz * 0.5 + along[1] * 0.25];
+    const { tangent, view, sun: light } = frame.rays(new Node([0, 3, 0]), from, { uSkySunDir: new Node(sun) });
+    const near = (a, b) => assert.ok(Math.abs(a - b) < 1e-5, `${a} != ${b} on wall ${nx}, ${nz}`);
+    near(tangent.values[0], along[0]); near(tangent.values[2], along[1]);
+    near(view.values[0], 0.25); near(view.values[1], 0.5);
+    near(light.values[0], 0.5); near(light.values[1], 1.5);
+  }
 });

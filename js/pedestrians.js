@@ -4,6 +4,7 @@ import {
   If,
   float,
   int,
+  uint,
   vec2,
   vec3,
   vec4,
@@ -19,12 +20,14 @@ import {
   atan,
   abs,
   sign,
+  sin,
   dot,
   length,
   floor,
   fract,
   fwidth,
   max,
+  min,
   clamp,
   mix,
   step,
@@ -41,6 +44,8 @@ import { prand } from './random.js';
 // Each crowd level uses one instanced draw, with 15-bone poses in a storage buffer and seeded appearance.
 // PersonRig plants footsteps in world space and uses two-bone IK to place the legs; it also handles
 // turns, curb steps, running, jumping, getting up after a fall, cycling and weight shifts while standing.
+// Everyone has the same mesh: robes (thobes, abayas, long shirts), headscarves and bags are part of it, folded away to
+// a point on those who go without.
 
 // ============================================================================
 // 1. SKELETON
@@ -64,9 +69,11 @@ const BONE = {
 };
 const BONE_COUNT = 15;
 // vec4s per person in the pose buffer: (quaternion) and (translation, scale) per bone, the appearance (3 vec4s, see
-// personAppearance), then (seed, female, girth, hair)
+// personAppearance), the robe (hem height, metres round it, how far the hem trails in x & z), then (how loose the top hangs,
+// female, girth, hair)
 const APPEARANCE = BONE_COUNT * 2;
-const STRIDE = APPEARANCE + 4;
+const ROBE = APPEARANCE + 3;
+const STRIDE = ROBE + 2;
 
 // Bind pose (metres, a 1.75 m person standing at the origin facing +Z, +X on their left): legs straight down, arms
 // hanging 8 degrees out from the body
@@ -143,7 +150,7 @@ const RAGDOLL_BIND = [ragdollBindPoints(0), ragdollBindPoints(1)];
 // ============================================================================
 // 2. SKINNED LOFTED BODY GEOMETRY
 // ============================================================================
-const PART = { BODY: 0, LEG: 1, SHOE: 2, ARM: 3, HAND: 4, HEAD: 5, HAIR: 6, LONG_HAIR: 7 };
+const PART = { BODY: 0, LEG: 1, SHOE: 2, ARM: 3, HAND: 4, HEAD: 5, HAIR: 6, LONG_HAIR: 7, SCARF: 8, ROBE: 9, BAG: 10 };
 
 // Superellipse ring around a vertical axis (x across, z to the front `rzF` or back `rzB`); `bump(a)` pushes points out
 function ringY(y, rx, rzF, rzB, cz, n, ex = 2, bump = null, cx = 0) {
@@ -250,7 +257,8 @@ class BodyBuilder {
     this.geometries = [];
   }
 
-  // rows: { pts, ptsF (female), ptsH (more hair volume), ptsL (long hair), skin: [boneA, boneB, weightB], axis }
+  // rows: { pts, ptsF (female), ptsH (more hair volume), ptsL (long hair), skin: [boneA, boneB, weightB], axis, and
+  // unit: only the direction from the axis matters, not the distance }
   // flattenBelow: normals of vertices lower than this face less downwards (the crotch of the trousers reads as cloth,
   // not as a dark gap between the legs)
   loft(rows, part, { capStart = false, capEnd = false, flattenBelow = -1 } = {}) {
@@ -297,8 +305,11 @@ class BodyBuilder {
       skin[v * 4 + 2] = row.skin[2];
       skin[v * 4 + 3] = part;
       if (row.axis) {
-        extra[v * 3] = pos[v * 3] - row.axis.x;
-        extra[v * 3 + 1] = pos[v * 3 + 2] - row.axis.z;
+        const x = pos[v * 3] - row.axis.x;
+        const z = pos[v * 3 + 2] - row.axis.z;
+        const l = row.unit ? Math.hypot(x, z) || 1 : 1;
+        extra[v * 3] = x / l;
+        extra[v * 3 + 1] = z / l;
       }
       extra[v * 3 + 2] = lo.uvs[v * 2];
       for (let k = 0; k < 3; k++) {
@@ -529,7 +540,11 @@ function headAt(table, y) {
   return table[table.length - 1];
 }
 
-const hairlineY = (a) => 1.62 + 0.055 * Math.sin(a) - 0.005 * Math.cos(2 * a);
+// The hairline round the head, `s` the way to the front (1) or the back (-1): across the forehead, back at the temples,
+// down before the ears, over them and down to the nape. (The materials paint the same line on the head.)
+const hairlineAt = (s) => 1.604 + 0.092 * smooth(0.42, 0.74, s) + 0.026 * Math.max(0, 1 - (s / 0.24) ** 2)
+  - 0.05 * smooth(0.1, 0.8, -s);
+const hairlineY = (a) => hairlineAt(Math.sin(a));
 
 // Hair shell over the scalp, from the crown to the hairline, `t` thick (thinning to a soft edge at the hairline)
 function hairShellRing(table, f, t, n) {
@@ -557,6 +572,49 @@ const LONG_HAIR = [
   [1.4, 0.0846, 0.026, 0.07, -0.06],
   [1.36, 0.0614, 0.02, 0.052, -0.068]
 ];
+
+// Headscarves, from the crown down: a man's ghutra (m) and a woman's hijab (f), [y, rx, rzFront, rzBack, centreZ, how
+// far the front is drawn back into the chest, how far it hangs down lower]. The cloth is a closed tube: where a face or
+// a collar shows, its front runs inside the body. Rows 3 & 4 are the agal, the black cord holding the ghutra; `n` is
+// the change that turns a hijab into a niqab (the front up over the nose).
+const SCARF = [
+  { m: [1.774, 0.006, 0.006, 0.006, -0.012, 0], f: [1.768, 0.006, 0.006, 0.006, -0.014, 0], far: 1 },
+  { m: [1.762, 0.052, 0.056, 0.064, -0.013, 0], f: [1.756, 0.05, 0.054, 0.064, -0.014, 0], far: 0 },
+  { m: [1.734, 0.077, 0.088, 0.095, -0.013, 0], f: [1.73, 0.071, 0.08, 0.093, -0.014, 0], far: 1 },
+  { m: [1.722, 0.091, 0.104, 0.111, -0.013, 0], f: [1.705, 0.08, 0.092, 0.106, -0.014, 0], far: 0 },
+  { m: [1.7, 0.093, 0.107, 0.114, -0.012, 0], f: [1.684, 0.084, 0.0985, 0.11, -0.012, 0], far: 1 },
+  { m: [1.685, 0.092, 0.107, 0.114, -0.012, 0], f: [1.655, 0.0865, 0.06, 0.113, -0.012, 0], n: 0, far: 0 },
+  { m: [1.63, 0.1, 0.05, 0.12, -0.014, 0], f: [1.602, 0.085, 0.05, 0.109, -0.01, 0], n: 0.062, far: 1 },
+  { m: [1.555, 0.112, 0.046, 0.122, -0.02, 0], f: [1.545, 0.08, 0.058, 0.1, -0.006, 0], n: 0.05, far: 0 },
+  { m: [1.488, 0.146, 0.112, 0.12, -0.026, 0.95, 0], f: [1.5, 0.083, 0.082, 0.092, -0.008, 0, 0], n: 0.024, far: 1 },
+  { m: [1.43, 0.176, 0.142, 0.126, -0.026, 0.9, 0], f: [1.468, 0.118, 0.1, 0.1, -0.014, 0, 0.012], n: 0.01, far: 0 },
+  { m: [1.35, 0.168, 0.166, 0.13, -0.014, 0.9, 0.05], f: [1.425, 0.162, 0.13, 0.108, -0.012, 0, 0.07], n: 0, far: 1 }
+];
+function scarfRing([y, rx, rzF, rzB, cz, open = 0, dip = 0], n, pull = 0) {
+  const front = Math.PI / 2;
+  return ringY(y, rx, rzF, rzB, cz, n, 2.1).map((p, i) => {
+    const a = (i / n) * Math.PI * 2;
+    // the collar shows between the ends hanging over the chest
+    p.z -= open * lobe(a, front, 0.3) * rzF;
+    p.z += pull * lobe(a, front, 0.75);
+    p.y -= dip * (lobe(a, front, 0.8) + 0.8 * lobe(a, -front, 0.9));
+    return p;
+  });
+}
+
+// Robes hang from the hips, just inside the torso at the top. The shader puts every ring round both legs (robeVertex);
+// these are the directions of its points, how far down each row is, and a standing thobe's shape for the bounds.
+const ROBE_TOP = 1.0;
+const ROBE_ROWS = { near: [0, 0.07, 0.16, 0.26, 0.37, 0.48, 0.59, 0.7, 0.81, 0.91, 1], far: [0, 0.16, 0.37, 0.59, 0.81, 1] };
+
+// A bag held in the right hand, hanging straight down: [below the hand, half thickness, half width, keepInFarLod]
+const BAG = [
+  [-0.01, 0.006, 0.01, 1],
+  [0.1, 0.012, 0.075, 0],
+  [0.125, 0.034, 0.105, 1],
+  [0.32, 0.044, 0.12, 1]
+];
+const BAG_HAND = 0.665; // m along the arm
 
 // [z from the ankle, half width, top, sole, keepInFarLod] (relative to the ankle joint)
 const SHOE = [
@@ -598,9 +656,10 @@ function shoeSkin(z, k) {
 const _geometryCache = new Map();
 
 /**
- * The skinned person: detail 1 near (~2000 vertices), 0 far (~600 vertices). Attributes: position & normal (male bind
+ * The skinned person: detail 1 near (~2700 vertices), 0 far (~800 vertices). Attributes: position & normal (male bind
  * pose), skin (two bones & the weight of the second, part id), extra (girth direction, u along the loft) and the
- * femaleDelta & hairDelta morph targets.
+ * femaleDelta & hairDelta morph targets (the headscarf's: the hijab, and from there the niqab; the bag's: its place in
+ * a woman's hand, and the point's place on the bag).
  */
 function buildPersonGeometry(detail = 1) {
   if (_geometryCache.has(detail)) return _geometryCache.get(detail);
@@ -746,6 +805,45 @@ function buildPersonGeometry(detail = 1) {
     B.loft(rows, PART.SHOE, { capStart: true, capEnd: true });
   });
 
+  // Headscarf: down to the neck it moves with the head, its ends lie on the chest
+  const nScarf = hi ? 18 : 8;
+  B.loft(SCARF.filter((r) => hi || r.far).map(({ m, f, n = 0 }) => ({
+    pts: scarfRing(m, nScarf),
+    ptsF: scarfRing(f, nScarf),
+    ptsH: scarfRing(m, nScarf, n),
+    skin: m[0] > 1.5 ? [BONE.HEAD, BONE.HEAD, 0] : m[0] > 1.46 ? [BONE.HEAD, BONE.CHEST, 0.55] : [BONE.HEAD, BONE.CHEST, 1],
+    axis: null
+  })), PART.SCARF);
+
+  // Robe
+  const nRobe = hi ? 20 : 8;
+  B.loft((hi ? ROBE_ROWS.near : ROBE_ROWS.far).map((t) => {
+    const y = lerp(ROBE_TOP, 0.1, t);
+    return {
+      pts: ringY(y, lerp(0.17, 0.24, t), lerp(0.11, 0.17, t), lerp(0.11, 0.17, t), 0, nRobe),
+      skin: [BONE.PELVIS, BONE.PELVIS, 0],
+      axis: new THREE.Vector3(0, y, 0),
+      unit: true
+    };
+  }), PART.ROBE);
+
+  // Bag
+  const hand = (female) => {
+    const [x, y, z] = shoulderJoint(female);
+    return new THREE.Vector3(-x - Math.sin(ARM_BIND_ABDUCTION) * BAG_HAND, y - Math.cos(ARM_BIND_ABDUCTION) * BAG_HAND, z);
+  };
+  const [handM, handF] = [hand(false), hand(true)];
+  B.loft(BAG.filter((r) => keep(r, 3)).map(([down, rx, rz]) => {
+    const ring = ringY(-down, rx, rz, rz, 0, hi ? 8 : 4, hi ? 3.5 : 2);
+    return {
+      pts: ring.map((p) => p.clone().add(handM)),
+      ptsF: ring.map((p) => p.clone().add(handF)),
+      ptsH: ring.map((p) => p.clone().multiplyScalar(2).add(handM)),
+      skin: [BONE.FOREARM_R, BONE.FOREARM_R, 0],
+      axis: null
+    };
+  }), PART.BAG, { capEnd: true });
+
   const geo = B.build();
   _geometryCache.set(detail, geo);
   return geo;
@@ -754,24 +852,91 @@ function buildPersonGeometry(detail = 1) {
 // ============================================================================
 // 3. TSL MATERIAL: GPU SKINNING + PROCEDURAL CLOTHES
 // ============================================================================
-const COAT_COLORS = [0x2b3a52, 0x33332f, 0x8a6a44, 0x5a2f2f, 0x4f5238, 0x6a6a66, 0x222024, 0x7d3f22];
-const COAT_COLORS_F = [0x7a2630, 0xb89a72, 0x2e3e5c, 0x1f1d22, 0xc9c1b2, 0x5b6b4a, 0x8c5a7a, 0x3c3c40];
-const TEE_COLORS = [0xe6e4de, 0x1d1d1f, 0x8b8e94, 0x2b3651, 0x5c6849, 0x9a3434, 0x9db4cf, 0xd3c3a2];
-const KNIT_COLORS = [0x5f666f, 0x252a3b, 0x6a2c33, 0xd3cbba, 0x31463a, 0x1e1e21, 0x8f7253, 0x4b5a77];
-const SHIRT_COLORS = [0xe8e6e0, 0xb8c4d8, 0xcfc8b8, 0x9aa7b8];
+// What people wear, by outfit. Lists are drawn from evenly: a colour given twice is twice as common
+const WHITE_CLOTH = 0xf0ede6;
+const THOBE_COLORS = [
+  WHITE_CLOTH, WHITE_CLOTH, WHITE_CLOTH, WHITE_CLOTH, 0xe6e4de, 0xe4e1da, // white...
+  0xddd3bd, 0xe0d8c6, 0xc6c4be, 0x9c978c, 0x5d5348, 0x3f444c // ...cream, grey, and winter's brown and slate
+];
+const BLACK_CLOTH = 0x131316;
+const ABAYA_COLORS = [
+  BLACK_CLOTH, BLACK_CLOTH, BLACK_CLOTH, BLACK_CLOTH, 0x17161a, 0x17161a, 0x18181c, // black...
+  0x1c2437, 0x20283c, 0x4f4d50, 0x716c68, 0xa28f76 // ...navy, grey, beige
+];
+const ABAYA_TRIM = [0x8f7a4c, 0x7c7c80, 0x5a2f3c, 0x2f3f63];
+const BUSINESS_SHIRTS = [0xe6e5e2, 0xe6e5e2, 0xb9c8dc, 0xc9d3df, 0x9fb2cc, 0xd8c6c8, 0xcfcac0, 0x5c6d8c];
+const STREET_SHIRTS = [
+  0xdedbd3, 0xc3cfdb, 0x8ba0bd, 0x5f7899, 0xcbbf9f, 0x9a8f73, 0x7a3838, 0x4e5a45, 0x8f8f91, 0xb86d5c, 0x3f7f8f, 0x3a4256
+];
+const POLO_COLORS = [0xdad8d2, 0x25304a, 0x7b2a2c, 0x2f5a47, 0x3b6ea0, 0x83868b, 0x24242a, 0xc09a3c];
+const TEE_COLORS = [0xe3e1db, 0x1f1f22, 0x8b8e94, 0x2b3651, 0x5c6849, 0x9a3434, 0x9db4cf, 0xd3c3a2];
+const BLOUSE_COLORS = [0xe4e0d8, 0xc98f8f, 0x4c7a78, 0x93506a, 0x2f3b5a, 0xc7a35a, 0x7f94ad, 0x26262b, 0x9a4a3a, 0x8b9a72];
+const KAMEEZ_COLORS = [0xd9d2c0, 0xcfccc4, 0xb8a88a, 0x8c8a84, 0x8a9bb0, 0x7a6a55, 0x5c6455, 0xdedbd3, 0x4a5160];
+const KAMEEZ_COLORS_F = [0x2f7f7c, 0xa33a62, 0xc0532f, 0x6b3f7c, 0xc39a34, 0x4d7f4a, 0x31508a, 0xc77f8d, 0x8c2f38, 0xd8cdb4];
+const OVERALL_COLORS = [0x2c4a7c, 0x25406e, 0x3a5f94, 0x6b7177, 0x7c8084, 0xc05a22, 0x4c5a52];
+const JACKET_COLORS = [0x23293a, 0x2c2d31, 0x3d434d, 0x4a4238];
+const JACKET_COLORS_F = [0x24242a, 0x2e3950, 0xb6a78f, 0x6d6a6c];
+const VEST_COLORS = [0xc8dc1e, 0xc8dc1e, 0xe8641c]; // high visibility: yellow, orange
+const SCARF_COLORS = [0x17161a, 0x17161a, 0xd9d0c0, 0xb99a7a, 0x8d7f86, 0x3a4866, 0xa8707a, 0x6f7f70, 0xc7bba9, 0x7a3444];
+const CHEQUER_RED = 0xa8262b;
 const ACCENT_COLORS = [0xeae8e2, 0x1b1b1d, 0xb03a32, 0x2f4b7c, 0xd6b045, 0x6f8f5a];
 const TIE_COLORS = [0x1e2b4c, 0x6b1f2a, 0x2b2b30, 0x3f5c7d, 0x5a4a2a];
-const LEG_COLORS = [0x22242c, 0x35485b, 0x51473d, 0x7c7160, 0x252526];
-const LEG_COLORS_F = [0x1c1c22, 0x2f4a6e, 0x46413b, 0xcfc8bb, 0x5a2a2e];
+const TROUSER_COLORS = [0x1d1e22, 0x1d1e22, 0x2b2d33, 0x252d3e, 0x4a4037, 0x5d5f63, 0x877b63, 0xa99a7b];
+const TROUSER_COLORS_F = [0x1c1c22, 0x1c1c22, 0x2f3a52, 0x46413b, 0xc8c0b0, 0x7d7468];
 const DENIM_COLORS = [0x232b3b, 0x34435c, 0x5f7088, 0x28292c, 0x2b374d];
 const SHORTS_COLORS = [0xb3a282, 0x3d4b62, 0x2a2a2d, 0x6b7158, 0x8d8f93];
-const SKIN_COLORS = [0xe0b090, 0xc68863, 0xa96f4c, 0x8a5535, 0x6b3d24, 0xd9a077, 0x4c2c1c];
-const HAIR_COLORS = [0x1a1512, 0x3a2a1a, 0x584022, 0x6e6862, 0x2a2624, 0x8f6d43, 0x5e3020];
-
-const LEATHER_COLORS = [0x201e1c, 0x2e231a, 0x3b2b1f, 0x4a3524];
+const LEATHER_COLORS = [0x201e1c, 0x2e231a, 0x4a3524, 0x191818];
+const SANDAL_COLORS = [0x5a3a22, 0x7a4f2c, 0x2a1d16, 0x1c1a19];
+const BAG_COLORS = [0x1b1a1b, 0x6d4326, 0xa98a62, 0x7a2430, 0xc9b79c]; // handbags...
+const CARRIER_COLORS = [0xdedcd6, 0xdedcd6, 0xb9c6b4, 0xb79a6c]; // ...and carrier bags
 const SOCK_COLORS = [0xe4e2dc, 0x26262a]; // white, dark
-const EYE_COLORS = [0x2c1c12, 0x4a5e6c]; // brown, blue-grey
+const EYE_COLORS = [0x23160f, 0x4f5e60]; // brown, grey-green
 
+// Where people's families come from: skin, hair (few go grey, and not every head shows it), how many have light eyes and
+// how the men wear their beards
+const BEARD = { NONE: 0, STUBBLE: 1, FULL: 2, MOUSTACHE: 3 };
+const ARAB_BEARDS = [[BEARD.FULL, 40], [BEARD.STUBBLE, 22], [BEARD.MOUSTACHE, 12], [BEARD.NONE, 26]];
+const BLACK_HAIR = [0x14110f, 0x14110f, 0x1b1613, 0x1b1613, 0x14110f, 0x1f1814, 0x2a211b, 0x77736e];
+const ORIGIN = {
+  gulf: { skin: [0xc69870, 0xb5835a, 0xa3714b, 0xd2a680, 0x8a5b3b, 0xbd8d65], hair: BLACK_HAIR, lightEyes: 0.04, beards: ARAB_BEARDS },
+  arab: { skin: [0xd2a680, 0xc69870, 0xdcb491, 0xb5835a], hair: BLACK_HAIR, lightEyes: 0.12, beards: ARAB_BEARDS },
+  southAsia: {
+    skin: [0xab7950, 0x966646, 0x83583b, 0xb88862, 0x744a30, 0x9f6f4c], hair: BLACK_HAIR, lightEyes: 0,
+    beards: [[BEARD.MOUSTACHE, 36], [BEARD.FULL, 16], [BEARD.STUBBLE, 18], [BEARD.NONE, 30]]
+  },
+  southeastAsia: { skin: [0xc79b71, 0xb78a62, 0xd4ab82, 0xa97a53], hair: BLACK_HAIR, lightEyes: 0 },
+  africa: { skin: [0x4a2e20, 0x5c3b27, 0x3b251b, 0x6d482f], hair: [0x120f0e, 0x120f0e, 0x171311], lightEyes: 0 },
+  europe: {
+    skin: [0xe0b496, 0xd8a586, 0xe6bfa4], hair: [0x3a2a1a, 0x584022, 0x8f6d43, 0x77736e, 0x5e3a24, 0x231a14], lightEyes: 0.5
+  }
+};
+// Outfits: how common each is where nobody says otherwise, for men and for women (see pedestrian-system.js for the
+// places), and who wears it: [origin, weight]...
+const OUTFITS = {
+  thobe: { men: 0.25, women: 0, from: [['gulf', 0.9], ['africa', 0.06], ['southAsia', 0.04]] },
+  abaya: { men: 0, women: 0.36, from: [['gulf', 0.84], ['arab', 0.08], ['southAsia', 0.05], ['africa', 0.03]] },
+  shirt: { men: 0.35, women: 0, from: [['southAsia', 0.78], ['arab', 0.16], ['africa', 0.06]] },
+  office: {
+    men: 0.11, women: 0.13, from: [['southAsia', 0.34], ['arab', 0.28], ['gulf', 0.16], ['europe', 0.12], ['southeastAsia', 0.1]]
+  },
+  casual: {
+    men: 0.13, women: 0.37,
+    from: [['southeastAsia', 0.3], ['southAsia', 0.24], ['arab', 0.18], ['europe', 0.14], ['africa', 0.09], ['gulf', 0.05]]
+  },
+  kameez: { men: 0.08, women: 0.14, from: [['southAsia', 1]] },
+  worker: { men: 0.08, women: 0, from: [['southAsia', 0.93], ['africa', 0.07]] }
+};
+/** One of a table's entries by its weight, picked by t in 0..1: entries [name, weight] */
+function weighted(entries, t) {
+  let left = t * entries.reduce((sum, e) => sum + e[1], 0);
+  for (const [name, w] of entries) if ((left -= w) < 0) return name;
+  return entries[entries.length - 1][0];
+}
+
+// hairlineAt() in the shader
+const hairlineNode = (s) => smoothstep(0.42, 0.74, s).mul(0.092).add(1.604)
+  .add(max(float(1.0).sub(s.div(0.24).mul(s.div(0.24))), 0.0).mul(0.026))
+  .sub(smoothstep(0.1, 0.8, s.negate()).mul(0.05));
 const isPartF = (pId, id) => step(abs(pId.sub(id)), 0.25);
 // Triangle wave 0..1..0 with period 1 (a cheap stand-in for sin in fragment patterns)
 const wave = (x) => abs(fract(x).sub(0.5)).mul(2.0);
@@ -779,14 +944,27 @@ const wave = (x) => abs(fract(x).sub(0.5)).mul(2.0);
 // v rotated by unit quaternion q
 const qrot = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2.0));
 
-// Outfit codes, packed per person into one float (top + 4 bottom + 16 face + 96 detail + 384 female):
-//   top: 0 tailored jacket over a shirt, 1 casual zip jacket, 2 T-shirt (bare forearms), 3 sweater
-//   bottom: 0 trousers, 1 jeans, 2 shorts (bare calves & socks, only with a T-shirt)
-//   face: beard (0 none, 1 stubble, 2 full) + 3 for sunglasses
-//   detail: 0 none, 1 tie (tailored), 2 striped T-shirt, 3 chest print
-// and flags (sneakers 1, bald 2, blue eyes 4, dark socks 8)
-const TOP = { TAILORED: 0, ZIP: 1, TEE: 2, KNIT: 3 };
-const SLEEVE_END = { TEE: 0.33, LONG: 0.93 }; // u along the sleeve loft where the cuff (or the bare forearm) starts
+// The cut of what people wear, packed per person into the bits of one float (an integer below 2^24: exact in fp32)
+//   top: a jacket over a shirt, a buttoned shirt, a T-shirt, a plain long-sleeved top, a thobe (or the long shirt of a
+//     shalwar kameez), an abaya, overalls, a polo shirt
+//   head: a ghutra (white or red & white), a hijab, a shayla (loose, the hair showing), a niqab, a skullcap, a peaked cap
+//   pattern: a tie (jacket), stripes round a T-shirt, a print on it, checks or pinstripes (shirts), an abaya worn open
+//     or with a trimmed edge
+const TOP = { JACKET: 0, SHIRT: 1, TEE: 2, PLAIN: 3, THOBE: 4, ABAYA: 5, OVERALL: 6, POLO: 7 };
+const LEGS = { TROUSERS: 0, JEANS: 1, SHORTS: 2, SHALWAR: 3 };
+const HEADWEAR = { NONE: 0, GHUTRA: 1, CHEQUERED: 2, HIJAB: 3, SHAYLA: 4, NIQAB: 5, SKULLCAP: 6, PEAKED: 7 };
+const PATTERN = { NONE: 0, TIE: 1, STRIPES: 2, PRINT: 3, CHECKS: 4, PINSTRIPES: 5, OPEN: 6, TRIM: 7 };
+const FEET = { LEATHER: 0, TRAINERS: 1, SANDALS: 2 };
+// [field, bits] from the lowest up
+const LOOK_BITS = [['top', 3], ['legs', 2], ['beard', 2], ['head', 3], ['pattern', 3], ['feet', 2], ['female', 1], ['glasses', 1],
+  ['shortSleeves', 1], ['agal', 1], ['vest', 1], ['bald', 1], ['lightEyes', 1], ['darkSocks', 1]];
+const LOOK_FIELD = {};
+LOOK_BITS.reduce((at, [name, bits]) => ((LOOK_FIELD[name] = { at, mask: 2 ** bits - 1 }), at + bits), 0);
+const packLook = (look) => LOOK_BITS.reduce((code, [name]) => {
+  const { at, mask } = LOOK_FIELD[name];
+  return code + (Number(look[name] || 0) & mask) * 2 ** at;
+}, 0);
+const SLEEVE_END = { SHORT: 0.36, LONG: 0.93 }; // u along the sleeve loft where the bare forearm (or the cuff) starts
 
 const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 // A colour in one float, exact in fp32: 8 bits per channel of the square root of its linear value (fine steps in the
@@ -804,70 +982,221 @@ const unpackColor = (f) => {
 };
 
 /**
- * A person's look, worked out once from the seed (when the rig is made) and packed into the 3 appearance vec4s of the
- * pose buffer, so the shaders only unpack the colours each body part needs:
- *   0: skin, hair, top, shirt colours; 1: trousers, accent (tie, stripes or print), shoe upper, sole colours;
- *   2: hem height, bare-leg height (-1: covered legs), outfit code, flags
+ * What a person looks like, all from the seed: their cut (LOOK_BITS), colours (hex) and the heights of the hems (m, in
+ * the bind pose). `outfit`: one of OUTFITS, or 'plain' (the player
+ * on foot) and 'cyclist'; without one it is drawn as in an ordinary street.
  */
-function personAppearance(seed, female) {
+function dressPerson(seed, female, outfit = null) {
   const lane = (salt) => prand(seed + salt);
-  const pick = (palette, t) => palette[Math.min(palette.length - 1, Math.floor(t * palette.length))];
-  const f = female ? 1 : 0;
-  const topRoll = lane(89);
-  const top = topRoll < 0.24 ? TOP.TEE : topRoll < 0.46 ? TOP.KNIT : topRoll < 0.7 ? TOP.ZIP : TOP.TAILORED;
-  const tee = top === TOP.TEE;
-  const knit = top === TOP.KNIT;
-  const tailored = top === TOP.TAILORED;
-  const shorts = tee && lane(97) < 0.38;
-  const jeans = !shorts && lane(53) < (tailored ? 0.18 : 0.5);
-  const beard = f ? 0 : lane(13) < 0.15 ? 2 : lane(13) < 0.34 ? 1 : 0;
-  const glasses = lane(37) < 0.1 ? 1 : 0;
-  const detail = tailored ? (!f && lane(43) < 0.6 ? 1 : 0) : tee ? (lane(59) < 0.2 ? 2 : lane(59) < 0.42 ? 3 : 0) : 0;
-  const code = top + 4 * (jeans ? 1 : shorts ? 2 : 0) + 16 * (beard + 3 * glasses) + 96 * detail + 384 * f;
-  const sneaker = lane(5) >= 0.4;
-  const flags = (sneaker ? 1 : 0) + (!f && lane(41) < 0.08 ? 2 : 0) + (lane(19) >= 0.84 ? 4 : 0) + (lane(7) >= 0.62 ? 8 : 0);
-  const topHex = tee ? pick(TEE_COLORS, lane(29)) : knit ? pick(KNIT_COLORS, lane(29)) : pick(f ? COAT_COLORS_F : COAT_COLORS, lane(29));
-  const legsHex = shorts
-    ? pick(SHORTS_COLORS, lane(47))
-    : jeans ? pick(DENIM_COLORS, lane(47)) : pick(f ? LEG_COLORS_F : LEG_COLORS, lane(47));
-  const accentHex = tee ? pick(ACCENT_COLORS, lane(31)) : pick(TIE_COLORS, lane(43));
-  const upperHex = sneaker ? (lane(31) >= 0.55 ? 0xc8c3b8 : 0x252b32) : pick(LEATHER_COLORS, lane(23));
-  // Jackets end at the hips; T-shirts are tucked in (over a belt) or hang loose; sweaters end at the waistband
-  const hemY = tee ? (lane(61) >= 0.62 ? 0.99 : 0.905) : knit ? 0.9 + lane(61) * 0.03 : (f ? 0.88 : 0.955) + ((f ? 0.12 : 0.045) * lane(61));
-  // Shorts end a hand above the knee
-  const bareBelow = shorts ? 0.53 + lane(97) * 0.1 : -1;
+  const pick = (palette, salt) => palette[Math.min(palette.length - 1, Math.floor(lane(salt) * palette.length))];
+  const f = Boolean(female);
+  const kind = outfit || weighted(Object.entries(OUTFITS).map(([name, o]) => [name, f ? o.women : o.men]), lane(89));
+  const origin = weighted(OUTFITS[kind]?.from || [['arab', 1]], lane(11));
+  const people = ORIGIN[origin];
+  const headscarves = origin === 'gulf' || origin === 'arab' ? 0.75 : origin === 'europe' ? 0 : 0.25; // share of the women
+  const look = {
+    kind,
+    origin,
+    female: f,
+    top: TOP.SHIRT,
+    legs: LEGS.TROUSERS,
+    feet: FEET.LEATHER,
+    head: HEADWEAR.NONE,
+    pattern: PATTERN.NONE,
+    glasses: lane(37) < 0.1,
+    lightEyes: lane(19) < people.lightEyes,
+    darkSocks: lane(7) >= 0.4,
+    bald: !f && lane(41) < 0.08,
+    skin: pick(people.skin, 17),
+    hair: pick(people.hair, 3),
+    shirt: pick(BUSINESS_SHIRTS, 71),
+    trousers: pick(f ? TROUSER_COLORS_F : TROUSER_COLORS, 47),
+    accent: 0x2a1d15,
+    upper: pick(LEATHER_COLORS, 23),
+    scarf: BLACK_CLOTH,
+    bag: null,
+    hemY: 0.985, // tucked in, over a belt
+    bareBelow: -1, // (covered legs)
+    robeHem: 0, // (no robe)
+    robeWidth: 1.2, // m round the hem
+    loose: 0 // how much wider than the body the top hangs at the waist
+  };
+  if (!f) look.beard = weighted(people.beards || [[BEARD.FULL, 8], [BEARD.STUBBLE, 17], [BEARD.NONE, 75]], lane(13));
+  const denim = () => { look.legs = LEGS.JEANS; look.trousers = pick(DENIM_COLORS, 47); };
+  const trainers = () => { look.feet = FEET.TRAINERS; look.upper = lane(31) >= 0.45 ? 0xc8c3b8 : 0x252b32; };
+  const sandals = () => { look.feet = FEET.SANDALS; look.upper = pick(SANDAL_COLORS, 23); };
+  const headscarf = (type) => { look.head = type; look.scarf = pick(SCARF_COLORS, 67); };
+  // Shirts hang out over the trousers about as often as they are tucked in
+  const untucked = (share) => { if (lane(61) < share) { look.hemY = 0.86 + lane(61) * 0.05; look.loose = 0.09; } };
+
+  if (kind === 'thobe') {
+    // White for most, darker cloth on a few in winter; the headcloth held by its cord, a small cap, or nothing
+    Object.assign(look, {
+      top: TOP.THOBE, topColor: pick(THOBE_COLORS, 29), bareBelow: 0.2,
+      hemY: 0, robeHem: 0.085 + lane(61) * 0.05, robeWidth: 1.14 + lane(97) * 0.16, loose: 0.17
+    });
+    look.trousers = look.topColor;
+    const cover = lane(53);
+    if (cover < 0.62) {
+      look.head = lane(43) < 0.42 ? HEADWEAR.CHEQUERED : HEADWEAR.GHUTRA;
+      look.scarf = WHITE_CLOTH;
+      look.agal = lane(59) < 0.88;
+      look.bald = false;
+    } else if (cover < 0.76) {
+      look.head = HEADWEAR.SKULLCAP;
+      look.scarf = 0xe6e3dc;
+    }
+    if (lane(5) < 0.8) sandals();
+  } else if (kind === 'abaya') {
+    // Loose and dark, closed or open over other clothes, plain or with a trimmed edge
+    const style = lane(43);
+    Object.assign(look, {
+      top: TOP.ABAYA, topColor: pick(ABAYA_COLORS, 29),
+      hemY: 0, robeHem: 0.045 + lane(61) * 0.025, robeWidth: 1.42 + lane(97) * 0.26, loose: 0.3,
+      pattern: style < 0.32 ? PATTERN.OPEN : style < 0.55 ? PATTERN.TRIM : PATTERN.NONE,
+      shirt: pick(BLOUSE_COLORS, 71), accent: pick(ABAYA_TRIM, 31), bag: lane(5) < 0.62 ? pick(BAG_COLORS, 83) : null
+    });
+    look.trousers = look.topColor;
+    const cover = lane(53);
+    look.head = cover < 0.6 ? HEADWEAR.HIJAB : cover < 0.88 ? HEADWEAR.SHAYLA : HEADWEAR.NIQAB;
+    // (the scarf goes with the abaya more often than not)
+    look.scarf = look.head === HEADWEAR.NIQAB ? BLACK_CLOTH : lane(67) < 0.7 ? look.topColor : pick(SCARF_COLORS, 73);
+  } else if (kind === 'office') {
+    const jacket = lane(43) < (f ? 0.2 : 0.14);
+    look.top = jacket ? TOP.JACKET : f && lane(59) < 0.55 ? TOP.PLAIN : TOP.SHIRT;
+    look.topColor = pick(jacket ? (f ? JACKET_COLORS_F : JACKET_COLORS) : look.top === TOP.PLAIN ? BLOUSE_COLORS : BUSINESS_SHIRTS, 29);
+    look.trousers = pick((f ? TROUSER_COLORS_F : TROUSER_COLORS).slice(0, 6), 47);
+    if (jacket) {
+      look.hemY = f ? 0.92 : 0.895;
+      if (!f && lane(59) < 0.6) { look.pattern = PATTERN.TIE; look.accent = pick(TIE_COLORS, 31); }
+    } else {
+      if (!f && lane(59) < 0.25) look.pattern = PATTERN.PINSTRIPES;
+      if (f) { look.hemY = 0.89 + lane(61) * 0.09; look.loose = 0.06; }
+    }
+    if (f && lane(53) < headscarves * 0.8) headscarf(HEADWEAR.HIJAB);
+    if (lane(5) < (f ? 0.6 : 0.2)) look.bag = pick(f ? BAG_COLORS : BAG_COLORS.slice(0, 2), 83);
+  } else if (kind === 'kameez') {
+    // The long shirt to the knees over wide trousers gathered at the ankle; women with a scarf laid over the hair
+    const own = pick(f ? KAMEEZ_COLORS_F : KAMEEZ_COLORS, 29);
+    Object.assign(look, {
+      top: TOP.THOBE, topColor: own, legs: LEGS.SHALWAR,
+      hemY: 0, robeHem: 0.46 + lane(61) * 0.1, robeWidth: 1.12 + lane(97) * 0.14, loose: f ? 0.12 : 0.17
+    });
+    look.trousers = f && lane(47) < 0.6 ? pick(KAMEEZ_COLORS_F, 71) : own;
+    if (f && lane(53) < 0.55) {
+      look.head = HEADWEAR.SHAYLA;
+      look.scarf = lane(67) < 0.5 ? look.trousers : pick(KAMEEZ_COLORS_F, 73);
+    }
+    if (!f && lane(53) < 0.2) { look.head = HEADWEAR.SKULLCAP; look.scarf = 0xe6e3dc; }
+    if (lane(5) < 0.75) sandals();
+    if (lane(43) < 0.3) look.bag = pick(f ? BAG_COLORS : CARRIER_COLORS, 83);
+  } else if (kind === 'worker') {
+    // Overalls of one colour, or a shirt and trousers under a high-visibility vest; most wear a cap
+    const overalls = lane(43) < 0.68;
+    look.top = overalls ? TOP.OVERALL : lane(59) < 0.5 ? TOP.TEE : TOP.SHIRT;
+    look.topColor = overalls ? pick(OVERALL_COLORS, 29) : pick(STREET_SHIRTS, 29);
+    look.trousers = overalls ? look.topColor : pick(TROUSER_COLORS, 47);
+    look.vest = lane(97) < (overalls ? 0.35 : 0.85);
+    look.accent = pick(VEST_COLORS, 31);
+    if (overalls) { look.hemY = 0; look.loose = 0.14; } else untucked(0.6);
+    if (lane(53) < 0.7) { look.head = HEADWEAR.PEAKED; look.scarf = overalls ? look.topColor : pick(OVERALL_COLORS, 67); }
+    look.bald = false;
+  } else if (kind === 'casual') {
+    const roll = lane(43);
+    look.top = weighted(f ? [[TOP.TEE, 40], [TOP.PLAIN, 35], [TOP.SHIRT, 25]] : [[TOP.TEE, 55], [TOP.POLO, 30], [TOP.SHIRT, 15]], roll);
+    look.topColor = pick({ [TOP.TEE]: TEE_COLORS, [TOP.POLO]: POLO_COLORS }[look.top] || (f ? BLOUSE_COLORS : STREET_SHIRTS), 29);
+    look.shortSleeves = look.top !== TOP.PLAIN && lane(71) < 0.85;
+    look.accent = look.top === TOP.TEE ? pick(ACCENT_COLORS, 31) : look.accent;
+    if (look.top === TOP.TEE) look.pattern = lane(59) < 0.18 ? PATTERN.STRIPES : lane(59) < 0.42 ? PATTERN.PRINT : PATTERN.NONE;
+    if (f && lane(53) < headscarves) {
+      // With a headscarf the clothes are longer too: covered arms, often a tunic down the thighs
+      headscarf(lane(5) < 0.85 ? HEADWEAR.HIJAB : HEADWEAR.SHAYLA);
+      look.shortSleeves = false;
+      if (lane(97) < 0.55) {
+        Object.assign(look, {
+          top: TOP.PLAIN, pattern: PATTERN.NONE, topColor: pick(BLOUSE_COLORS, 29),
+          hemY: 0, robeHem: 0.6 + lane(61) * 0.14, robeWidth: 1.05, loose: 0.1
+        });
+      }
+    } else if (!f && lane(97) < 0.16) {
+      look.legs = LEGS.SHORTS;
+      look.trousers = pick(SHORTS_COLORS, 47);
+      look.bareBelow = 0.52 + lane(97) * 0.25; // a hand above the knee
+    } else if (!f && lane(53) < 0.12) {
+      look.head = HEADWEAR.PEAKED;
+      look.scarf = pick(TEE_COLORS, 67);
+    }
+    if (look.legs !== LEGS.SHORTS && lane(47) < 0.68) denim();
+    if (!look.robeHem) untucked(0.8);
+    if (lane(5) < 0.7) trainers(); else if (lane(5) < 0.85) sandals();
+    if (lane(79) < (f ? 0.5 : 0.12)) look.bag = pick(f ? BAG_COLORS : CARRIER_COLORS, 83);
+  } else if (kind === 'plain') {
+    // The player on foot: could be anybody
+    Object.assign(look, {
+      topColor: 0xd9d8d2, trousers: 0x4b4a46, upper: 0x2e231a, skin: 0xb5835a, hair: 0x1b1613, beard: BEARD.STUBBLE,
+      glasses: false, bald: false, lightEyes: false
+    });
+  } else if (kind === 'cyclist') {
+    Object.assign(look, {
+      top: TOP.TEE, topColor: 0x3b6ea0, accent: WHITE_CLOTH, pattern: PATTERN.STRIPES, shortSleeves: true, hemY: 0.93,
+      legs: LEGS.SHORTS, trousers: 0x232326, bareBelow: 0.58, skin: 0xa3714b, beard: BEARD.NONE, glasses: true, bald: false
+    });
+    trainers();
+  } else {
+    // Shirt and trousers: checked, striped or plain, long sleeves or short, hanging out or tucked in
+    const roll = lane(59);
+    look.top = roll < 0.12 ? TOP.POLO : TOP.SHIRT;
+    look.topColor = pick(look.top === TOP.POLO ? POLO_COLORS : STREET_SHIRTS, 29);
+    look.pattern = look.top === TOP.POLO ? PATTERN.NONE : roll < 0.4 ? PATTERN.CHECKS : roll < 0.52 ? PATTERN.PINSTRIPES : PATTERN.NONE;
+    look.shortSleeves = look.top === TOP.POLO || lane(43) < 0.45;
+    untucked(0.5);
+    if (lane(97) < 0.28) denim();
+    if (lane(5) < 0.3) sandals(); else if (lane(5) < 0.45) trainers();
+    if (lane(79) < 0.16) look.bag = pick(CARRIER_COLORS, 83);
+  }
+  if (kind === 'office' && !f && look.top === TOP.SHIRT) look.shortSleeves = lane(97) < 0.2;
+  return look;
+}
+
+/**
+ * That look packed into the 4 vec4s of the pose buffer, so the shaders only unpack the colours each body part needs:
+ *   0: skin, hair, top, shirt (or what shows in an open abaya); 1: trousers, accent (belt, tie, print, trim or vest),
+ *   shoe upper, headscarf or cap; 2: hem height, bare-leg height (-1: covered legs), LOOK_BITS, bag (-1: none);
+ *   3: the robe's hem height (0: none), metres round it, and how far it trails in x & z (see PersonRig.hangRobe)
+ */
+function personAppearance(look) {
   return [
-    packColor(pick(SKIN_COLORS, lane(17))), packColor(pick(HAIR_COLORS, lane(3))), packColor(topHex), packColor(pick(SHIRT_COLORS, lane(71))),
-    packColor(legsHex), packColor(accentHex), packColor(upperHex), packColor(sneaker ? 0xd5d1c8 : 0x191816),
-    hemY, bareBelow, code, flags
+    packColor(look.skin), packColor(look.hair), packColor(look.topColor), packColor(look.shirt),
+    packColor(look.trousers), packColor(look.accent), packColor(look.upper), packColor(look.scarf),
+    look.hemY, look.bareBelow, packLook(look), look.bag === null ? -1 : packColor(look.bag),
+    look.robeHem, look.robeWidth, 0, 0
   ];
 }
 
 /**
- * The appearance vec4s of the instance, read in the vertex stage: the packed colours (unpack them with unpackColor
- * once picked per part) and the outfit values the bind-pose morphs & varyings need.
+ * The appearance vec4s of the instance: the packed colours (unpack them with unpackColor once picked per part) and the
+ * cut, as 0/1 masks: `is.top(TOP.THOBE)`, `is.head(...)`, and the one-bit fields.
  */
 function personLook(pose, base) {
   const a0 = pose.element(base.add(APPEARANCE));
   const a1 = pose.element(base.add(APPEARANCE + 1));
   const a2 = pose.element(base.add(APPEARANCE + 2));
-  const code = a2.z;
-  const flags = a2.w;
-  const bit = (v, k) => fract(floor(v.div(k).add(0.01)).mul(0.5)).mul(2.0); // bit of an integer valued float
-  const top = code.sub(floor(code.div(4.0).add(0.01)).mul(4.0));
-  const isTee = step(abs(top.sub(TOP.TEE)), 0.25);
+  const bits = uint(a2.z);
+  const field = (name) => bits.shiftRight(uint(LOOK_FIELD[name].at)).bitAnd(uint(LOOK_FIELD[name].mask));
+  const flag = (name) => float(field(name));
+  const is = Object.fromEntries(['top', 'legs', 'beard', 'head', 'pattern', 'feet']
+    .map((name) => [name, (v) => float(field(name).equal(uint(v)))]));
+  const head = float(field('head'));
   return {
-    skin: a0.x, hair: a0.y, top: a0.z, shirt: a0.w, legs: a1.x, accent: a1.y, upper: a1.z, sole: a1.w,
-    hemY: a2.x, bareBelow: a2.y, code,
-    isTee,
-    isTailored: step(top, 0.5),
-    isKnit: step(2.5, top),
-    shorts: bit(code, 8.0),
-    cuffStart: mix(float(SLEEVE_END.LONG), float(SLEEVE_END.TEE), isTee),
-    sneaker: bit(flags, 1.0),
-    bald: bit(flags, 2.0),
-    eyeCol: mix(color(EYE_COLORS[0]), color(EYE_COLORS[1]), bit(flags, 4.0)),
-    sockCol: mix(color(SOCK_COLORS[0]), color(SOCK_COLORS[1]), bit(flags, 8.0))
+    skin: a0.x, hair: a0.y, top: a0.z, shirt: a0.w, legs: a1.x, accent: a1.y, upper: a1.z, scarf: a1.w,
+    hemY: a2.x, bareBelow: a2.y, bag: a2.w,
+    is, flag, head,
+    hasScarf: step(0.5, head).mul(step(head, 5.5)),
+    hasCap: step(5.5, head),
+    cuffStart: mix(float(SLEEVE_END.LONG), float(SLEEVE_END.SHORT), flag('shortSleeves')),
+    eyeCol: () => mix(color(EYE_COLORS[0]), color(EYE_COLORS[1]), flag('lightEyes')),
+    sockCol: () => mix(color(SOCK_COLORS[0]), color(SOCK_COLORS[1]), flag('darkSocks')),
+    soleCol: () => mix(color(0x191816), color(0xd5d1c8), is.feet(FEET.TRAINERS))
   };
 }
 
@@ -880,10 +1209,7 @@ function personLook(pose, base) {
 function createPersonMaterial(pose, detail = 1) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const base = int(instanceIndex).mul(STRIDE);
-  const info = pose.element(base.add(STRIDE - 1)); // seed, female, girth, hair
   const look = personLook(pose, base);
-  const female = info.y;
-
   const skinAttr = attribute('skin', 'vec4');
   const posAttr = attribute('position', 'vec3');
   const extraAttr = attribute('extra', 'vec3');
@@ -895,39 +1221,163 @@ function createPersonMaterial(pose, detail = 1) {
   const isArm = isPart(PART.ARM);
   const isHand = isPart(PART.HAND);
   const isHead = isPart(PART.HEAD);
-  const isHairPart = step(PART.HAIR - 0.5, partId);
+  const isHairPart = step(PART.HAIR - 0.5, partId).mul(step(partId, PART.LONG_HAIR + 0.5));
+  const isScarf = isPart(PART.SCARF);
+  const isRobe = isPart(PART.ROBE);
+  const isBag = isPart(PART.BAG);
 
   mat.positionNode = Fn(() => {
     const skin = skinAttr;
     const extra = extraAttr;
-    // hair volume on the shell (part 6), hair length on the long hair (part 7)
-    const hairAmount = mix(clamp(info.w.mul(2.0), 0.0, 1.0), clamp(info.w.mul(2.0).sub(1.0), 0.0, 1.0), step(PART.LONG_HAIR - 0.5, skin.w));
-    // Bare forearms (T-shirts) & calves (shorts) are slimmer than the sleeves & trouser legs they replace: their rings
-    // shrink towards the limb's axis, the calves more towards the ankle
-    const bareArm = isArm.mul(look.isTee).mul(smoothstep(look.cuffStart, look.cuffStart.add(0.05), extra.z));
-    const bareLeg = isLeg.mul(look.shorts).mul(smoothstep(look.bareBelow.add(0.01), look.bareBelow.sub(0.03), posAttr.y));
-    const calf = mix(mix(0.36, 0.1, female), mix(0.1, 0.03, female), smoothstep(0.16, 0.34, posAttr.y));
-    const slim = bareArm.mul(0.15).add(bareLeg.mul(calf));
-    const p = posAttr
-      .add(vec3(extra.x, 0.0, extra.y).mul(info.z.sub(1.0).sub(slim)))
-      .add(attribute('femaleDelta', 'vec3').mul(info.y))
-      .add(attribute('hairDelta', 'vec3').mul(hairAmount));
-    const n = attribute('normal', 'vec3');
-    const w = skin.z;
-    const ia = base.add(int(skin.x).mul(2));
-    const ib = base.add(int(skin.y).mul(2));
-    const qa = pose.element(ia);
-    const ta = pose.element(ia.add(1));
-    const qb = pose.element(ib);
-    const tb = pose.element(ib.add(1));
-    normalLocal.assign(normalize(mix(qrot(qa, n), qrot(qb, n), w)));
-    return mix(qrot(qa, p).mul(ta.w).add(ta.xyz), qrot(qb, p).mul(tb.w).add(tb.xyz), w);
+    const info = pose.element(base.add(STRIDE - 1)).toVar(); // loose, female, girth, hair
+    const female = info.y;
+    const robe = pose.element(base.add(ROBE)).toVar(); // hem height (0: none), metres round it (< 0: fallen), trail x & z
+    const bone = (b) => {
+      const i = base.add(int(b).mul(2));
+      return [pose.element(i).toVar(), pose.element(i.add(1)).toVar()];
+    };
+    const place = ([rot, move], p) => qrot(rot, p).mul(move.w).add(move.xyz);
+    const outP = vec3(0.0).toVar();
+    const outN = vec3(0.0, 1.0, 0.0).toVar();
+    const bindN = attribute('normal', 'vec3');
+    If(skin.w.lessThan(PART.ROBE - 0.5), () => {
+      // The body and what fits it closely, on two bones.
+      // Hair volume on the shell (a skullcap or a peaked cap sits on the hair), hair length on the long hair, the veil
+      // on the scarf
+      const shell = isPart(PART.HAIR);
+      const capLine = mix(1.7, 1.672, look.is.head(HEADWEAR.PEAKED));
+      const onCap = shell.mul(look.hasCap).mul(smoothstep(capLine.sub(0.012), capLine.add(0.004), posAttr.y));
+      const hairAmount = max(clamp(info.w.mul(2.0), 0.0, 1.0), onCap.mul(0.9)).mul(shell)
+        .add(clamp(info.w.mul(2.0).sub(1.0), 0.0, 1.0).mul(isPart(PART.LONG_HAIR)))
+        .add(look.is.head(HEADWEAR.NIQAB).mul(isScarf));
+      const robed = step(0.02, robe.x).toVar();
+      const girth = info.z.sub(1.0).toVar();
+      const hidden = float(0.0).toVar();
+      If(skin.w.lessThan(PART.ARM + 0.5), () => {
+        // Bare forearms (short sleeves) & calves (shorts, and the ankles under a thobe) are slimmer than the sleeves &
+        // trouser legs they replace: their rings shrink towards the limb's axis, the calves more towards the ankle.
+        // Shalwars are wide, gathered at the ankle. Nobody sees the legs inside a robe: they shrink to a line there (or
+        // only to thin legs on somebody fallen or getting up, whose robe one may look into).
+        const bareArm = isArm.mul(look.flag('shortSleeves')).mul(smoothstep(look.cuffStart, look.cuffStart.add(0.05), extra.z));
+        const bareLeg = isLeg.mul(smoothstep(look.bareBelow.add(0.01), look.bareBelow.sub(0.03), posAttr.y));
+        const calf = mix(mix(0.36, 0.1, female), mix(0.1, 0.03, female), smoothstep(0.16, 0.34, posAttr.y));
+        const inRobe = isLeg.mul(robed).mul(smoothstep(robe.x.add(0.02), robe.x.add(0.12), posAttr.y));
+        hidden.assign(inRobe.mul(step(0.0, robe.y)));
+        const shalwar = isLeg.mul(look.is.legs(LEGS.SHALWAR)).mul(smoothstep(0.1, 0.24, posAttr.y))
+          .mul(smoothstep(robe.x.add(0.08), robe.x.sub(0.06), posAttr.y)).mul(0.34);
+        // A loose top hangs straight from the chest; below the hips a robe takes over from it
+        const waist = isTorso.mul(info.x).mul(mix(1.0, 1.5, female.mul(robed))).mul(smoothstep(1.4, 1.16, posAttr.y));
+        const seat = isTorso.mul(robed).mul(smoothstep(0.98, 0.94, posAttr.y)).mul(info.x.add(0.16));
+        // Sleeves: straight on a thobe, wide on an abaya, wider towards the wrist
+        const thobe = look.is.top(TOP.THOBE), abaya = look.is.top(TOP.ABAYA);
+        const wideSleeve = isArm.mul(smoothstep(0.04, 0.3, extra.z)).mul(
+          thobe.mul(extra.z.mul(0.3).add(0.1)).add(abaya.mul(extra.z.mul(extra.z).mul(1.1).add(0.3)))
+            .add(look.is.top(TOP.OVERALL).add(look.is.top(TOP.SHIRT)).mul(0.1)));
+        girth.addAssign(waist.add(wideSleeve).add(shalwar).sub(seat)
+          .sub(max(bareArm.mul(0.15).add(bareLeg.mul(calf)), inRobe.mul(0.3))));
+      });
+      const p = posAttr
+        .add(vec3(extra.x, 0.0, extra.y).mul(girth))
+        .add(attribute('femaleDelta', 'vec3').mul(female))
+        .add(attribute('hairDelta', 'vec3').mul(hairAmount)).toVar();
+      // A cap's peak: the front of the hairline drawn out over the eyes
+      const peak = shell.mul(look.is.head(HEADWEAR.PEAKED)).mul(step(0.97, extra.z)).mul(smoothstep(0.035, 0.07, posAttr.z));
+      p.addAssign(vec3(0.0, -0.012, 0.062).mul(peak));
+      p.assign(mix(p, posAttr.sub(vec3(extra.x, 0.0, extra.y)), hidden));
+      // A headscarf nobody wears lies folded away to a point inside the head, as does the hair under one that is worn
+      const folded = max(isScarf.mul(float(1.0).sub(look.hasScarf)), shell.mul(max(look.hasScarf, look.flag('bald'))));
+      p.assign(mix(p, vec3(0.0, 1.64, -0.012), folded));
+      const a = bone(skin.x);
+      const b = bone(skin.y);
+      // (cloth hanging from the chest faces straight out, not up from the hips or down from the ribs, and a robe widening
+      // towards the hem a touch upwards: the light must not break where the robe takes over)
+      const hangs = isTorso.mul(step(0.05, info.x)).mul(smoothstep(1.36, 1.24, posAttr.y));
+      const n = vec3(bindN.x, mix(bindN.y, smoothstep(1.24, 1.0, posAttr.y).mul(robed).mul(0.045), hangs.mul(0.9)), bindN.z);
+      outN.assign(normalize(mix(qrot(a[0], n), qrot(b[0], n), skin.z)));
+      outP.assign(mix(place(a, p), place(b, p), skin.z));
+    }).ElseIf(skin.w.lessThan(PART.BAG - 0.5), () => {
+      // The robe. Around the hips it follows the pelvis; below, each ring runs round both legs like a band round two
+      // rollers: a point facing `dir` lies on whichever leg is further that way, or between them. So the legs never come
+      // through, and the hem opens with the stride and closes as the feet pass. The cloth is as long round the legs as it
+      // is wide: the further apart they are, the closer it lies on them, and its folds are pulled out.
+      const pelvis = bone(BONE.PELVIS);
+      If(robe.x.greaterThan(0.02), () => {
+        const t = extra.z;
+        const dir = vec3(extra.x, 0.0, extra.y);
+        const y = mix(float(ROBE_TOP), robe.x, t).toVar();
+        const s = pelvis[1].w;
+        const dirP = qrot(pelvis[0], dir).toVar();
+        const upP = qrot(pelvis[0], vec3(0.0, 1.0, 0.0)).toVar();
+        // Each leg at this height: the middle of the thigh or the shin, and the ring half way to square with it
+        const shinShare = smoothstep(0.6, 0.4, y).toVar();
+        const leg = (k) => {
+          const thigh = bone(LIMB.thigh[k]), shin = bone(LIMB.shin[k]);
+          const c = vec3(SIDES[k] * HIP_X, y, 0.004);
+          const up = vec3(0.0, 1.0, 0.0);
+          const upL = normalize(mix(qrot(thigh[0], up), qrot(shin[0], up), shinShare)).toVar();
+          // (all but square with it when it is folded up, crouching)
+          const folded = max(float(0.6).sub(dot(upL, upP)), 0.0).mul(4.0).add(1.0);
+          return {
+            c: mix(place(thigh, c), place(shin, c), shinShare).toVar(),
+            dir: normalize(mix(qrot(thigh[0], dir), qrot(shin[0], dir), shinShare).mul(folded).add(dirP)).toVar(),
+            up: upL
+          };
+        };
+        const L = leg(0), R = leg(1);
+        const apart = L.c.sub(R.c).toVar();
+        const gap = max(length(apart), 1e-4).toVar();
+        const left = clamp(dot(L.dir.add(R.dir), apart).div(gap).mul(0.5).add(0.5), 0.0, 1.0).toVar();
+        const tight = mix(0.074, 0.112, smoothstep(0.48, 0.95, y));
+        const round = mix(float(1.02), abs(robe.y), smoothstep(0.0, 0.9, t));
+        const slack = max(round.sub(gap.div(s).mul(2.0)).div(Math.PI * 2).sub(tight), 0.0).toVar();
+        const d = normalize(mix(R.dir, L.dir, left)).toVar();
+        // Folds, deeper towards the hem
+        const angle = atan(extra.x, extra.y);
+        const phase = robe.x.mul(190.0);
+        const fold = sin(angle.mul(4.0).add(phase)).add(sin(angle.mul(7.0).sub(phase.mul(1.7))).mul(0.7)).toVar();
+        const depth = min(slack.mul(0.35), 0.016).mul(smoothstep(0.1, 0.7, t)).toVar();
+        // (drawn tight by a long step it still hangs a little wider than the legs)
+        const wide = abs(extra.x).mul(max(float(0.045).sub(slack), 0.0)).mul(smoothstep(0.1, 0.7, t));
+        const legs = mix(R.c, L.c, left).add(d.mul(tight.add(slack).add(wide).add(fold.mul(depth)).mul(s)));
+        // the hips' oval, a touch inside the torso at the top
+        const loose = info.x.mul(mix(1.0, 1.5, female)).add(info.z);
+        const oval = place(pelvis, vec3(extra.x.mul(0.16), y, extra.y.mul(0.098)).mul(vec3(loose, 1.0, loose)));
+        const below = smoothstep(0.98, 0.8, y).toVar();
+        outP.assign(mix(oval, legs, below));
+        // the hem trails behind the body
+        outP.addAssign(vec3(robe.z, 0.0, robe.w).mul(t.mul(t)).mul(below));
+        // (it leans with the thighs only gradually, or the light would break where it leaves the torso)
+        const up = normalize(mix(upP, mix(R.up, L.up, left), smoothstep(1.0, 0.55, y)));
+        // (each ring is an oval, longer the way the legs are apart: it faces less that way than its points lie)
+        const axis = apart.div(gap);
+        const long = gap.mul(0.5);
+        const facing = d.sub(axis.mul(dot(d, axis)).mul(long.div(long.add(tight.add(slack).mul(s)))));
+        const face = normalize(mix(qrot(pelvis[0], normalize(vec3(extra.x.mul(0.6), 0.0, extra.y))), normalize(facing), below));
+        const across = cross(up, face);
+        const turn = sin(angle.mul(4.0).add(phase).add(Math.PI / 2)).mul(4.0).add(sin(angle.mul(7.0).sub(phase.mul(1.7)).add(Math.PI / 2)).mul(4.9));
+        outN.assign(normalize(face.sub(up.mul(dot(face, up))).sub(across.mul(turn).mul(depth).mul(5.0))));
+      }).Else(() => {
+        outP.assign(pelvis[1].xyz);
+      });
+    }).Else(() => {
+      // The bag hangs straight down from the right hand, turned with the hips
+      const arm = bone(BONE.FOREARM_R), pelvis = bone(BONE.PELVIS);
+      const offset = attribute('hairDelta', 'vec3');
+      const grip = place(arm, posAttr.sub(offset).add(attribute('femaleDelta', 'vec3').mul(female)));
+      const size = select(look.bag.lessThan(-0.5), 0.0, mix(1.0, 0.8, female));
+      outP.assign(grip.add(qrot(pelvis[0], offset.mul(size).add(vec3(float(-0.03).mul(size), 0.0, 0.0))).mul(pelvis[1].w)));
+      outN.assign(qrot(pelvis[0], bindN));
+    });
+    normalLocal.assign(outN);
+    // (the result has to read outN, if only for a test that never passes: three.js takes a variable read by nothing but
+    // the assignment to normalLocal for dead code, drops what the branches assign to it and lights the bind pose)
+    return select(outN.x.greaterThan(2.0), vec3(0.0), outP);
   })();
 
   const roughnessVal = mix(
     mix(mix(float(0.86), float(0.55), max(isHand, isHead)), float(0.74), isHairPart),
     float(0.38),
-    isShoe.mul(float(1.0).sub(look.sneaker))
+    max(isShoe.mul(look.is.feet(FEET.LEATHER)), isBag)
   );
 
   if (!detail) {
@@ -935,40 +1385,35 @@ function createPersonMaterial(pose, detail = 1) {
       vertexStage(
         Fn(() => {
           const q = posAttr;
-          const skinCol = unpackColor(look.skin);
-          const hairCol = unpackColor(look.hair);
-          const topCol = unpackColor(look.top);
-          const shirtCol = unpackColor(look.shirt);
-          const legsCol = unpackColor(look.legs);
-          const cuffCol = mix(mix(topCol.mul(0.8), shirtCol, look.isTailored), skinCol, look.isTee);
-          const hd = normalize(vec2(q.x, q.z.add(0.01)));
-          const hairline = hd.y.mul(0.055).add(1.62).sub(hd.x.mul(hd.x).sub(hd.y.mul(hd.y)).mul(0.005)).add(look.bald.mul(0.3));
-          const headCol = mix(skinCol, hairCol, smoothstep(hairline.sub(0.015), hairline.add(0.015), q.y));
-          const hairPartCol = mix(hairCol.mul(0.97), skinCol, look.bald.mul(step(q.y, 1.755)));
-          const opening = q.y.sub(1.33).mul(0.42);
-          const shirtV = smoothstep(1.33, 1.36, q.y)
-            .mul(step(abs(q.x), opening.add(0.01)))
-            .mul(smoothstep(0.035, 0.075, q.z))
-            .mul(look.isTailored);
-          const neckLine = mix(1.5, 1.49, max(look.isTailored, max(look.isTee, look.isKnit)));
-          const torsoCol = mix(mix(legsCol, mix(topCol, shirtCol, shirtV), step(look.hemY, q.y)), skinCol, step(neckLine, q.y));
-          const sleeveCol = mix(topCol, cuffCol, smoothstep(look.cuffStart, look.cuffStart.add(0.03), extraAttr.z));
-          const legCol = mix(legsCol, mix(skinCol, look.sockCol, step(q.y, 0.15)), step(q.y, look.bareBelow));
-          const shoeCol = mix(unpackColor(look.upper), unpackColor(look.sole), step(q.y, 0.022));
-          const farCol = mix(
-            mix(
-              mix(mix(mix(mix(torsoCol, legCol, isLeg), shoeCol, isShoe), sleeveCol, isArm), skinCol, isHand),
-              headCol,
-              isHead
-            ),
-            hairPartCol,
-            isHairPart
-          );
+          const { is, flag } = look;
+          // One of the person's colours per vertex, picked packed and unpacked once
+          const yes = (mask) => mask.greaterThan(0.5);
+          const jacket = is.top(TOP.JACKET);
+          const shirtV = jacket.mul(step(1.345, q.y)).mul(step(abs(q.x), q.y.sub(1.33).mul(0.42).add(0.01))).mul(step(0.055, q.z));
+          const vested = flag('vest').mul(step(q.y, 1.48)).mul(step(0.93, q.y));
+          const torso = select(q.y.greaterThan(1.495), look.skin, select(q.y.lessThan(look.hemY), look.legs,
+            select(yes(shirtV), look.shirt, select(yes(vested), look.accent, look.top))));
+          const cuff = select(yes(flag('shortSleeves')), look.skin, select(yes(jacket), look.shirt, look.top));
+          const hairline = hairlineNode(normalize(vec2(q.x, q.z.add(0.01))).y).add(flag('bald').mul(0.3));
+          const veil = is.head(HEADWEAR.NIQAB).mul(step(q.y, 1.615));
+          const packed = select(partId.lessThan(0.5), torso,
+            select(partId.lessThan(1.5), select(q.y.lessThan(look.bareBelow), look.skin, look.legs),
+              select(partId.lessThan(2.5), select(yes(is.feet(FEET.SANDALS)), look.skin, look.upper),
+                select(partId.lessThan(3.5), select(extraAttr.z.greaterThan(look.cuffStart.add(0.015)), cuff, look.top),
+                  select(partId.lessThan(4.5), look.skin,
+                    select(partId.lessThan(5.5), select(yes(veil), look.scarf, select(q.y.greaterThan(hairline), look.hair, look.skin)),
+                      select(partId.lessThan(7.5), select(yes(look.hasCap.mul(step(1.69, q.y))), look.scarf, look.hair),
+                        select(partId.lessThan(8.5), look.scarf, select(partId.lessThan(9.5), look.top, max(look.bag, 0.0))))))))));
+          // ...then the soles, the red chequers of a ghutra (they blend to pink) and the black line of its cord
+          const cord = isScarf.mul(flag('agal')).mul(step(1.69, q.y)).mul(step(q.y, 1.73));
+          const farCol = mix(mix(mix(unpackColor(packed), look.soleCol(), isShoe.mul(step(q.y, 0.022))),
+            color(CHEQUER_RED), isScarf.mul(is.head(HEADWEAR.CHEQUERED)).mul(0.42)), color(0x131313), cord);
           // Contact shading at a glance: under the arms, between the legs, under the chin
           const shade = float(1.0)
             .sub(isTorso.mul(smoothstep(0.12, 0.165, abs(q.x)).mul(smoothstep(1.42, 1.32, q.y)).mul(smoothstep(1.12, 1.26, q.y)).mul(0.3)))
             .sub(isTorso.mul(smoothstep(1.565, 1.52, q.y).mul(step(1.49, q.y)).mul(0.25)))
-            .sub(isLeg.mul(smoothstep(0.66, 0.9, q.y)).mul(smoothstep(0.01, -0.03, extraAttr.x.mul(sign(q.x)))).mul(0.3));
+            .sub(isLeg.mul(smoothstep(0.66, 0.9, q.y)).mul(smoothstep(0.01, -0.03, extraAttr.x.mul(sign(q.x)))).mul(0.3))
+            .sub(isRobe.mul(extraAttr.z).mul(0.12));
           return vec4(farCol.mul(shade), roughnessVal);
         })()
       ),
@@ -1008,41 +1453,12 @@ function createPersonMaterial(pose, detail = 1) {
       .sub(smoothstep(0.012, 0.0, length(vec2(q.x.mul(0.6), q.y.sub(1.585)))).mul(front).mul(0.3))
       .sub(smoothstep(1.53, 1.5, q.y).mul(0.45))
       .sub(smoothstep(0.072, 0.085, abs(q.x)).mul(smoothstep(0.0, -0.03, q.z)).mul(smoothstep(0.035, 0.0, abs(q.y.sub(1.607)))).mul(0.35));
-    return isTorso.mul(torso).add(isLeg.mul(leg)).add(isShoe.mul(shoe)).add(isArm.mul(arm)).add(isHand).add(isHead.mul(head)).add(isHairPart.mul(0.82));
+    return isTorso.mul(torso).add(isLeg.mul(leg)).add(isShoe.mul(shoe)).add(isArm.mul(arm)).add(isHand).add(isHead.mul(head)).add(isHairPart.mul(0.82))
+      .add(isScarf.mul(mix(0.72, 1.0, smoothstep(0.02, 0.075, abs(q.x).add(max(q.z.negate(), 0.0)))))).add(isRobe.mul(float(1.0).sub(extraAttr.z.mul(0.14)))).add(isBag.mul(0.9));
   })();
   const vLocal = varying(vertexStage(vec4(posAttr, contactShade)), 'vPersonLocal');
   const vExtra = varying(vertexStage(vec4(extraAttr, partId)), 'vPersonExtra');
   const fLook = personLook(pose, int(vInstance).mul(STRIDE));
-
-  // Outfit codes back from the packed float
-  const outfit = () => {
-    const code = floor(fLook.code.add(0.5));
-    const fem = floor(code.div(384.0).add(0.001));
-    const c1 = code.sub(fem.mul(384.0));
-    const detailCode = floor(c1.div(96.0).add(0.001));
-    const c2 = c1.sub(detailCode.mul(96.0));
-    const face = floor(c2.div(16.0).add(0.001));
-    const glasses = step(2.5, face);
-    const low = c2.sub(face.mul(16.0));
-    const bottom = floor(low.div(4.0).add(0.001));
-    const top = low.sub(bottom.mul(4.0));
-    const is = (v, k) => step(abs(v.sub(k)), 0.25);
-    return {
-      top,
-      female: fem,
-      isTailored: is(top, TOP.TAILORED),
-      isZip: is(top, TOP.ZIP),
-      isTee: is(top, TOP.TEE),
-      isKnit: is(top, TOP.KNIT),
-      isJeans: is(bottom, 1),
-      isShorts: is(bottom, 2),
-      beard: face.sub(glasses.mul(3.0)),
-      glasses,
-      hasTie: is(detailCode, 1),
-      hasStripes: is(detailCode, 2),
-      hasPrint: is(detailCode, 3)
-    };
-  };
 
   const q = vLocal.xyz;
   const occlusion = vLocal.w;
@@ -1056,45 +1472,60 @@ function createPersonMaterial(pose, detail = 1) {
   const ndv = clamp(dot(normalView, positionViewDirection), 0.0, 1.0);
 
   mat.colorNode = Fn(() => {
-    const o = outfit();
-    // This part's colours (A: top, trousers, shoe upper, skin or hair; B: shirt, skin, sole, cuff or hair), picked
+    // This part's colours (A: top, trousers, shoe upper, skin, hair, scarf or bag; B: shirt, skin, cuff or hair), picked
     // packed and unpacked once each. The details below branch on the person's outfit, the same for every fragment of
     // a character, so a branch not taken costs next to nothing.
+    const { is, flag } = fLook;
+    const yes = (mask) => mask.greaterThan(0.5);
     const fSkin = max(isPartF(pId, PART.HAND), isPartF(pId, PART.HEAD));
-    const fHair = step(PART.HAIR - 0.5, pId);
+    const fHair = step(PART.HAIR - 0.5, pId).mul(step(pId, PART.LONG_HAIR + 0.5));
     const fShoe = isPartF(pId, PART.SHOE);
     const fLeg = isPartF(pId, PART.LEG);
     const fArm = isPartF(pId, PART.ARM);
     const fHead = isPartF(pId, PART.HEAD);
-    const colA = unpackColor(select(fHair.greaterThan(0.5), fLook.hair, select(fSkin.greaterThan(0.5), fLook.skin,
-      select(fShoe.greaterThan(0.5), fLook.upper, select(fLeg.greaterThan(0.5), fLook.legs, fLook.top))))).toVar();
-    const cuffPacked = select(o.isTee.greaterThan(0.5), fLook.skin, select(o.isTailored.greaterThan(0.5), fLook.shirt, fLook.top));
-    const plainCuff = fArm.mul(float(1.0).sub(max(o.isTee, o.isTailored)));
-    const colB = unpackColor(select(fHair.greaterThan(0.5), fLook.skin, select(fHead.greaterThan(0.5), fLook.hair,
-      select(fArm.greaterThan(0.5), cuffPacked, select(fShoe.greaterThan(0.5), fLook.sole,
-        select(fLeg.greaterThan(0.5), fLook.skin, fLook.shirt)))))).mul(mix(1.0, 0.8, plainCuff)).toVar();
-    const param0 = mix(fLook.sneaker, fLook.bald, max(fHead, fHair));
+    const jacket = is.top(TOP.JACKET).toVar();
+    const short = flag('shortSleeves').toVar();
+    const colA = unpackColor(select(yes(fHair), fLook.hair, select(yes(fSkin), fLook.skin, select(yes(fShoe), fLook.upper,
+      select(yes(fLeg), fLook.legs, select(yes(isPartF(pId, PART.SCARF)), fLook.scarf,
+        select(yes(isPartF(pId, PART.BAG)), max(fLook.bag, 0.0), fLook.top))))))).toVar();
+    const cuffPacked = select(yes(short), fLook.skin, select(yes(jacket), fLook.shirt, fLook.top));
+    const plainCuff = fArm.mul(float(1.0).sub(max(short, jacket)));
+    const colB = unpackColor(select(yes(fHair), fLook.skin, select(yes(fHead), fLook.hair,
+      select(yes(fArm), cuffPacked, select(yes(max(fShoe, fLeg)), fLook.skin, fLook.shirt))))).mul(mix(1.0, 0.88, plainCuff)).toVar();
     const fwY = max(fwidth(q.y), 0.0004).toVar();
-    // Fine stitching & weave fade out once they are smaller than a pixel
+    // Fine stitching & weave fade out once they are smaller than a pixel, checks and stripes a little later
     const fine = smoothstep(0.004, 0.0015, fwY).toVar();
+    const woven = smoothstep(0.012, 0.005, fwY).toVar();
     const outCol = vec3(colA).toVar();
 
+    // Checks & pinstripes of a shirt, over its torso and sleeves (`across`: m round it), a little darker than its colour
+    const patterned = (col, across) => {
+      If(yes(max(is.pattern(PATTERN.CHECKS), is.pattern(PATTERN.PINSTRIPES))), () => {
+        const lines = smoothstep(0.55, 0.8, wave(across.mul(26.0)));
+        const rows = smoothstep(0.55, 0.8, wave(q.y.mul(26.0))).mul(is.pattern(PATTERN.CHECKS));
+        const pins = smoothstep(0.55, 0.85, wave(across.mul(55.0)));
+        const amount = mix(pins.mul(0.3), lines.add(rows).mul(0.34), is.pattern(PATTERN.CHECKS));
+        col.assign(col.mul(float(1.0).sub(mix(float(0.16), amount, woven))));
+      });
+    };
+
     If(pId.lessThan(0.5), () => {
-      // Torso: the top's cut (lapels & shirt with a tie, zip & collar band, crew necks & ribbed hems, stripes or a
-      // print), the neck above it and the trousers below the hem (belt when tucked in, back pockets on jeans)
+      // Torso: the top's cut (lapels & shirt with a tie, collars, plackets & buttons, crew necks, stripes or a print,
+      // the edges of an open abaya), a vest over it, the neck above it and the trousers below the hem (belt when tucked
+      // in, back pockets on jeans)
       const chestFront = smoothstep(0.035, 0.075, q.z);
       const topCol = colA.mul(float(1.0).sub(smoothstep(hemY.add(0.035), hemY, q.y).mul(0.12))).toVar();
       const neckLine = float(1.5).toVar();
       const collarTop = float(1.5).toVar();
       const shirtCollar = float(0.0).toVar();
-      If(o.isTailored.greaterThan(0.5), () => {
+      If(yes(jacket), () => {
         const opening = q.y.sub(1.33).mul(0.42);
         const vEdge = abs(q.x).sub(opening);
         const shirtV = smoothstep(1.33, 1.35, q.y).mul(smoothstep(0.004, 0.0, vEdge)).mul(chestFront);
         const lapel = smoothstep(0.024, 0.009, abs(vEdge)).mul(smoothstep(1.32, 1.37, q.y)).mul(chestFront).mul(float(1.0).sub(shirtV));
         const collarEdge = smoothstep(0.003, 0.0008, abs(vEdge.add(0.013))).mul(step(1.43, q.y));
         const tieHalf = mix(0.0105, 0.022, smoothstep(1.46, 1.36, q.y));
-        const tie = smoothstep(0.0012, -0.0006, abs(q.x).sub(tieHalf)).mul(o.hasTie).mul(step(q.y, 1.478));
+        const tie = smoothstep(0.0012, -0.0006, abs(q.x).sub(tieHalf)).mul(is.pattern(PATTERN.TIE)).mul(step(q.y, 1.478));
         const buttonY = abs(abs(q.y.sub(1.282)).sub(0.04));
         const buttons = smoothstep(0.0065, 0.0045, length(vec2(q.x, buttonY))).mul(step(q.y, 1.33)).mul(chestFront);
         topCol.assign(topCol.mul(float(1.0).sub(lapel.mul(0.25)).sub(buttons.mul(0.55))));
@@ -1105,40 +1536,74 @@ function createPersonMaterial(pose, detail = 1) {
         collarTop.assign(1.512);
         shirtCollar.assign(smoothstep(1.49, 1.494, q.y));
       })
-        .ElseIf(o.isZip.greaterThan(0.5), () => {
-          const zip = smoothstep(0.006, 0.0025, abs(q.x)).mul(chestFront);
-          const collarBand = smoothstep(1.455, 1.48, q.y);
-          topCol.assign(topCol.mul(float(1.0).sub(zip.mul(0.4)).sub(collarBand.mul(0.15))));
-        })
-        .Else(() => {
-          // Crew necks: a ribbed band round the neckline, ribbed hems on sweaters, stripes or a print on T-shirts
+        .ElseIf(yes(max(is.top(TOP.TEE), is.top(TOP.PLAIN))), () => {
+          // Crew necks with a band round them, stripes or a print on T-shirts
           neckLine.assign(float(1.492).sub(chestFront.mul(0.02)));
           collarTop.assign(neckLine);
           const crewRib = smoothstep(neckLine.sub(0.016), neckLine.sub(0.012), q.y);
           topCol.assign(topCol.mul(float(1.0).sub(crewRib.mul(0.14))));
-          If(o.isKnit.greaterThan(0.5), () => {
-            const knitRib = smoothstep(hemY.add(0.05), hemY.add(0.045), q.y);
-            const ribLines = mix(float(0.5), wave(atan(q.x, q.z).mul(24.0)), fine);
-            topCol.assign(topCol.mul(float(1.0).sub(knitRib.mul(ribLines.mul(0.1).add(0.06)))));
+          If(yes(is.pattern(PATTERN.STRIPES)), () => {
+            const stripe = smoothstep(0.45, 0.55, fract(q.y.mul(15.0))).mul(step(q.y, 1.44));
+            topCol.assign(mix(topCol, unpackColor(fLook.accent), stripe.mul(0.92)));
           })
-            .ElseIf(o.hasStripes.greaterThan(0.5), () => {
-              const stripe = smoothstep(0.45, 0.55, fract(q.y.mul(15.0))).mul(step(q.y, 1.44));
-              topCol.assign(mix(topCol, unpackColor(fLook.accent), stripe.mul(0.92)));
-            })
-            .ElseIf(o.hasPrint.greaterThan(0.5), () => {
+            .ElseIf(yes(is.pattern(PATTERN.PRINT)), () => {
               const print = smoothstep(0.003, 0.0, max(abs(q.x).sub(0.06), abs(q.y.sub(1.31)).sub(0.045))).mul(chestFront);
               const ink = mix(float(0.55), smoothstep(0.3, 0.7, wave(q.x.mul(25.0)).mul(wave(q.y.mul(21.0))).mul(1.6)), fine);
               topCol.assign(mix(topCol, unpackColor(fLook.accent).mul(ink.mul(0.35).add(0.75)), print));
             });
+        })
+        .ElseIf(yes(is.top(TOP.ABAYA)), () => {
+          // The edges meet down the front; worn open they part over what is under it, wider towards the hem
+          const gape = mix(0.012, 0.03, smoothstep(1.45, 1.0, q.y)).mul(is.pattern(PATTERN.OPEN));
+          const edge = abs(q.x).sub(gape);
+          const inside = smoothstep(0.0015, -0.0015, edge).mul(chestFront).mul(is.pattern(PATTERN.OPEN));
+          const trim = smoothstep(0.011, 0.0095, edge).mul(chestFront).mul(is.pattern(PATTERN.TRIM));
+          const seam = smoothstep(0.003, 0.001, abs(edge)).mul(chestFront).mul(0.35);
+          topCol.assign(mix(mix(topCol.mul(float(1.0).sub(seam)), unpackColor(fLook.accent), trim), colB.mul(0.85), inside));
+        })
+        .Else(() => {
+          // Collars and buttons: turned-down collars on shirts, polo shirts & overalls (the top button open), a low
+          // stand-up one on thobes; the placket down to the hem, to the chest on polo shirts, below it on thobes
+          const isThobe = is.top(TOP.THOBE).toVar();
+          const isPolo = is.top(TOP.POLO), isOverall = is.top(TOP.OVERALL);
+          patterned(topCol, q.x);
+          const placketEnd = isThobe.mul(1.17).add(isPolo.mul(1.36));
+          const placketX = abs(q.x.sub(0.002));
+          const placket = smoothstep(0.0024, 0.0008, abs(placketX.sub(mix(0.013, 0.017, isThobe)))).mul(step(placketEnd, q.y)).mul(chestFront);
+          const button = smoothstep(0.0062, 0.0042, length(vec2(q.x.sub(0.002), fract(q.y.mul(11.0)).sub(0.5).div(11.0))))
+            .mul(step(max(placketEnd, mix(0.0, 1.38, isThobe)), q.y)).mul(chestFront).mul(float(1.0).sub(isOverall));
+          const zip = smoothstep(0.004, 0.002, abs(q.x)).mul(chestFront).mul(isOverall);
+          const pocketEdge = max(abs(abs(q.x).sub(0.082)).sub(0.041), abs(q.y.sub(1.315)).sub(0.05));
+          const pocket = smoothstep(0.0024, 0.0008, abs(pocketEdge)).mul(chestFront).mul(max(step(0.0, q.x), isOverall)).mul(float(1.0).sub(isPolo));
+          const waistSeam = smoothstep(0.004, 0.002, abs(q.y.sub(1.03))).mul(isOverall);
+          topCol.assign(topCol.mul(float(1.0).sub(placket.mul(0.2)).sub(button.mul(0.35)).sub(zip.mul(0.5)).sub(pocket.mul(0.13)).sub(waistSeam.mul(0.3))));
+          // The open neck between the points of the collar, their edges drawn dark
+          const turned = float(1.0).sub(isThobe);
+          const opening = q.y.sub(1.438).mul(0.62).mul(turned);
+          const vEdge = abs(q.x).sub(opening);
+          const skinV = smoothstep(0.002, -0.001, vEdge).mul(step(1.438, q.y)).mul(chestFront).mul(turned);
+          const wing = smoothstep(0.0035, 0.001, abs(vEdge.sub(0.03).add(q.y.sub(1.45).mul(0.55)))).mul(step(1.436, q.y)).mul(smoothstep(0.0, 0.04, q.z)).mul(turned);
+          const band = smoothstep(0.003, 0.001, abs(q.y.sub(1.487))).mul(isThobe);
+          topCol.assign(mix(topCol.mul(float(1.0).sub(max(wing, band).mul(0.28))), unpackColor(fLook.skin).mul(0.94), skinV));
+          neckLine.assign(mix(1.509, 1.517, isThobe));
+          collarTop.assign(neckLine);
         });
+      // A high-visibility vest: bright, open at the front, grey reflecting bands round it and over the shoulders
+      If(yes(flag('vest')), () => {
+        const front = smoothstep(0.02, 0.05, q.z);
+        const vest = step(0.95, q.y).mul(step(q.y, 1.485)).mul(float(1.0).sub(front.mul(smoothstep(0.012, 0.009, abs(q.x).sub(max(q.y.sub(1.33), 0.0).mul(0.5))))));
+        const tape = max(max(smoothstep(0.026, 0.023, abs(q.y.sub(1.04))), smoothstep(0.026, 0.023, abs(q.y.sub(1.17)))),
+          smoothstep(0.024, 0.021, abs(abs(q.x).sub(0.095))).mul(step(1.17, q.y)));
+        topCol.assign(mix(topCol, mix(unpackColor(fLook.accent), color(0xb9bdbd), tape), vest));
+      });
       outCol.assign(topCol);
 
-      // Below the hem: trousers, with a belt under a tucked-in T-shirt and stitched back pockets on jeans
+      // Below the hem: trousers, with a belt under a tucked-in shirt and stitched back pockets on jeans
       If(q.y.lessThan(hemY.add(0.005)), () => {
         const trousers = unpackColor(fLook.legs).toVar();
         const fly = smoothstep(0.003, 0.001, abs(q.x.sub(0.012))).mul(smoothstep(0.05, 0.08, q.z)).mul(step(0.87, q.y)).mul(step(q.y, 0.965));
         trousers.assign(trousers.mul(float(1.0).sub(fly.mul(0.25))));
-        If(o.isJeans.greaterThan(0.5), () => {
+        If(yes(is.legs(LEGS.JEANS)), () => {
           const pocketEdge = max(abs(abs(q.x).sub(0.08)).sub(0.045), abs(q.y.sub(0.912)).sub(0.042));
           const pocket = smoothstep(0.0028, 0.0008, abs(pocketEdge)).mul(smoothstep(-0.03, -0.06, q.z));
           trousers.assign(trousers.mul(float(1.0).sub(pocket.mul(0.3))));
@@ -1146,7 +1611,7 @@ function createPersonMaterial(pose, detail = 1) {
         If(hemY.greaterThan(0.97), () => {
           const belt = smoothstep(hemY.sub(0.036), hemY.sub(0.032), q.y);
           const buckle = smoothstep(0.02, 0.016, abs(q.x)).mul(smoothstep(0.04, 0.07, q.z)).mul(belt);
-          trousers.assign(mix(mix(trousers, color(0x2a1d15), belt), color(0x8f8a80), buckle));
+          trousers.assign(mix(mix(trousers, color(0x1c1613), belt), color(0x8f8a80), buckle));
         });
         outCol.assign(mix(trousers, topCol, smoothstep(hemY.sub(0.004), hemY.add(0.004), q.y)));
       });
@@ -1158,10 +1623,10 @@ function createPersonMaterial(pose, detail = 1) {
     })
       .ElseIf(pId.lessThan(1.5), () => {
         // Trouser legs: front crease on trousers, faded fronts & an outer seam on jeans, folds at the knees and where
-        // the hems break over the shoes; shorts end above bare calves and socks
+        // the hems break over the shoes, the wide folds of a shalwar; shorts & thobes end above bare calves
         const front = smoothstep(0.0, 0.04, gz);
         const legCol = colA.toVar();
-        If(o.isJeans.greaterThan(0.5), () => {
+        If(yes(is.legs(LEGS.JEANS)), () => {
           const fade = front.mul(smoothstep(0.55, 0.7, q.y).mul(smoothstep(0.9, 0.76, q.y)).add(smoothstep(0.06, 0.0, abs(q.y.sub(0.49))).mul(0.6)));
           const seam = smoothstep(0.003, 0.001, abs(gz)).mul(step(0.0, gx.mul(limbSide))).mul(fine);
           legCol.assign(legCol.mul(fade.mul(0.22).add(1.0)));
@@ -1172,58 +1637,131 @@ function createPersonMaterial(pose, detail = 1) {
         });
         const kneeFolds = smoothstep(0.0, -0.03, gz).mul(smoothstep(0.05, 0.0, abs(q.y.sub(0.5)))).mul(wave(q.y.mul(41.0)));
         legCol.assign(legCol.mul(float(1.0).sub(kneeFolds.mul(0.1))));
-        If(o.isShorts.greaterThan(0.5), () => {
+        If(fLook.bareBelow.greaterThan(0.0), () => {
           const bareBelow = fLook.bareBelow;
           const bare = smoothstep(bareBelow.add(0.003), bareBelow.sub(0.003), q.y);
           const hemBand = smoothstep(bareBelow, bareBelow.add(0.004), q.y).mul(smoothstep(bareBelow.add(0.022), bareBelow.add(0.018), q.y));
-          const sock = smoothstep(0.152, 0.146, q.y);
+          const sock = smoothstep(0.152, 0.146, q.y).mul(float(1.0).sub(is.feet(FEET.SANDALS)));
           const knee = smoothstep(0.035, 0.0, abs(q.y.sub(0.5))).mul(front);
-          const bareCol = mix(colB.mul(float(1.0).sub(knee.mul(0.08))), fLook.sockCol, sock);
+          const bareCol = mix(colB.mul(float(1.0).sub(knee.mul(0.08))), fLook.sockCol(), sock);
           outCol.assign(mix(legCol.mul(float(1.0).sub(hemBand.mul(0.18))), bareCol, bare));
         }).Else(() => {
           const breakFolds = smoothstep(0.26, 0.2, q.y).mul(wave(q.y.mul(27.0).add(gx.mul(9.5))));
-          outCol.assign(legCol.mul(float(1.0).sub(breakFolds.mul(0.09))));
+          const drape = smoothstep(0.35, 0.8, wave(gx.mul(31.0).add(q.y.mul(3.0)))).mul(is.legs(LEGS.SHALWAR));
+          // the reflecting band round the shins of working clothes
+          const tape = smoothstep(0.026, 0.023, abs(q.y.sub(0.33))).mul(flag('vest')).mul(is.top(TOP.OVERALL));
+          outCol.assign(mix(legCol.mul(float(1.0).sub(breakFolds.mul(0.09)).sub(drape.mul(0.12))), color(0xb9bdbd), tape));
         });
       })
       .ElseIf(pId.lessThan(2.5), () => {
-        // Shoes: sneakers or leather, soles, laces over the instep
-        const isSneaker = param0;
+        // Shoes: trainers or leather, soles, laces over the instep; or sandals, two broad straps over the bare foot
         const sole = smoothstep(0.024, 0.016, q.y);
         const laces = smoothstep(0.6, 0.75, fract(q.z.mul(80.0)))
           .mul(step(abs(abs(q.x).sub(HIP_X)), 0.016))
           .mul(step(0.0, q.z))
           .mul(step(q.z, 0.09))
           .mul(step(0.075, q.y))
-          .mul(isSneaker);
-        outCol.assign(mix(mix(colA, colB, sole), color(0xb8b4aa), laces.mul(0.6)));
+          .mul(is.feet(FEET.TRAINERS));
+        const shoeCol = mix(mix(colA, fLook.soleCol(), sole), color(0xb8b4aa), laces.mul(0.6)).toVar();
+        If(yes(is.feet(FEET.SANDALS)), () => {
+          const strap = max(smoothstep(0.024, 0.021, abs(q.z.sub(0.068))), smoothstep(0.011, 0.008, abs(q.z.sub(0.137))));
+          const toes = smoothstep(0.35, 0.05, wave(q.x.sub(sign(q.x).mul(HIP_X)).mul(27.0))).mul(smoothstep(0.15, 0.17, q.z)).mul(fine);
+          shoeCol.assign(mix(mix(colB.mul(float(1.0).sub(toes.mul(0.3))), colA, max(strap, smoothstep(0.028, 0.022, q.y))), color(0x1d1612), smoothstep(0.012, 0.008, q.y)));
+        });
+        outCol.assign(shoeCol);
       })
       .ElseIf(pId.lessThan(3.5), () => {
-        // Sleeves: the cuff (shirt cuff, ribbed cuff or bare forearm out of a T-shirt's hem), folds inside the elbow
+        // Sleeves: the cuff (shirt cuff, or the bare forearm out of a short sleeve's hem), folds inside the elbow
         const cuffStart = fLook.cuffStart;
         const cuff = smoothstep(cuffStart, cuffStart.add(0.015), along);
-        const teeHem = smoothstep(cuffStart.sub(0.03), cuffStart.sub(0.025), along).mul(float(1.0).sub(cuff)).mul(o.isTee);
-        const ribCuff = smoothstep(0.86, 0.87, along).mul(o.isKnit);
+        const hem = smoothstep(cuffStart.sub(0.03), cuffStart.sub(0.025), along).mul(float(1.0).sub(cuff)).mul(short);
         const elbow = smoothstep(0.0, 0.03, gz).mul(smoothstep(0.08, 0.0, abs(along.sub(0.56))));
-        const folds = elbow.mul(wave(along.mul(24.0))).mul(float(1.0).sub(o.isTee));
-        const sleeve = colA.mul(float(1.0).sub(teeHem.mul(0.16)).sub(ribCuff.mul(0.12)).sub(folds.mul(0.12)));
-        outCol.assign(mix(sleeve, colB, cuff));
+        const folds = elbow.mul(wave(along.mul(24.0))).mul(float(1.0).sub(short));
+        const cloth = vec3(colA).toVar();
+        patterned(cloth, gx.add(gz.mul(0.7)));
+        const trim = smoothstep(0.905, 0.91, along).mul(is.pattern(PATTERN.TRIM)).mul(is.top(TOP.ABAYA));
+        const sleeve = cloth.mul(float(1.0).sub(hem.mul(0.16)).sub(folds.mul(0.12)));
+        outCol.assign(mix(mix(sleeve, colB, cuff), unpackColor(fLook.accent), trim));
+      })
+      .ElseIf(pId.greaterThan(PART.BAG - 0.5), () => {
+        // Bags: the handles above, a flap and its clasp or the crumpled side of a carrier bag
+        const flap = smoothstep(0.003, 0.001, abs(along.sub(0.62))).mul(0.3);
+        const crumple = wave(q.z.mul(17.0).add(along.mul(5.0))).mul(0.14).mul(float(1.0).sub(flag('female')));
+        outCol.assign(colA.mul(float(1.0).sub(flap).sub(crumple)).mul(mix(0.75, 1.0, smoothstep(0.3, 0.42, along))));
+      })
+      .ElseIf(pId.greaterThan(PART.ROBE - 0.5), () => {
+        // Robes: soft folds that deepen towards the hem, a stitched hem, and the front of an abaya: closed edges, a trim,
+        // or open over what is worn under it. gx & gz are the way the cloth faces, `along` how far down it is
+        const angle = atan(gx, gz);
+        const front = smoothstep(0.2, 0.5, gz);
+        const drift = wave(angle.mul(1 / Math.PI).add(along.mul(0.35))).mul(0.4).add(fLook.hemY).add(colA.x.mul(3.0));
+        const fold = smoothstep(0.55, 0.0, wave(angle.mul(7 / (2 * Math.PI)).add(drift)));
+        const robeCol = colA.mul(float(1.0).sub(fold.mul(smoothstep(0.05, 0.75, along)).mul(0.2))).toVar();
+        const stitch = smoothstep(0.004, 0.0015, abs(along.sub(0.97))).mul(fine);
+        robeCol.assign(robeCol.mul(float(1.0).sub(stitch.mul(0.2))));
+        If(yes(is.top(TOP.ABAYA)), () => {
+          const open = is.pattern(PATTERN.OPEN);
+          const edge = abs(gx).sub(mix(0.17, 0.3, along).mul(open));
+          const inside = smoothstep(0.01, -0.01, edge).mul(front).mul(open);
+          const seam = smoothstep(0.018, 0.006, abs(edge)).mul(front).mul(0.35);
+          const trim = smoothstep(0.052, 0.044, edge).mul(front).mul(is.pattern(PATTERN.TRIM));
+          const under = unpackColor(fLook.shirt).mul(mix(0.75, 0.5, along));
+          robeCol.assign(mix(mix(robeCol.mul(float(1.0).sub(seam)), unpackColor(fLook.accent), trim), under, inside));
+        });
+        outCol.assign(robeCol);
+      })
+      .ElseIf(pId.greaterThan(PART.SCARF - 0.5), () => {
+        // Headscarves: fine red chequers, the doubled black cord of the agal, folds falling from the head; a shayla lets
+        // the front of the hair show
+        const angle = atan(q.x, q.z.add(0.013));
+        const down = smoothstep(1.7, 1.5, q.y);
+        const fold = smoothstep(0.6, 0.0, wave(angle.mul(9 / (2 * Math.PI)).add(wave(q.y.mul(2.2)).mul(0.5))));
+        const scarfCol = vec3(colA).toVar();
+        If(yes(is.head(HEADWEAR.CHEQUERED)), () => {
+          const chequer = smoothstep(0.35, 0.65, wave(angle.mul(38 / (2 * Math.PI)))).add(smoothstep(0.35, 0.65, wave(q.y.mul(62.0)))).mul(0.5);
+          scarfCol.assign(mix(scarfCol, color(CHEQUER_RED), mix(float(0.42), smoothstep(0.3, 0.7, chequer), smoothstep(0.006, 0.0025, fwY)).mul(0.92)));
+        });
+        scarfCol.assign(scarfCol.mul(float(1.0).sub(fold.mul(down).mul(0.18))));
+        If(yes(flag('agal')), () => {
+          const cord = smoothstep(1.6955, 1.6985, q.y).mul(smoothstep(1.7275, 1.7245, q.y));
+          const groove = smoothstep(0.002, 0.0008, abs(q.y.sub(1.711)));
+          scarfCol.assign(mix(scarfCol, color(0x141414).mul(float(1.0).sub(groove.mul(0.6))), cord));
+        });
+        If(yes(is.head(HEADWEAR.SHAYLA)), () => {
+          const parting = q.y.add(abs(q.x).mul(0.22));
+          const hairline = smoothstep(1.711, 1.707, parting).mul(smoothstep(1.655, 1.66, q.y)).mul(smoothstep(0.03, 0.036, q.z));
+          scarfCol.assign(mix(scarfCol, unpackColor(fLook.hair).mul(wave(angle.mul(9.0)).mul(0.3).add(0.85)), hairline));
+        });
+        outCol.assign(scarfCol);
       })
       .ElseIf(pId.greaterThan(5.5), () => {
-        // Hair: strands combed back from the hairline (and down the long hair), clumps catching the light, or a bald
-        // scalp
+        // Hair: strands combed back from the hairline (and down the long hair), clumps catching the light
         const isLong = step(PART.LONG_HAIR - 0.5, pId);
         const az = atan(q.x, q.z.add(mix(0.012, 0.03, isLong)));
         const strands = wave(az.mul(11.0).add(wave(az.mul(1.4)).mul(0.25))).mul(2.0).sub(1.0);
         const clumps = wave(az.mul(2.1).add(q.y.mul(5.6))).mul(2.0).sub(1.0);
         const hairShade = mix(float(0.0), strands, fine).mul(0.06).add(clumps.mul(0.07)).add(0.97);
-        outCol.assign(mix(colA.mul(hairShade), colB, param0.mul(step(q.y, 1.755))));
+        const scalp = colA.mul(hairShade).toVar();
+        // (cut short, it thins out towards its edge at the sides)
+        scalp.assign(mix(scalp, colB, smoothstep(0.7, 1.0, along).mul(smoothstep(0.06, 0.03, q.z)).mul(0.38).mul(float(1.0).sub(max(isLong, flag('female'))))));
+        // A cap over it: a white skullcap, or a peaked one with its panels stitched
+        If(yes(fLook.hasCap), () => {
+          const peaked = is.head(HEADWEAR.PEAKED);
+          const line = mix(1.7, 1.672, peaked);
+          const capCol = unpackColor(fLook.scarf).toVar();
+          const seams = smoothstep(0.06, 0.02, wave(atan(q.x, q.z.add(0.012)).mul(6 / (2 * Math.PI)))).mul(fine);
+          capCol.assign(capCol.mul(float(1.0).sub(seams.mul(0.25)).sub(smoothstep(line.add(0.016), line.add(0.012), q.y).mul(0.14))));
+          scalp.assign(mix(scalp, capCol, max(smoothstep(line.sub(0.002), line.add(0.002), q.y), peaked.mul(smoothstep(0.975, 0.99, along)).mul(smoothstep(0.03, 0.05, q.z)))));
+        });
+        outCol.assign(scalp);
       })
       .ElseIf(pId.greaterThan(4.5), () => {
         // Head: hairline, then on the face eyes (whites, irises & lash lines in their sockets), brows, nostrils, lips,
         // a flush on the cheeks, stubble or a beard & sunglasses; ears & sideburns on the sides
         const hd = normalize(vec2(q.x, q.z.add(0.01)));
-        const hairline = hd.y.mul(0.055).add(1.62).sub(hd.x.mul(hd.x).sub(hd.y.mul(hd.y)).mul(0.005)).add(param0.mul(0.3));
-        const hairMask = smoothstep(hairline.sub(0.004), hairline.add(0.004), q.y);
+        const hairline = hairlineNode(hd.y);
+        const hairMask = smoothstep(hairline.sub(0.004), hairline.add(0.004), q.y).mul(float(1.0).sub(fLook.hasScarf))
+          .mul(float(1.0).sub(flag('bald').mul(smoothstep(1.655, 1.675, q.y)))); // (a bald head keeps a fringe)
         const skinCol = colA.toVar();
         const beardCol = colB.mul(0.85);
         If(q.z.greaterThan(0.035), () => {
@@ -1236,7 +1774,7 @@ function createPersonMaterial(pose, detail = 1) {
           const lash = smoothstep(1.4, 1.02, eyeR).mul(float(1.0).sub(eyeOpen)).mul(smoothstep(-0.002, 0.0015, ey)).mul(front);
           const bx = ex.add(0.002).div(0.018);
           const browY = float(1.6455).add(float(0.0032).mul(float(1.0).sub(bx.mul(bx))));
-          const brow = smoothstep(mix(0.0034, 0.0022, o.female), mix(0.0012, 0.0008, o.female), abs(q.y.sub(browY)))
+          const brow = smoothstep(mix(0.0038, 0.0024, flag('female')), mix(0.0014, 0.0008, flag('female')), abs(q.y.sub(browY)))
             .mul(smoothstep(0.021, 0.015, abs(ex.add(0.002))))
             .mul(front);
           const nostril = smoothstep(0.0042, 0.0022, length(vec2(abs(q.x).sub(0.0085), q.y.sub(1.5865).mul(1.4)))).mul(front);
@@ -1250,20 +1788,22 @@ function createPersonMaterial(pose, detail = 1) {
           const mouthLine = smoothstep(0.0013, 0.0003, abs(dy)).mul(smoothstep(1.0, 0.85, mx)).mul(front);
           const cheek = smoothstep(0.024, 0.0, length(vec2(abs(q.x).sub(0.047), q.y.sub(1.586))));
           skinCol.assign(skinCol.mul(mix(vec3(1.0), vec3(1.08, 0.9, 0.88), cheek.mul(0.6))));
-          skinCol.assign(mix(skinCol, skinCol.mul(vec3(0.92, 0.62, 0.6)), lips.mul(mix(0.65, 0.9, o.female))));
+          skinCol.assign(mix(skinCol, skinCol.mul(vec3(0.92, 0.62, 0.6)), lips.mul(mix(0.6, 0.85, flag('female')))));
           skinCol.assign(skinCol.mul(float(1.0).sub(nostril.mul(0.55)).sub(mouthLine.mul(0.45))));
-          // Stubble or a full beard over the jaw, chin & upper lip
-          If(o.beard.greaterThan(0.5), () => {
-            const jaw = smoothstep(1.594, 1.575, q.y).mul(float(1.0).sub(lips));
-            const moustache = smoothstep(1.553, 1.556, q.y).mul(smoothstep(1.57, 1.566, q.y)).mul(smoothstep(0.026, 0.02, abs(q.x))).mul(front);
+          // Stubble, a full beard over the jaw, chin & upper lip, or a moustache
+          If(yes(float(1.0).sub(is.beard(BEARD.NONE))), () => {
+            const jawLine = mix(1.566, 1.592, smoothstep(0.028, 0.062, abs(q.x)));
+            const jaw = smoothstep(jawLine.add(0.006), jawLine.sub(0.008), q.y).mul(float(1.0).sub(lips)).mul(float(1.0).sub(is.beard(BEARD.MOUSTACHE)));
+            const lipY = q.y.add(abs(q.x).mul(0.3)); // (it follows the lip down to the corners of the mouth)
+            const moustache = smoothstep(1.5545, 1.5575, lipY).mul(smoothstep(1.5735, 1.5695, lipY)).mul(smoothstep(0.038, 0.03, abs(q.x))).mul(front);
             const grain = mix(float(0.5), wave(atan(q.x, q.z).mul(14.0).add(q.y.mul(22.0))), fine);
-            const amount = max(jaw, moustache).mul(float(1.0).sub(eyeOpen)).mul(mix(float(0.3), grain.mul(0.12).add(0.86), step(1.5, o.beard)));
+            const amount = max(jaw, moustache).mul(float(1.0).sub(eyeOpen)).mul(mix(grain.mul(0.14).add(0.74), float(0.27), is.beard(BEARD.STUBBLE)));
             skinCol.assign(mix(skinCol, beardCol, amount));
           });
-          const eyes = mix(mix(skinCol, color(0xcfc6b9), eyeOpen.mul(0.85)), fLook.eyeCol, iris);
+          const eyes = mix(mix(skinCol, color(0xcfc6b9), eyeOpen.mul(0.85)), fLook.eyeCol(), iris);
           skinCol.assign(mix(mix(eyes, color(0x1c1512), lash.mul(0.7)), colB.mul(0.55), brow.mul(0.85)));
           // Sunglasses: two dark lenses and a bridge
-          If(o.glasses.greaterThan(0.5), () => {
+          If(yes(flag('glasses')), () => {
             const lens = smoothstep(0.0015, 0.0, max(abs(ex.add(0.001)).sub(0.019), abs(ey.add(0.001)).sub(0.011))).mul(smoothstep(0.045, 0.065, q.z));
             const bridge = smoothstep(0.0022, 0.0012, abs(q.y.sub(1.632))).mul(step(abs(q.x), 0.014)).mul(front);
             skinCol.assign(mix(skinCol, color(0x0c0d0f), max(lens, bridge)));
@@ -1272,17 +1812,21 @@ function createPersonMaterial(pose, detail = 1) {
           const ear = smoothstep(0.075, 0.085, abs(q.x)).mul(smoothstep(0.04, 0.02, abs(q.y.sub(1.607))));
           skinCol.assign(skinCol.mul(mix(vec3(1.0), vec3(1.08, 0.9, 0.88), ear.mul(0.6))));
           // The beard up the jaw to the sideburns, the sunglasses' arms back to the ears
-          If(o.beard.greaterThan(0.5), () => {
+          If(yes(is.beard(BEARD.STUBBLE).add(is.beard(BEARD.FULL))), () => {
             const jaw = smoothstep(1.594, 1.575, q.y).mul(smoothstep(-0.035, -0.005, q.z));
             const sideburn = smoothstep(0.066, 0.074, abs(q.x)).mul(smoothstep(1.625, 1.615, q.y)).mul(smoothstep(-0.03, -0.012, q.z));
-            skinCol.assign(mix(skinCol, beardCol, max(jaw, sideburn).mul(mix(0.3, 0.9, step(1.5, o.beard)))));
+            skinCol.assign(mix(skinCol, beardCol, max(jaw, sideburn).mul(mix(0.27, 0.82, is.beard(BEARD.FULL)))));
           });
-          If(o.glasses.greaterThan(0.5), () => {
+          If(yes(flag('glasses')), () => {
             const temple = smoothstep(0.0024, 0.0014, abs(q.y.sub(1.633))).mul(smoothstep(0.05, 0.06, abs(q.x))).mul(smoothstep(-0.05, -0.03, q.z));
             skinCol.assign(mix(skinCol, color(0x0c0d0f), temple));
           });
         });
         outCol.assign(mix(skinCol, colB, hairMask));
+        // (under a niqab the nose must not show through the veil)
+        If(yes(is.head(HEADWEAR.NIQAB)), () => {
+          outCol.assign(mix(outCol, unpackColor(fLook.scarf), smoothstep(1.6165, 1.6145, q.y)));
+        });
       });
 
     // Cloth catches light at grazing angles (fibres standing off the surface); contact shading darkens the creases
@@ -1299,9 +1843,9 @@ function createPersonMaterial(pose, detail = 1) {
   // Cloth matte, skin a little glossier, hair in between, leather shoes polished
   const fragSkin = max(isPartF(pId, PART.HAND), isPartF(pId, PART.HEAD));
   mat.roughnessNode = mix(
-    mix(mix(float(0.86), float(0.55), fragSkin), float(0.74), step(PART.HAIR - 0.5, pId)),
-    float(0.38),
-    isPartF(pId, PART.SHOE).mul(float(1.0).sub(fLook.sneaker))
+    mix(mix(float(0.86), float(0.55), fragSkin), float(0.74), step(PART.HAIR - 0.5, pId).mul(step(pId, PART.LONG_HAIR + 0.5))),
+    float(0.4),
+    max(isPartF(pId, PART.SHOE).mul(fLook.is.feet(FEET.LEATHER)), isPartF(pId, PART.BAG))
   );
 
   return mat;
@@ -1516,17 +2060,11 @@ function ankleAt(px, py, pz, yaw, pitch, pivot, s, out) {
 
 class PersonRig {
   /**
-   * @param {object} o - seed (dresses them), scale (height / 1.75 m), female, girth (build, ~0.9-1.15),
-   *   hair (0 short .. 0.5 voluminous .. 1 long), armSwing & stride (gait personality, ~1)
+   * @param {object} o - who it is and what they wear, see dress()
    */
-  constructor({ seed = 0, scale = 1, female = false, girth = 1, hair = 0.2, armSwing = 1, stride = 1 } = {}) {
-    this.seed = seed;
-    this.s = scale;
-    this.female = female ? 1 : 0;
-    this.girth = girth;
-    this.armSwing = armSwing;
-    this.stride = stride;
-    this.bind = BIND[this.female];
+  constructor(o = {}) {
+    this.pose = new Float32Array(STRIDE * 4);
+    this.dress(o);
     this.placed = false;
     this.x = 0;
     this.z = 0;
@@ -1567,13 +2105,37 @@ class PersonRig {
     this.lean = 0; // standing weight: +1 on the left leg .. -1 on the right
     this.leanTarget = 0;
     this.leanCount = 0;
-    this.time = seed * 7.3;
-    this.leanAt = this.time + IDLE.minHold * prand(seed + 0.5);
+    this.time = this.seed * 7.3;
+    this.leanAt = this.time + IDLE.minHold * prand(this.seed + 0.5);
     this.posed = false; // lying or getting up, off the gait: the next walking update stands it afresh
     this.feet = [makeFoot(1), makeFoot(-1)];
-    this.pose = new Float32Array(STRIDE * 4);
-    this.pose.set(personAppearance(seed, this.female), APPEARANCE * 4);
-    this.pose.set([seed, this.female, girth, hair], (STRIDE - 1) * 4);
+    this.trailX = this.trailZ = 0; // how far the hem of a robe hangs behind the body (m), and how fast that changes
+    this.trailVx = this.trailVz = 0;
+  }
+
+  /**
+   * Makes the rig somebody (else): only while nobody sees it, the body changes too.
+   * @param {object} o - seed (what they look like), outfit (one of OUTFITS, see dressPerson), scale (height / 1.75 m),
+   *   female, girth (build, ~0.9-1.15), hair (0 short .. 0.5 voluminous .. 1 long), armSwing & stride (gait
+   *   personality, ~1)
+   */
+  dress({ seed = 0, outfit = null, scale = 1, female = false, girth = 1, hair = 0.2, armSwing = 1, stride = 1 } = {}) {
+    this.seed = seed;
+    this.s = scale;
+    this.female = female ? 1 : 0;
+    this.girth = girth;
+    this.armSwing = armSwing;
+    this.bind = BIND[this.female];
+    const look = (this.look = dressPerson(seed, this.female, outfit));
+    this.robed = look.robeHem > 0;
+    // a robe to the ankles keeps the steps shorter
+    this.stride = look.robeHem > 0 && look.robeHem < 0.3 ? stride * 0.9 : stride;
+    // hair stays under a scarf, and lies flat under a cap
+    const cap = look.head === HEADWEAR.SKULLCAP || look.head === HEADWEAR.PEAKED;
+    const shown = look.head === HEADWEAR.NONE ? hair : cap ? Math.min(hair, 0.1) : 0;
+    this.pose.set(personAppearance(look), APPEARANCE * 4);
+    this.pose.set([look.loose, this.female, girth, shown], (STRIDE - 1) * 4);
+    this.placed = false;
   }
 
   get legLength() {
@@ -1591,6 +2153,7 @@ class PersonRig {
     this.z = z;
     this.yaw = yaw;
     this.vx = this.vz = this.tvx = this.tvz = this.speed = 0;
+    this.trailX = this.trailZ = this.trailVx = this.trailVz = 0;
     this.gait = this.run = this.sprint = this.sway = 0;
     this.wasAirborne = false;
     this.yawRate = this.back = this.airBlend = this.prevAir = this.airVel = this.airPelvisOff = this.jumpPrep = 0;
@@ -1677,6 +2240,7 @@ class PersonRig {
     this.run += (smooth(2.0, 3.1, speed) - this.run) * _e22;
     this.sprint += (smooth(3.5, 8.2, speed) * this.run - this.sprint) * _e15;
     this.updateLean();
+    if (this.robed) this.updateTrail(dt, rvx, rvz);
 
     const prepRaw = air < -1e-4 ? clamp01(-air) : 0;
     air = Math.max(0, air);
@@ -1869,6 +2433,25 @@ class PersonRig {
       this.leanAt = this.time + lerp(IDLE.minHold, IDLE.maxHold, prand(this.seed * 1.9 + n * 0.77));
     }
     this.lean += (this.leanTarget * (1 - this.gait) - this.lean) * _e35;
+  }
+
+  // How the robe hangs, for the shader: trailing behind when upright (1); fallen or getting up (-1) its width is negative
+  hangRobe(upright) {
+    const o = ROBE * 4;
+    this.pose[o + 1] = this.look.robeWidth * upright;
+    this.pose[o + 2] = this.trailX;
+    this.pose[o + 3] = this.trailZ;
+  }
+
+  // The hem of a robe swings like a pendulum hung from the hips: it is left behind when the body sets off, hangs back a
+  // little in the wind of walking and swings on when it stops
+  updateTrail(dt, vx, vz) {
+    const h = Math.min(dt, 0.04);
+    const max = 0.11 * this.s;
+    this.trailVx += (-46 * this.trailX - 7 * this.trailVx - 1.3 * vx) * h;
+    this.trailVz += (-46 * this.trailZ - 7 * this.trailVz - 1.3 * vz) * h;
+    this.trailX = clampAbs(this.trailX + this.trailVx * h, max);
+    this.trailZ = clampAbs(this.trailZ + this.trailVz * h, max);
   }
 
   updateGait(dt, x, z, heading, yawErr, ground, owner) {
@@ -2389,6 +2972,8 @@ class PersonRig {
   // axis, turned by the limb's bend or the frame it hangs from), against the same frame in the bind pose
   fromRagdoll(x) {
     const s = this.s;
+    this.trailX = this.trailZ = 0;
+    this.hangRobe(-1);
     const frames = ragdollFrames(this.female);
     const pt = (i, out) => out.set(x[i * 3], x[i * 3 + 1], x[i * 3 + 2]);
     const R = RAGDOLL_INDEX;
@@ -2463,6 +3048,8 @@ class PersonRig {
     this.vx = this.vz = this.tvx = this.tvz = this.speed = this.gait = this.run = this.sprint = 0;
     this.placed = true;
     this.posed = true;
+    this.trailX = this.trailZ = 0;
+    this.hangRobe(-1);
     this.solveRise(time, groundY, keys.poses, keys.kneePole);
   }
 
@@ -2494,6 +3081,7 @@ class PersonRig {
     const cosY = Math.cos(yaw);
     const idle = (1 - g) * (1 - airB);
     const fwdLean = 1 - 1.15 * this.back;
+    this.hangRobe(1);
     this.setPelvisRotation();
     _pelvis.set(this.x + cosY * this.sway, this.pelvisY, this.z - sinY * this.sway);
     this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
@@ -2737,6 +3325,6 @@ for (const rise of [PRONE_RISE, SUPINE_RISE]) {
 }
 
 export {
-  BONE as PERSON_BONES, buildPersonGeometry, createPersonMaterial, PersonCrowd, PersonRig, PRONE_RISE, SUPINE_RISE,
-  RISE_BLEND
+  BONE as PERSON_BONES, OUTFITS, buildPersonGeometry, createPersonMaterial, PersonCrowd, PersonRig, PRONE_RISE,
+  SUPINE_RISE, RISE_BLEND
 };

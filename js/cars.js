@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { cityUniforms } from './tsl-materials.js';
+import { thrift } from './thrift.js';
 import {
   Fn,
   If,
@@ -45,6 +46,17 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { LoftGeometry } from 'three/addons/geometries/LoftGeometry.js';
 import { part, mirrorSection, roundedRectShape, roundedBox } from './vehicles.js';
+import {
+  PLATE,
+  PLATES,
+  PLATE_RECT,
+  REGIONS,
+  TAXI_NUMBERS,
+  atlasRect,
+  graphicUV,
+  plateUV,
+  vehicleGraphicsTexture
+} from './vehicle-graphics.js';
 
 // Car geometry and materials, lofted with LoftGeometry and adapted from Three.js CarGenerator. The bus (bus.js) lofts
 // its body with the same machinery; the pieces every vehicle uses are in vehicles.js.
@@ -53,7 +65,7 @@ import { part, mirrorSection, roundedRectShape, roundedBox } from './vehicles.js
 // (monotone cubic splines) plus elliptical roundings into the nose and tail: rounded plan-view corners, a hood that
 // rolls down into the fascia, a tucked-in sill, crowned hood & deck, fender flares and circular wheel arches. A second,
 // open loft sits on the belt line as the glasshouse (raked windshield & backlight, tumblehome side glass, crowned roof
-// with rounded rails). All the detail (glass, seals, pillars, lamps, grilles, plates, door seams, NYPD & taxi liveries,
+// with rounded rails). All the detail (glass, seals, pillars, lamps, grilles, plates, door seams, police & taxi liveries,
 // brake lights & turn signals) is painted by one TSL material from object-space position & normal, so each body type
 // stays a single instanced draw call.
 const CAR_PARTS = {
@@ -134,6 +146,7 @@ const BODY_SPECS = {
     },
     plates: [0.46, 0.665], // front / rear plate centre heights
     chrome: true, // chrome strip along the side windows' sills
+    police: true, // may carry the police livery
     cladding: 0, // height of the unpainted lower body cladding (SUVs)
     sign: false,
     rails: false,
@@ -141,360 +154,360 @@ const BODY_SPECS = {
     // Seat rows (seat-back z, front first) seen through the glass, see cabinInterior()
     interior: { seats: [-0.52, -1.26] }
   },
+  // Mid-size SUV with an upright, squared-off glasshouse
   suv: {
     name: 'suv',
     zFront: 2.32,
-    zRear: -2.35,
+    zRear: -2.37,
     wheelRadius: 0.38,
     wheelZ: 1.45,
     wheelX: 0.845,
     archGap: 0.05,
+    archPower: 2.3,
     archFlare: 0.032,
     tuck: 0.065,
-    halfWidth: [[2.32, 0.935], [1.45, 0.964], [0, 0.97], [-1.45, 0.966], [-2.35, 0.945]],
-    sill: [[2.32, 0.38], [1.2, 0.335], [-1.2, 0.335], [-2.35, 0.415]],
-    shoulder: [[2.32, 0.81], [1.75, 0.885], [1.45, 0.9], [0, 0.925], [-1.45, 0.955], [-2.35, 0.94]],
-    edge: [[2.16, 0.985], [1.65, 1.068], [1.1, 1.098], [0.82, 1.105], [0, 1.125], [-0.95, 1.15], [-1.55, 1.185], [-1.9, 1.2], [-2.2, 1.195], [-2.35, 1.17]],
-    crown: [[2.16, 0.048], [0.95, 0.042], [0.68, 0.004], [-2.35, 0.004]],
-    tumble: [[2.32, 0.125], [0.9, 0.105], [-1.6, 0.11], [-2.35, 0.125]],
-    nose: { halfWidth: [0.34, 0.72, 2.8], edge: [0.14, 0.91, 2.6], crown: [0.14, 0.015, 2], sill: [0.16, 0.43, 2], shoulder: [0.22, 0.7, 2.6] },
-    tail: { halfWidth: [0.28, 0.76, 2.8], edge: [0.06, 1.15, 3], crown: [0.06, 0.004, 2], sill: [0.16, 0.46, 2], shoulder: [0.2, 0.86, 2.6] },
-    noseRake: { length: 0.62, y: [[0.35, 0.085], [0.5, 0], [0.76, 0.012], [0.92, 0.075], [1.04, 0.145]], plan: 0.075 },
-    tailRake: { length: 0.42, y: [[0.38, 0.085], [0.54, 0], [0.66, 0], [0.76, 0.02], [1.02, 0.028], [1.19, 0.035]], plan: 0.045 },
+    upperRound: 3.8,
+    halfWidth: [[2.32, 0.935], [1.45, 0.96], [0, 0.965], [-1.45, 0.962], [-2.37, 0.945]],
+    sill: [[2.32, 0.38], [1.2, 0.335], [-1.2, 0.335], [-2.37, 0.415]],
+    shoulder: [[2.32, 0.86], [1.75, 0.92], [1.45, 0.94], [0, 0.96], [-1.45, 0.975], [-2.37, 0.96]],
+    edge: [[2.16, 1.02], [1.65, 1.09], [1.1, 1.115], [0.82, 1.12], [0, 1.135], [-0.95, 1.15], [-1.9, 1.165], [-2.37, 1.155]],
+    crown: [[2.16, 0.045], [0.95, 0.04], [0.68, 0.004], [-2.37, 0.004]],
+    tumble: [[2.32, 0.11], [0.9, 0.095], [-1.6, 0.095], [-2.37, 0.11]],
+    nose: { halfWidth: [0.3, 0.76, 3], edge: [0.13, 0.95, 2.8], crown: [0.13, 0.015, 2], sill: [0.16, 0.43, 2], shoulder: [0.2, 0.74, 2.6] },
+    tail: { halfWidth: [0.24, 0.81, 3], edge: [0.06, 1.12, 3], crown: [0.06, 0.004, 2], sill: [0.16, 0.46, 2], shoulder: [0.18, 0.9, 2.6] },
+    noseRake: { length: 0.55, y: [[0.35, 0.08], [0.5, 0], [0.8, 0.008], [0.94, 0.045], [1.06, 0.11]], plan: 0.065 },
+    tailRake: { length: 0.4, y: [[0.38, 0.08], [0.54, 0], [0.66, 0], [0.76, 0.016], [1.02, 0.02], [1.16, 0.025]], plan: 0.04 },
     cabin: {
-      cowl: 0.82,
-      roofFront: -0.22,
-      roofRear: -1.7,
-      deck: -2.2,
-      roofY: [[-0.22, 1.71], [-0.85, 1.735], [-1.7, 1.67]],
-      rail: [0.665, 0.635],
+      cowl: 0.86,
+      roofFront: 0.02,
+      roofRear: -1.86,
+      deck: -2.25,
+      roofY: [[0.02, 1.74], [-0.85, 1.765], [-1.86, 1.725]],
+      rail: [0.695, 0.68],
       inset: 0.035,
-      bulge: 0.014,
+      bulge: 0.012,
       roofEdge: 0.055,
-      roofCrown: 0.032,
-      roofRound: 4,
-      pillars: [-0.38, -1.2],
-      glassEnd: -1.9
+      roofCrown: 0.03,
+      roofRound: 4.4,
+      pillars: [-0.36, -1.2],
+      glassEnd: -2.02
     },
-    doors: [0.78, -0.38, -1.04],
-    handles: [-0.2, -0.92],
-    // Compact / mid-size SUV: angular lamps with an L-shaped running light either side of a wide hexagonal grille
-    // with horizontal bars; fog pods, a lower intake & a silver skid plate in the black lower bumper
+    doors: [0.8, -0.36, -1.06],
+    handles: [-0.18, -0.92],
+    // Angular lamps with an L-shaped running light either side of a wide hexagonal grille with horizontal bars; fog pods,
+    // a lower intake & a silver skid plate in the black lower bumper
     front: {
-      lamp: { inner: [0.42, 0.852, 0.918], outer: [1.06, 0.838, 0.968], round: 0.016, drl: 'l', projectors: [0.36, 0.56] },
-      hood: 0.968,
-      grille: { outline: [[0, 0.625], [0.5, 0.625], [0.575, 0.705], [0.41, 0.905], [0, 0.905]], round: 0.03, mesh: 'bars', frame: 0.022 },
-      intake: { outline: [[0, 0.47], [0.5, 0.47], [0.53, 0.585], [0, 0.585]], round: 0.025 },
-      fogs: [0.74, 0.545, 0.075, 0.045],
+      lamp: { inner: [0.46, 0.872, 0.95], outer: [1.06, 0.865, 0.985], round: 0.016, drl: 'l', projectors: [0.36, 0.56] },
+      hood: 1.0,
+      grille: { outline: [[0, 0.655], [0.48, 0.655], [0.545, 0.735], [0.44, 0.95], [0, 0.95]], round: 0.03, mesh: 'bars', frame: 0.022 },
+      intake: { outline: [[0, 0.47], [0.5, 0.47], [0.53, 0.6], [0, 0.6]], round: 0.025 },
+      fogs: [0.74, 0.55, 0.075, 0.045],
       skid: [[0, 0.37], [0.36, 0.37], [0.42, 0.455], [0, 0.455]]
     },
     // Level lamps from the liftgate round the D-pillar corners, outlined by an LED loop; an emblem between them
     rear: {
-      lamp: { inner: [0.5, 0.972, 1.064], outer: [1.12, 0.962, 1.074], round: 0.024, led: 'outline' },
-      lid: [0.6, 0.66], // liftgate half-width & bottom edge
-      emblem: [1.0, 0.05, 0.036],
-      badges: [[-0.42, 0.9, 0.075, 0.013, 1]],
+      lamp: { inner: [0.52, 0.965, 1.085], outer: [1.12, 0.955, 1.095], round: 0.024, led: 'outline' },
+      lid: [0.66, 0.66], // liftgate half-width & bottom edge
+      emblem: [1.02, 0.05, 0.036],
+      badges: [[-0.44, 0.915, 0.075, 0.013, 1]],
       reflector: [0.84, 0.6, 0.012, 0.045],
       skid: [[0, 0.38], [0.38, 0.38], [0.44, 0.47], [0, 0.47]]
     },
-    plates: [0.528, 0.82],
+    plates: [0.535, 0.82],
     chrome: false,
+    police: true,
     cladding: 0.46,
     sign: false,
     rails: true,
     rearWiper: true,
-    interior: { seats: [-0.55, -1.4] },
+    interior: { seats: [-0.5, -1.38] },
     privacyGlass: true // tinted glass behind the B-pillar
   }
 };
-// NYC yellow cab: a full-size sedan of the Crown Victoria years, the cab New York is known for. Long & rounded: a level
-// belt, a glasshouse with a thick C-pillar, a long trunk rolling over into a tall tail. Behind: tall lamps at
-// the corners (stepped red optics over amber turn signals) either side of a gloss-black panel across the trunk lid
-// holding the plate & the reverse lamps; a chrome strip under them all; an emblem & an amber trouble light above; a big
-// body-coloured bumper with a rub strip; twin exhausts. In front: an upright face with wide clear reflector lamps
-// (amber at the corners) either side of a chrome-framed mesh grille, a black slot in the bumper.
+// Taxi: a compact saloon of the 2010s (a Hyundai Elantra or the like, the shape of the cabs in front of Bab Al Bahrain):
+// a wedge of a body with the windshield far forward, one long arch from the hood to a short, high tail, lamps swept back
+// along the fenders, a slim bar grille over a big hexagonal intake. Painted white with a red roof (spec.roofPaint: the
+// pillars & roof rails too), a small lit sign on the roof.
 BODY_SPECS.taxi = Object.assign({}, BODY_SPECS.sedan, {
   name: 'taxi',
-  halfWidth: [[2.22, 0.905], [1.4, 0.92], [0, 0.926], [-1.4, 0.924], [-2.28, 0.918]],
-  sill: [[2.22, 0.275], [1.2, 0.25], [-1.2, 0.25], [-2.28, 0.3]],
-  shoulder: [[2.22, 0.66], [1.75, 0.74], [1.4, 0.755], [0, 0.77], [-1.4, 0.78], [-2.28, 0.74]],
-  edge: [[2.08, 0.835], [1.55, 0.885], [0.82, 0.945], [0.3, 0.968], [-0.4, 0.982], [-1.2, 0.998], [-1.6, 1.0], [-1.88, 0.99], [-2.12, 0.975]],
-  crown: [[2.1, 0.03], [0.95, 0.028], [0.72, 0.004], [-1.46, 0.004], [-1.6, 0.012], [-2.28, 0.01]],
-  tumble: [[2.22, 0.12], [0.9, 0.1], [-1.6, 0.1], [-2.28, 0.115]],
-  nose: { halfWidth: [0.32, 0.69, 2.8], edge: [0.13, 0.79, 2.6], crown: [0.13, 0.012, 2], sill: [0.16, 0.32, 2], shoulder: [0.22, 0.6, 2.6] },
-  tail: { halfWidth: [0.3, 0.72, 2.8], edge: [0.1, 0.93, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.36, 2], shoulder: [0.22, 0.64, 2.6] },
-  noseRake: { length: 0.55, y: [[0.25, 0.05], [0.36, 0], [0.55, 0], [0.65, 0.018], [0.75, 0.05], [0.83, 0.1]], plan: 0.085 },
-  tailRake: { length: 0.42, y: [[0.3, 0.075], [0.44, 0], [0.58, 0], [0.66, 0.02], [0.74, 0.032], [0.9, 0.045], [0.96, 0.075]], plan: 0.065 },
+  zFront: 2.25,
+  zRear: -2.29,
+  wheelRadius: 0.335,
+  wheelZ: 1.35,
+  wheelX: 0.785,
+  halfWidth: [[2.25, 0.875], [1.35, 0.888], [0, 0.89], [-1.35, 0.888], [-2.29, 0.87]],
+  sill: [[2.25, 0.25], [1.2, 0.225], [-1.2, 0.225], [-2.29, 0.29]],
+  shoulder: [[2.25, 0.64], [1.7, 0.735], [1.35, 0.76], [0, 0.8], [-1.35, 0.835], [-2.29, 0.82]],
+  edge: [[2.1, 0.755], [1.6, 0.85], [1.0, 0.935], [0.4, 0.965], [-0.4, 0.995], [-1.2, 1.025], [-1.75, 1.035], [-2.1, 1.01]],
+  crown: [[2.1, 0.045], [1.2, 0.04], [0.9, 0.004], [-1.75, 0.004], [-1.98, 0.016], [-2.29, 0.012]],
+  tumble: [[2.25, 0.13], [0.9, 0.1], [-1.6, 0.105], [-2.29, 0.125]],
+  nose: { halfWidth: [0.42, 0.6, 2.5], edge: [0.16, 0.68, 2.4], crown: [0.16, 0.012, 2], sill: [0.16, 0.3, 2], shoulder: [0.24, 0.58, 2.6] },
+  tail: { halfWidth: [0.34, 0.68, 2.6], edge: [0.1, 0.975, 3], crown: [0.1, 0.008, 2], sill: [0.16, 0.37, 2], shoulder: [0.22, 0.72, 2.6] },
+  noseRake: { length: 0.62, y: [[0.24, 0.05], [0.36, 0], [0.5, 0], [0.62, 0.035], [0.72, 0.11], [0.8, 0.17]], plan: 0.11 },
+  tailRake: { length: 0.42, y: [[0.28, 0.08], [0.46, 0], [0.62, 0.006], [0.72, 0.03], [0.9, 0.035], [1.0, 0.045]], plan: 0.085 },
   cabin: {
-    cowl: 0.86,
-    roofFront: 0.04,
-    roofRear: -1.06,
-    deck: -1.66,
-    roofY: [[0.04, 1.415], [-0.5, 1.445], [-1.06, 1.41]],
-    rail: [0.62, 0.6],
+    cowl: 1.06,
+    roofFront: 0.12,
+    roofRear: -0.86,
+    deck: -1.88,
+    roofY: [[0.12, 1.4], [-0.35, 1.436], [-0.86, 1.4]],
+    rail: [0.595, 0.57],
     inset: 0.03,
     bulge: 0.014,
     roofEdge: 0.05,
     roofCrown: 0.035,
-    roofRound: 4,
-    pillars: [-0.38],
-    glassEnd: -1.22,
-    quarterGlass: false // the rear door glass runs right back to the C-pillar
+    roofRound: 3.8,
+    pillars: [-0.3],
+    glassEnd: -1.5
   },
-  doors: [0.82, -0.38, -1.0],
-  handles: [-0.22, -0.86],
+  doors: [0.9, -0.3, -1.02],
+  handles: [-0.14, -0.88],
   front: {
-    lamp: { inner: [0.44, 0.668, 0.772], outer: [0.99, 0.668, 0.772], round: 0.016, drl: 'none', projectors: [0.4, 0.7], bowls: true, turn: 'inner' },
-    hood: 0.786,
-    grille: { outline: [[0, 0.6], [0.37, 0.6], [0.405, 0.635], [0.405, 0.758], [0.37, 0.782], [0, 0.782]], round: 0.03, frame: 0.016, blackFrame: true, emblem: [0.07, 0.03] },
-    intake: { outline: [[0, 0.35], [0.6, 0.35], [0.63, 0.42], [0, 0.42]], round: 0.025 },
-    crease: 0.57
+    lamp: { inner: [0.45, 0.6, 0.675], outer: [1.24, 0.69, 0.785], round: 0.02, drl: 'none', projectors: [0.24, 0.42] },
+    hood: 0.722,
+    grille: { outline: [[0, 0.615], [0.3, 0.615], [0.36, 0.665], [0, 0.69]], round: 0.02, mesh: 'bars', frame: 0.012 },
+    intake: { outline: [[0, 0.31], [0.36, 0.31], [0.47, 0.42], [0.4, 0.53], [0, 0.53]], round: 0.03 },
+    fogs: [0.63, 0.44, 0.075, 0.03]
   },
   rear: {
-    lamp: { inner: [0.56, 0.694, 0.905], outer: [1.0, 0.694, 0.915], slant: 0.17, round: 0.012, led: 'ribs', turn: 'amber' },
-    lid: [0.73, 0.694],
-    applique: [[0, 0.697], [0.551, 0.697], [0.676, 0.85], [0, 0.85]], // dark panel between the lamps (outline)
-    reverse: [[0.172, 0.706], [0.252, 0.706], [0.31, 0.842], [0.172, 0.842]], // reverse lamps either side of the plate
-    chromeStrip: [0.65, 0.694], // bottom, top; it runs round the corners under the lamps
-    emblem: [0.888, 0.058, 0.021],
-    beacon: [0.3, 0.888, 0.03], // the amber trouble light: x, y, radius
-    badges: [[-0.4, 0.886, 0.085, 0.012, 0]],
-    crease: [0.6, 0.44],
-    diffuser: 0.392, // the shadowed lip under the bumper, the exhausts poking out of it
-    exhaust: [0.66, 0.39, 0.034, 0.02]
+    lamp: { inner: [0.42, 0.835, 0.925], outer: [1.08, 0.82, 0.965], round: 0.026, led: 'c' },
+    lid: [0.6, 0.6],
+    emblem: [0.905, 0.04, 0.028],
+    crease: 0.545,
+    reflector: [0.66, 0.45, 0.07, 0.011],
+    diffuser: 0.4,
+    exhaust: [0.5, 0.37]
   },
-  plates: [0.485, 0.772],
+  plates: [0.42, 0.735],
   sign: true,
-  chmsl: 'shelf', // the high brake light sits on the parcel shelf, at the foot of the backlight
-  interior: { seats: [-0.5, -1.16] }
+  police: false,
+  roofPaint: 0xd2281c,
+  plateKind: 'taxi',
+  marking: [-1.4, 0.875, 0.33, 0.21], // lettering over the rear wheel: centre z & y, width, height
+  interior: { seats: [-0.34, -1.1] }
 });
+// Mid-size double-cab pickup (a Toyota Hilux or the like), the work car of the Gulf
 BODY_SPECS.pickup = {
   name: 'pickup',
-  zFront: 2.74,
-  zRear: -2.94,
-  wheelRadius: 0.435,
-  wheelZ: 1.92,
-  wheelX: 0.91,
-  archGap: 0.058,
-  archPower: 3.2,
+  zFront: 2.56,
+  zRear: -2.76,
+  wheelRadius: 0.39,
+  wheelZ: 1.55,
+  wheelX: 0.8,
+  archGap: 0.06,
+  archPower: 2.5,
   archFlare: 0.042,
-  tuck: 0.065,
-  upperRound: 4.6,
+  tuck: 0.06,
+  upperRound: 4.2,
   stationStep: 0.46,
   proxyStep: 1.3,
-  halfWidth: [[2.74, 0.99], [1.92, 1.02], [0, 1.025], [-1.92, 1.02], [-2.94, 1.0]],
-  sill: [[2.74, 0.51], [1.4, 0.48], [-1.4, 0.48], [-2.94, 0.52]],
-  shoulder: [[2.74, 1.12], [2.15, 1.18], [1.92, 1.19], [0, 1.195], [-1.92, 1.195], [-2.94, 1.18]],
-  edge: [[2.62, 1.25], [2.15, 1.29], [1.4, 1.305], [1.14, 1.31], [0.1, 1.31], [-0.96, 1.315], [-1.92, 1.315], [-2.82, 1.305]],
-  crown: [[2.62, 0.042], [1.35, 0.038], [1.02, 0.005], [-2.94, 0.004]],
-  tumble: [[2.74, 0.1], [1.14, 0.085], [-0.96, 0.085], [-2.94, 0.09]],
-  nose: { halfWidth: [0.28, 0.82, 3.2], edge: [0.12, 1.22, 3.2], crown: [0.12, 0.015, 2], sill: [0.18, 0.55, 2.2], shoulder: [0.18, 1.04, 2.8] },
-  tail: { halfWidth: [0.22, 0.86, 3.2], edge: [0.06, 1.28, 3], crown: [0.06, 0.004, 2], sill: [0.18, 0.56, 2.2], shoulder: [0.16, 1.1, 2.8] },
-  noseRake: { length: 0.34, y: [[0.5, 0.045], [0.62, 0], [1.18, 0], [1.26, 0.018], [1.34, 0.045]], plan: 0.038 },
-  tailRake: { length: 0.3, y: [[0.52, 0.055], [0.64, 0], [0.8, 0], [0.9, 0.018], [1.3, 0.022]], plan: 0.03 },
+  halfWidth: [[2.56, 0.87], [1.55, 0.892], [0, 0.895], [-1.55, 0.892], [-2.76, 0.875]],
+  sill: [[2.56, 0.5], [1.3, 0.455], [-1.3, 0.455], [-2.76, 0.52]],
+  shoulder: [[2.56, 0.92], [2.0, 0.99], [1.55, 1.0], [0, 1.02], [-1.55, 1.025], [-2.76, 1.02]],
+  edge: [[2.42, 1.05], [1.95, 1.12], [1.35, 1.145], [1.05, 1.15], [0.1, 1.155], [-1.1, 1.165], [-2.0, 1.17], [-2.66, 1.165]],
+  crown: [[2.42, 0.045], [1.25, 0.04], [0.95, 0.005], [-2.76, 0.004]],
+  tumble: [[2.56, 0.1], [1.1, 0.085], [-1.1, 0.085], [-2.76, 0.085]],
+  nose: { halfWidth: [0.3, 0.7, 2.9], edge: [0.13, 0.98, 2.8], crown: [0.13, 0.015, 2], sill: [0.18, 0.54, 2.2], shoulder: [0.2, 0.86, 2.8] },
+  tail: { halfWidth: [0.2, 0.75, 3.2], edge: [0.06, 1.13, 3], crown: [0.06, 0.004, 2], sill: [0.18, 0.56, 2.2], shoulder: [0.16, 0.96, 2.8] },
+  noseRake: { length: 0.5, y: [[0.48, 0.05], [0.6, 0], [0.86, 0.004], [0.98, 0.035], [1.1, 0.09]], plan: 0.06 },
+  tailRake: { length: 0.3, y: [[0.52, 0.055], [0.62, 0], [0.7, 0], [0.8, 0.018], [1.16, 0.022]], plan: 0.03 },
   cabin: {
-    cowl: 1.14,
-    roofFront: 0.34,
-    roofRear: -0.68,
-    deck: -0.96,
-    roofY: [[0.34, 1.965], [-0.16, 1.99], [-0.68, 1.975]],
-    rail: [0.75, 0.74],
+    cowl: 1.04,
+    roofFront: 0.26,
+    roofRear: -0.92,
+    deck: -1.2,
+    roofY: [[0.26, 1.775], [-0.3, 1.8], [-0.92, 1.785]],
+    rail: [0.665, 0.655],
     inset: 0.035,
     bulge: 0.012,
     roofEdge: 0.055,
     roofCrown: 0.028,
-    roofRound: 4.5,
-    pillars: [0.1],
-    glassEnd: -0.78
+    roofRound: 4.2,
+    pillars: [-0.14],
+    glassEnd: -1.02
   },
-  doors: [1.06, 0.1, -0.78],
-  handles: [0.26, -0.58],
-  // Full-size pickup: a tall grille with two bars between C-clamp lamps; a separate bumper with fog lamps & tow hooks
+  doors: [0.98, -0.14, -1.0],
+  handles: [0.04, -0.82],
+  // Lamps wrapping back over the front wheels either side of a chrome-framed grille, a big body-coloured bumper with fog
+  // lamps at its corners
   front: {
-    lamp: { inner: [0.585, 0.995, 1.19], outer: [1.02, 1.01, 1.18], round: 0.02, drl: 'clamp', projectors: [0.42, 0.62] },
-    hood: 1.215,
-    grille: { outline: [[0, 0.81], [0.56, 0.81], [0.57, 1.2], [0, 1.2]], round: 0.03, mesh: 'honeycomb', frame: 0.03, bars: [0.94, 1.07] },
-    bumper: [0.55, 0.795], // separate bumper: bottom, top
-    fogs: [0.76, 0.665, 0.04, 0.032],
-    hooks: [0.52, 0.585],
-    lip: 0.56 // black air dam below the bumper
+    lamp: { inner: [0.47, 0.855, 0.985], outer: [1.02, 0.905, 1.02], round: 0.02, drl: 'under', projectors: [0.3, 0.55] },
+    hood: 1.03,
+    grille: { outline: [[0, 0.75], [0.37, 0.75], [0.43, 0.98], [0, 0.98]], round: 0.03, mesh: 'bars', frame: 0.024, bars: [0.865] },
+    intake: { outline: [[0, 0.56], [0.42, 0.56], [0.46, 0.7], [0, 0.7]], round: 0.03 },
+    fogs: [0.68, 0.64, 0.06, 0.04],
+    lip: 0.52 // black air dam below the bumper
   },
   // Tall lamps on the bed's corner posts either side of the tailgate; the plate in the step bumper
   rear: {
-    lamp: { inner: [0.815, 0.86, 1.24], outer: [0.95, 0.86, 1.24], round: 0.012, led: 'stack' },
-    lid: [0.795, 0.79], // tailgate half-width & bottom edge
-    handle: 1.225,
-    lettering: [1.04, 0.42, 0.045], // stamped name across the tailgate: y, half-width, half-height
-    bumper: [0.5, 0.785]
+    lamp: { inner: [0.71, 0.76, 1.12], outer: [0.88, 0.76, 1.12], round: 0.012, led: 'stack' },
+    lid: [0.69, 0.71], // tailgate half-width & bottom edge
+    handle: 1.075,
+    bumper: [0.48, 0.7]
   },
-  plates: [0.672, 0.64],
-  mirrorScale: [1.28, 1.32, 1.12],
+  plates: [0.63, 0.6],
+  plateKind: 'goods',
+  mirrorScale: [1.15, 1.25, 1.1],
   chrome: true,
-  cladding: 0.55,
+  cladding: 0.5,
   sign: false,
   rails: false,
   rearWiper: false,
   bedCover: true,
-  interior: { seats: [-0.06, -0.6] }
+  interior: { seats: [-0.22, -0.92] }
 };
-// High-roof delivery van (~Mercedes Sprinter / Ford Transit 148"): short sloped nose, a tall wide windshield, glass
-// only in the cab doors, flat cargo sides & a flat rear (spec.cargo, see buildCargoCabin). spec.cabin describes the cab
-// alone, its roof ending at the B-pillar, so the material's windshield & door glass outlines land on the cab.
+// High-roof van (a Toyota Hiace or the like): a stub of a nose, a tall windshield & a flat rear. As a staff & school
+// minibus it has windows all along; carStyleCode({ livery: 2 }) closes them for a panel van. Its glasshouse is
+// buildCargoCabin's (spec.cargo): spec.cabin describes the cab alone, its roof ending at the B-pillar, so the material's
+// windshield & door glass outlines land on the cab.
 BODY_SPECS.van = {
   name: 'van',
-  zFront: 2.8,
-  zRear: -3.08,
-  wheelRadius: 0.38,
-  wheelZ: 1.8,
-  wheelX: 0.86,
+  zFront: 2.62,
+  zRear: -2.74,
+  wheelRadius: 0.35,
+  wheelZ: 1.555,
+  wheelX: 0.82,
   archGap: 0.05,
   archFlare: 0.012,
   tuck: 0.05,
   lowerRound: 4,
   upperRound: 5,
   upperSamples: [1],
-  halfWidth: [[2.8, 0.95], [1.8, 0.99], [0.8, 1.0], [-3.08, 1.0]],
-  sill: [[2.8, 0.36], [2.1, 0.42], [1.2, 0.45], [-3.08, 0.48]],
-  shoulder: [[2.8, 0.66], [2.2, 0.82], [1.6, 0.9], [-3.08, 0.92]],
-  edge: [[2.64, 0.97], [2.2, 1.08], [1.75, 1.18], [1.0, 1.21], [0.4, 1.22], [-3.08, 1.22]],
-  crown: [[2.64, 0.03], [1.9, 0.025], [1.6, 0.004], [-3.08, 0]],
-  tumble: [[2.8, 0.1], [2.0, 0.06], [1.3, 0.015], [-3.08, 0.015]],
-  nose: { halfWidth: [0.38, 0.74, 2.6], edge: [0.16, 0.95, 2.4], crown: [0.16, 0.01, 2], sill: [0.18, 0.4, 2], shoulder: [0.24, 0.62, 2.4] },
-  tail: { halfWidth: [0.09, 0.93, 3.2], edge: [0.03, 1.2, 3], crown: [0.03, 0, 2], sill: [0.08, 0.5, 2], shoulder: [0.08, 0.9, 3] },
-  noseRake: { length: 0.55, y: [[0.32, 0.06], [0.45, 0], [0.7, 0], [0.85, 0.05], [1.0, 0.12]], plan: 0.09 },
+  halfWidth: [[2.62, 0.9], [1.8, 0.935], [0.8, 0.94], [-2.74, 0.94]],
+  sill: [[2.62, 0.34], [2.0, 0.34], [1.2, 0.36], [-2.74, 0.4]],
+  shoulder: [[2.62, 0.7], [2.2, 0.82], [1.6, 0.88], [-2.74, 0.9]],
+  edge: [[2.5, 1.02], [2.3, 1.1], [2.05, 1.165], [1.4, 1.19], [0.4, 1.2], [-2.74, 1.2]],
+  crown: [[2.5, 0.03], [2.1, 0.022], [1.9, 0.004], [-2.74, 0]],
+  tumble: [[2.62, 0.09], [2.0, 0.06], [1.3, 0.02], [-2.74, 0.02]],
+  nose: { halfWidth: [0.34, 0.7, 2.7], edge: [0.12, 0.98, 2.6], crown: [0.12, 0.01, 2], sill: [0.18, 0.38, 2], shoulder: [0.2, 0.66, 2.4] },
+  tail: { halfWidth: [0.09, 0.87, 3.2], edge: [0.03, 1.18, 3], crown: [0.03, 0, 2], sill: [0.08, 0.44, 2], shoulder: [0.08, 0.88, 3] },
+  noseRake: { length: 0.42, y: [[0.32, 0.05], [0.45, 0], [0.7, 0], [0.85, 0.035], [1.0, 0.08]], plan: 0.08 },
   cabin: {
-    cowl: 1.75,
-    roofFront: 1.22,
-    roofRear: 0.48, // B-pillar: the cab's glass ends here, the cargo box (spec.cargo) carries the roof on to the tail
-    deck: 0.42,
-    roofY: [[1.22, 2.02], [0.48, 2.02]],
-    rail: [0.92, 0.94],
+    cowl: 2.24,
+    roofFront: 1.42,
+    roofRear: 0.8, // B-pillar: the cab's glass ends here, the box behind (spec.cargo) carries the roof on to the tail
+    deck: 0.74,
+    roofY: [[1.42, 1.96], [0.8, 1.97]],
+    rail: [0.83, 0.85],
     inset: 0,
     bulge: 0.006,
     roofEdge: 0.06,
     roofCrown: 0.03,
     roofRound: 4,
-    pillars: [-0.1, -0.9], // behind the door glass: no B / C pillar bars
-    glassEnd: 0.44
+    pillars: [0.3, -0.7], // behind the door glass: no B / C pillar bars
+    glassEnd: 0.76
   },
   cargo: {
     // High roof above the cab roof along z; its first knot is the windshield header (cabin.roofFront)
-    rise: [[1.22, 0], [1.08, 0.12], [0.9, 0.29], [0.7, 0.44], [0.5, 0.54], [0.28, 0.6], [0.05, 0.62], [-2.94, 0.62], [-3.08, 0.585]],
-    roofEdge: 0.15, // height of the high roof's rounded shoulder
+    rise: [[1.42, 0], [1.28, 0.08], [1.08, 0.17], [0.86, 0.235], [0.6, 0.27], [0.3, 0.28], [-2.62, 0.28], [-2.74, 0.255]],
+    roofEdge: 0.13, // height of the high roof's rounded shoulder
     roofRound: 4,
-    bumper: [0.42, 0.62, 0.08] // rear step bumper: bottom, top, protrusion
+    bumper: [0.38, 0.58, 0.07] // rear step bumper: bottom, top, protrusion
   },
-  doors: [1.32, 0.42, 0.33, -0.97], // front door, sliding door
-  handles: [0.55, 0.22],
-  // Delivery van: big rounded lamps running back along the fenders level with the grille's top, their running lights
-  // along the bottom; a three-slat grille, a black bumper with fog lamps
+  doors: [1.86, 0.74, 0.66, -0.5], // front door, sliding door
+  handles: [0.88, 0.54],
   front: {
-    lamp: { inner: [0.48, 0.79, 0.9], outer: [1.1, 0.81, 0.92], round: 0.04, drl: 'under', projectors: [0.3] },
-    hood: 0.93,
-    grille: { outline: [[0, 0.555], [0.4, 0.555], [0.435, 0.85], [0, 0.85]], round: 0.04, mesh: 'honeycomb', frame: 0.022, bars: [0.635, 0.712, 0.789] },
-    fogs: [0.72, 0.47, 0.06, 0.035]
+    lamp: { inner: [0.5, 0.74, 0.93], outer: [1.02, 0.8, 0.95], round: 0.03, drl: 'none', projectors: [0.4] },
+    hood: 0.965,
+    grille: { outline: [[0, 0.78], [0.42, 0.78], [0.44, 0.92], [0, 0.92]], round: 0.02, mesh: 'bars', frame: 0.014 },
+    intake: { outline: [[0, 0.5], [0.42, 0.5], [0.46, 0.68], [0, 0.68]], round: 0.03 },
+    fogs: [0.68, 0.56, 0.06, 0.035]
   },
-  // Tall lamps on the rear corners (tail & stop, amber turn, white reverse) beside the barn doors
+  // Tall lamps on the rear corners (tail & stop, amber turn, white reverse) either side of the tailgate
   rear: {
-    lamp: { inner: [0.84, 0.62, 1.18], outer: [1.0, 0.62, 1.18], round: 0.01, led: 'stack', turn: 'amber' },
-    lid: [0.8, 0.62] // barn doors' half-width & bottom edge (spec.barnDoors)
+    lamp: { inner: [0.79, 0.72, 1.18], outer: [0.95, 0.72, 1.18], round: 0.01, led: 'stack', turn: 'amber' },
+    lid: [0.76, 0.6], // the tailgate's half-width & bottom edge
+    handle: 1.02
   },
-  plates: [0.47, 0.78],
+  plates: [0.59, 0.86],
+  plateKind: 'goods',
   chrome: false,
-  cladding: 0.56,
-  mirrorScale: [1.3, 2.6, 1.1],
+  cladding: 0,
+  mirrorScale: [1.1, 1.9, 1.1],
   sign: false,
   rails: false,
   rearWiper: false,
-  // Painted van details (optional fields): no light bar between the tail lamps, rear barn doors (half-width, top) and
-  // a curb-side (-x) sliding door (front z, rear z, top) running up the cargo side
-  tailStrip: false,
-  barnDoors: [0.8, 2.34],
-  slidingDoor: [0.33, -0.97, 2.28],
-  // A bulkhead closes the cab off from the cargo box
-  interior: { seats: [0.62], bulkhead: 0.47 }
+  // Painted on the box: its side windows (z ranges between sill & head), the tailgate (half-width, top) with its window
+  // (half-width, bottom, top) and a kerb-side (-x) sliding door (front z, rear z, top)
+  sideWindows: { z: [[0.6, -0.42], [-0.52, -1.5], [-1.6, -2.5]], y: [1.27, 1.86] },
+  tailgate: [0.78, 2.06],
+  tailWindow: [0.7, 1.3, 1.9],
+  slidingDoor: [0.66, -0.5, 1.98],
+  interior: { seats: [1.02, 0.1, -0.78, -1.62, -2.4], back: -2.68, glassEnd: -2.6 },
+  privacyGlass: true
 };
-// Minivan (~Toyota Sienna / Honda Odyssey): low sloping nose, very fast windshield, long roof, sliding side doors,
-// long rear quarter glass & a steep hatch.
-BODY_SPECS.minivan = {
-  name: 'minivan',
-  zFront: 2.5,
-  zRear: -2.67,
-  wheelRadius: 0.37,
-  wheelZ: 1.515,
+// Big off-roader (a Toyota Land Cruiser, Nissan Patrol or the like): upright & slab-sided, a tall square nose with a
+// chrome grille, a level belt and a long flat roof over three rows
+BODY_SPECS.offroader = {
+  name: 'offroader',
+  zFront: 2.42,
+  zRear: -2.53,
+  wheelRadius: 0.4,
+  wheelZ: 1.425,
   wheelX: 0.845,
-  archGap: 0.045,
-  archFlare: 0.02,
+  archGap: 0.056,
+  archPower: 2.6,
+  archFlare: 0.042,
   tuck: 0.06,
-  halfWidth: [[2.5, 0.93], [1.515, 0.975], [0, 0.985], [-1.515, 0.98], [-2.67, 0.955]],
-  sill: [[2.5, 0.33], [1.2, 0.31], [-1.2, 0.31], [-2.67, 0.38]],
-  shoulder: [[2.5, 0.72], [1.5, 0.8], [0, 0.82], [-1.5, 0.84], [-2.67, 0.84]],
-  edge: [[2.36, 0.88], [1.9, 0.95], [1.55, 1.0], [0.8, 1.04], [-0.5, 1.07], [-1.6, 1.11], [-2.3, 1.13], [-2.6, 1.11]],
-  crown: [[2.36, 0.035], [1.6, 0.03], [1.4, 0.004], [-2.67, 0.004]],
-  tumble: [[2.5, 0.12], [1.5, 0.1], [-1.5, 0.1], [-2.67, 0.12]],
-  nose: { halfWidth: [0.36, 0.7, 2.7], edge: [0.16, 0.86, 2.5], crown: [0.16, 0.012, 2], sill: [0.18, 0.36, 2], shoulder: [0.24, 0.62, 2.5] },
-  tail: { halfWidth: [0.26, 0.8, 2.8], edge: [0.07, 1.06, 3], crown: [0.07, 0.004, 2], sill: [0.16, 0.44, 2], shoulder: [0.2, 0.84, 2.6] },
-  noseRake: { length: 0.6, y: [[0.3, 0.08], [0.45, 0], [0.62, 0], [0.75, 0.04], [0.9, 0.11]], plan: 0.08 },
-  tailRake: { length: 0.42, y: [[0.38, 0.08], [0.52, 0], [0.7, 0], [0.85, 0.02], [1.1, 0.05]], plan: 0.05 },
+  upperRound: 4.2,
+  halfWidth: [[2.42, 0.94], [1.425, 0.952], [0, 0.955], [-1.425, 0.952], [-2.53, 0.94]],
+  sill: [[2.42, 0.45], [1.2, 0.4], [-1.2, 0.4], [-2.53, 0.47]],
+  shoulder: [[2.42, 0.99], [1.75, 1.04], [0, 1.06], [-1.45, 1.065], [-2.53, 1.055]],
+  edge: [[2.28, 1.125], [1.75, 1.18], [1.15, 1.2], [0.9, 1.205], [0, 1.215], [-1.5, 1.225], [-2.53, 1.215]],
+  crown: [[2.28, 0.045], [1.1, 0.04], [0.84, 0.004], [-2.53, 0.004]],
+  tumble: [[2.42, 0.1], [0.9, 0.08], [-1.6, 0.08], [-2.53, 0.095]],
+  nose: { halfWidth: [0.26, 0.79, 3.2], edge: [0.13, 1.06, 3], crown: [0.13, 0.015, 2], sill: [0.16, 0.5, 2], shoulder: [0.18, 0.9, 2.8] },
+  tail: { halfWidth: [0.2, 0.83, 3.2], edge: [0.05, 1.18, 3], crown: [0.05, 0.004, 2], sill: [0.16, 0.52, 2], shoulder: [0.16, 0.98, 2.8] },
+  noseRake: { length: 0.45, y: [[0.42, 0.07], [0.56, 0], [0.96, 0.004], [1.06, 0.03], [1.16, 0.08]], plan: 0.05 },
+  tailRake: { length: 0.35, y: [[0.45, 0.07], [0.58, 0], [0.74, 0], [0.86, 0.014], [1.22, 0.018]], plan: 0.03 },
   cabin: {
-    cowl: 1.55,
-    roofFront: 0.42,
-    roofRear: -2.2,
-    deck: -2.55,
-    roofY: [[0.42, 1.72], [-0.6, 1.765], [-1.6, 1.755], [-2.2, 1.715]],
-    rail: [0.76, 0.72],
-    inset: 0.03,
+    cowl: 0.98,
+    roofFront: 0.26,
+    roofRear: -2.02,
+    deck: -2.42,
+    roofY: [[0.26, 1.865], [-0.8, 1.89], [-2.02, 1.855]],
+    rail: [0.72, 0.71],
+    inset: 0.035,
     bulge: 0.012,
-    roofEdge: 0.06,
+    roofEdge: 0.055,
     roofCrown: 0.03,
-    roofRound: 4,
-    pillars: [0.28, -0.98],
-    glassEnd: -1.98
+    roofRound: 4.6,
+    pillars: [-0.26, -1.14],
+    glassEnd: -2.18
   },
-  doors: [1.05, 0.28, -0.98], // front door, sliding door
-  handles: [0.42, 0.15],
-  // Minivan: rounded wraparound lamps with a level top & their running lights along the bottom, a rounded lower
-  // grille with slats, round fog lamps
+  doors: [0.92, -0.26, -1.08],
+  handles: [-0.08, -0.94],
   front: {
-    lamp: { inner: [0.42, 0.75, 0.83], outer: [1.08, 0.765, 0.832], round: 0.035, drl: 'under', projectors: [0.36] },
-    hood: 0.84,
-    grille: { outline: [[0, 0.4], [0.4, 0.4], [0.47, 0.62], [0, 0.62]], round: 0.07, mesh: 'bars', frame: 0.014 },
-    fogs: [0.7, 0.47, 0.05, 0.035],
-    lip: 0.345 // black splitter below
+    lamp: { inner: [0.5, 0.925, 1.075], outer: [1.05, 0.94, 1.075], round: 0.02, drl: 'under', projectors: [0.3, 0.55] },
+    hood: 1.11,
+    grille: { outline: [[0, 0.81], [0.42, 0.81], [0.46, 0.9], [0.45, 1.08], [0, 1.08]], round: 0.02, frame: 0.022, bars: [0.9, 0.99] },
+    intake: { outline: [[0, 0.55], [0.5, 0.55], [0.54, 0.72], [0, 0.72]], round: 0.025 },
+    fogs: [0.74, 0.62, 0.06, 0.04],
+    skid: [[0, 0.44], [0.4, 0.44], [0.46, 0.53], [0, 0.53]]
   },
-  // Level lamp bands round the D-pillars onto the liftgate, an emblem between them
   rear: {
-    lamp: { inner: [0.4, 0.978, 1.046], outer: [1.15, 0.968, 1.062], round: 0.022, led: 'c' },
-    lid: [0.64, 0.72],
-    emblem: [1.01, 0.045, 0.032],
-    reflector: [0.78, 0.5, 0.012, 0.045],
-    crease: 0.6,
-    diffuser: 0.45
+    lamp: { inner: [0.58, 0.97, 1.15], outer: [1.06, 0.97, 1.155], round: 0.02, led: 'outline' },
+    lid: [0.72, 0.66],
+    emblem: [1.08, 0.055, 0.038],
+    badges: [[-0.46, 0.93, 0.08, 0.013, 0]],
+    reflector: [0.8, 0.6, 0.05, 0.012],
+    skid: [[0, 0.44], [0.4, 0.44], [0.46, 0.53], [0, 0.53]]
   },
-  plates: [0.49, 0.84],
-  chrome: false,
-  cladding: 0,
+  plates: [0.635, 0.86],
+  chrome: true,
+  cladding: 0.5,
+  mirrorScale: [1.15, 1.35, 1.1],
   sign: false,
   rails: false,
   rearWiper: true,
-  interior: { seats: [0.14, -0.86, -1.86] },
+  interior: { seats: [-0.4, -1.28, -2.0] },
   privacyGlass: true
 };
 
-// A lamp's centre on the face of the vehicle (u capped to the tip's half-width) and its half-size: [|x|, y, hw, hh]
-function lampSummary(lamp, tipHalfWidth) {
-  const [u0, b0, t0] = lamp.inner;
-  const [u1, b1, t1] = lamp.outer;
-  const u = Math.min((u0 + u1) / 2, tipHalfWidth - 0.08);
-  return [u, (b0 + t0 + b1 + t1) / 4, (Math.min(u1, tipHalfWidth) - u0) / 2, (Math.max(t0, t1) - Math.min(b0, b1)) / 2];
-}
-
 for (const spec of Object.values(BODY_SPECS)) {
-  // Kept for code that places lamp flares & headlight spots: lamp centres (front, rear) on the faces
-  spec.headlight = lampSummary(spec.front.lamp, spec.nose.halfWidth[1]);
-  spec.taillight = lampSummary(spec.rear.lamp, spec.tail.halfWidth[1]);
-  spec.lamps = [spec.headlight[1], spec.taillight[1]];
-  spec.lampX = [spec.headlight[0], spec.taillight[0]];
+  // The headlamps' centre [|x|, y] on the face, u capped to the tip's half-width, for placing headlight spots
+  const [[u0, b0, t0], [u1, b1, t1]] = [spec.front.lamp.inner, spec.front.lamp.outer];
+  spec.headlight = [Math.min((u0 + u1) / 2, spec.nose.halfWidth[1] - 0.08), (b0 + t0 + b1 + t1) / 4];
 }
 
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -886,7 +899,7 @@ function buildCarCabin(spec, detail = 1) {
   return part(new LoftGeometry(sections, { closed: false }), CAR_PARTS.WINDOW);
 }
 
-// Delivery van upper body (spec.cargo), built instead of the glasshouse: one WINDOW loft from the cowl to the tail.
+// The van's upper body (spec.cargo), built instead of the glasshouse: one WINDOW loft from the cowl to the tail.
 // spec.cabin describes the cab alone (its roof ends at the B-pillar), so up to the windshield header the sections are
 // carLayout's and the material's windshield & door glass outlines land on them as on any car. Behind the header the
 // roof rises into a high-roof cap (spec.cargo.rise above the cab roof) and runs flat over the cargo box, whose sides
@@ -985,40 +998,6 @@ function carBodyHalfWidthAt(spec, z, y) {
     }
   }
   return s.xE;
-}
-
-/**
- * A thin grid patch lying `offset` m off the body side (side = +1: +x) over z0..z1, y0..y1. UVs read from the
- * front of the car to the back on both sides (u = 0 at the front on the +x side, at the back on the -x side).
- */
-function buildCarSidePatch(spec, side, z0, z1, y0, y1, offset = 0.003, nz = 10, ny = 6) {
-  const positions = [];
-  const uvs = [];
-  const indices = [];
-  for (let j = 0; j <= ny; j++) {
-    const v = j / ny;
-    const y = lerp(y0, y1, v);
-    for (let i = 0; i <= nz; i++) {
-      const u = i / nz;
-      const z = side > 0 ? lerp(z1, z0, u) : lerp(z0, z1, u);
-      positions.push(side * (carBodyHalfWidthAt(spec, z, y) + offset), y, z);
-      uvs.push(u, v);
-      if (i < nz && j < ny) {
-        const a = j * (nz + 1) + i;
-        const b = a + 1;
-        const c = a + nz + 1;
-        const d = c + 1;
-        if (side > 0) indices.push(a, b, c, b, d, c);
-        else indices.push(a, c, b, b, c, d);
-      }
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  g.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-  g.setIndex(indices);
-  g.computeVertexNormals();
-  return g;
 }
 
 const WHEEL_SEGMENTS = 18;
@@ -1138,40 +1117,26 @@ function buildRoofRails(spec) {
   return list;
 }
 
-// NYC cab roof topper, as the Crown Victoria cabs carried it: a long sign along the roof on a rail, tapering towards its
-// rounded top, an ad on either side and the cab's medallion number lit on either end (taxiTopperTexture)
-const TOPPER = { length: 1.06, base: 0.12, top: 0.08, height: 0.33, lift: 0.05 };
+// The taxi's roof sign: a small lit box across the front of the roof, lettered on all four sides (vehicle-graphics.js)
+const ROOF_SIGN = { width: 0.42, depth: 0.2, height: 0.125, taper: 0.78 };
 function taxiSignPlacement(spec) {
   const L = carLayout(spec);
   const cab = spec.cabin;
-  const z = lerp(cab.roofFront, cab.roofRear, 0.45);
+  const z = lerp(cab.roofFront, cab.roofRear, 0.3);
   const c = L.cabin(z);
-  return { z, y: c.railY + c.h };
+  return { z, y: c.railY + c.h - 0.012 }; // (its ends reach over the roof's crown)
 }
 
 function buildTaxiSign(spec) {
   const { z, y } = taxiSignPlacement(spec);
-  const { length, base, top, height, lift } = TOPPER;
-  const shape = new THREE.Shape();
-  const r = 0.035;
-  shape.moveTo(-base, 0);
-  shape.lineTo(base, 0);
-  shape.lineTo(top, height - r);
-  shape.quadraticCurveTo(top, height, top - r, height);
-  shape.lineTo(-top + r, height);
-  shape.quadraticCurveTo(-top, height, -top, height - r);
-  shape.lineTo(-base, 0);
-  const bevel = 0.014;
-  const sign = new THREE.ExtrudeGeometry(shape, {
-    depth: length - 2 * bevel,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: 0.01,
-    bevelSegments: 2,
-    curveSegments: 3
-  }).translate(0, y + lift, z - length / 2 + bevel);
-  const rail = new THREE.BoxGeometry(0.16, lift + 0.01, length * 0.82).translate(0, y + lift / 2 - 0.005, z);
-  return [part(sign, CAR_PARTS.SIGN), part(rail, CAR_PARTS.TRIM)];
+  const { width, depth, height, taper } = ROOF_SIGN;
+  const box = new THREE.BoxGeometry(width, height, depth);
+  const pos = box.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    if (pos.getY(i) > 0) pos.setXYZ(i, pos.getX(i) * (taper + 1) / 2, pos.getY(i), pos.getZ(i) * taper);
+  }
+  box.computeVertexNormals();
+  return part(box.translate(0, y + height / 2, z), CAR_PARTS.SIGN);
 }
 
 // Matte-black tonneau cover and bed-side rail caps over a pickup truck's bed (behind cabin.deck)
@@ -1207,7 +1172,7 @@ function buildCarGeometry(spec, includeWheels = true) {
   }
   if (spec.rails) parts.push(...buildRoofRails(spec));
   if (spec.bedCover) parts.push(...buildBedCover(spec));
-  if (spec.sign) parts.push(...buildTaxiSign(spec));
+  if (spec.sign) parts.push(buildTaxiSign(spec));
   return mergeGeometries(parts);
 }
 
@@ -1225,15 +1190,11 @@ function buildCarProxyGeometry(spec) {
       parts.push(part(wheel, CAR_PARTS.TYRE));
     }
   }
-  if (spec.sign) {
-    const { z, y } = taxiSignPlacement(spec);
-    const box = new THREE.BoxGeometry(TOPPER.base + TOPPER.top, TOPPER.height, TOPPER.length);
-    parts.push(part(box.translate(0, y + TOPPER.lift + TOPPER.height / 2, z), CAR_PARTS.SIGN));
-  }
+  if (spec.sign) parts.push(buildTaxiSign(spec));
   return mergeGeometries(parts);
 }
 
-// NYPD roof light bar (red on the -x half, blue on the +x half) for a body spec's roof, lit by createLightbarMaterial
+// Police roof light bar (red on the -x half, blue on the +x half) for a body spec's roof, lit by createLightbarMaterial
 function buildLightbarGeometry(spec = BODY_SPECS.sedan) {
   const L = carLayout(spec);
   const cab = spec.cabin;
@@ -1250,7 +1211,8 @@ function buildLightbarGeometry(spec = BODY_SPECS.sedan) {
 
 let _lightbarMat = null;
 
-// Light bar lenses: NYPD red (-x), blue (+x) & centre white takedown LED pods flashing in alternation per cruiser
+// Light bar: clear lenses, red LEDs behind them on one half (-x), blue on the other (+x) & white in the middle, flashing
+// in alternation per car
 function createLightbarMaterial() {
   if (_lightbarMat) return _lightbarMat;
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.12, metalness: 0.25 });
@@ -1272,7 +1234,7 @@ function createLightbarMaterial() {
   };
   mat.colorNode = Fn(() => {
     const s = lightbar();
-    const lens = mix(mix(color(0xdce2e8), color(0x8e0d14), s.isRed), color(0x0f3c9a), s.isBlue).mul(s.pod);
+    const lens = mix(mix(color(0xe4e2d6), color(0xd9bcb6), s.isRed), color(0xb9c4d9), s.isBlue).mul(s.pod);
     return mix(color(0x14171a), lens, s.isLens);
   })();
   mat.emissiveNode = Fn(() => {
@@ -1361,8 +1323,8 @@ function throughGlass(d) {
 }
 
 const SEAT_COLORS = [0x19191b, 0x38383a, 0x7c6f5c, 0x5a3622];
-const OCCUPANT_SKIN = [0xc68863, 0x8a5535, 0xe0b090, 0x5a3424, 0xa96f4c];
-const OCCUPANT_CLOTHES = [0x1a1c22, 0x4a5060, 0x2a3a5a, 0x8a8478, 0x5a2a2a];
+const OCCUPANT_SKIN = [0xc68863, 0x8a5535, 0xb98a68, 0x5a3424, 0xa96f4c];
+const OCCUPANT_CLOTHES = [0xd9d8d2, 0x1a1c22, 0xd9d8d2, 0x4a5060, 0x15161a, 0x8a8478]; // thobes, abayas & shirts
 
 /**
  * The cabin seen through a car's glass, ray traced in object space from the glass fragment `o` along the view ray `d`:
@@ -1374,15 +1336,14 @@ function cabinInterior(spec, o, d, hash) {
   const L = carLayout(spec);
   const cab = spec.cabin;
   const seats = spec.interior.seats;
-  const bulkhead = spec.interior.bulkhead;
   const beltY = (L.belt.cowl.y + (spec.cargo ? L.belt.cowl.y : L.belt.deck.y)) / 2;
   const mid = L.cabin((cab.roofFront + cab.roofRear) / 2);
   const xi = Math.min(L.belt.cowl.x, L.belt.deck.x) - 0.07;
   const floorY = spec.sill[1][1] + 0.12;
   const roofY = mid.railY + mid.h - 0.07;
   const zFront = cab.cowl;
-  const zBack = bulkhead ?? cab.deck;
-  const glassEnd = cab.glassEnd ?? cab.deck;
+  const zBack = spec.interior.back ?? cab.deck;
+  const glassEnd = spec.interior.glassEnd ?? cab.glassEnd ?? cab.deck;
   const deckY = L.belt.deck.y + 0.02;
   const dashTop = beltY + 0.05;
   const dashRear = seats[0] + 0.8;
@@ -1392,7 +1353,7 @@ function cabinInterior(spec, o, d, hash) {
   const ahead = (t) => select(t.greaterThan(0.0), t, far);
 
   // Where the ray leaves the cabin box, and what is there: the far side's window or door trim, headliner or floor,
-  // windshield or dashboard, backlight or parcel shelf (bulkhead on a cargo van)
+  // windshield or dashboard, backlight or parcel shelf
   const tSide = ahead(sgn.x.mul(xi).sub(o.x).mul(inv.x));
   const tUp = ahead(select(d.y.greaterThan(0.0), float(roofY).sub(o.y), float(floorY).sub(o.y)).mul(inv.y));
   const tEnd = ahead(select(d.z.greaterThan(0.0), float(zFront).sub(o.z), float(zBack).sub(o.z)).mul(inv.z));
@@ -1407,7 +1368,7 @@ function cabinInterior(spec, o, d, hash) {
     .mul(step(h.z, zFront - 0.12))
     .mul(float(1.0).sub(pillars));
   const frontGlass = step(dashTop, h.y);
-  const backGlass = bulkhead === undefined ? step(deckY, h.y) : float(0.0);
+  const backGlass = step(deckY, h.y);
   const endGlass = select(d.z.greaterThan(0.0), frontGlass, backGlass);
   const isSide = step(tSide, min(tUp, tEnd));
   const isUp = step(tUp, min(tSide, tEnd)).mul(float(1.0).sub(isSide));
@@ -1473,8 +1434,9 @@ function cabinInterior(spec, o, d, hash) {
       const pick = fract(hash.mul(11.7 + i * 5.3));
       const headC = vec3(x, beltY + 0.31, zs + 0.2);
       const tHead = ellipsoid(headC, vec3(0.08, 0.11, 0.095));
+      // dark hair, or a headscarf, white on some
       const hairTop = step(headC.y.add(0.035), o.y.add(d.y.mul(tHead)));
-      hit(tHead, mix(pickColor(OCCUPANT_SKIN, pick).mul(0.7), vec3(0.012), hairTop));
+      hit(tHead, mix(pickColor(OCCUPANT_SKIN, pick).mul(0.7), mix(vec3(0.012), vec3(0.6), step(pick, 0.3)), hairTop));
       hit(ellipsoid(vec3(x, beltY - 0.02, zs + 0.09), vec3(0.2, 0.28, 0.12)), pickColor(OCCUPANT_CLOTHES, fract(pick.mul(3.7))));
     };
     // (the same for every fragment of a car: an empty seat costs nothing)
@@ -1492,8 +1454,8 @@ function pickColor(hexArray, t) {
 }
 
 // Packs per-instance style fields into carState.w (livery 0..7, metallic 0..1, trim 0..3, wheelStyle 0..3, and a
-// per-car seed 0..255 that dresses the cabin & its occupants). Livery 1 with default options encodes to 1, keeping
-// existing NYPD carState.w = 1 checks compatible.
+// per-car seed 0..255 that dresses the cabin & its occupants and picks the number plate). Liveries: 1 police, 2 a panel
+// van's closed sides, 4 a black roof.
 function carStyleCode({ livery = 0, metallic = 0, trim = 0, wheel = 0, seed = 0 } = {}) {
   return (livery & 7) + ((metallic & 1) << 3) + ((trim & 3) << 4) + ((wheel & 3) << 6) + ((seed & 255) << 8);
 }
@@ -1505,11 +1467,6 @@ function withCarSeed(style, seed) {
 
 const _carMaterialCache = new Map();
 const _carWheelMaterialCache = new Map();
-let _carPlateTexture;
-let _carBadgeTexture;
-let _taxiTopperTexture;
-// Made-up model names, lettered in chrome on the trunk lids & liftgates
-const BADGE_WORDS = ['MERIDIAN', 'HYBRID'];
 
 // Shared procedural alloy rim, spoke, brake-rotor & tyre rubber evaluation used by both `createLoftedCarMaterial`
 // (for highway cars & >90 m proxies) and `createCarWheelMaterial` (for <90 m 3D spinning wheels), keeping near/far
@@ -1627,133 +1584,10 @@ function createCarWheelMaterial({ instanced = false, style = 0, wheelRadius = BO
   return mat;
 }
 
-// One small generated atlas serves every rear plate (3 Empire Gold + 1 Excelsior White), with mipmaps for distant traffic.
-function carPlateTexture() {
-  if (_carPlateTexture) return _carPlateTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 320;
-  const ctx = canvas.getContext('2d');
-  // Top to bottom: plate variants 4 .. 0 (the texture is flipped): a yellow cab's medallion plate (the medallion
-  // number: a digit, a letter & two digits), a for-hire vehicle's T plate, three passenger plates
-  const rows = [
-    { bg: '#f0b416', bar: '#14233c', fg: '#14233c', label: '5J22', footer: 'NYC TAXI' },
-    { bg: '#f0b416', bar: '#14233c', fg: '#14233c', label: 'T748219C' },
-    { bg: '#f2b718', bar: '#14233c', fg: '#14233c', label: 'HXL-2506' },
-    { bg: '#e8edf2', bar: '#162b4c', fg: '#162b4c', label: 'JTR-8319' },
-    { bg: '#f2b718', bar: '#14233c', fg: '#14233c', label: 'KBM-4728' }
-  ];
-  rows.forEach(({ bg, bar, fg, label, footer }, row) => {
-    const y0 = row * 64;
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, y0, 128, 64);
-    ctx.fillStyle = bar;
-    ctx.fillRect(0, y0, 128, 13);
-    ctx.fillRect(0, y0 + 56, 128, 8);
-    ctx.fillStyle = bg;
-    ctx.font = 'bold 9px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('NEW YORK', 64, y0 + 7);
-    ctx.fillStyle = fg;
-    ctx.font = footer ? 'bold 26px monospace' : 'bold 21px monospace';
-    ctx.fillText(label, 64, y0 + 34);
-    if (footer) {
-      ctx.fillStyle = bg;
-      ctx.font = 'bold 7px sans-serif';
-      ctx.fillText(footer, 64, y0 + 60);
-    }
-  });
-  _carPlateTexture = new THREE.CanvasTexture(canvas);
-  _carPlateTexture.colorSpace = THREE.SRGBColorSpace;
-  _carPlateTexture.anisotropy = 16;
-  return _carPlateTexture;
-}
-
-// The badge lettering: one word per row, white on transparent (the material paints it chrome)
-function carBadgeTexture() {
-  if (_carBadgeTexture) return _carBadgeTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 32 * BADGE_WORDS.length;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '600 26px sans-serif';
-  // letter-spaced, squeezed to the row's width
-  BADGE_WORDS.forEach((word, row) => ctx.fillText(word.split('').join(String.fromCharCode(8202)), 128, row * 32 + 17, 244));
-  _carBadgeTexture = new THREE.CanvasTexture(canvas);
-  _carBadgeTexture.anisotropy = 16;
-  return _carBadgeTexture;
-}
-
-// The roof toppers' faces, five 128 px rows top to bottom: the medallion numbers lit on the ends (traffic cabs' 5J22,
-// the player's 7Y48), then four ads for the sides, for brands as made up as the billboards'
-const TOPPER_ADS = 4;
-function taxiTopperTexture() {
-  if (_taxiTopperTexture) return _taxiTopperTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 128 * (1 + TOPPER_ADS);
-  const ctx = canvas.getContext('2d');
-  const text = (str, x, y, font, fill, maxWidth = 480) => {
-    ctx.font = font;
-    ctx.fillStyle = fill;
-    ctx.fillText(str, x, y, maxWidth);
-  };
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  // medallion numbers: black on the lit panel
-  ['5J22', '7Y48'].forEach((number, i) => {
-    ctx.fillStyle = '#fff3c4';
-    ctx.fillRect(i * 256, 0, 256, 128);
-    text(number, i * 256 + 128, 70, 'bold 92px sans-serif', '#15171a', 236);
-  });
-  const row = (i) => 128 * (1 + i);
-  // Gotham Cola: a white wave on red
-  ctx.fillStyle = '#c8102e';
-  ctx.fillRect(0, row(0), 512, 128);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, row(0) + 96, 512, 10);
-  text('Gotham Cola', 256, row(0) + 52, 'italic bold 64px serif', '#ffffff');
-  text('ICE COLD · TASTE THE SKYLINE', 256, row(0) + 114, 'bold 14px sans-serif', '#c8102e');
-  // CHRONO GENÈVE: gold on black, framed
-  ctx.fillStyle = '#0d0d0f';
-  ctx.fillRect(0, row(1), 512, 128);
-  ctx.fillStyle = '#b8954a';
-  ctx.fillRect(10, row(1) + 10, 492, 3);
-  ctx.fillRect(10, row(1) + 115, 492, 3);
-  text('CHRONO GENÈVE', 256, row(1) + 58, '600 50px serif', '#d9b866');
-  text('FIFTH AVENUE FLAGSHIP', 256, row(1) + 96, '500 17px sans-serif', '#b8954a');
-  // a show: gold on deep purple
-  ctx.fillStyle = '#2a0f45';
-  ctx.fillRect(0, row(2), 512, 128);
-  ctx.fillStyle = '#4a1d72';
-  ctx.fillRect(0, row(2) + 84, 512, 44);
-  text('THE GILDED HOUR', 256, row(2) + 46, 'bold 54px serif', '#f2c75c');
-  text('NOW ON BROADWAY', 256, row(2) + 106, 'bold 24px sans-serif', '#ffffff');
-  // skyline tours: white on sky blue over a skyline
-  ctx.fillStyle = '#1f8fd6';
-  ctx.fillRect(0, row(3), 512, 128);
-  ctx.fillStyle = '#0f5f9a';
-  for (let x = 0, k = 0; x < 512; k++) {
-    const w = 18 + ((k * 37) % 23), h = 22 + ((k * 53) % 46);
-    ctx.fillRect(x, row(3) + 128 - h, w - 3, h);
-    x += w;
-  }
-  text('SKYLINE TOURS', 256, row(3) + 44, 'bold 56px sans-serif', '#ffffff');
-  text('SEE NEW YORK FROM THE TOP', 256, row(3) + 84, 'bold 20px sans-serif', '#ffe680');
-  _taxiTopperTexture = new THREE.CanvasTexture(canvas);
-  _taxiTopperTexture.colorSpace = THREE.SRGBColorSpace;
-  _taxiTopperTexture.anisotropy = 16;
-  return _taxiTopperTexture;
-}
-
 /**
  * Creates the TSL material for lofted vehicles.
  * Instanced traffic reads the per-instance `paintColor` (vec3) and `carState` (vec4: brake, left (+x) & right (-x)
- * turn signal, style/livery code from `carStyleCode` where 1 = NYPD) attributes; with a fixed `fixedColorHex` (the
+ * turn signal, style/livery code from `carStyleCode` where 1 = police) attributes; with a fixed `fixedColorHex` (the
  * player's taxi, or fixed wheels) the state is the `material.userData.carState` uniform instead, with its fourth
  * component controlling reverse lights.
  * The colour, roughness, metalness & emissive come out of one function of per-part branches (a CarSurface struct),
@@ -1810,13 +1644,14 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const frontGlassPlanes = polygonPlanes(frontPoly, [0, 0.042, 0.058, 0.048]);
   const rearPoly = [[-1, cab.roofRear], [-1, cab.deck], [bd.x, cab.deck], [rr.x, cab.roofRear]];
   const rearGlassPlanes = polygonPlanes(rearPoly, [0, 0.045, 0.062, 0.048]);
+  // spec.roofPaint covers a strip along the roofline (edges of the side outline down to the cowl & the deck)
+  const roofline = [...sidePoly.slice(0, 4), [cab.deck, bd.y]];
+  const rooflinePlanes = spec.roofPaint ? polygonPlanes(roofline, [0, 0, 0, 0, 0]).slice(0, 4) : null;
   const [plateF, plateR] = spec.plates;
   const frontZone = spec.zFront - 0.58;
   const rearZone = spec.zRear + 0.58;
   const sillY = spec.sill[1][1];
-  const rearSill = spec.tail.sill[1];
   const doorMid = (spec.doors[0] + spec.doors[1]) / 2;
-  const trunkBot = spec.rear.lid[1];
   const one = float(1.0);
 
   const p = attribute('position', 'vec3');
@@ -1866,8 +1701,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const minEdgeW = (a, b, wa, wb) => mix(wa, wb, step(b, a));
 
   const isPolice = fixed ? float(0.0) : isLivery(1.0);
-  const isBoro = fixed ? float(0.0) : isLivery(2.0);
-  const isTLC = fixed ? float(0.0) : isLivery(3.0);
+  const isPanelVan = spec.sideWindows ? isLivery(2.0) : null;
   const isTwoTone = fixed ? float(0.0) : max(isLivery(4.0), step(abs(trimCode.sub(3.0)), 0.25));
   const isBlackout = step(abs(trimCode.sub(2.0)), 0.25);
   const hasChrome = max(float(spec.chrome ? 1.0 : 0.0), step(abs(trimCode.sub(1.0)), 0.25)).mul(one.sub(isBlackout));
@@ -1884,6 +1718,10 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   const proxyAlloy = isTyre.mul(cov(rNorm.sub(0.60).mul(wheelR), fwRing)).mul(smoothstep(0.68, 0.82, abs(n.x)));
   const isAlloyFace = max(isAlloy, proxyAlloy);
   const isTyreRubber = isTyre.sub(proxyAlloy);
+
+  // The police livery's red, & its stripe along the hood, roof & trunk lid on either side of the middle
+  const policeRed = color(0xd01f22);
+  const roofStripe = () => band(ax.sub(0.37), 0.075, fwX).mul(smoothstep(0.55, 0.75, n.y)).mul(isPolice);
 
   const paintLuma = dot(paint, vec3(0.299, 0.587, 0.114));
   const whiteComp = mix(float(0.98), float(0.84), smoothstep(0.60, 0.92, paintLuma));
@@ -1922,13 +1760,12 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       dSideG = max(dSideG, e);
     };
     for (const zp of cab.pillars) pillarCut(zp, 0.038);
-    if (cab.pillars.length === 1 && cab.quarterGlass !== false) pillarCut(cab.roofRear - 0.04, 0.014);
+    if (cab.pillars.length === 1) pillarCut(cab.roofRear - 0.04, 0.014);
     const front = polygonEdge(ax, p.z, frontGlassPlanes, 0.085, fwX, fwZ);
-    const sideGlass = cov(dSideG, wSideG);
+    let sideGlass = cov(dSideG, wSideG);
     const frontGlass = cov(front.d, front.w);
     const rear = spec.cargo ? null : polygonEdge(ax, p.z, rearGlassPlanes, 0.085, fwX, fwZ);
-    const rearGlass = rear ? cov(rear.d, rear.w) : float(0.0);
-    const glass = max(max(sideGlass, frontGlass), rearGlass);
+    let rearGlass = rear ? cov(rear.d, rear.w) : float(0.0);
     // The seal follows the nearest outline, filtered across that outline
     let dSeal = side.d;
     let wSeal = side.w;
@@ -1936,8 +1773,23 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       wSeal = minEdgeW(dSeal, o.d, wSeal, o.w);
       dSeal = min(dSeal, o.d);
     }
-    const seal = cov(dSeal.sub(0.016), wSeal);
-    return { glass, frontGlass, rearGlass, seal };
+    let seal = cov(dSeal.sub(0.016), wSeal);
+    // A van's windows along its box & in its tailgate
+    if (spec.sideWindows) {
+      const { z: ranges, y: [wy0, wy1] } = spec.sideWindows;
+      const [tw, ty0, ty1] = spec.tailWindow;
+      const flank = smoothstep(0.6, 0.8, abs(n.x)).mul(one.sub(isPanelVan));
+      const tail = smoothstep(0.6, 0.8, n.z.negate());
+      const panes = ranges.map(([z1, z0]) => [rrectEdge(vec2(p.z.sub((z0 + z1) / 2), p.y.sub((wy0 + wy1) / 2)), vec2((z1 - z0) / 2, (wy1 - wy0) / 2), 0.05, fwZY), flank]);
+      panes.push([rrectEdge(vec2(p.x, p.y.sub((ty0 + ty1) / 2)), vec2(tw, (ty1 - ty0) / 2), 0.06, fwXY), tail]);
+      panes.forEach(([e, facing], i) => {
+        const pane = cov(e.d, e.w).mul(facing);
+        if (i < ranges.length) sideGlass = max(sideGlass, pane);
+        else rearGlass = pane;
+        seal = max(seal, cov(e.d.sub(0.016), e.w).mul(facing));
+      });
+    }
+    return { glass: max(max(sideGlass, frontGlass), rearGlass), rearGlass, seal };
   };
 
   // ---- Fascia lamps (masks shared by the fascia's colour and emissive) ----------------------------------------------
@@ -1958,13 +1810,10 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const behind = (front ? tipZ.sub(p.z) : p.z.sub(tipZ)).sub(ax.mul(ax).mul(plan));
     const u = ax.add(max(behind, 0.0));
     const fu = fwX.add(fwZ);
-    // lamp.slant: the inner edge leans outwards by this much from the bottom to the top (a lamp narrowing upwards)
-    const slant = lamp.slant || 0;
-    const uIn = slant ? float(u0).add(clamp(p.y.sub(b0).div(t0 - b0), 0.0, 1.0).mul(slant)) : float(u0);
-    const t = clamp(u.sub(uIn).div(float(u1).sub(uIn)), 0.0, 1.0);
+    const t = clamp(u.sub(u0).div(u1 - u0), 0.0, 1.0);
     const bot = mix(float(b0), float(b1), t);
     const top = mix(float(t0), float(t1), t);
-    const dIn = uIn.sub(u).mul((t0 - b0) / Math.hypot(t0 - b0, slant));
+    const dIn = float(u0).sub(u);
     const dOut = u.sub(u1);
     const dBot = bot.sub(p.y);
     const dTop = p.y.sub(top);
@@ -1980,40 +1829,33 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   };
   const LED_INSET = 0.0085;
   // Headlamp: a housing round a clear lens with projector buckets, the running-light signature (an LED line inside the
-  // top edge, turning down the inner end for 'hook' & 'clamp', the outer end for 'l'; 'clamp' also closes along the
-  // bottom of its inner part; 'under' runs along the bottom edge instead, 'none' has none) and the amber turn signal &
-  // side marker round the corner
+  // top edge, turning down the outer end for 'l'; 'under' runs along the bottom edge instead, 'none' has none) and the
+  // amber turn signal & side marker round the corner
   const headLampMasks = () => {
     const lamp = spec.front.lamp;
     const L = lampFrame(lamp, true);
     const housing = cov(L.d, L.w).mul(L.facing);
     const lens = cov(L.d.add(0.005), L.w).mul(housing);
-    const ledW = lamp.drl === 'clamp' ? 0.0075 : 0.0055;
+    const ledW = 0.0055;
     let drl = lamp.drl === 'none' ? float(0.0)
       : lamp.drl === 'under' ? band(L.dBot.add(LED_INSET), ledW, fwY).mul(smoothstep(0.02, 0.06, L.t))
       : band(L.dTop.add(LED_INSET), ledW, fwY).mul(smoothstep(0.02, 0.06, L.t));
-    if (lamp.drl === 'hook' || lamp.drl === 'clamp') drl = max(drl, band(L.dIn.add(LED_INSET), ledW, L.fu).mul(step(0.2, L.v)));
-    if (lamp.drl === 'clamp') drl = max(drl, band(L.dBot.add(LED_INSET), ledW, fwY).mul(step(L.t, 0.38)));
     if (lamp.drl === 'l') drl = max(drl, band(L.dOut.add(0.035), ledW, L.fu).mul(step(0.25, L.v)));
     let bucket = float(0.0);
     let projLens = float(0.0);
-    let radial = float(1.0);
     const [u0, b0, t0] = lamp.inner;
     const [u1, b1, t1] = lamp.outer;
     const fr = L.fu.add(fwY).mul(0.5);
     for (const tk of lamp.projectors) {
       const bk = lerp(b0, b1, tk);
       const hk = lerp(t0, t1, tk) - bk;
-      // projectors: a small lens in a bucket; reflector lamps (bowls): a wide chrome parabola round the bulb
-      const dist = length(vec2(L.u.sub(lerp(u0, u1, tk)).mul(lamp.bowls ? 0.6 : 1.0), p.y.sub(bk + hk * (lamp.bowls ? 0.5 : 0.42))));
-      const rk = lamp.bowls ? hk * 0.46 : Math.min(hk * 0.36, 0.034);
+      const dist = length(vec2(L.u.sub(lerp(u0, u1, tk)), p.y.sub(bk + hk * 0.42)));
+      const rk = Math.min(hk * 0.36, 0.034);
       bucket = max(bucket, cov(dist.sub(rk), fr));
-      projLens = max(projLens, cov(dist.sub(rk * (lamp.bowls ? 0.8 : 0.6)), fr));
-      if (lamp.bowls) radial = min(radial, dist.div(rk));
+      projLens = max(projLens, cov(dist.sub(rk * 0.6), fr));
     }
-    // amber at the outer end round the corner, or (turn: 'inner') at the inner end with a side marker round the corner
-    const turn = (lamp.turn === 'inner' ? max(smoothstep(0.2, 0.17, L.t), smoothstep(0.93, 0.95, L.t)) : smoothstep(0.86, 0.9, L.t)).mul(lens);
-    return { housing, lens, v: L.v, drl: drl.mul(lens).mul(float(1.0).sub(turn)), bucket: bucket.mul(lens), projLens: projLens.mul(lens), radial, turn };
+    const turn = smoothstep(0.86, 0.9, L.t).mul(lens); // amber at the outer end, round the corner
+    return { housing, lens, v: L.v, drl: drl.mul(lens).mul(float(1.0).sub(turn)), bucket: bucket.mul(lens), projLens: projLens.mul(lens), turn };
   };
   // Tail lamp: a red lens in a dark housing with its LED signature ('c': lines inside the top & bottom edges joined at
   // the outer end, 'outline': a loop inside the outline, 'stack': bars across the tail section), the white reverse lamp
@@ -2026,32 +1868,17 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     let led;
     let reverse;
     let turn;
-    let ribs = float(0.0);
     if (lamp.led === 'stack') {
       reverse = smoothstep(0.235, 0.215, L.v);
       turn = smoothstep(0.215, 0.235, L.v).mul(smoothstep(0.47, 0.45, L.v));
       const h = (lamp.inner[2] - lamp.inner[1]);
       led = float(0.0);
       for (const vk of [0.58, 0.7, 0.82]) led = max(led, band(L.v.sub(vk).mul(h), 0.006, fwY));
-    } else if (lamp.led === 'ribs') {
-      // bulb lamps: the red lens stepped into horizontal optics (each step's lower edge catches the light) over an
-      // amber turn signal along the bottom; the reverse lamps are elsewhere (rear.reverse)
-      const h = (lamp.inner[2] - lamp.inner[1] + lamp.outer[2] - lamp.outer[1]) / 2;
-      // (the amber section sits inside a red border, and stops short of the corner)
-      reverse = float(0.0);
-      turn = smoothstep(0.21, 0.19, L.v).mul(smoothstep(0.025, 0.045, L.v)).mul(smoothstep(0.02, 0.04, L.t)).mul(smoothstep(0.8, 0.77, L.t));
-      led = float(0.0);
-      const optic = fract(L.v.sub(0.22).mul(3.5 / 0.78)); // three and a half steps, ~5 cm each
-      ribs = mix(float(0.5), smoothstep(0.1, 0.95, optic), fadeMed(fwY.mul(h * 10.0))).mul(smoothstep(0.2, 0.24, L.v));
     } else {
       reverse = smoothstep(0.13, 0.11, L.t);
       turn = smoothstep(0.11, 0.13, L.t).mul(smoothstep(0.36, 0.34, L.t)).mul(step(L.v, 0.5));
       if (lamp.led === 'outline') {
         led = band(L.d.add(LED_INSET), 0.0045, L.w);
-      } else if (lamp.led === 'blade') {
-        // two light guides along the lamp, across its outer part
-        const h = (lamp.inner[2] - lamp.inner[1] + lamp.outer[2] - lamp.outer[1]) / 2;
-        led = max(band(L.v.sub(0.66).mul(h), 0.0045, fwY), band(L.v.sub(0.4).mul(h), 0.0045, fwY)).mul(smoothstep(0.17, 0.21, L.t));
       } else {
         led = max(max(band(L.dTop.add(LED_INSET), 0.0042, fwY), band(L.dBot.add(LED_INSET), 0.0042, fwY)), band(L.dOut.add(LED_INSET), 0.0045, L.fu));
       }
@@ -2062,41 +1889,82 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       led: led.mul(lens).mul(float(1.0).sub(max(reverse, amber))),
       reverse: reverse.mul(lens),
       turn: turn.mul(lens),
-      amber: amber.mul(lens),
-      ribs
+      amber: amber.mul(lens)
     };
   };
-  // Reverse lamps on the trunk lid either side of the plate (rear.reverse: the right one's outline): their outline's
-  // distance & footprint
-  const lidReverse = () => outline(spec.rear.reverse, 0.006);
-  // The taxi's roof topper: an ad in a frame on either side (by the cab's seed; the player's cab shows the show), its
-  // medallion number lit on either end, each read left to right from where it faces. One texture sample
-  // (taxiTopperTexture's rows), taken outside the part branches, shared by the colour & emissive graphs
-  const topper = spec.sign ? (() => {
-    const { z: tz, y: ty } = taxiSignPlacement(spec);
-    const y0 = ty + TOPPER.lift;
-    const rel = p.z.sub(tz);
-    const side = smoothstep(0.6, 0.85, abs(n.x));
-    const end = smoothstep(0.6, 0.85, abs(n.z));
-    const halfLen = TOPPER.length / 2 - 0.05, v0 = y0 + 0.04, v1 = y0 + TOPPER.height - 0.05;
-    const su = float(0.5).sub(step(0.0, n.x).mul(2.0).sub(1.0).mul(rel).div(2 * halfLen));
-    const sv = p.y.sub(v0).div(v1 - v0);
-    const ew = 0.15, eh = 0.075, ec = y0 + TOPPER.height * 0.6;
-    const eu = float(0.5).add(step(0.0, n.z).mul(2.0).sub(1.0).mul(p.x).div(ew));
-    const ev = p.y.sub(ec).div(eh).add(0.5);
-    const rows = 1 + TOPPER_ADS;
-    const ad = fixed ? float(2.0) : floor(fract(floor(wCode.div(256.0).add(0.01)).mul(0.618034)).mul(TOPPER_ADS));
-    const sideUV = vec2(clamp(su, 0.01, 0.99), float(TOPPER_ADS - 1).sub(ad).add(clamp(sv, 0.02, 0.98)).div(rows));
-    const endUV = vec2(clamp(eu, 0.02, 0.98).add(fixed ? 1.0 : 0.0).mul(0.5), clamp(ev, 0.03, 0.97).add(TOPPER_ADS).div(rows));
-    const inSide = cov(abs(rel).sub(halfLen), fwZ).mul(cov(float(v0).sub(p.y), fwY)).mul(cov(p.y.sub(v1), fwY)).mul(side);
-    const inEnd = cov(abs(p.x).sub(ew / 2), fwX).mul(cov(abs(p.y.sub(ec)).sub(eh / 2), fwY)).mul(end);
-    return { y0, panel: max(inSide, inEnd), end: inEnd, col: texture(taxiTopperTexture(), mix(endUV, sideUV, step(end, side))).rgb };
-  })() : null;
-  const chmslMask = (rearGlass) => spec.barnDoors
-    ? rrect(vec2(p.x, p.y.sub(spec.barnDoors[1] + 0.055)), vec2(0.16, 0.015), 0.005, fwXY)
+
+  // ---- Lettering: plates, badges, liveries & the taxi's roof sign, each a region of one atlas (vehicle-graphics.js) ----
+  // They lie apart from each other on the car, so one texture sample serves whichever a fragment is in; it is taken
+  // outside the part branches, with each region's own gradients, since the uv jumps between them. Read left to right
+  // from where they face: `across` runs to the right on the front & the rear seen from there, `along` on the two sides.
+  const across = select(n.z.greaterThan(0.0), p.x, p.x.negate());
+  const along = select(n.x.greaterThan(0.0), p.z.negate(), p.z);
+  const vertical = p.y;
+  const facesFront = step(0.0, n.z);
+  const plateSeed = fixed ? null : fract(floor(wCode.div(256.0).add(0.01)).mul(0.618034));
+  const [firstPlate, plateCount] = PLATES[fixed ? 'player' : spec.plateKind || 'private'];
+  const slopes = new Map([across, along, vertical].map((axis) => [axis, [dFdx(axis), dFdy(axis)]]));
+  const gradients = (axis, [, , rw, rh], w, h) => [0, 1].map((i) => vec2(slopes.get(axis)[i].mul(rw / w), slopes.get(vertical)[i].mul(rh / h)));
+  const plateIndex = fixed ? float(firstPlate) : floor(varying(vertexStage(floor(plateSeed.mul(plateCount)).add(firstPlate))).add(0.5));
+  let [graphicDx, graphicDy] = gradients(across, PLATE_RECT, ...PLATE.metres);
+  let graphicAt = plateUV(
+    plateIndex,
+    across.div(PLATE.metres[0]).add(0.5),
+    p.y.sub(mix(float(plateR), float(plateF), facesFront)).div(PLATE.metres[1]).add(0.5)
+  );
+  // Puts a region w x h metres large where du & dv, measured along `axis` and up, are 0 and `on` is set; returns its mask
+  const graphic = (name, axis, du, dv, w, h, on, column) => {
+    const mask = step(abs(du), w * 0.5).mul(step(abs(dv), h * 0.5)).mul(on);
+    const here = mask.greaterThan(0.5);
+    const [dx, dy] = gradients(axis, atlasRect(REGIONS[name]), w, h);
+    graphicAt = select(here, graphicUV(name, du.div(w).add(0.5), dv.div(h).add(0.5), column), graphicAt);
+    graphicDx = select(here, dx, graphicDx);
+    graphicDy = select(here, dy, graphicDy);
+    return mask;
+  };
+  const onFlank = step(0.5, abs(n.x)).mul(isBody);
+  const onTail = step(p.z, rearZone).mul(step(n.z, -0.3)).mul(isBody);
+  let badgeMask = float(0.0);
+  for (const [bx, by, bw, bh, word] of spec.rear.badges || []) {
+    badgeMask = max(badgeMask, graphic(`badge${word}`, across, across.add(bx), p.y.sub(by), bw * 2, bh * 2, onTail));
+  }
+  // Police: the word on the front door, in Arabic on the rear one under the car's number, over the chequered band
+  const chequer = { y0: Math.max(sillY + 0.1, spec.cladding + 0.01), h: 0.14 };
+  let policeInk = null;
+  if (spec.police && !fixed) {
+    const rearDoor = (spec.doors[1] + spec.doors[2]) / 2;
+    const y = chequer.y0 + chequer.h + 0.1;
+    // (along the side: the door's centre from the middle of the car, on the left and on the right)
+    const at = (z) => along.sub(select(n.x.greaterThan(0.0), float(-z), float(z)));
+    const on = onFlank.mul(isPolice);
+    policeInk = max(
+      graphic('police', along, at(doorMid), p.y.sub(y), 0.6, 0.194, on),
+      max(graphic('policeArabic', along, at(rearDoor), p.y.sub(y), 0.56, 0.181, on), graphic('policeNumber', along, at(rearDoor), p.y.sub(y + 0.165), 0.34, 0.136, on))
+    );
+  }
+  // Taxi: the word over the licence number on the flanks, the sign on the roof
+  let markingInk = null;
+  let signPanel = null;
+  if (spec.sign) {
+    const [mz, my, mw, mh] = spec.marking;
+    const number = fixed ? float(TAXI_NUMBERS.length - 1) : floor(varying(vertexStage(floor(plateSeed.mul(TAXI_NUMBERS.length - 1)))).add(0.5));
+    markingInk = graphic('taxi0', along, along.sub(select(n.x.greaterThan(0.0), float(-mz), float(mz))), p.y.sub(my), mw, mh, onFlank, number);
+    const { z: sz, y: sy } = taxiSignPlacement(spec);
+    const { width, depth, height, taper } = ROOF_SIGN;
+    const v = p.y.sub(sy + height * 0.52);
+    const lengthways = step(0.5, abs(n.z)).mul(isSign);
+    const sideways = step(0.5, abs(n.x)).mul(isSign);
+    signPanel = max(
+      graphic('sign', across, across, v, width * taper, height * 0.8, lengthways),
+      graphic('signEnd', along, select(n.x.greaterThan(0.0), float(sz).sub(p.z), p.z.sub(sz)), v, depth * 0.84, height * 0.8, sideways)
+    );
+  }
+
+  const chmslMask = (rearGlass) => spec.tailgate
+    ? rrect(vec2(p.x, p.y.sub(spec.tailgate[1] + 0.05)), vec2(0.16, 0.015), 0.005, fwXY)
         .mul(smoothstep(-0.15, -0.45, n.z))
         .mul(smoothstep(rearZone + 0.05, rearZone - 0.05, p.z))
-    : rrect(vec2(p.x, p.z.sub(spec.chmsl === 'shelf' ? cab.deck + 0.07 : cab.roofRear - 0.075)), vec2(0.16, 0.011), 0.005, fwXZ)
+    : rrect(vec2(p.x, p.z.sub(cab.roofRear - 0.075)), vec2(0.16, 0.011), 0.005, fwXZ)
         .mul(rearGlass)
         .mul(smoothstep(-0.05, -0.2, n.z));
 
@@ -2119,8 +1987,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
   };
   const slats = (freq) => mix(float(0.72), smoothstep(0.3, 0.6, fract(p.y.mul(freq))).mul(0.4).add(0.5), fadeFine(fwY));
   const plateOn = (bCol, plateCol, y, recessed, facing) => {
-    const edge = rrectEdge(vec2(p.x, p.y.sub(y)), vec2(0.155, 0.057), 0.008, fwXY);
-    bCol.assign(mix(bCol, color(0x1e2227), cov(edge.d.sub(recessed ? 0.02 : 0.012), edge.w).mul(facing)));
+    const edge = rrectEdge(vec2(p.x, p.y.sub(y)), vec2(PLATE.metres[0] / 2, PLATE.metres[1] / 2), 0.008, fwXY);
+    bCol.assign(mix(bCol, color(0x1e2227), cov(edge.d.sub(recessed ? 0.014 : 0.008), edge.w).mul(facing)));
     bCol.assign(mix(bCol, plateCol, cov(edge.d, edge.w).mul(facing)));
   };
 
@@ -2130,15 +1998,6 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const trim = trimFinish();
     // Hood shut line across the face, above the lamps
     bCol.assign(bCol.mul(one.sub(band(p.y.sub(F.hood), 0.0035, fwY).mul(face).mul(0.5))));
-    // A separate bumper (trucks), wrapping round the corners, with its top edge shadowed
-    if (F.bumper) {
-      const [bb, bt] = F.bumper;
-      const corner = smoothstep(spec.zFront - 0.42, spec.zFront - 0.36, p.z).mul(smoothstep(0.85, 0.6, n.y));
-      const bumper = cov(float(bb).sub(p.y), fwY).mul(cov(p.y.sub(bt), fwY)).mul(corner);
-      const bumperCol = mix(color(0x2e3237).mul(smoothstep(bb, bt, p.y).mul(0.18).add(0.86)), chrome(), hasChrome);
-      bCol.assign(mix(bCol, bumperCol, bumper));
-      bCol.assign(bCol.mul(one.sub(band(p.y.sub(bt), 0.004, fwY).mul(corner).mul(0.55))));
-    }
     // Lower intake (between the fog pods) and the skid plate below it
     if (F.intake) {
       const e = outline(F.intake.outline, F.intake.round);
@@ -2155,7 +2014,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const inside = cov(e.d, e.w).mul(face);
       const fill = G.mesh === 'bars' ? slats(26.0) : honeycomb();
       bCol.assign(mix(bCol, color(0x0e1114).mul(fill), inside));
-      if (G.frame) bCol.assign(mix(bCol, G.blackFrame ? color(0x111316) : trim, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0)));
+      if (G.frame) bCol.assign(mix(bCol, trim, max(cov(e.d.sub(G.frame), e.w).mul(face).sub(inside), 0.0)));
       if (G.bars) {
         let bars = float(0.0);
         for (const yb of G.bars) bars = max(bars, band(p.y.sub(yb), 0.016, fwY));
@@ -2163,19 +2022,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       }
       const top = G.outline[G.outline.length - 1][1];
       const bottom = G.outline[0][1];
-      const badgeY = G.bars ? (G.bars[0] + G.bars[1]) / 2 : top - (top - bottom) * 0.28;
-      if (G.emblem) {
-        // an oval: a chrome ring round a dark field
-        const [ew, eh] = G.emblem;
-        const r = length(vec2(p.x.div(ew), p.y.sub(badgeY).div(eh)));
-        const rw = fwX.div(ew).add(fwY.div(eh)).mul(0.5);
-        bCol.assign(mix(mix(bCol, chrome(), cov(r.sub(1.0), rw).mul(inside)), color(0x1a1d21), cov(r.sub(0.78), rw).mul(inside)));
-      } else {
-        const badge = rrect(vec2(p.x, p.y.sub(badgeY)), vec2(0.034, 0.016), 0.012, fwXY).mul(inside);
-        bCol.assign(mix(bCol, color(0xd4dbe2), badge));
-      }
+      const badgeY = G.bars && G.bars.length > 1 ? (G.bars[0] + G.bars[1]) / 2 : top - (top - bottom) * 0.28;
+      const badge = rrect(vec2(p.x, p.y.sub(badgeY)), vec2(0.034, 0.016), 0.012, fwXY).mul(inside);
+      bCol.assign(mix(bCol, color(0xd4dbe2), badge));
     }
-    // Fog lamp pods, tow hooks, the black lip below
+    // Fog lamp pods, the black lip below
     if (F.fogs) {
       const [fx, fy, fw, fh] = F.fogs;
       const pod = rrect(vec2(ax.sub(fx), p.y.sub(fy)), vec2(fw, fh), Math.min(fw, fh) * 0.8, fwXY).mul(face);
@@ -2183,32 +2034,15 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const fog = cov(length(vec2(ax.sub(fx + fw - fogR - 0.012), p.y.sub(fy))).sub(fogR), fwX.add(fwY).mul(0.5)).mul(pod);
       bCol.assign(mix(mix(bCol, color(0x111417), pod), color(0xc9d1d8), fog));
     }
-    if (F.hooks) {
-      const [hx, hy] = F.hooks;
-      bCol.assign(mix(bCol, color(0xa8161c), rrect(vec2(ax.sub(hx), p.y.sub(hy)), vec2(0.03, 0.024), 0.01, fwXY).mul(face)));
-    }
     if (F.lip) bCol.assign(mix(bCol, color(0x121418), cov(p.y.sub(F.lip), fwY).mul(smoothstep(0.85, 0.6, n.y))));
-    // A crease along the top of the bumper
-    if (F.crease) {
-      bCol.assign(bCol.mul(one.add(band(p.y.sub(F.crease - 0.006), 0.003, fwY).mul(0.12)).sub(band(p.y.sub(F.crease), 0.004, fwY).mul(0.22)).mul(face).add(one.sub(face))));
-    }
     // Headlamps
     const H = headLampMasks();
-    const { housing, lens, v, drl, bucket, projLens, radial, turn } = H;
+    const { housing, lens, v, drl, bucket, projLens, turn } = H;
     // Behind the clear lens, silver reflectors catching the sky (darker towards the bottom), or a smoked housing on
-    // blacked-out trims; each projector sits in a chrome bezel round a dark bucket, each reflector bowl is bright
-    // chrome round its bulb's cap, dimming in rings out to its rim
+    // blacked-out trims; each projector sits in a chrome bezel round a dark bucket
     const interior = mix(mix(color(0x5c6670), color(0xc9d1d9), v), mix(color(0x0e1115), color(0x2c333b), v.mul(v)), isBlackout);
-    let lampCol;
-    if (spec.front.lamp.bowls) {
-      // the bowls brighten towards their bulbs, each capped by a small grey shield
-      const bowl = mix(color(0xf2f6fa), interior, smoothstep(0.0, 1.1, radial));
-      const cap = smoothstep(0.16, 0.12, radial).mul(0.6);
-      lampCol = mix(mix(interior, bowl, bucket), color(0xa8b0b8), cap.mul(bucket));
-    } else {
-      const bezel = mix(color(0x9aa4ae), color(0x14171b), smoothstep(0.55, 0.85, bucket));
-      lampCol = mix(mix(mix(interior, bezel, min(bucket.mul(1.6), 1.0)), color(0xeef4ff), projLens), color(0xffffff), drl);
-    }
+    const bezel = mix(color(0x9aa4ae), color(0x14171b), smoothstep(0.55, 0.85, bucket));
+    const lampCol = mix(mix(mix(interior, bezel, min(bucket.mul(1.6), 1.0)), color(0xeef4ff), projLens), color(0xffffff), drl);
     bCol.assign(mix(bCol, color(0x121519), housing));
     bCol.assign(mix(bCol, mix(lampCol, color(0xc4782a), turn), lens));
     plateOn(bCol, plateCol, plateF, false, face);
@@ -2221,56 +2055,19 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const trim = trimFinish();
     const [lidW, lidBottom] = R.lid;
     const TL = tailLampMasks();
-    const lidRev = R.reverse ? lidReverse() : null;
-    // Shut lines: barn doors, or the trunk lid / liftgate / tailgate outline
-    const platePocket = R.bumper || R.applique ? float(0.0) : rrect(vec2(p.x, p.y.sub(plateR + 0.01)), vec2(0.24, 0.105), 0.03, fwXY).mul(back);
-    if (spec.barnDoors) {
-      const barnSide = ax.sub(lidW);
-      const barnBottom = float(trunkBot).sub(p.y);
-      const barnOutline = band(max(barnSide, barnBottom), 0.0035, maxEdgeW(barnBottom, barnSide, fwY, fwX));
-      const barnSplit = band(p.x, 0.0045, fwX).mul(cov(barnBottom, fwY));
-      bCol.assign(bCol.mul(one.sub(max(barnOutline, barnSplit).mul(back).mul(0.56))));
-      bCol.assign(mix(bCol, color(0x14171b), rrect(vec2(p.x.add(0.072), p.y.sub(1.04)), vec2(0.013, 0.056), 0.005, fwXY).mul(back)));
-    } else {
-      const side = ax.sub(lidW);
-      const bottom = float(lidBottom).sub(p.y);
-      const seam = band(max(side, bottom), 0.003, maxEdgeW(bottom, side, fwY, fwX)).mul(back).mul(one.sub(platePocket));
-      bCol.assign(bCol.mul(one.sub(seam.mul(0.56))));
-    }
+    // Shut lines: the trunk lid / liftgate / tailgate outline
+    const platePocket = R.bumper ? float(0.0) : rrect(vec2(p.x, p.y.sub(plateR + 0.008)), vec2(0.285, 0.082), 0.025, fwXY).mul(back);
+    const side = ax.sub(lidW);
+    const bottom = float(lidBottom).sub(p.y);
+    const seam = band(max(side, bottom), 0.003, maxEdgeW(bottom, side, fwY, fwX)).mul(back).mul(one.sub(platePocket));
+    bCol.assign(bCol.mul(one.sub(seam.mul(0.56))));
     // The plate's pocket on a trunk lid or liftgate
-    bCol.assign(mix(bCol, bCol.mul(smoothstep(plateR - 0.09, plateR + 0.115, p.y).mul(-0.25).add(0.9)), platePocket));
+    bCol.assign(mix(bCol, bCol.mul(smoothstep(plateR - 0.075, plateR + 0.09, p.y).mul(-0.25).add(0.9)), platePocket));
     // A crease across the bumper: shadow under a highlight
     if (R.crease) {
-      for (const yc of [].concat(R.crease)) {
-        const groove = band(p.y.sub(yc), 0.004, fwY).mul(0.24).add(smoothstep(yc - 0.03, yc, p.y).mul(smoothstep(yc + 0.001, yc - 0.004, p.y)).mul(0.1));
-        bCol.assign(bCol.mul(one.add(band(p.y.sub(yc + 0.007), 0.003, fwY).mul(0.14)).sub(groove).mul(back).add(one.sub(back))));
-      }
-    }
-    // A chrome strip across the tail under the lamps, carrying on round the corners as far as they do: convex, so it
-    // mirrors the street along its bottom & the sky along its top; a dark gap to the bumper below it
-    if (R.chromeStrip) {
-      const [sb, st] = R.chromeStrip;
-      const strip = cov(float(sb).sub(p.y), fwY).mul(cov(p.y.sub(st), fwY)).mul(cov(TL.u.sub(R.lamp.outer[0]), TL.fu)).mul(TL.facing);
-      const g = p.y.sub(sb).div(st - sb);
-      const stripCol = mix(mix(color(0x2a2f35), color(0x8d969f), smoothstep(0.0, 0.4, g)), color(0xf1f5f9), smoothstep(0.45, 0.62, g));
-      bCol.assign(mix(bCol, stripCol, strip));
-      bCol.assign(bCol.mul(one.sub(band(p.y.sub(sb - 0.004), 0.0025, fwY).mul(cov(TL.u.sub(R.lamp.outer[0]), TL.fu)).mul(TL.facing).mul(0.45))));
-    }
-    // The gloss-black panel across the trunk lid between the lamps, and the reverse lamps in it either side of the
-    // plate: clear, fluted lenses over chrome
-    if (R.applique) {
-      const e = outline(R.applique, 0.008);
-      const ab = R.applique[0][1];
-      const at = R.applique[2][1];
-      bCol.assign(mix(bCol, mix(color(0x1b1e22), color(0x3d4248), smoothstep(ab, at, p.y)), cov(e.d, e.w).mul(back)));
-    }
-    if (R.reverse) {
-      const e = lidRev;
-      const yb = R.reverse[0][1];
-      const yt = R.reverse[2][1];
-      const flutes = mix(float(0.88), smoothstep(0.1, 0.9, fract(p.y.mul(90.0))).mul(0.3).add(0.75), fadeFine(fwY.mul(4.0)));
-      const lensCol = mix(color(0x8c96a0), color(0xeef3f8), smoothstep(yb, yt, p.y)).mul(flutes);
-      bCol.assign(mix(mix(bCol, color(0xc4ccd4), cov(e.d.sub(0.004), e.w).mul(back)), lensCol, cov(e.d, e.w).mul(back)));
+      const yc = R.crease;
+      const groove = band(p.y.sub(yc), 0.004, fwY).mul(0.24).add(smoothstep(yc - 0.03, yc, p.y).mul(smoothstep(yc + 0.001, yc - 0.004, p.y)).mul(0.1));
+      bCol.assign(bCol.mul(one.add(band(p.y.sub(yc + 0.007), 0.003, fwY).mul(0.14)).sub(groove).mul(back).add(one.sub(back))));
     }
     // Centre emblem: a chrome oval ring round a dark field; chrome lettering on the lid
     if (R.emblem) {
@@ -2282,26 +2079,8 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       bCol.assign(mix(mix(bCol, chrome(), ring), color(0x1a1d21), field));
     }
     bCol.assign(mix(bCol, chrome(), badgeInk.mul(back)));
-    // The amber trouble light on the trunk lid: a dome on a chrome base, lit from above
-    if (R.beacon) {
-      const [bx, by, br] = R.beacon;
-      const d = length(vec2(p.x.sub(bx), p.y.sub(by)));
-      const fw = fwX.add(fwY).mul(0.5);
-      const glint = smoothstep(br * 0.45, 0.0, length(vec2(p.x.sub(bx - br * 0.25), p.y.sub(by + br * 0.4))));
-      const dome = mix(mix(color(0x9c3c06), color(0xff9a24), smoothstep(br, br * 0.2, d)).mul(one.sub(band(d.sub(br * 0.55), 0.002, fw).mul(0.3))), color(0xffe2b0), glint);
-      bCol.assign(mix(mix(bCol, chrome(), cov(d.sub(br - 0.0), fw).mul(back)), dome, cov(d.sub(br - 0.004), fw).mul(back)));
-    }
-    // Tailgate: handle, stamped name; the step bumper below with its rubber step & the plate
+    // Tailgate: handle; the step bumper below with its rubber step & the plate
     if (R.handle) bCol.assign(mix(bCol, color(0x14171b), rrect(vec2(p.x, p.y.sub(R.handle)), vec2(0.09, 0.017), 0.006, fwXY).mul(back)));
-    if (R.lettering) {
-      const [ly, lw, lh] = R.lettering;
-      // block letters with their counters, pressed into the panel: shadowed along their tops, lit along their bottoms
-      const cell = abs(fract(p.x.div(lw / 3.5).add(0.5)).sub(0.5));
-      const glyph = smoothstep(0.4, 0.36, cell).mul(float(1.0).sub(smoothstep(0.1, 0.14, cell).mul(0.0).add(smoothstep(0.14, 0.1, cell)).mul(band(p.y.sub(ly), lh * 0.4, fwY))));
-      const letters = band(p.y.sub(ly), lh, fwY).mul(band(p.x, lw, fwX)).mul(mix(float(0.5), glyph, fadeFine(fwX))).mul(back);
-      const relief = band(p.y.sub(ly + lh), 0.004, fwY).mul(band(p.x, lw, fwX)).mul(back);
-      bCol.assign(bCol.mul(one.sub(letters.mul(0.07)).sub(relief.mul(0.16))));
-    }
     if (R.bumper) {
       const [bb, bt] = R.bumper;
       const corner = smoothstep(spec.zRear + 0.42, spec.zRear + 0.36, p.z).mul(smoothstep(0.85, 0.6, n.y));
@@ -2326,33 +2105,23 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const [rx, ry, rw, rh] = R.reflector;
       bCol.assign(mix(bCol, color(0x8a0c14), rrect(vec2(ax.sub(rx), p.y.sub(ry)), vec2(rw, rh), Math.min(rw, rh) * 0.6, fwXY).mul(back)));
     }
-    if (R.sensors) {
-      const [sy, xs] = R.sensors;
-      for (const sx of xs) {
-        const dist = length(vec2(ax.sub(sx), p.y.sub(sy)));
-        bCol.assign(bCol.mul(one.sub(band(dist.sub(0.011), 0.0025, fwX.add(fwY).mul(0.5)).mul(back).mul(0.35))));
-      }
-    }
     // Tail lamps: a glossy red lens over chrome reflectors (brighter through its middle), its LEDs, the white reverse
     // lamp; the trunk lid's shut line runs through the lamps where they cross onto the lid
-    const { housing, lens, v, led, reverse, amber, ribs } = TL;
-    const ruby = R.lamp.led === 'ribs'
-      ? mix(color(0x5c0810), color(0xc8202f), ribs)
-      : mix(color(0x7a0c15), color(0xb01c27), smoothstep(0.0, 0.5, v).mul(smoothstep(1.0, 0.55, v)).mul(0.7).add(v.mul(0.3)));
-    const amberCol = R.lamp.led === 'ribs' ? mix(color(0xb4500a), color(0xf08a1c), smoothstep(0.0, 0.17, v)) : color(0xd77016);
-    const tailCol = mix(mix(mix(ruby, color(0xff3a44), led), amberCol, amber), color(0xe2e9ef), reverse);
+    const { housing, lens, v, led, reverse, amber } = TL;
+    const ruby = mix(color(0x7a0c15), color(0xb01c27), smoothstep(0.0, 0.5, v).mul(smoothstep(1.0, 0.55, v)).mul(0.7).add(v.mul(0.3)));
+    const tailCol = mix(mix(mix(ruby, color(0xff3a44), led), color(0xd77016), amber), color(0xe2e9ef), reverse);
     bCol.assign(mix(bCol, color(0x1a0a0e), housing));
     bCol.assign(mix(bCol, tailCol, lens));
-    if (!spec.barnDoors && !R.bumper && !R.applique) bCol.assign(bCol.mul(one.sub(band(ax.sub(lidW), 0.003, fwX).mul(housing).mul(0.6))));
+    if (!R.bumper) bCol.assign(bCol.mul(one.sub(band(ax.sub(lidW), 0.003, fwX).mul(housing).mul(0.6))));
     plateOn(bCol, plateCol, plateR, !R.bumper, back);
-    return { ...TL, lidRev };
+    return TL;
   };
 
   // ---- Roughness & metalness (glossy clearcoat with tight sun highlight & strong SSR/IBL reflection) ---------------
   const paintRough = mix(float(0.11), float(0.16), isMetallic);
   const paintMetal = mix(float(0.32), float(0.42), isMetallic).add(fresnel.mul(0.14));
 
-  // ---- Emissive: the lamps, the taxi's topper & the high brake light -----------------------------------------------
+  // ---- Emissive: the lamps, the taxi's roof sign & the high brake light --------------------------------------------
   const brake = state.x;
   const blink = max(state.y.mul(step(0.0, p.x)), state.z.mul(step(p.x, 0.0)));
   const nightHeadlamp = smoothstep(0.60, 1.15, cityUniforms.uInteriorGlow);
@@ -2364,18 +2133,14 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const headlamps = color(0xfff8ec).mul(beams.add(running)).mul(one.sub(drl.mul(blink)));
     return headlamps.add(color(0xff9812).mul(max(turn, drl.mul(0.75)).mul(blink).mul(2.4)));
   };
-  const tailLampGlow = ({ lens, led, reverse, turn, amber, lidRev }) => {
+  const tailLampGlow = ({ lens, led, reverse, turn, amber }) => {
     const redArea = lens.mul(one.sub(max(reverse, amber)));
-    const redLens = spec.rear.lamp.led === 'ribs' ? redArea.mul(0.8) : max(redArea.mul(0.55), led);
+    const redLens = max(redArea.mul(0.55), led);
     const tail = color(0xff0c16).mul(redLens.mul(brake.mul(2.3).add(nightHeadlamp.mul(0.55)).add(0.24)));
     // Turn signals: an amber section, or the red lamp's own section brightening
     const turnCol = spec.rear.lamp.turn === 'amber' ? color(0xff9812) : color(0xff1a10);
-    let rearEmit = tail.add(turnCol.mul(turn.mul(blink).mul(2.4)));
-    if (fixed) {
-      const lidLamps = lidRev ? cov(lidRev.d, lidRev.w).mul(smoothstep(0.12, 0.38, n.z.negate())) : float(0.0);
-      rearEmit = rearEmit.add(color(0xf0f6ff).mul(max(reverse, lidLamps)).mul(state.w).mul(1.8));
-    }
-    return rearEmit;
+    const rearEmit = tail.add(turnCol.mul(turn.mul(blink).mul(2.4)));
+    return fixed ? rearEmit.add(color(0xf0f6ff).mul(reverse).mul(state.w).mul(1.8)) : rearEmit;
   };
 
   // ---- The surface: per-part If branches, so each fragment only evaluates its own part's masks, each once for its
@@ -2387,37 +2152,9 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
     const metal = float(0.04).toVar();
     const emit = vec3(0.0).toVar();
 
-    // Sample plate texture outside If() so hardware mipmaps + anisotropy filter cleanly without derivative issues
-    // Passenger plates (0-2) by paint, T plates on for-hire black cars (3), medallion plates on yellow cabs (4)
-    const plateVariant = spec.sign
-      ? float(4.0)
-      : mix(floor(fract(paint.r.mul(7).add(paint.g.mul(13)).add(paint.b.mul(17))).mul(3)), float(3.0), isTLC);
-    const isFrontSide = smoothstep(-0.02, 0.02, n.z);
-    const plateSignX = mix(float(-0.31), float(0.31), isFrontSide);
-    const plateCenterY = mix(float(plateR), float(plateF), isFrontSide);
-    const plateUV = vec2(
-      clamp(p.x.div(plateSignX).add(0.5), 0.02, 0.98),
-      clamp(p.y.sub(plateCenterY).div(0.115).add(0.5), 0.06, 0.94).add(plateVariant).div(5.0)
-    );
-    const plateCol = texture(carPlateTexture(), plateUV).rgb;
-    const topperCol = topper ? vec3(topper.col).toVar() : null;
-    // Badge lettering on the rear (the badge on this side of the car): read left to right from behind
-    let badgeInk = float(0.0);
-    const badges = spec.rear.badges || [];
-    if (badges.length) {
-      const pickB = (k) => (badges.length > 1 ? select(p.x.lessThan(0.0), float(badges[0][k]), float(badges[1][k])) : float(badges[0][k]));
-      const bx = pickB(0);
-      const by = pickB(1);
-      const bw = pickB(2);
-      const bh = pickB(3);
-      const row = pickB(4);
-      const badgeUV = vec2(
-        clamp(float(0.5).sub(p.x.sub(bx).div(bw.mul(2.0))), 0.0, 1.0),
-        clamp(p.y.sub(by).div(bh.mul(2.0)).add(0.5), 0.02, 0.98).add(float(BADGE_WORDS.length - 1).sub(row)).div(BADGE_WORDS.length)
-      );
-      const inBadge = step(abs(p.x.sub(bx)), bw).mul(step(abs(p.y.sub(by)), bh)).mul(step(p.z, rearZone));
-      badgeInk = texture(carBadgeTexture(), badgeUV).w.mul(inBadge);
-    }
+    // Sampled outside If() so hardware mipmaps + anisotropy filter cleanly without derivative issues
+    const ink = vec4(texture(vehicleGraphicsTexture(), graphicAt).grad(graphicDx, graphicDy)).toVar();
+    const plateCol = ink.rgb;
 
     If(isBody.greaterThan(0.5), () => {
       const bCol = vec3(basePaint.mul(ao)).toVar();
@@ -2434,32 +2171,33 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const dirt = dirtMask().mul(dirtAmount);
       bCol.assign(mix(bCol, color(0x6a6357).mul(ao), dirt.mul(0.6)));
 
+      // Police: red stripes along the hood & the trunk lid
+      if (spec.police) {
+        const lid = max(step(cab.cowl - 0.1, p.z), step(p.z, cab.deck + 0.1));
+        bCol.assign(mix(bCol, policeRed.mul(ao), roofStripe().mul(lid)));
+      }
+
       // Side doors, handles & liveries (evaluated only on side-facing body fragments)
       If(isSide.greaterThan(0.05), () => {
-        const hasLivery = max(isPolice, max(isBoro, float(spec.sign ? 1.0 : 0.0)));
-        If(hasLivery.greaterThan(0.5), () => {
-          const along = smoothstep(spec.zRear + 0.22, spec.zRear + 0.3, p.z).mul(smoothstep(spec.zFront - 0.28, spec.zFront - 0.36, p.z));
-          const stripe = band(p.y.sub(0.57), 0.072, fwY).mul(along);
-          const pin = band(p.y.sub(0.675), 0.011, fwY).mul(along);
-          const letterPattern = mix(float(0.35), smoothstep(0.2, 0.55, sin(p.z.mul(72.0))), fadeFine(fwZ));
-          const lettering = letterPattern
-            .mul(band(p.y.sub(0.765), 0.042, fwY))
-            .mul(band(p.z.sub(doorMid), 0.24, fwZ));
-          const polMask = isPolice.mul(isSide).mul(ao);
-          bCol.assign(mix(mix(bCol, color(0x1b3d8a), max(stripe, lettering).mul(polMask)), color(0x6ba5dc), pin.mul(polMask)));
-
-          const hasTaxiBadge = max(float(spec.sign ? 1.0 : 0.0), isBoro).mul(isSide);
-          const badge = rrect(vec2(p.z.sub(doorMid), p.y.sub(0.66)), vec2(0.21, 0.052), 0.012, fwZY).mul(hasTaxiBadge);
-          const emblemUV = vec2(abs(p.z.sub(doorMid)).sub(0.15), p.y.sub(0.66));
-          const emblemLen = length(emblemUV);
-          const emblemW = abs(emblemUV.x).mul(fwZ).add(abs(emblemUV.y).mul(fwY)).div(max(emblemLen, 0.0001));
-          const emblem = cov(emblemLen.sub(0.039), emblemW);
-          const letters = mix(float(0.4), smoothstep(0.15, 0.55, sin(p.z.mul(95.0))), fadeFine(fwZ))
-            .mul(band(p.z.sub(doorMid), 0.1, fwZ))
-            .mul(band(p.y.sub(0.66), 0.028, fwY));
-          const badgeFg = mix(color(0xffbe14), color(0xeaf4e6), isBoro).mul(ao);
-          bCol.assign(mix(mix(bCol, color(0x121417), badge), badgeFg, max(emblem, letters).mul(badge)));
-        });
+        if (policeInk) {
+          If(isPolice.greaterThan(0.5), () => {
+            // A band in red & yellow blocks along the sills, a broad red band with a thin one beside it from the lamps
+            // to the front door and again from the rear door to the tail
+            const flank = isSide.mul(smoothstep(spec.zRear + 0.1, spec.zRear + 0.16, p.z)).mul(smoothstep(spec.zFront - 0.12, spec.zFront - 0.18, p.z));
+            const blocks = mix(float(0.5), clamp(sin(p.z.mul(Math.PI / 0.19)).mul(0.19 / Math.PI).div(fwZ).add(0.5), 0.0, 1.0), smoothstep(0.19, 0.06, fwZ));
+            const chequered = band(p.y.sub(chequer.y0 + chequer.h / 2), chequer.h / 2, fwY).mul(flank);
+            const [frontDoor, , rearDoorEnd] = spec.doors;
+            const beltAt = (z) => L.body(z).yE;
+            const frontY = float(beltAt(frontDoor) - 0.17).sub(max(p.z.sub(frontDoor - 0.2), 0.0).mul(0.09));
+            const rearY = beltAt(rearDoorEnd) - 0.17;
+            const frontBand = max(band(p.y.sub(frontY), 0.055, fwY), band(p.y.sub(frontY.sub(0.08)), 0.009, fwY)).mul(cov(float(frontDoor - 0.2).sub(p.z), fwZ));
+            const rearBand = max(band(p.y.sub(rearY), 0.055, fwY), band(p.y.sub(rearY + 0.08), 0.009, fwY)).mul(cov(p.z.sub(rearDoorEnd - 0.02), fwZ));
+            bCol.assign(mix(bCol, policeRed.mul(ao), max(frontBand, rearBand).mul(flank)));
+            bCol.assign(mix(bCol, mix(policeRed, color(0xf2cf1d), blocks).mul(ao), chequered));
+            bCol.assign(mix(bCol, plateCol, policeInk.mul(ink.w).mul(isSide)));
+          });
+        }
+        if (markingInk) bCol.assign(mix(bCol, color(0x15171b), markingInk.mul(ink.w).mul(isSide)));
 
         const frontOfSlide = spec.slidingDoor ? smoothstep(spec.slidingDoor[0] + 0.02, spec.slidingDoor[0] + 0.06, p.z) : one;
         const sideDoorMask = spec.slidingDoor ? max(frontOfSlide, step(p.x, 0.0)) : one;
@@ -2487,11 +2225,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         }
       });
 
-      // Front & rear fascias: grilles, bumpers, lamps & NY license plates (fasciaFront / fasciaRear)
+      // Front & rear fascias: grilles, bumpers, lamps & number plates (fasciaFront / fasciaRear)
       If(p.z.greaterThan(frontZone), () => {
         emit.assign(headlampGlow(fasciaFront(bCol, plateCol)));
       }).ElseIf(p.z.lessThan(rearZone), () => {
-        emit.assign(tailLampGlow(fasciaRear(bCol, plateCol, badgeInk)));
+        emit.assign(tailLampGlow(fasciaRear(bCol, plateCol, badgeMask.mul(ink.w))));
       });
 
       const under = smoothstep(-0.25, -0.55, n.y);
@@ -2500,7 +2238,7 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       rough.assign(paintRough.add(lowMatte).add(dirt.mul(0.5)));
       metal.assign(paintMetal);
     }).ElseIf(isWindow.greaterThan(0.5), () => {
-      const { glass, frontGlass, rearGlass, seal } = evalWindowGlass();
+      const { glass, rearGlass, seal } = evalWindowGlass();
       const beltStrip = band(p.y.sub(belt.add(0.01)), 0.007, fwY)
         .mul(smoothstep(0.5, 0.7, abs(n.x)))
         .mul(cov(float(glassEndZ + 0.03).sub(p.z), fwZ))
@@ -2518,22 +2256,29 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       const distance = positionView.z.negate();
       // (screen derivatives for the view ray, taken here for the glasshouse only: whole quads of it, except along its
       // edge with the body, where there is no glass)
-      const rayDerivatives = viewRayDerivatives(p);
       const cabinCol = vec3(0.02).toVar();
-      If(glass.greaterThan(0.004).and(distance.lessThan(45.0)), () => {
-        cabinCol.assign(mix(cabinInterior(spec, p, objectViewRay(rayDerivatives), interiorHash), vec3(0.02), smoothstep(35.0, 45.0, distance)));
-      });
+      if (!thrift.lightShaders) {
+        const rayDerivatives = viewRayDerivatives(p);
+        If(glass.greaterThan(0.004).and(distance.lessThan(45.0)), () => {
+          cabinCol.assign(mix(cabinInterior(spec, p, objectViewRay(rayDerivatives), interiorHash), vec3(0.02), smoothstep(35.0, 45.0, distance)));
+        });
+      }
       // Green-grey laminated glass; privacy glass behind the B-pillar on SUVs & minivans. Fresnel reflection takes
       // over towards grazing angles
       const tint = spec.privacyGlass
         ? mix(vec3(0.6, 0.66, 0.64), vec3(0.17, 0.19, 0.19), step(p.z, cab.pillars[0]))
         : vec3(0.6, 0.66, 0.64);
-      const glassBase = cabinCol.mul(tint).mul(float(1.0).sub(fresnel.mul(0.85)));
-      const tlcSticker = rrect(vec2(p.x.add(bc.x - 0.16), p.z.sub(cab.cowl - 0.14)), vec2(0.045, 0.03), 0.008, fwXZ)
-        .mul(frontGlass)
-        .mul(isTLC);
-      const glassCol = mix(glassBase, color(0x3a88e8), tlcSticker.mul(0.65));
+      const glassCol = cabinCol.mul(tint).mul(float(1.0).sub(fresnel.mul(0.85)));
       let roofPaint = mix(basePaint.mul(ao), color(0x111418), isTwoTone.mul(cov(float(rf.y - 0.04).sub(p.y), fwY)));
+      if (spec.police) roofPaint = mix(roofPaint, policeRed.mul(ao), roofStripe());
+      if (rooflinePlanes) {
+        let d = null;
+        for (const [nx, ny, c] of rooflinePlanes) {
+          const e = p.z.mul(nx).add(p.y.mul(ny)).sub(c);
+          d = d === null ? e : max(d, e);
+        }
+        roofPaint = mix(roofPaint, color(spec.roofPaint).mul(ao), cov(float(-0.075).sub(d), max(fwY, fwZ)));
+      }
       if (spec.slidingDoor) {
         const [sdFront, sdRear, sdTop] = spec.slidingDoor;
         const sdMidZ = (sdFront + sdRear) * 0.5;
@@ -2542,20 +2287,15 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
         const slideTop = p.y.sub(sdTop);
         const slideW = maxEdgeW(slideTop, slideSide, fwY, fwZ);
         const slideSeamW = band(max(slideSide, slideTop), 0.0035, slideW).mul(step(p.x, -0.2)).mul(isSide);
-        const panelRibW = band(p.z.add(1.98), 0.0035, fwZ).mul(cov(slideTop, fwY)).mul(isSide).mul(0.55);
-        roofPaint = roofPaint.mul(one.sub(max(slideSeamW, panelRibW).mul(0.58)));
+        roofPaint = roofPaint.mul(one.sub(slideSeamW.mul(0.58)));
       }
-      if (spec.barnDoors) {
-        const [barnW, barnTop] = spec.barnDoors;
+      if (spec.tailgate) {
+        const [gateW, gateTop] = spec.tailgate;
         const rearWall = smoothstep(-0.15, -0.45, n.z).mul(smoothstep(rearZone + 0.05, rearZone - 0.05, p.z));
-        const barnSide = ax.sub(barnW);
-        const barnTopD = p.y.sub(barnTop);
-        const barnEdgeW = maxEdgeW(barnTopD, barnSide, fwY, fwX);
-        const barnOutlineW = band(max(barnSide, barnTopD), 0.0035, barnEdgeW);
-        const barnSplitW = band(p.x, 0.0045, fwX).mul(cov(barnTopD, fwY));
-        const barnSeamW = max(barnOutlineW, barnSplitW).mul(rearWall);
-        const barnHinge = rrect(vec2(ax.sub(barnW), abs(p.y.sub(1.78)).sub(0.34)), vec2(0.022, 0.03), 0.005, fwXY).mul(rearWall);
-        roofPaint = mix(roofPaint.mul(one.sub(barnSeamW.mul(0.58))), color(0x14171b), barnHinge);
+        const gateSide = ax.sub(gateW);
+        const gateUp = p.y.sub(gateTop);
+        const gateSeam = band(max(gateSide, gateUp), 0.0035, maxEdgeW(gateUp, gateSide, fwY, fwX)).mul(rearWall);
+        roofPaint = roofPaint.mul(one.sub(gateSeam.mul(0.58)));
       }
       const wCol = mix(
         mix(mix(mix(roofPaint, color(0x111315), max(seal, beltStrip)), glassCol, glass), color(0xd2d8de), chromeBelt),
@@ -2585,17 +2325,11 @@ function createLoftedCarMaterial(spec, fixedColorHex = null) {
       rough.assign(0.12);
       metal.assign(mix(paintMetal, float(0.65), mirrorGlass));
     }).ElseIf(isSign.greaterThan(0.5), () => {
-      if (!topper) {
-        outCol.assign(color(0xeef0f2)); // (only taxis have one)
-        rough.assign(0.35);
-        return;
-      }
-      // white plastic round the panels, a little darker down by the rail
-      const shell = mix(color(0xb9bdc2), color(0xeef0f2), smoothstep(topper.y0, topper.y0 + 0.12, p.y));
-      outCol.assign(mix(shell, topperCol, topper.panel));
-      rough.assign(mix(float(0.35), float(0.18), topper.panel));
-      // backlit: the ads glow faintly by day and brightly at night, the medallion number brighter still
-      emit.assign(topperCol.mul(topper.panel.mul(nightHeadlamp.mul(0.9).add(0.3)).add(topper.end.mul(0.7))));
+      if (!signPanel) return; // (only taxis have one)
+      // a white box, lit from inside: faintly by day, brightly at night
+      outCol.assign(mix(color(0xe9e7de), plateCol, signPanel));
+      rough.assign(0.35);
+      emit.assign(mix(color(0xe9e7de), plateCol, signPanel).mul(nightHeadlamp.mul(0.3).add(0.1)));
     });
 
     return CarSurface(outCol, rough, metal, emit);
@@ -2619,8 +2353,6 @@ export {
   BODY_SPECS,
   carLayout,
   carBodyHalfWidthAt,
-  carTipZ,
-  buildCarSidePatch,
   buildSteerableWheelGeo,
   buildCarGeometry,
   buildCarProxyGeometry,

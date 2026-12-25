@@ -512,7 +512,7 @@ if (!xs.done() || !zs.done()) throw invalidData();
 `;
 }
 
-function writeModule(dir, name, packed, moduleFor) {
+export function writeModule(dir, name, packed, moduleFor) {
   const asset = `${name}.bin.gz`;
   const compressed = zlib.gzipSync(packed, { level: 6 });
   compressed[4] = compressed[5] = compressed[6] = compressed[7] = 0; // no timestamp: identical input, identical file

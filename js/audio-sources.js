@@ -84,14 +84,13 @@ class NearestSources {
 // Read at audio's control rate (10 Hz), after simulation updates. Snapshots remain valid until the next collect().
 // IDs are the simulation objects, independent of pooled record order, so voices survive ranking changes/recycling.
 class CityAudioSources {
-  constructor({ controllerManager, trafficSystem, highwayTraffic, streetDetails }) {
+  constructor({ controllerManager, trafficSystem, trafficSignals }) {
     this.controllers = controllerManager;
     this.players = Object.values(controllerManager.entities);
     this.cars = trafficSystem.cars;
     this.buses = trafficSystem.buses;
     this.peds = trafficSystem.peds;
-    this.highwayCars = highwayTraffic.cars;
-    this.signalSites = streetDetails.audioSignals;
+    this.hearSignals(trafficSignals.colliders);
     this.motors = new NearestSources(10);
     this.sirens = new NearestSources(2);
     this.people = new NearestSources(6);
@@ -100,6 +99,11 @@ class CityAudioSources {
       motors: this.motors.items, sirens: this.sirens.items,
       people: this.people.items, signals: this.signals.items, traffic: 0, motion: 0
     };
+  }
+
+  /** The crossings tick from the signal poles (these are their colliders), at the height of the pedestrian lights */
+  hearSignals(poles) {
+    this.signalSites = poles.map((c) => ({ x: (c.minX + c.maxX) / 2, y: 3.15, z: (c.minZ + c.maxZ) / 2 }));
   }
 
   distanceSq(x, y, z) {
@@ -197,16 +201,6 @@ class CityAudioSources {
 
     this.streetVehicles(this.cars, elapsed, 100);
     this.streetVehicles(this.buses, elapsed, 1000);
-    for (let i = 0; i < this.highwayCars.length; i++) {
-      const car = this.highwayCars[i];
-      // Lane ends sink into the road and the Battery tunnel is underground; neither should sound above ground.
-      if (!car.placed || car.y < -0.05) continue;
-      const d2 = this.distanceSq(car.x, car.y + 0.7, car.z);
-      if (!Number.isFinite(d2) || d2 > MOTOR_RANGE * MOTOR_RANGE) continue;
-      this.snapshot.traffic += (1 - d2 / (MOTOR_RANGE * MOTOR_RANGE)) * (0.2 + 0.8 * unit(car.v / 12));
-      this.motor(car, car.engine, car.x, car.y + 0.7, car.z,
-        car.v, roadLoad(car.v, car.acc, 1.6), car.yaw, false, false, seedAt(2000 + i), car.v < 0.5);
-    }
     this.snapshot.traffic = unit(this.snapshot.traffic / 16);
 
     for (let i = 0; i < this.peds.length; i++) {
@@ -226,7 +220,7 @@ class CityAudioSources {
       item.x = site.x;
       item.y = site.y;
       item.z = site.z;
-      item.walk = walkSignal(elapsed, site.isAvenue);
+      item.walk = walkSignal(elapsed, true); // along the main road, wherever the pole stands
       item.seed = seedAt(10000 + i);
     }
     return this.snapshot;

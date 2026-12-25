@@ -1,19 +1,15 @@
 import * as THREE from 'three/webgpu';
 import {
-  ISLAND_BOUNDS,
-  CENTRAL_PARK_BOUNDS,
-  getIslandBoundsAtZ,
-  isTypingInField,
-  blockAt,
-  streetZ
+  SPAWN,
+  groundDistance,
+  isTypingInField
 } from './city-config.js';
+import { areaAt, clampToStanding, groundHeight, groundReach, headroomAt, plainRoofAt, standingDistance } from './ground.js';
 import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
 import {
   BODY_SPECS,
   buildCarGeometry,
-  buildCarSidePatch,
   buildSteerableWheelGeo,
-  carTipZ,
   createCarWheelMaterial,
   createLoftedCarMaterial
 } from './cars.js';
@@ -26,16 +22,49 @@ import {
   MAIN_ROTOR,
   TAIL_ROTOR
 } from './helicopter.js';
+import { terrainHeight } from './relief.js';
 import { PersonCrowd, PersonRig } from './pedestrians.js';
 import { HEADLIGHTS, createVehicleHeadlight, placeVehicleHeadlight, headlightBeamScale } from './vehicle-lights.js';
-import { bryantParkLawn } from './landmarks.js';
-import { polygonContact } from './building-collision.js';
+import { polygonContact, polygonContains } from './building-collision.js';
 
 // Player models, animation and movement for walking, driving, cycling and flying.
 
-// Spawn on 5th Ave at 37th St, facing south down the avenue toward the Empire State Building (34th St)
-const SPAWN_Z = streetZ(37);
+// Where everybody starts: the car in its lane by the Bab Al Bahrain gate, the cyclist on the sidewalk beside it, the
+// pedestrian on the green in front of the gate, facing it, and the helicopter on the open ground towards the harbour.
+// In another area than the gate's: all of them round the place where one arrives there
+function startPlaces() {
+  const places = {
+    person: { x: -14, z: -30, heading: 0.68 },
+    car: SPAWN,
+    cyclist: { x: -7.5, z: -73.5, heading: SPAWN.heading },
+    helicopter: { x: -42, z: -112, heading: -2.8 }
+  };
+  if (Math.hypot(SPAWN.x, SPAWN.z) > 200) for (const mode of Object.keys(places)) places[mode] = SPAWN;
+  return places;
+}
 const groundCollider = { type: 'ground' };
+const roofCollider = { type: 'roof' };
+
+// The helicopter flies over the whole country, the others stay in the full-detail areas
+const clampToCountry = (pos) => {
+  pos.x = Math.max(-29000, Math.min(29000, pos.x));
+  pos.z = Math.max(-15000, Math.min(77000, pos.z));
+  return pos;
+};
+const CEILING = 380;
+const SKIDS = 0.25; // the skids' height under the helicopter's origin
+const HELI_TOP = 3.2; // ...and its rotor's over it
+const DROP = 1.4; // m that nobody on wheels goes down at once
+
+// How far the players keep from the edge of the ground (the shore or the zone's border): the pedestrian's and the
+// bicycle's middle, the corners of the car
+const EDGE_MARGIN = { person: 0.6, cyclist: 1.1, car: 0.35 };
+// On a beach, walkers go on down the sand to the water
+const edgeMargin = (mode, x, z) => EDGE_MARGIN[mode] - (mode === 'person' ? groundReach(x, z) : 0);
+const CAR_HALF = { x: 0.86, z: 2.18 };
+const CAR_REACH = Math.hypot(CAR_HALF.x, CAR_HALF.z);
+const CAR_CORNERS = [[1, 1], [-1, 1], [1, -1], [-1, -1]]; // left (+) or right, front (+) or rear
+const CAR_OUTLINE = [...CAR_CORNERS, [0, 1], [0, -1], [1, 0], [-1, 0]];
 
 const CAR_DRIVE = {
   speed: 36, reverseSpeed: 10.5, acceleration: 4.5,
@@ -69,18 +98,18 @@ function driveSpeed(speed, throttle, dt, drive) {
 }
 
 // Walking surface for the player's pedestrian (its rig samples it around its feet)
-const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, 'person');
+const personGround = (controllers, x, z) => controllers.getGroundHeight(x, z, controllers.entities.person.position.y);
 
 function collisionBody(mode, radius, heading, margin = 0) {
   const car = mode === 'car';
   const sin = Math.sin(heading), cos = Math.cos(heading);
-  const hx = 0.86 + margin, hz = 2.18 + margin;
+  const hx = CAR_HALF.x + margin, hz = CAR_HALF.z + margin;
   return {
     car, sin, cos, hx, hz, radius: radius + margin,
     extX: car ? Math.abs(cos) * hx + Math.abs(sin) * hz : radius + margin,
     extZ: car ? Math.abs(sin) * hx + Math.abs(cos) * hz : radius + margin,
-    bottom: mode === 'helicopter' ? -0.25 : 0,
-    top: mode === 'helicopter' ? 3.2 : car ? 1.8 : 1.9
+    bottom: mode === 'helicopter' ? -SKIDS : 0,
+    top: mode === 'helicopter' ? HELI_TOP : car ? 1.8 : 1.9
   };
 }
 
@@ -137,68 +166,10 @@ function buildingContact(c, x, y, z, body, contact) {
   return true;
 }
 
-function createTaxiDoorDecalTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffbe14';
-  ctx.fillRect(0, 0, 256, 128);
-  // Black T&LC circle emblem
-  ctx.fillStyle = '#111317';
-  ctx.beginPath();
-  ctx.arc(58, 64, 42, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#ffbe14';
-  ctx.font = '900 32px Inter, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('T', 58, 66);
-  // NYC TAXI typography & Fare Rate
-  ctx.fillStyle = '#111317';
-  ctx.textAlign = 'left';
-  ctx.font = '900 26px Inter, Arial, sans-serif';
-  ctx.fillText('NYC TAXI', 112, 42);
-  ctx.font = '700 15px JetBrains Mono, monospace';
-  ctx.fillText('7Y48 · MEDALLION', 112, 68);
-  ctx.font = '600 13px Inter, Arial, sans-serif';
-  ctx.fillText('$3.00 INITIAL FARE', 112, 90);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  // The decals are mostly seen at grazing angles from the chase camera
-  tex.anisotropy = 16;
-  return tex;
-}
-
-function createNYLicensePlateTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 128;
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = '#ffb81c';
-  ctx.fillRect(0, 0, 256, 128);
-  ctx.fillStyle = '#0d2244';
-  ctx.fillRect(6, 6, 244, 24);
-  ctx.fillStyle = '#ffb81c';
-  ctx.font = '800 15px Inter, Arial, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('NEW YORK', 128, 23);
-  ctx.fillStyle = '#0d2244';
-  ctx.font = '900 48px JetBrains Mono, monospace';
-  ctx.fillText('7Y48', 128, 82); // the cab's medallion number: a digit, a letter & two digits
-  ctx.font = '700 13px Inter, Arial, sans-serif';
-  ctx.fillText('NYC T&LC', 128, 114);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 16;
-  return tex;
-}
-
 class ThirdPersonControllerManager {
   constructor(scene, colliders = []) {
     this.scene = scene;
-    this.colliders = colliders;
-    this._colliderCells = null; // built on first use, see nearColliders()
+    this.setColliders(colliders);
     this.activeMode = 'car'; // 'person' | 'car' | 'cyclist' | 'helicopter'
 
     this.keys = {
@@ -234,6 +205,20 @@ class ThirdPersonControllerManager {
     });
 
     this.bindKeyboard();
+
+    // By teleport, which keeps them clear of the street furniture around those places
+    for (const [mode, { x, z, heading }] of Object.entries(startPlaces())) {
+      this.activeMode = mode;
+      this.teleportActiveTo(x, z, heading, 0);
+    }
+    this.activeMode = 'car';
+  }
+
+  /** What stands in the way: of the area that is loaded, or of both on either side of a border */
+  setColliders(colliders) {
+    this.colliders = colliders;
+    this._colliderCells = null; // built on first use, see nearColliders()
+    if (this._nearList) this._nearList.length = 0;
   }
 
   setCollisionListener(listener) {
@@ -345,20 +330,24 @@ class ThirdPersonControllerManager {
     return this.entities[this.activeMode];
   }
 
+  /** `savedAltitude`: the height to arrive at in the helicopter, and for the others which level: on a bridge or below it */
   teleportActiveTo(x, z, heading = Math.PI, savedAltitude = null) {
     const ent = this.getActiveEntity();
     this.resetInput();
     if (!Number.isFinite(heading)) heading = ent.heading;
     const heli = this.activeMode === 'helicopter';
-    const altitude = heli ? Math.max(0.25, Math.min(380, savedAltitude ?? Math.max(92, ent.position.y))) : 0;
+    const altitude = heli
+      ? Math.max(SKIDS + this.getGroundHeight(x, z, savedAltitude ?? CEILING), Math.min(CEILING, savedAltitude ?? Math.max(92, ent.position.y)))
+      : savedAltitude ?? 0;
     const destination = this.findTeleportPosition(x, z, heading, altitude);
     if (destination) {
       ent.position.x = destination.x;
       ent.position.z = destination.z;
       ent.heading = heading;
-      ent.position.y = heli ? altitude : this.getGroundHeight(destination.x, destination.z, this.activeMode);
+      ent.position.y = heli ? altitude : this.getGroundHeight(destination.x, destination.z, altitude);
     }
     ent.speed = 0;
+    ent.lastStand = null;
     if (this.activeMode === 'person') {
       ent.verticalVel = 0;
       ent.jumping = false;
@@ -382,11 +371,13 @@ class ThirdPersonControllerManager {
       ent.pitchVel = ent.rollVel = ent.heaveY = ent.heaveVel = 0;
       ent.chassisPivot.rotation.x = ent.chassisPivot.rotation.z = 0;
       ent.chassisPivot.position.y = 0;
+      this.standCar(ent);
       ent.lastCollisionSpark = null;
       for (const wheel of ent.wheels) if (wheel.isFront) wheel.steerPivot.rotation.y = 0;
       if (ent.carState) ent.carState.value.x = ent.carState.value.w = 0;
     } else if (this.activeMode === 'cyclist') {
       ent.leanAngle = ent.leanPivot.rotation.z = 0;
+      ent.slope = this.slopeAlong(ent, 2.5);
       ent._brakeHold = 0;
       ent._riderHidden = false;
       ent._posedX = NaN;
@@ -410,30 +401,21 @@ class ThirdPersonControllerManager {
     const sinH = Math.sin(heading), cosH = Math.cos(heading);
     const shape = collisionBody(this.activeMode, radius, heading, 0.1);
     const reach = Math.max(shape.extX, shape.extZ);
-    const margin = heli ? 6000 : 0;
     const entity = this.getActiveEntity();
-    // Conservative body cylinders, including the taxi's corners, bicycle wheels and helicopter tail/rotor.
+    // Conservative body cylinders, including the car's corners, bicycle wheels and helicopter tail/rotor.
     const body = { person: [0.48, 1.9], car: [2.4, 1.9], cyclist: [1.0, 1.9], helicopter: [6.2, 3.2] };
+    // The car may point in any direction, so its whole length keeps its distance from the edge
+    const margin = heli ? 0 : EDGE_MARGIN[entity.type] + (entity.type === 'car' ? CAR_REACH : 0);
     const others = Object.values(this.entities).filter(e => e !== entity).map(e => ({
       x: e.position.x, z: e.position.z, radius: body[e.type][0],
       bottom: e.position.y - (e.type === 'helicopter' ? 0.7 : 0), top: e.position.y + body[e.type][1]
     }));
     const cameraBack = Math.cos(0.09) * entity.chaseDistance;
     const cameraUp = entity.chaseHeight + Math.sin(0.09) * entity.chaseDistance * 0.85;
-    const clampPoint = (px, pz) => {
-      pz = Math.max(ISLAND_BOUNDS.minZ + (heli ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + margin, pz));
-      px = Math.max(ISLAND_BOUNDS.minX - margin, Math.min(ISLAND_BOUNDS.maxX + margin, px));
-      if (!heli && getIslandBoundsAtZ) {
-        const shore = getIslandBoundsAtZ(pz);
-        const west = shore.westX + 8, east = shore.eastX - 8;
-        if (west > east) return null;
-        px = Math.max(west, Math.min(east, px));
-      }
-      return { x: px, z: pz };
-    };
     const clear = (p) => {
-      if (!p) return false;
-      const baseY = heli ? altitude : this.getGroundHeight(p.x, p.z, this.activeMode);
+      // On a spit narrower than the margin, clampToStanding returns the best place it has: not good enough
+      if (!heli && standingDistance(p.x, p.z, altitude, margin) < margin - 0.05) return false;
+      const baseY = heli ? altitude : this.getGroundHeight(p.x, p.z, altitude);
       // Keep other player models out of both the arrival and its default chase view. A corridor also prevents a
       // parked car between camera and character from hiding the character even when the camera itself is outside it.
       const viewTop = baseY + Math.max(body[entity.type][1], cameraUp);
@@ -446,17 +428,16 @@ class ThirdPersonControllerManager {
       for (const c of this.nearColliders(p.x, p.z, reach)) {
         if (buildingContact(c, p.x, baseY, p.z, shape)) return false;
       }
-      return true;
+      return !heli || [[0, 0], [4.5, 0], [-4.5, 0], [0, 4.5], [0, -4.5]].every(([dx, dz]) =>
+        this.countryRoof(p.x + dx, p.z + dz) <= baseY - SKIDS);
     };
-    const origin = clampPoint(x, z);
-    if (clear(origin)) return origin;
-    // Four-metre rings cover nearby streets and courtyards, with bounded work even for a click inside a large block.
-    const cx = origin ? origin.x : Math.max(ISLAND_BOUNDS.minX, Math.min(ISLAND_BOUNDS.maxX, x));
-    const cz = origin ? origin.z : Math.max(ISLAND_BOUNDS.minZ + 30, Math.min(ISLAND_BOUNDS.maxZ, z));
-    for (let distance = 4; distance <= 256; distance += 4) {
+    const origin = heli ? clampToCountry({ x, z }) : clampToStanding(x, z, altitude, margin);
+    if (clear(origin)) return { x: origin.x, z: origin.z };
+    // Four-metre rings cover nearby streets and courtyards, and the reach of the largest halls and malls
+    for (let distance = 4; distance <= 600; distance += distance < 256 ? 4 : 12) {
       for (let i = 0; i < 32; i++) {
         const angle = i * Math.PI / 16;
-        const p = clampPoint(cx + Math.cos(angle) * distance, cz + Math.sin(angle) * distance);
+        const p = { x: origin.x + Math.cos(angle) * distance, z: origin.z + Math.sin(angle) * distance };
         if (clear(p)) return p;
       }
     }
@@ -464,7 +445,7 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 1. PERSON (SKINNED NYC PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
+  // 1. PERSON (SKINNED PEDESTRIAN WITH PLANTED-FOOTSTEP IK GAIT, see pedestrians.js)
   // =========================================================================
   createPersonEntity() {
     const root = new THREE.Group();
@@ -473,7 +454,7 @@ class ThirdPersonControllerManager {
     // One skinned person, posed in world space every frame by its rig (walk, run, turn, jump)
     const crowd = new PersonCrowd(1, { farDistance: Infinity });
     crowd.meshes.forEach((m) => this.scene.add(m));
-    const rig = new PersonRig({ seed: 4.2, scale: 1.0, girth: 1.02, hair: 0.18, armSwing: 1.0 });
+    const rig = new PersonRig({ seed: 4.2, outfit: 'plain', girth: 1.02, hair: 0.18 });
 
     // Soft Under-Foot Contact Shadow (AO)
     const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
@@ -492,9 +473,9 @@ class ThirdPersonControllerManager {
       shadow: pedShadow,
       crowd,
       rig,
-      position: new THREE.Vector3(-11.6, ISLAND_BOUNDS.sidewalkHeight, SPAWN_Z + 12),
-      prevX: -11.6,
-      prevZ: SPAWN_Z + 12,
+      position: new THREE.Vector3(),
+      prevX: 0,
+      prevZ: 0,
       heading: 0,
       speed: 0,
       verticalVel: 0,
@@ -507,56 +488,31 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 2. CAR (3D LOFTED SCULPTED NYC MEDALLION YELLOW TAXI SEDAN)
+  // 2. CAR (3D LOFTED SCULPTED TAXI SEDAN)
   // =========================================================================
   createCarEntity() {
     const root = new THREE.Group();
     root.name = 'PlayerTaxiCar';
+    root.rotation.order = 'YXZ'; // turned to its heading, then tilted with its wheels on a kerb
 
     const chassisPivot = new THREE.Group();
     root.add(chassisPivot);
 
     const spec = BODY_SPECS.taxi;
-    const taxiLoftMat = createLoftedCarMaterial(spec, 0xffbe14);
+    const taxiLoftMat = createLoftedCarMaterial(spec, 0xeceef0);
 
-    // 1. 3D Lofted Taxi Body + Curved Windscreens + Crowned Roof + Side Mirrors + Roof Sign
+    // 1. 3D Lofted Taxi Body + Curved Windscreens + Crowned Roof + Side Mirrors + Roof Sign; its red roof, lettering &
+    // number plates are painted by the material
     const carBodyGeo = buildCarGeometry(spec, false);
     const carBodyMesh = new THREE.Mesh(carBodyGeo, taxiLoftMat);
     carBodyMesh.castShadow = true;
     carBodyMesh.receiveShadow = true;
     chassisPivot.add(carBodyMesh);
 
-    // 2. Authentic NYC Taxi Side Door T&LC Medallion & Fare Tariff Emblem Decals, hugging the curved front doors
-    const doorDecalTex = createTaxiDoorDecalTexture();
-    const doorDecalMat = new THREE.MeshStandardNodeMaterial({
-      map: doorDecalTex,
-      roughness: 0.24,
-      metalness: 0.34,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2
-    });
-    const doorMid = (spec.doors[0] + spec.doors[1]) / 2;
-    for (const side of [-1, 1]) {
-      const decal = new THREE.Mesh(buildCarSidePatch(spec, side, doorMid - 0.36, doorMid + 0.36, 0.53, 0.81, 0.003), doorDecalMat);
-      chassisPivot.add(decal);
-    }
-
-    // 3. High-Detail NY Empire Gold License Plates on the raked bumpers, tilted to follow the fascias
-    const nyPlateTex = createNYLicensePlateTexture();
-    const nyPlateMat = new THREE.MeshStandardNodeMaterial({ map: nyPlateTex, roughness: 0.28 });
-    for (const front of [true, false]) {
-      const y = spec.plates[front ? 0 : 1];
-      const plate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.14, 0.008), nyPlateMat);
-      plate.position.set(0, y, carTipZ(spec, y, front) + (front ? 0.003 : -0.003));
-      plate.rotation.x = Math.atan((carTipZ(spec, y + 0.07, front) - carTipZ(spec, y - 0.07, front)) / 0.14);
-      chassisPivot.add(plate);
-    }
-
-    // 3b. Brake, reverse & turn lights are lit by the taxi material from its carState uniform (see updateCar)
+    // 2. Brake, reverse & turn lights are lit by the taxi material from its carState uniform (see updateCar)
     const carState = taxiLoftMat.userData.carState;
 
-    // 4. Steerable & Spinning 3D LatheGeometry Tyres + Recessed 5-Spoke Alloy Wheels
+    // 3. Steerable & Spinning 3D LatheGeometry Tyres + Recessed 5-Spoke Alloy Wheels
     const leftWheelGeo = buildSteerableWheelGeo(spec, -1);
     const rightWheelGeo = buildSteerableWheelGeo(spec, 1);
     const taxiWheelMat = createCarWheelMaterial({ wheelRadius: spec.wheelRadius });
@@ -579,7 +535,7 @@ class ThirdPersonControllerManager {
       wheels.push({ steerPivot, tire, isFront: wc.isFront });
     }
 
-    // 5. Ground contact shadow and paired headlight spotlights
+    // 4. Ground contact shadow and paired headlight spotlights
     const carShadowGeo = new THREE.PlaneGeometry(2.22, 5.05);
     carShadowGeo.rotateX(-Math.PI * 0.5);
     const carShadow = new THREE.Mesh(carShadowGeo, createContactShadowMaterial());
@@ -599,15 +555,15 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'car',
-      label: 'NYC Yellow Taxi',
+      label: 'Taxi',
       mesh: root,
       chassisPivot,
       carState,
       headLights,
       wheels,
-      position: new THREE.Vector3(3.6, 0.0, SPAWN_Z + 12),
-      prevX: 3.6,
-      prevZ: SPAWN_Z + 12,
+      position: new THREE.Vector3(),
+      prevX: 0,
+      prevZ: 0,
       heading: 0,
       speed: 0,
       vx: 0,
@@ -627,11 +583,12 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 3. CYCLIST (3D LOFTED RIDER + ROAD/CITI BICYCLE)
+  // 3. CYCLIST (3D LOFTED RIDER + ROAD BICYCLE)
   // =========================================================================
   createCyclistEntity() {
     const root = new THREE.Group();
     root.name = 'PlayerCyclist';
+    root.rotation.order = 'YXZ'; // turned to its heading, then tilted on a ramp
 
     const leanPivot = new THREE.Group();
     root.add(leanPivot);
@@ -741,7 +698,7 @@ class ThirdPersonControllerManager {
     // helmet rides on its head
     const riderCrowd = new PersonCrowd(1, { farDistance: Infinity });
     riderCrowd.meshes.forEach((m) => this.scene.add(m));
-    const riderRig = new PersonRig({ seed: 12.8, scale: 1.0, girth: 0.97, hair: 0.1 });
+    const riderRig = new PersonRig({ seed: 12.8, outfit: 'cyclist', girth: 0.97, hair: 0.1 });
     const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 12), helmetMat);
     helmet.scale.set(0.95, 0.68, 1.28);
     this.scene.add(helmet);
@@ -762,7 +719,7 @@ class ThirdPersonControllerManager {
 
     return {
       type: 'cyclist',
-      label: 'NYC Bike Lane Cyclist',
+      label: 'Cyclist',
       mesh: root,
       leanPivot,
       frontWheel,
@@ -774,7 +731,7 @@ class ThirdPersonControllerManager {
       riderRig,
       helmet,
       headLight,
-      position: new THREE.Vector3(5.2, 0.0, SPAWN_Z - 8),
+      position: new THREE.Vector3(),
       heading: 0,
       speed: 0,
       leanAngle: 0,
@@ -786,7 +743,7 @@ class ThirdPersonControllerManager {
   }
 
   // =========================================================================
-  // 4. HELICOPTER (3D LOFTED MANHATTAN SIGHTSEEING TWIN-TURBINE CHOPPER)
+  // 4. HELICOPTER (3D LOFTED SIGHTSEEING TWIN-TURBINE CHOPPER)
   // =========================================================================
   createHelicopterEntity() {
     const root = new THREE.Group();
@@ -856,8 +813,8 @@ class ThirdPersonControllerManager {
       tailRotorPivot,
       mainRotorDisc,
       tailRotorDisc,
-      position: new THREE.Vector3(-110, 96, SPAWN_Z - 60),
-      heading: 0.62,
+      position: new THREE.Vector3(),
+      heading: 0,
       speed: 0,
       verticalSpeed: 0,
       pitchAngle: 0,
@@ -868,27 +825,71 @@ class ThirdPersonControllerManager {
     };
   }
 
-  // On a raised curb island (city-config.js BLOCKS: the real blocks, malls & plazas), not in a park
-  isPointOnSidewalk(x, z) {
-    const b = blockAt(x, z);
-    return !!b && !(b.park > 0.6 && !b.median);
+  // (js/ground.js; `y`: from which height, for the decks of the flyovers)
+  getGroundHeight(x, z, y) {
+    return groundHeight(x, z, y);
   }
 
-  getGroundHeight(x, z, mode = 'person') {
-    // Inside Central Park (5th Ave to Central Park West, 59th St to 110th St)
-    const cp = CENTRAL_PARK_BOUNDS;
-    if (x > cp.minX && x < cp.maxX && z > cp.minZ && z < cp.maxZ) {
-      return 1.24;
+  // How much the ground rises under somebody on two wheels, `half` metres before and behind their middle, as a turn about x
+  slopeAlong({ position: { x, y, z }, heading }, half) {
+    const dx = Math.sin(heading) * half, dz = Math.cos(heading) * half;
+    const rise = this.getGroundHeight(x + dx, z + dz, y) - this.getGroundHeight(x - dx, z - dz, y);
+    return -Math.atan2(rise, half * 2);
+  }
+
+  countryRoof(x, z) {
+    return plainRoofAt(x, z);
+  }
+
+  /**
+   * The height for a camera at (x, y, z) that looks at the entity `ent`, as near to y as it gets without a flyover's deck
+   * between the two or the camera inside a ramp
+   */
+  clearOfDecks(ent, x, y, z) {
+    const from = ent.position, eye = from.y + ent.cameraTargetOffset.y;
+    for (const t of [1, 0.75, 0.5, 0.25]) {
+      const under = headroomAt(from.x + (x - from.x) * t, from.z + (z - from.z) * t, from.y);
+      if (under < Infinity) y = Math.min(y, Math.max(from.y + 0.4, eye + (under - 0.45 - eye) / t));
     }
-    // Inside Bryant Park's Great Lawn (west of the New York Public Library, 40th-42nd St)
-    const lawn = bryantParkLawn;
-    if (lawn && x > lawn.minX && x < lawn.maxX && z > lawn.minZ && z < lawn.maxZ) {
-      return lawn.top;
+    const floor = groundHeight(x, z, from.y);
+    return floor > from.y + 0.3 ? Math.max(y, floor + 0.55) : y;
+  }
+
+  /**
+   * Puts a mode's entity where it was left, without looking whether there is room: in an area that isn't loaded. The player
+   * who changes to it gets it brought along (main.js).
+   */
+  leaveAt(mode, { x, y, z, heading }) {
+    const ent = this.entities[mode];
+    ent.position.set(x, y, z);
+    ent.heading = heading;
+    ent.speed = 0;
+    ent.lastStand = null;
+    ent.mesh.position.copy(ent.position);
+    ent.mesh.rotation.y = heading;
+  }
+
+  /** After a change of area: the active player goes on as it was, unless something stands there now that did not before */
+  settle() {
+    const ent = this.getActiveEntity(), heli = this.activeMode === 'helicopter', { x, y, z } = ent.position;
+    const radius = heli ? 4.5 : this.activeMode === 'person' ? 0.48 : 0.65, shape = collisionBody(this.activeMode, radius, ent.heading);
+    const free = !this.nearColliders(x, z, Math.max(shape.extX, shape.extZ) + 1).some((c) => buildingContact(c, x, y, z, shape));
+    const margin = heli ? -Infinity : edgeMargin(this.activeMode, x, z) - 0.05;
+    if (free && (heli || standingDistance(x, z, y) >= margin)) return;
+    const { speed } = ent;
+    this.teleportActiveTo(x, z, ent.heading, y);
+    if (heli && free) ent.speed = speed;
+  }
+
+  // What the helicopter at height y can set its skids on at (x, z): the highest roof under them, or the ground. Over
+  // the sea it keeps to street level.
+  landingHeight(x, z, y) {
+    if (!areaAt(x, z)) return plainRoofAt(x, z);
+    let top = this.getGroundHeight(x, z, y - SKIDS);
+    for (const c of this.nearColliders(x, z, 0.1)) {
+      if (c.maxY > top && c.maxY <= y - SKIDS + 0.01 && c.polygon && polygonContains(c.polygon, x, z)) top = c.maxY;
     }
-    if (mode === 'person') {
-      return this.isPointOnSidewalk(x, z) ? ISLAND_BOUNDS.sidewalkHeight : 0.0;
-    }
-    return 0.0;
+    return top;
   }
 
   // Static colliders within `r` of (x, z), kept in their original order and indexed once into 48 m cells.
@@ -909,7 +910,7 @@ class ThirdPersonControllerManager {
         }
       });
       this._nearList = [];
-      this._nearStamp = 0;
+      this._nearStamp ??= 0; // (goes on counting: colliders remember it when others join them, setColliders())
     }
     const out = this._nearList;
     out.length = 0;
@@ -938,25 +939,56 @@ class ThirdPersonControllerManager {
     return buildingContact(c, x, y, z, body, out);
   }
 
+  // The point of the car at (x, z) that is nearest to the edge of the ground, or farthest over it: { d, x, z }
+  outermostPoint(car, x, z, y = car.position.y) {
+    const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+    const outermost = { d: Infinity, x, z };
+    for (const [side, end] of CAR_OUTLINE) {
+      const cx = x + side * CAR_HALF.x * cos + end * CAR_HALF.z * sin;
+      const cz = z - side * CAR_HALF.x * sin + end * CAR_HALF.z * cos;
+      const d = standingDistance(cx, cz, y);
+      if (d < outermost.d) Object.assign(outermost, { d, x: cx, z: cz });
+    }
+    return outermost;
+  }
+
+  // Nobody leaves the ground: its edge (the shore, the zone's border) stops the players without a bounce, and they
+  // slide along it. Moves `pos` back from it and takes the car's speed towards it. Returns whether it had to.
+  keepOnGround(pos, mode, car = null) {
+    const margin = edgeMargin(mode, pos.x, pos.z), distance = (x, z) => standingDistance(x, z, pos.y, Math.max(1, margin));
+    if (groundDistance(pos.x, pos.z) >= margin + (car ? CAR_REACH : 0)) return false;
+    // A push away from one shore may run into another
+    for (let k = 0; k < 4; k++) {
+      const { d, x, z } = car ? this.outermostPoint(car, pos.x, pos.z)
+        : { d: distance(pos.x, pos.z), x: pos.x, z: pos.z };
+      if (d >= margin - 1e-4) return k > 0;
+      const back = clampToStanding(x, z, pos.y, margin);
+      // Straight back onto the margin, so that a player leaning against the edge stands still; around corners and in
+      // narrow places to where clampToStanding found room
+      const push = margin - d;
+      const straight = distance(x + back.nx * push, z + back.nz * push) >= margin - 1e-3;
+      pos.x += straight ? back.nx * push : back.x - x;
+      pos.z += straight ? back.nz * push : back.z - z;
+      if (!car) continue;
+      const sin = Math.sin(car.heading), cos = Math.cos(car.heading);
+      const vx = sin * car.speed + car.vx, vz = cos * car.speed + car.vz;
+      const into = Math.min(0, vx * back.nx + vz * back.nz);
+      const nextX = vx - into * back.nx, nextZ = vz - into * back.nz;
+      car.speed = nextX * sin + nextZ * cos;
+      const slip = nextX * cos - nextZ * sin;
+      car.vx = slip * cos;
+      car.vz = -slip * sin;
+    }
+    return true;
+  }
+
   resolveHorizontalCollision(pos, radius, carEntity = null, entity = carEntity) {
-    // The detailed island (the helicopter may roam out over the harbour & the boroughs)
     const mode = entity?.type || this.activeMode;
     const heli = mode === 'helicopter';
-    const m = heli ? 6000 : 0;
-    pos.x = Math.max(ISLAND_BOUNDS.minX - m, Math.min(ISLAND_BOUNDS.maxX + m, pos.x));
-    pos.z = Math.max(ISLAND_BOUNDS.minZ + (heli ? -6000 : 30), Math.min(ISLAND_BOUNDS.maxZ + m, pos.z));
-    if (!heli && getIslandBoundsAtZ) {
-      const shore = getIslandBoundsAtZ(pos.z);
-      const minShoreX = shore.westX + 8.0;
-      const maxShoreX = shore.eastX - 8.0;
-      if (pos.x < minShoreX) {
-        pos.x = minShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
-      } else if (pos.x > maxShoreX) {
-        pos.x = maxShoreX;
-        if (carEntity && carEntity.speed) carEntity.speed *= 0.4;
-      }
-    }
+    const wantedX = pos.x, wantedZ = pos.z;
+    let touched = false;
+    if (heli) clampToCountry(pos);
+    else touched = this.keepOnGround(pos, mode, carEntity);
 
     const body = collisionBody(mode, radius, carEntity ? carEntity.heading : 0);
     const { sin: sinH, cos: cosH, extX, extZ } = body;
@@ -1003,7 +1035,7 @@ class ThirdPersonControllerManager {
             if (vn > 2.2) {
               carEntity.lastCollisionSpark = {
                 x: pos.x - nx * extX * 0.92,
-                y: 0.56,
+                y: pos.y + 0.56,
                 z: pos.z - nz * extZ * 0.92,
                 nx,
                 nz,
@@ -1025,6 +1057,39 @@ class ThirdPersonControllerManager {
         }
       }
     }
+    if (heli) return;
+    // The walls along a quay push towards the water
+    touched = this.keepOnGround(pos, mode, carEntity) || touched;
+    if (!entity) return;
+    // Nobody drives off a flyover: a long frame may have carried them over its parapet
+    if (mode !== 'person' && pos.y > DROP && entity.lastStand && groundHeight(pos.x, pos.z, pos.y) < pos.y - DROP) {
+      pos.x = entity.lastStand.x;
+      pos.z = entity.lastStand.z;
+      entity.speed *= -0.2;
+      if (carEntity) carEntity.vx = carEntity.vz = 0;
+      return;
+    }
+    // Where the shore and the walls leave no room (a spit narrower than the car, a quay ending at a wall), or have it
+    // only metres along, the player stops where it last stood: on the ground and clear of the walls, so that it can
+    // always go back the way it came
+    const last = entity.lastStand ??= { x: NaN, z: NaN, heading: 0 };
+    if (touched && !Number.isNaN(last.x)) {
+      const fits = carEntity ? this.outermostPoint(carEntity, pos.x, pos.z).d >= 0.1
+        : standingDistance(pos.x, pos.z, pos.y) >= edgeMargin(mode, pos.x, pos.z) - 0.05;
+      const thrown = Math.hypot(pos.x - last.x, pos.z - last.z) > Math.hypot(wantedX - last.x, wantedZ - last.z) + 0.6;
+      const walled = near.some((c) => buildingContact(c, pos.x, pos.y, pos.z, body, contact) && contact.depth > 0.1);
+      if (!fits || thrown || walled) {
+        pos.x = last.x;
+        pos.z = last.z;
+        entity.speed = 0;
+        if (carEntity) {
+          carEntity.heading = last.heading;
+          carEntity.vx = carEntity.vz = carEntity.angularVel = 0;
+        }
+        return;
+      }
+    }
+    Object.assign(last, { x: pos.x, z: pos.z, heading: entity.heading });
   }
 
   // Pose the skinned characters once every entity has moved: the pedestrian's rig walks (or runs, turns, jumps) it to
@@ -1041,7 +1106,7 @@ class ThirdPersonControllerManager {
       if (this.activeMode === 'person' || dx * dx + dz * dz <= maxDistSq) {
         p._charHidden = false;
         if (p.mesh) p.mesh.visible = true;
-        const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+        const groundY = this.getGroundHeight(p.position.x, p.position.z, p.position.y);
         const air = p.position.y - groundY;
         const jumpAir = p.jumping ? Math.max(0.006, air) : p.jumpPrep > 0 ? -(1 - p.jumpPrep / 0.085) : air > 0.3 ? air : 0;
         if (p.shadow) {
@@ -1117,21 +1182,7 @@ class ThirdPersonControllerManager {
     if (this.activeMode === 'person') {
       this.updatePerson(dt, elapsed);
     } else {
-      // Keep the sidewalk pedestrian walking naturally on the ground when not actively controlled
-      const p = this.entities.person;
-      const walkSpeed = 1.48;
-      p.prevX = p.position.x;
-      p.prevZ = p.position.z;
-      p.speed = walkSpeed;
-      p.jumping = false;
-      p.jumpPrep = 0;
-      p.verticalVel = 0;
-      p.position.x += Math.sin(p.heading) * walkSpeed * dt;
-      p.position.z += Math.cos(p.heading) * walkSpeed * dt;
-      this.resolveHorizontalCollision(p.position, 0.48, null, p);
-      p.position.y = this.getGroundHeight(p.position.x, p.position.z, 'person');
-      if (p.position.z < -340) p.heading = 0;
-      else if (p.position.z > 340) p.heading = Math.PI;
+      this.strollPerson(dt);
     }
 
     if (this.activeMode === 'car') {
@@ -1147,6 +1198,8 @@ class ThirdPersonControllerManager {
       e.mesh.position.copy(e.position);
       e.mesh.rotation.y = e.heading;
     }
+    const { cyclist } = this.entities;
+    cyclist.mesh.rotation.x = cyclist.slope || 0;
 
     // Modulate clustered vehicle & bike lights by time of day (off during Midday & Golden Hour; fade in at Dusk & Night)
     const glow = cityUniforms && cityUniforms.uInteriorGlow ? cityUniforms.uInteriorGlow.value : 0.48;
@@ -1165,6 +1218,30 @@ class ThirdPersonControllerManager {
     }
 
     this.poseCharacters(dt, focusPos);
+  }
+
+  // Left alone, the pedestrian strolls up and down where it stands: it turns round at a kerb, a wall or the shore, and
+  // waits where there is no room to walk either way
+  strollPerson(dt) {
+    const p = this.entities.person;
+    if (!areaAt(p.position.x, p.position.z)) return; // left behind in an area that is not loaded
+    p.prevX = p.position.x;
+    p.prevZ = p.position.z;
+    p.jumping = false;
+    p.jumpPrep = 0;
+    p.verticalVel = 0;
+    const { y } = p.position, here = this.getGroundHeight(p.position.x, p.position.z, y);
+    const free = (heading) => [0.9, 1.8, 2.7].every((d) => {
+      const x = p.position.x + Math.sin(heading) * d, z = p.position.z + Math.cos(heading) * d;
+      return this.getGroundHeight(x, z, y) >= here - 0.16 && standingDistance(x, z, y) >= EDGE_MARGIN.person
+        && !this.nearColliders(x, z, 0.6).some((c) => this.sphereContact(c, x, here + 0.9, z, 0.6, null));
+    });
+    if (!free(p.heading) && free(p.heading + Math.PI)) p.heading = (p.heading + Math.PI) % (Math.PI * 2);
+    p.speed = free(p.heading) ? 1.48 : 0;
+    p.position.x += Math.sin(p.heading) * p.speed * dt;
+    p.position.z += Math.cos(p.heading) * p.speed * dt;
+    this.resolveHorizontalCollision(p.position, 0.48, null, p);
+    p.position.y = this.getGroundHeight(p.position.x, p.position.z, y);
   }
 
   updatePerson(dt) {
@@ -1203,7 +1280,7 @@ class ThirdPersonControllerManager {
       else if (p.speed < 0 && actualFwd > p.speed) p.speed = Math.min(0, actualFwd);
     }
 
-    const groundY = this.getGroundHeight(p.position.x, p.position.z, 'person');
+    const groundY = this.getGroundHeight(p.position.x, p.position.z, p.position.y);
     const JumpLeadTime = 0.085;
     if (this.keys.up && p.position.y <= groundY + 0.02 && !p.jumping && !(p.jumpPrep > 0)) {
       p.jumpPrep = JumpLeadTime;
@@ -1311,7 +1388,7 @@ class ThirdPersonControllerManager {
       c.heaveVel += (-c.heaveY * 85 - c.heaveVel * 12) * step;
       c.heaveY = Math.max(-0.08, Math.min(0.14, c.heaveY + c.heaveVel * step));
     }
-    c.position.y = this.getGroundHeight(c.position.x, c.position.z, 'car');
+    this.standCar(c, dt);
     c.chassisPivot.position.y = c.heaveY;
 
     if (c.carState) {
@@ -1329,6 +1406,21 @@ class ThirdPersonControllerManager {
         w.steerPivot.rotation.y = c.steerAngle;
       }
     }
+  }
+
+  // The car stands on its four wheels: it rises and tilts as they climb a kerb one after another
+  standCar(c, dt = Infinity) {
+    const sin = Math.sin(c.heading), cos = Math.cos(c.heading);
+    const halfBase = CAR_DRIVE.wheelbase / 2, halfTrack = 0.78;
+    const [frontLeft, frontRight, rearLeft, rearRight] = CAR_CORNERS.map(([side, end]) =>
+      this.getGroundHeight(c.position.x + side * halfTrack * cos + end * halfBase * sin,
+        c.position.z - side * halfTrack * sin + end * halfBase * cos, c.position.y));
+    const ease = 1 - Math.exp(-14 * dt);
+    const front = (frontLeft + frontRight) / 2, rear = (rearLeft + rearRight) / 2;
+    const settle = (value, target) => Math.abs(target - value) < 1e-4 ? target : value + (target - value) * ease;
+    c.position.y = settle(c.position.y, (front + rear) / 2);
+    c.mesh.rotation.x = settle(c.mesh.rotation.x, Math.atan2(rear - front, CAR_DRIVE.wheelbase));
+    c.mesh.rotation.z = settle(c.mesh.rotation.z, Math.atan2(frontLeft + rearLeft - frontRight - rearRight, halfTrack * 4));
   }
 
   updateCyclist(dt) {
@@ -1381,7 +1473,11 @@ class ThirdPersonControllerManager {
       if (b.speed > 0 && actualFwd < b.speed) b.speed = Math.max(0, actualFwd);
       else if (b.speed < 0 && actualFwd > b.speed) b.speed = Math.min(0, actualFwd);
     }
-    b.position.y = this.getGroundHeight(b.position.x, b.position.z, 'cyclist');
+    const groundY = this.getGroundHeight(b.position.x, b.position.z, b.position.y);
+    b.position.y += (groundY - b.position.y) * (1 - Math.exp(-18 * dt));
+    if (Math.abs(groundY - b.position.y) < 1e-3) b.position.y = groundY;
+    // (on the slope of a ramp it points up or down; a kerb is too short for that)
+    b.slope = (b.slope || 0) + (this.slopeAlong(b, 2.5) - (b.slope || 0)) * (1 - Math.exp(-10 * dt));
 
     const targetLean = -turnInput * Math.min(1.0, Math.abs(b.speed) / 9.0) * 0.34;
     b.leanAngle += (targetLean - b.leanAngle) * Math.min(1, dt * 9);
@@ -1431,14 +1527,35 @@ class ThirdPersonControllerManager {
 
     h.heading += yawInput * 1.45 * dt;
 
-    h.position.x += Math.sin(h.heading) * h.speed * dt;
-    h.position.z += Math.cos(h.heading) * h.speed * dt;
-    h.position.y += h.verticalSpeed * dt;
-
-    if (h.position.y < 0.25) {
-      this.reportCollision(h, groundCollider, 'ground', h.position.x, 0.25, h.position.z, 0, 1, 0, -h.verticalSpeed);
+    const sinH = Math.sin(h.heading), cosH = Math.cos(h.heading);
+    const nextX = h.position.x + sinH * h.speed * dt, nextZ = h.position.z + cosH * h.speed * dt;
+    // The country's buildings have no colliders: their walls stop it short at the rotor's reach
+    const reach = Math.sign(h.speed) * 4.5;
+    const wall = this.countryRoof(nextX + sinH * reach, nextZ + cosH * reach);
+    if (wall > h.position.y - SKIDS + 0.01) {
+      this.reportCollision(h, roofCollider, 'building', nextX, h.position.y + 1.1, nextZ,
+        -sinH * Math.sign(h.speed), 0, -cosH * Math.sign(h.speed), Math.abs(h.speed));
+      h.speed = 0;
+    } else {
+      h.position.y += terrainHeight(h.position.x, h.position.z) - terrainHeight(nextX, nextZ); // (level over hills: js/terrain.js)
+      h.position.x = nextX;
+      h.position.z = nextZ;
     }
-    h.position.y = Math.max(0.25, Math.min(380, h.position.y));
+
+    const floor = this.landingHeight(h.position.x, h.position.z, h.position.y) + SKIDS;
+    h.position.y += h.verticalSpeed * dt;
+    // Below a flyover: the rotor stays clear of it. (Hovering lower than its road, it is below, wherever it came from)
+    const under = headroomAt(h.position.x, h.position.z, h.position.y - SKIDS) - HELI_TOP;
+    if (h.position.y > under && under > floor) {
+      this.reportCollision(h, roofCollider, 'building', h.position.x, under + HELI_TOP, h.position.z, 0, -1, 0, h.verticalSpeed);
+      h.position.y = under;
+      h.verticalSpeed = Math.min(0, h.verticalSpeed);
+    }
+    if (h.position.y < floor) {
+      this.reportCollision(h, groundCollider, 'ground', h.position.x, floor, h.position.z, 0, 1, 0, -h.verticalSpeed);
+      h.verticalSpeed = Math.max(0, h.verticalSpeed);
+    }
+    h.position.y = Math.max(floor, Math.min(CEILING - terrainHeight(h.position.x, h.position.z), h.position.y));
     this.resolveHorizontalCollision(h.position, 4.5, null, h);
 
     const targetPitch = (h.speed / maxHorizSpeed) * 0.24;

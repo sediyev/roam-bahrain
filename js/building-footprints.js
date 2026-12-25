@@ -1,7 +1,12 @@
 import * as THREE from 'three/webgpu';
 import { WALL_KINDS } from './tsl-materials.js';
+import { baysAlong } from './facade-materials.js';
 import { polygonContains } from './building-collision.js';
-import { shopsAlong, shopAt } from './building-details.js';
+import { addShopFronts, wallKey } from './building-details.js';
+import { finish, inSlices } from './slices.js';
+
+// Side of the square cells the buildings are merged by (m): the size of scene-culling.js's proxies
+const CELL = 500;
 
 function partyWallHeight(record, a, b, neighbours) {
   const dx = b.x - a.x, dz = b.y - a.y, length = Math.hypot(dx, dz);
@@ -21,19 +26,26 @@ function partyWallHeight(record, a, b, neighbours) {
   return height;
 }
 
-// One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours, groundFloor }) and
-// 1 km cell. Explicit wall coordinates keep window bays metre-sized on any angle. With a `storefrontMaterial`, the
-// ground floor of every shop wall (up to its bucket's `groundFloor` height) goes into one storefront mesh per cell
-// instead, a quad per shop, so the facade shaders never run the shop fronts. Records list their `awnings`
-// (building-details.js): the shops under them leave their names to the awnings.
-function createBuildingFootprints(buckets, storefrontMaterial = null) {
+// Eight bits hold the dark colours of glass better as square roots
+const encode = ({ r, g, b }) => [r, g, b].map((v) => Math.round(Math.sqrt(v) * 255));
+
+// One merged facade/roof mesh per facade material (`buckets`: { material, records, getNeighbours }) and CELL. Explicit
+// wall coordinates keep window bays metre-sized on any angle. Records carry their `facade` (facade-materials.js
+// facadeOf) and their `walls` that face a street (building-details.js). With a `storefrontMaterial`, the ground floor of
+// every shop wall goes into one storefront mesh per cell instead (addShopFronts), so the facade shaders never run the
+// shop fronts.
+const createBuildingFootprints = (buckets, storefrontMaterial) => finish(layBuildingFootprints(buckets, storefrontMaterial));
+
+/** The same in slices (js/slices.js) */
+function* layBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
   const pipelines = new Map();
   const addChunk = (name, material, attributes, indices) => {
     const geometry = new THREE.BufferGeometry();
     for (const [key, [array, size]] of Object.entries(attributes)) {
-      geometry.setAttribute(key, new THREE.Float32BufferAttribute(array, size));
+      geometry.setAttribute(key, key === 'facadePaint' ? new THREE.Uint8BufferAttribute(array, size, true)
+        : new THREE.Float32BufferAttribute(array, size));
     }
     geometry.setIndex(indices);
     geometry.computeBoundingSphere();
@@ -47,20 +59,21 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     group.add(mesh);
     return mesh;
   };
-  const cellKey = record => Math.floor(record.cx / 1000) + ',' + Math.floor(record.cz / 1000);
+  const cellKey = record => Math.floor(record.cx / CELL) + ',' + Math.floor(record.cz / CELL);
   const shopCells = new Map();
 
-  for (const { material, records, getNeighbours, groundFloor = Infinity } of buckets) {
+  for (const { material, records, getNeighbours } of buckets) {
     const cells = new Map();
-    records.forEach((record, index) => {
+    yield* inSlices(records, 40, (record, index) => {
       if (!(record.height > 0)) return;
       const key = cellKey(record);
       let cell = cells.get(key);
-      if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [] }));
+      if (!cell) cells.set(key, (cell = { positions: [], normals: [], indices: [], boxes: [], walls: [], grids: [], paints: [] }));
       const height = record.height, top = height + 0.22;
       const seed = Math.floor(record.seed ?? index * 29) % 1000 + 0.1 + 0.8 * (record.tone ?? 0.5);
       const neighbours = getNeighbours && height <= 60 ? getNeighbours(record) : [];
-      const awningShops = new Set((record.awnings ?? []).map(a => a.shop));
+      const { design, paint, ground, storey, parapet, bay } = record.facade;
+      const look = [...encode(paint), design];
 
       for (const polygon of record.polygons) {
         const rings = [polygon.outer, ...(polygon.holes || [])].map((ring, i) => {
@@ -79,40 +92,27 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
             const nx = -dz / width, nz = dx / width;
             const offset = cell.positions.length / 3;
             const adjacentHeight = !i && neighbours.length ? partyWallHeight(record, a, b, neighbours) : 0;
-            const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine
-              : record.storefronts ? WALL_KINDS.shop : WALL_KINDS.front;
+            const street = record.walls?.get(wallKey(a.x, a.y, b.x, b.y));
+            const kind = i ? WALL_KINDS.rear : adjacentHeight ? WALL_KINDS.lotLine : street?.kind ?? WALL_KINDS.side;
             const exposedHeight = adjacentHeight ? Math.max(0, top - adjacentHeight) : height;
             // Match the positive-world-axis tangent used by the shared interior-map view ray.
             const reverse = (Math.abs(dz) >= Math.abs(dx) ? dz : dx) < 0;
-            const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > groundFloor;
-            const bottom = shopFront ? groundFloor : 0.22;
+            const shopFront = storefrontMaterial && kind === WALL_KINDS.shop && top > ground;
+            const bottom = shopFront ? ground : 0.22, bays = baysAlong(width, bay);
             cell.positions.push(a.x, bottom, a.y, b.x, bottom, b.y, a.x, top, a.y, b.x, top, b.y);
             for (let k = 0; k < 4; k++) {
               cell.normals.push(nx, 0, nz);
               // Footprint walls use the box's unused depth for the exposed height above adjoining roofs.
               cell.boxes.push(width, height, exposedHeight, seed);
               cell.walls.push(reverse ? 1 - k % 2 : k % 2, k < 2 ? top - bottom : 0, kind);
+              cell.grids.push(bays, ground, storey, parapet);
+              cell.paints.push(...look);
             }
             cell.indices.push(offset, offset + 1, offset + 2, offset + 2, offset + 1, offset + 3);
             if (shopFront) {
               let shop = shopCells.get(key);
               if (!shop) shopCells.set(key, (shop = { positions: [], normals: [], indices: [], walls: [], shops: [] }));
-              // One quad per shop, from a to b: left to right seen from the street
-              const units = shopsAlong(width), shopWidth = width / units;
-              for (let u = 0; u < units; u++) {
-                const x0 = a.x + dx * u / units, z0 = a.y + dz * u / units;
-                const x1 = a.x + dx * (u + 1) / units, z1 = a.y + dz * (u + 1) / units;
-                const { shop: id, seed: shopSeed, namePick, lit } = shopAt((x0 + x1) / 2, (z0 + z1) / 2);
-                const o = shop.positions.length / 3;
-                shop.positions.push(x0, 0.22, z0, x1, 0.22, z1, x0, bottom, z0, x1, bottom, z1);
-                for (let k = 0; k < 4; k++) {
-                  shop.normals.push(nx, 0, nz);
-                  // Metres from the shop's left end, its width and the top of its front; who keeps it
-                  shop.walls.push(k % 2 ? shopWidth : 0, shopWidth, bottom);
-                  shop.shops.push(shopSeed, namePick, lit ? 1 : 0, awningShops.has(id) ? 1 : 0);
-                }
-                shop.indices.push(o, o + 1, o + 2, o + 2, o + 1, o + 3);
-              }
+              addShopFronts(shop, { x: a.x, z: a.y }, { x: b.x, z: b.y }, nx, nz, bottom, street.area);
             }
           }
         });
@@ -123,6 +123,8 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
           cell.normals.push(0, 1, 0);
           cell.boxes.push(1, height, height, seed);
           cell.walls.push(0, 0, WALL_KINDS.front);
+          cell.grids.push(0, ground, storey, parapet);
+          cell.paints.push(...look);
         }
         for (const [a, b, c] of triangles) cell.indices.push(offset + a, offset + c, offset + b);
       }
@@ -130,17 +132,20 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
     for (const cell of cells.values()) {
       if (!cell.indices.length) continue;
       addChunk('SurveyedBuildingChunk', material, { position: [cell.positions, 3], normal: [cell.normals, 3],
-        box: [cell.boxes, 4], facadeWall: [cell.walls, 3] }, cell.indices);
+        box: [cell.boxes, 4], facadeWall: [cell.walls, 3], facadeGrid: [cell.grids, 4], facadePaint: [cell.paints, 4]
+      }, cell.indices);
+      yield;
     }
   }
 
   for (const shop of shopCells.values()) {
     const mesh = addChunk('SurveyedStorefrontChunk', storefrontMaterial, { position: [shop.positions, 3],
-      normal: [shop.normals, 3], shopWall: [shop.walls, 3], shop: [shop.shops, 4] }, shop.indices);
+      normal: [shop.normals, 3], shopWall: [shop.walls, 4], shop: [shop.shops, 4] }, shop.indices);
     // Shop floors line every street at eye level: drawn before the rest, they hide the walls behind them early
     mesh.renderOrder = -1;
+    yield;
   }
   return group;
 }
 
-export { createBuildingFootprints };
+export { createBuildingFootprints, layBuildingFootprints };

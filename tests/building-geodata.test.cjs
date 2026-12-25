@@ -2,24 +2,24 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
-const { Script } = require('node:vm');
 const { gunzipSync, gzipSync } = require('node:zlib');
+const { loadModule } = require('./helpers/module.cjs');
 
-const compressed = readFileSync(join(__dirname, '../js/building-geodata.bin.gz'));
-const source = readFileSync(join(__dirname, '../js/building-geodata.js'), 'utf8')
-  .replace('import.meta.url', JSON.stringify('https://example.test/city/js/building-geodata.js'))
-  .replace('export const REAL_BUILDINGS', 'const REAL_BUILDINGS');
-const script = new Script(`(async () => { ${source}\nreturn REAL_BUILDINGS; })()`);
+const packed = (area) => readFileSync(join(__dirname, `../js/areas/${area}-buildings.bin.gz`)), compressed = packed('manama');
+const { fetchData, unpackBuildings } = loadModule(readFileSync(join(__dirname, '../js/packed-data.js'), 'utf8').replace("await import('node:fs/promises')", 'null'), {
+  globals: { Response, DecompressionStream, fetch: (url) => serve(url) }
+});
 
-function loadBuildings(bytes = compressed, status = 200) {
-  return script.runInNewContext({ URL, Response, DecompressionStream,
-    fetch: async url => {
-      assert.equal(url.href, 'https://example.test/city/js/building-geodata.bin.gz');
-      return new Response(bytes, { status });
-    }
-  });
+let serve = null;
+async function loadBuildings(bytes = compressed, status = 200) {
+  serve = async (url) => {
+    assert.equal(url.href, 'https://example.test/city/js/areas/manama-buildings.bin.gz');
+    return new Response(bytes, { status });
+  };
+  return unpackBuildings(await fetchData(new URL('https://example.test/city/js/areas/manama-buildings.bin.gz')));
 }
-const buildings = loadBuildings();
+const { STYLES, WALL_TINTS } = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
+const buildings = loadBuildings().then((manama) => [...manama, ...unpackBuildings(gunzipSync(packed('marassi')))]);
 
 function area(ring) {
   let sum = 0;
@@ -31,11 +31,12 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 37353);
+  assert.equal(REAL_BUILDINGS.length, 6956);
+  assert.equal(REAL_BUILDINGS.filter((b) => b.cx < 5000).length, 6649, 'of them in central Manama');
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
-    assert.ok(Number.isInteger(building.height) && building.height >= 1 && building.height <= 472);
-    assert.ok(building.year === 0 || (building.year >= 1600 && building.year <= 2100 && building.year % 10 === 0));
+    assert.ok(Number.isInteger(building.height) && building.height >= 4 && building.height <= 270);
+    assert.ok(STYLES[building.style] && building.tint < WALL_TINTS.length, 'A look building-styles.js knows.');
     const points = [];
     assert.ok(building.polygons.length > 0);
     for (const polygon of building.polygons) {
@@ -59,25 +60,26 @@ test('the compressed survey retains every footprint, courtyard and quantized dim
     assert.equal(building.cx, (building.minX + building.maxX) / 2);
     assert.equal(building.cz, (building.minZ + building.maxZ) / 2);
   }
-  assert.equal(holes, 661);
+  assert.equal(holes, 38);
 });
 
-test('survey buildings align with the existing city coordinate frame', async () => {
+test('known towers stand where the map has them, at their real height', async () => {
   const REAL_BUILDINGS = await buildings;
-  for (const [name, x, z, height, year] of [
-    ['Empire State Building', -90.5, 685.5, 378, 1930],
-    ['Chrysler Building', 510, -45.75, 289, 1930],
-    ['One World Trade Center', -203.25, 5253.25, 429, 2010]
+  for (const [name, x, z, height] of [
+    ['Bahrain World Trade Center, north tower', 551, -609.75, 240],
+    ['Bahrain World Trade Center, south tower', 609.25, -644, 240],
+    ['Bahrain Financial Harbour, west tower', -280, -384.75, 260],
+    ['Bahrain Financial Harbour, east tower', -149.75, -450.5, 260],
+    ['Four Seasons', 631, -1476, 270]
   ]) {
     const building = REAL_BUILDINGS.find(b => b.cx === x && b.cz === z);
     assert.ok(building, `${name} remains in the measured position.`);
     assert.equal(building.height, height);
-    assert.equal(building.year, year);
   }
 });
 
 test('building data reports HTTP and gzip failures', async () => {
-  await assert.rejects(loadBuildings(compressed, 404), /Building data request failed: 404/);
+  await assert.rejects(loadBuildings(compressed, 404), /Map data request failed: 404 for manama-buildings/);
   await assert.rejects(loadBuildings(Buffer.from('not gzip')));
 });
 

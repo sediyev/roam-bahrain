@@ -2,96 +2,101 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
+const { gunzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
-const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 
-const source = readFileSync(join(__dirname, '../js/tree-placements.js'), 'utf8');
-const rectangle = (x, z, w, d, angle = 0, extra = {}) => ({ park: 0, ...extra,
-  poly: [[0, 0], [w, 0], [w, d], [0, d]].map(([u, v]) => ({
-    x: x + u * Math.cos(angle) - v * Math.sin(angle), z: z + u * Math.sin(angle) + v * Math.cos(angle)
-  })) });
-function contains(b, x, z) {
-  let inside = false;
-  for (let i = 0, j = b.poly.length - 1; i < b.poly.length; j = i++) {
-    const a = b.poly[i], p = b.poly[j];
-    if ((a.z > z) !== (p.z > z) && x < (p.x - a.x) * (z - a.z) / (p.z - a.z) + a.x) inside = !inside;
-  }
-  return inside;
-}
-function setup(blocks) {
-  const blockAt = (x, z) => blocks.find(b => contains(b, x, z)) || null;
-  return loadModule(source, { imports: { './city-config.js': { blockAt }, './random.js': random } }).placeStreetTrees;
-}
+// On the real blocks and roads, with the mapped trees of both areas; most of it looks at Manama's
+const { unpackTrees } = loadModule(readFileSync(join(__dirname, '../js/packed-data.js'), 'utf8').replace("await import('node:fs/promises')", 'null'));
+const treesOf = (area) => unpackTrees(gunzipSync(readFileSync(join(__dirname, `../js/areas/${area}-trees.bin.gz`))));
+const points = treesOf('manama');
+const load = async () => ({
+  ...await import('../js/city-config.js'), ...await import('../js/street-placements.js'), ...await import('../js/tree-placements.js')
+});
 const clear = () => true;
+const DATE_PALM = 0, FAN_PALM = 1, GHAF = 4; // TREE_SPECIES in trees.js
 
-test('surveyed locations stay fixed unless they need a small curb correction', () => {
-  const place = setup([rectangle(0, 0, 40, 80)]);
-  const sites = place([2, 10, -1.5, 20, 0.2, 30], [], clear);
-  assert.equal(sites.length, 3);
-  assert.equal(sites[0].x, 2);
-  assert.equal(sites[0].z, 10);
-  assert.ok(Math.abs(sites[1].x - 0.9) < 1e-9);
-  assert.ok(Math.abs(sites[2].x - 0.9) < 1e-9);
-  for (const site of sites) assert.equal(site.y, 0.22);
-});
-
-test('pits follow angled curbs and remain wholly on the same sidewalk', () => {
-  const angle = 0.6, block = rectangle(0, 0, 40, 80, angle), place = setup([block]);
-  const x = -Math.cos(angle) - 20 * Math.sin(angle);
-  const z = -Math.sin(angle) + 20 * Math.cos(angle);
-  const [site] = place([x, z], [], clear);
-  assert.ok(site);
-  const cs = Math.cos(site.pitRot), sn = Math.sin(site.pitRot);
-  for (const u of [-0.85, 0.85]) for (const v of [-1.3, 1.3]) {
-    assert.ok(contains(block, site.x + u * cs + v * sn, site.z - u * sn + v * cs));
+test('nearly every mapped tree is planted, on its block and off the kerb', async () => {
+  const { loadArea } = await import('../js/bahrain-geodata.js');
+  let mapped = 0;
+  for (const area of ['marassi', 'manama']) {
+    await loadArea(area);
+    const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load(), points = treesOf(area);
+    mapped += points.length / 2;
+    const sites = placeTrees(points, clear);
+    assert.ok(sites.length > 0.97 * points.length / 2, `${sites.length} trees`);
+    for (const { x, y, z } of sites) {
+      assert.ok(blockAt(x, z));
+      assert.equal(y, SIDEWALK_HEIGHT);
+      assert.equal(kerbs.nearest(x, z, 0.5), null);
+    }
   }
-  assert.ok(Math.abs(Math.sin(site.pitRot + angle)) < 1e-9);
-  assert.equal(place([-0.1, -0.1], [], clear).length, 0, 'corner pits must not cross either curb');
+  assert.equal(mapped, 9650);
 });
 
-test('narrow pits keep their full length when checking corner clearance', () => {
-  for (const angle of [0, 0.35]) {
-    const cs = Math.cos(angle), sn = Math.sin(angle);
-    const block = rectangle(0, 0, 40, 80, angle);
-    const opposite = rectangle(30 * sn, -30 * cs, 40, 20, angle);
-    const place = setup([block, opposite]);
-    const point = (x, z) => [x * cs - z * sn, x * sn + z * cs];
-    assert.equal(place(point(1.1, 0.9), [], clear).length, 0, 'full pit length crosses the corner');
+test('palms are the commonest trees, above all along the main roads', async () => {
+  const { placeTrees, blockAt, kerbs, groundKindAt } = await load();
+  const sites = placeTrees(points, clear), share = (list, ...species) => list.filter((t) => species.includes(t.species)).length / list.length;
+  for (const site of sites) {
+    assert.ok(site.scale >= 0.4 && site.scale <= 1.25);
+    assert.ok(Number.isInteger(site.species) && site.species >= 0 && site.species <= 4);
+    assert.ok([0, 1, 2].includes(site.tier));
+  }
+  const medians = sites.filter((t) => blockAt(t.x, t.z).median), kerbside = sites.filter((t) => kerbs.nearest(t.x, t.z, 3));
+  assert.ok(kerbside.length > 2000 && sites.length - kerbside.length > 2000);
+  assert.ok(share(sites, DATE_PALM) > 0.5, `${share(sites, DATE_PALM)}`);
+  assert.ok(share(medians, DATE_PALM, FAN_PALM) > 0.6, `${share(medians, DATE_PALM, FAN_PALM)}`);
+  assert.ok(share(kerbside, DATE_PALM, FAN_PALM) > 0.6, `${share(kerbside, DATE_PALM, FAN_PALM)}`);
+  const bare = sites.filter((t) => !kerbs.nearest(t.x, t.z, 3) && groundKindAt(t.x, t.z) === 'dirt');
+  assert.ok(share(bare, GHAF) > 0.5, `${share(bare, GHAF)}`);
+});
 
-    const [site] = place(point(6, 0.9), [], clear);
-    assert.ok(site);
-    assert.equal(site.pitS, 0.7);
-    const yawCos = Math.cos(site.pitRot), yawSin = Math.sin(site.pitRot);
-    // Match the rendered pit: scale local X, then rotate around Y.
-    for (const u of [-0.85, 0.85]) for (const v of [-1.3, 1.3]) {
-      const localX = u * site.pitS;
-      assert.ok(contains(block, site.x + localX * yawCos + v * yawSin,
-        site.z - localX * yawSin + v * yawCos));
+test('neighbours along a road are of one kind and nearly one height', async () => {
+  const { placeTrees, kerbs, createSpots } = await load();
+  const rows = placeTrees(points, clear).filter((t) => t.tier === 1), spots = createSpots();
+  for (const site of rows) spots.add(site.x, site.z, site);
+  let alike = 0, pairs = 0;
+  for (const site of rows) {
+    const { edge } = kerbs.nearest(site.x, site.z, 5);
+    for (const { item } of spots.near(site.x, site.z, 14)) {
+      // the next one along the same kerb
+      if (item === site || Math.abs((item.x - site.x) * edge.nx + (item.z - site.z) * edge.nz) > 1) continue;
+      pairs++;
+      if (item.species === site.species && Math.abs(item.scale - site.scale) < 0.05) alike++;
+    }
+  }
+  assert.ok(pairs > 3000 && alike / pairs > 0.85, `${alike} of ${pairs}`);
+});
+
+test('trees in the paving have a pit, whole on their block', async () => {
+  const { placeTrees, blockAt, groundKindAt, kerbs } = await load();
+  const sites = placeTrees(points, clear), pits = sites.filter((t) => t.pitRot !== undefined);
+  assert.ok(pits.length > sites.length * 0.25 && pits.length < sites.length * 0.6, `${pits.length} pits for ${sites.length} trees`);
+  for (const { x, z, pitRot } of pits) {
+    const block = blockAt(x, z), cs = Math.cos(pitRot), sn = Math.sin(pitRot);
+    assert.ok(!block.median);
+    for (const u of [-0.75, 0.75]) for (const v of [-0.75, 0.75]) {
+      const px = x + u * cs + v * sn, pz = z - u * sn + v * cs; // as drawn: turned about y
+      assert.equal(blockAt(px, pz), block);
+      assert.ok([null, 'paved', 'plaza'].includes(groundKindAt(px, pz)));
+      assert.ok(!kerbs.nearest(px, pz, 0.05));
     }
   }
 });
 
-test('road, courtyard, park and median coordinates are excluded', () => {
-  const blocks = [rectangle(0, 0, 40, 80), rectangle(50, 0, 40, 80, 0, { park: 1 }),
-    rectangle(100, 0, 4, 80, 0, { median: true })];
-  assert.equal(setup(blocks)([-2.1, 20, 20, 40, 52, 20, 102, 20], [], clear).length, 0);
+test('trees make way for street furniture and are not planted on roads or in the sea', async () => {
+  const { placeTrees, blockAt, onGround, ROADS } = await load();
+  const some = points.slice(0, 200), [x, z] = some;
+  const without = placeTrees(some, (px, pz) => Math.hypot(px - x, pz - z) > 1);
+  assert.equal(without.length, placeTrees(some, clear).length - 1);
+  const { x: rx, z: rz } = ROADS[0].pts[0];
+  assert.equal(blockAt(rx, rz), null);
+  assert.equal(onGround(1500, -2200), false);
+  assert.deepEqual(placeTrees([rx, rz, 1500, -2200], clear), [], 'a road, open water');
 });
 
-test('placements respect existing trees, source duplicates and clearance at corrected coordinates', () => {
-  const place = setup([rectangle(0, 0, 40, 80)]), existing = [{ x: 2, z: 10 }];
-  const sites = place([2, 11, 2, 20, 2, 20, 2, 22, -1, 30, 2, 40], existing,
-    (x, z) => z !== 30 || x < 0);
-  assert.equal(sites.length, 2);
-  assert.deepEqual(Array.from(sites, s => s.z), [20, 40]);
-  assert.equal(existing.length, 1);
-});
-
-test('placement and generated appearance are deterministic without changing inputs', () => {
-  const place = setup([rectangle(0, 0, 40, 80)]), points = [2, 10, 2, 20, 15, 2];
-  const original = [...points], sites = place(points, [], clear);
-  assert.deepEqual(place(points, [], clear), sites);
-  assert.deepEqual(points, original);
-  assert.equal(sites[0].tier, 1);
-  assert.equal(sites[2].tier, 2);
-  for (const site of sites) assert.ok(site.scale >= 0.6 && site.scale <= 0.8 && site.species >= 0 && site.species <= 2);
+test('placement is deterministic and leaves its input alone', async () => {
+  const { placeTrees } = await load();
+  const original = [...points], sites = placeTrees(points, clear);
+  assert.deepEqual(placeTrees(points, clear), sites);
+  assert.deepEqual([...points], original);
 });

@@ -8,6 +8,9 @@ import {
   mat3,
   color,
   uniform,
+  renderGroup,
+  uniformArray,
+  int,
   attribute,
   varying,
   positionGeometry,
@@ -18,7 +21,6 @@ import {
   normalLocal,
   normalWorld,
   normalWorldGeometry,
-  normalGeometry,
   normalView,
   normalViewGeometry,
   modelNormalMatrix,
@@ -30,7 +32,6 @@ import {
   uv,
   time,
   sin,
-  cos,
   abs,
   floor,
   fract,
@@ -48,11 +49,8 @@ import {
   pow,
   log2,
   exp2,
-  sign,
   fwidth,
-  atan,
   texture,
-  rotateUV,
   mrt,
   If,
   sqrt,
@@ -60,27 +58,24 @@ import {
   specularColorBlended,
   specularF90
 } from 'three/tsl';
-import {
-  CENTRAL_PARK_BOUNDS,
-  ISLAND_BOUNDS,
-  getIslandBoundsAtZ,
-  NJ_SHORELINE_POLYGON,
-  LONG_ISLAND_POLYGONS,
-  streetZ
-} from './city-config.js';
+import { thrift, thriftyCanvas } from './thrift.js';
 import { mulberry32 } from './random.js';
+import { AreaTexture } from './area-textures.js';
+import { roadMap, shoreMap, coastMap, KERB, LANES } from './ground-maps.js';
+import { cameraLift, raisedCameraPosition, raisedHeight, terrainLift } from './terrain.js';
+import { drawSigns, SIGN_CELL, SIGN_ROWS, BOARDS, GOODS, SHOP_FRONT } from './shop-signs.js';
 
 // Procedural city materials: facades and interiors, vegetation, roads, water and lighting effects.
 
-// Shared live uniforms controlled by lighting / time-of-day presets
+// Shared live uniforms controlled by lighting / time-of-day presets; in the render group, or every object in the city
+// would compare its own copy of them every frame
 const cityUniforms = {
-  uSunColor: uniform(new THREE.Color(0xffca92)),
-  uSkyTopColor: uniform(new THREE.Color(0x2c568c)),
-  uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)),
-  uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()),
-  uInteriorGlow: uniform(0.78),
-  uRoadWetness: uniform(0.38),
-  uCanyonBounce: uniform(0.52)
+  uSunColor: uniform(new THREE.Color(0xffca92)).setGroup(renderGroup),
+  uSkyTopColor: uniform(new THREE.Color(0x2c568c)).setGroup(renderGroup),
+  uSkyHorizonColor: uniform(new THREE.Color(0xebd1b5)).setGroup(renderGroup),
+  uSkySunDir: uniform(new THREE.Vector3(-0.66, 0.34, -0.67).normalize()).setGroup(renderGroup),
+  uInteriorGlow: uniform(0.78).setGroup(renderGroup),
+  uCanyonBounce: uniform(0.52).setGroup(renderGroup)
 };
 
 // The leaf helpers below with a layout (setLayout) are WGSL functions, built once per shader; without one, a Fn's body
@@ -157,17 +152,6 @@ const tableNoiseFiltered = Fn(([p, gx, gy]) => {
   return texture(noiseTable(), fract(i.mul(1.0 / NOISE_TABLE)).add(u.add(0.5).mul(1.0 / NOISE_TABLE)))
     .grad(vec2(gx).mul(1.0 / NOISE_TABLE), vec2(gy).mul(1.0 / NOISE_TABLE));
 });
-// The same noise interpolated in full precision from the cell's four corners, smooth enough for bump relief
-const tableNoiseFine = Fn(([p]) => {
-  const pv = vec2(p).toVar();
-  const i = floor(pv).toVar();
-  const f = pv.sub(i);
-  const u = f.mul(f).mul(float(3.0).sub(f.mul(2.0))).toVar();
-  const a = tableCell(i), b = tableCell(i.add(vec2(1.0, 0.0)));
-  const c = tableCell(i.add(vec2(0.0, 1.0))), d = tableCell(i.add(vec2(1.0, 1.0)));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-});
-
 /**
  * Mikkelsen's Surface-Gradient Hardware Derivative Bump Mapping (ported from CityGeneratorUtils.js)
  * Wrapped in Fn() so `height` is evaluated once into a scalar parameter before dFdx/dFdy!
@@ -181,20 +165,6 @@ const bumpNormal = Fn(([height]) => {
   const det = dpdx.dot(r1);
   const grad = det.sign().mul(h.dFdx().mul(r1).add(h.dFdy().mul(r2)));
   return det.abs().mul(normalView).sub(grad).normalize();
-});
-
-/**
- * Filter-Width Anti-Aliased Filled Band (ported from CityGenerator.js)
- * Wrapped in Fn() so its inputs are evaluated once into variables before fwidth (inlined at each call: a WGSL function
- * can't take the derivatives of its caller's values).
- */
-const lineAA = Fn(([coord, halfWidth]) => {
-  const c = float(coord).toVar();
-  const hw = float(halfWidth).toVar();
-  const aa = fwidth(c).max(0.0001).toVar();
-  const effHw = max(hw, aa.mul(0.5)).toVar();
-  const cov = smoothstep(effHw.add(aa), effHw.sub(aa), abs(c));
-  return cov.mul(min(float(1.0), hw.div(effHw)));
 });
 
 /**
@@ -262,27 +232,18 @@ const distantWindowLight = Fn(([grid, fw, probability, seed, lod]) => {
 });
 
 /**
- * Occlusion-Aware Urban Canyon Sky Visibility (aoNode)
- * Models how Manhattan street canyons occlude overhead sky irradiance near the street floor (y = 0..65m),
- * while opening up in Central Park and on upper tower shafts.
+ * Share of the sky a surface sees (aoNode), by its height alone: the city is low and its streets are wide, so they lie
+ * nearly open and only the foot of the walls is a little darker. Screen-space AO adds the real corners.
  */
-const canyonSkyAONode = Fn(() => {
-  const wp = positionWorld;
-  // Open sky inside Central Park (city-config.js CENTRAL_PARK_BOUNDS, 5th Ave to Central Park West, 59th to 110th St)
-  const cp = CENTRAL_PARK_BOUNDS;
-  const inParkX = smoothstep(cp.minX - 10.0, cp.minX + 20.0, wp.x).mul(float(1.0).sub(smoothstep(cp.maxX - 20.0, cp.maxX + 10.0, wp.x)));
-  const inParkZ = smoothstep(cp.minZ - 10.0, cp.minZ + 30.0, wp.z).mul(float(1.0).sub(smoothstep(cp.maxZ - 30.0, cp.maxZ + 10.0, wp.z)));
-  const inPark = inParkX.mul(inParkZ);
+const canyonSkyAONode = Fn(() => mix(float(0.86), float(1.0), smoothstep(0.0, 9.0, positionWorld.y)));
 
-  const heightOpenness = smoothstep(0.0, 68.0, wp.y);
-  const streetCrevice = smoothstep(0.0, 7.5, wp.y).mul(0.22).add(0.78);
-  const canyonAO = mix(float(0.44), float(1.0), heightOpenness).mul(streetCrevice);
-  return mix(canyonAO, float(1.0), inPark);
-});
-
-// Material caches to prevent duplicate WebGPU WGSL shader compilation across blocks & landmarks
-const _curtainWallCache = new Map();
-const _preWarCache = new Map();
+// The frame that cracks, utility cuts and sidewalk flags are laid in: world xz turned to the city's main street
+// headings. Streets run at any angle, but 72% of their length lies within 20 degrees of one of its axes.
+const STREET_TURN = 19.7 * Math.PI / 180;
+const streetFrame = (xz) => vec2(
+  xz.x.mul(Math.cos(STREET_TURN)).sub(xz.y.mul(Math.sin(STREET_TURN))),
+  xz.x.mul(Math.sin(STREET_TURN)).add(xz.y.mul(Math.cos(STREET_TURN)))
+);
 
 // Camera-independent facade frame: the view/world normal round trip can change the dominant axis on 45-degree
 // walls. Resolve near-ties in the vertex shader and keep that choice flat across each face.
@@ -293,332 +254,52 @@ const facadeAlongZ = varying(
   'vFacadeAlongZ'
 ).setInterpolation(THREE.InterpolationSamplingType.FLAT, THREE.InterpolationSamplingMode.EITHER);
 
-/**
- * Lightweight, Fast-Compiling 3D Parallax Apartment Interior Mapping (Upper Floors Only)
- * Modelled directly after `interior()` in `three/addons/generators/city/SkyscraperGenerator.js`:
- * - Evaluates `origin`, `dir`, `boxMin`, and `boxMax` in true world meters (isotropic 1:1:1 scale)
- *   so 3D room perspective is accurate from all viewing angles.
- * - Each apartment room spans 2.5 window bays wide (~6.8m) × 1 story tall (~3.5m) × ~5.2m deep,
- *   set back behind the facade so neighbouring windows look into the same full-sized room.
- * - Includes left & right fabric drapes hung just inside the window frame (`winUV`) from a 6-swatch
- *   domestic palette that block interior glow (`emit = 0.20`) so drapes silhouette against lit rooms.
- * - Once windows shrink to a pixel or two (`fwNode`: pixel footprint in cells), lit rooms merge into filtered
- *   clusters, drapes settle to their mean coverage & lamps fade out, so distant towers don't twinkle in motion.
- * - Returns `vec4(roomColor, litEmit)`.
- */
-const evaluateApartmentInterior = Fn(([uCoord, vCoord, winUV, cellId, winWNode, floorHNode, seedNode, warmthNode, litProbNode, fwNode, drapeFwNode]) => {
-  const u = float(uCoord).toVar();
-  const v = float(vCoord).toVar();
-  const wUV = vec2(winUV).toVar();
-  const cid = vec2(cellId).toVar();
-  const wW = float(winWNode).toVar();
-  const fH = float(floorHNode).toVar();
+// Walls on a street have shops or a solid ground floor with entrances, the other outer walls (`side`) plain windows down
+// to the ground, courtyards (`rear`) the same; the ones against a neighbour (`lotLine`) are plain cement render.
+const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 
-  // Room module (SkyscraperGenerator.js lines 959-975):
-  // Each room spans an INTEGER 2 or 3 window bays wide (~5.4m - 8.1m) and an INTEGER bay phase
-  // offset per floor so partition walls ALWAYS land behind masonry piers/mullions, never mid-window!
-  const floorIdx = floor(v.div(fH)).toVar();
-  const fHash1 = fract(sin(floorIdx.mul(41.3).add(seedNode)).mul(43758.5453));
-  const fHash2 = fract(sin(floorIdx.mul(73.7).add(seedNode.mul(1.7))).mul(43758.5453));
-  const roomBays = mix(float(2.0), float(3.0), step(0.5, fHash1)).toVar();
-  const roomPhase = floor(fHash2.mul(roomBays)).toVar();
+// What the shared materials need of every area: where its kerbs and lanes are, how far off the shore is around it, and the
+// lettering of its shop signs (shop-signs.js), three to a cell
+const roadMaps = new AreaTexture(), shoreMaps = new AreaTexture(), signAtlases = new AreaTexture();
 
-  const gridU = u.div(wW);
-  const roomU = gridU.add(roomPhase).div(roomBays).toVar();
-  const roomIdx = floor(roomU).toVar();
-  const roomId = vec2(roomIdx, floorIdx).toVar();
-
-  const roomW = wW.mul(roomBays).toVar();
-  const roomH = fH.mul(0.92).toVar();
-  const setback = float(0.12);
-  const depth = roomH.mul(1.55).toVar();
-
-  // Pixel entry position `origin` in world meters relative to the multi-bay room center:
-  // Window sill (wUV.y=0) sits ~0.75m above the room floor; window lintel (wUV.y=1) sits ~0.58m below the ceiling
-  const originX = fract(roomU).sub(0.5).mul(roomW).toVar();
-  const originY = wUV.y.sub(0.46).mul(roomH.mul(0.62)).toVar();
-
-  // View ray `dir` in world meters in the room's (across, up, depth) frame. `across` runs along the wall's tangent
-  // (+x on walls facing ±z, +z on walls facing ±x, turning with walls that follow a non-grid street)
-  const rayWorld = normalize(positionWorld.sub(cameraPosition)).toVar();
-  const tSign = mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ);
-  const dirX = dot(rayWorld, vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x).mul(tSign)).toVar();
-  const dirY = rayWorld.y.toVar();
-  const dirZ = max(abs(dot(rayWorld, facadeWorldNormal)), 0.05).toVar();
-
-  // Slab intersection with the far planes of the room box:
-  // [-halfW .. +halfW] x [-halfH .. +halfH] x [setback .. setback + depth]
-  const halfW = roomW.mul(0.5).toVar();
-  const halfH = roomH.mul(0.5).toVar();
-  const tFarX = halfW.sub(originX.mul(sign(dirX))).div(max(abs(dirX), 0.0001)).toVar();
-  const tFarY = halfH.sub(originY.mul(sign(dirY))).div(max(abs(dirY), 0.0001)).toVar();
-  const tFarZ = setback.add(depth).div(dirZ).toVar();
-  const t = min(min(tFarX, tFarY), tFarZ).toVar();
-  const hit = vec3(originX.add(dirX.mul(t)), originY.add(dirY.mul(t)), dirZ.mul(t)).toVar();
-
-  // Normalized 0..1 coordinates inside the room box (SkyscraperGenerator.js line 1150)
-  const q = clamp(
-    vec3(
-      hit.x.div(roomW).add(0.5),
-      hit.y.div(roomH).add(0.5),
-      hit.z.sub(setback).div(depth)
-    ),
-    vec3(0.0),
-    vec3(1.0)
-  ).toVar();
-
-  const onBack = step(tFarZ, tFarX).mul(step(tFarZ, tFarY)).toVar();
-  const isYPlane = step(tFarY, tFarX).mul(step(tFarY, tFarZ)).toVar();
-  const onCeil = isYPlane.mul(step(0.0, dirY)).toVar();
-  const onFloor = isYPlane.mul(float(1.0).sub(step(0.0, dirY))).toVar();
-
-  // Per-room hashes & bulb temperature (SkyscraperGenerator.js lines 1162-1171)
-  const seed1 = hash2D(roomId.add(vec2(seedNode, 19.4))).toVar();
-  const seed2 = hash2D(roomId.add(vec2(seedNode.mul(1.9), 83.1))).toVar();
-  const seed3 = hash2D(roomId.add(vec2(63.2, seedNode.mul(0.7)))).toVar();
-  const lod = smoothstep(0.3, 0.8, max(fwNode.x, fwNode.y)).toVar();
-  const litRoom = step(float(1.0).sub(litProbNode), seed3).toVar();
-  const lit = mix(litRoom, 1.0, lod).toVar();
-
-  const warmLight = mix(color(0xffb845), color(0xffe49c), seed1);
-  const coolLight = mix(color(0xdfe8ff), color(0x9fb6ff), seed2);
-  const lightCol = mix(coolLight, warmLight, step(float(1.0).sub(warmthNode), seed2)).toVar();
-
-  // Room shell: muted plaster walls with skirting board, wood floorboards + rug, ceiling lamp, back-wall door & art
-  const wallBase = mix(mix(color(0x9a8b73), color(0x6f7a82), seed1), color(0xb9ad97), seed2.mul(0.6)).toVar();
-  const wallCol = mix(wallBase, wallBase.mul(0.5), smoothstep(0.06, 0.04, q.y)).toVar();
-
-  const seam = step(0.92, fract(q.x.mul(7.0)));
-  const boards = mix(color(0x4a3320), color(0x6a4c30), seed1).mul(float(1.0).sub(seam.mul(0.3)));
-  const rug = mix(color(0x7a3b32), color(0x3a5760), seed2);
-  const inRug = step(abs(q.x.sub(0.5)), 0.28).mul(step(abs(q.z.sub(0.58)), 0.25));
-  const floorCol = mix(boards, rug, inRug.mul(0.88)).toVar();
-
-  const lamp = smoothstep(0.18, 0.11, length(vec2(q.x.sub(0.5), q.z.sub(0.5)))).mul(float(1.0).sub(lod));
-  const ceilBase = mix(wallBase, color(0xe8e2d5), 0.28);
-  const ceilCol = mix(ceilBase, lightCol.mul(mix(float(0.85), float(3.8), lit)), lamp).toVar();
-
-  const doorX = mix(float(0.24), float(0.76), seed1);
-  const doorCol = mix(color(0x5a4631), color(0x39383c), step(0.5, seed2));
-  const inDoor = step(abs(q.x.sub(doorX)), 0.09).mul(step(abs(q.y.sub(0.34)), 0.34));
-  const picX = mix(float(0.72), float(0.28), step(0.5, seed1));
-  const inPicFrame = step(abs(q.x.sub(picX)), 0.085).mul(step(abs(q.y.sub(0.56)), 0.095));
-  const inPicCanvas = step(abs(q.x.sub(picX)), 0.065).mul(step(abs(q.y.sub(0.56)), 0.075));
-  const picCol = mix(color(0x2c3a4a), color(0x7a5a3a), fract(seed1.add(seed2)));
-  const backWithDoor = mix(wallCol, doorCol, inDoor);
-  const backWithFrame = mix(backWithDoor, color(0x141210), inPicFrame);
-  const backCol = mix(backWithFrame, picCol, inPicCanvas).toVar();
-
-  const shellCol = mix(mix(mix(wallCol, floorCol, onFloor), ceilCol, onCeil), backCol, onBack).toVar();
-
-  // Soft 3D corner ambient occlusion & depth falloff (SkyscraperGenerator.js lines 1176 & 1213-1216)
-  const aoX = smoothstep(0.0, 0.16, q.x).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.x))).toVar();
-  const aoY = smoothstep(0.0, 0.16, q.y).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.y))).toVar();
-  const aoZ = smoothstep(0.0, 0.16, q.z).mul(smoothstep(0.0, 0.16, float(1.0).sub(q.z))).toVar();
-  const edgeAO = mix(mix(aoY.mul(aoZ), aoX.mul(aoZ), isYPlane), aoX.mul(aoY), onBack);
-  const shellAO = mix(float(0.66), float(1.0), edgeAO);
-  const falloff = mix(float(1.0), float(0.42), q.z);
-  const shadedRoom = shellCol.mul(shellAO).mul(falloff).toVar();
-
-  // Curtains hung just inside the glass of each window opening (SkyscraperGenerator.js lines 1274-1302)
-  // Parallax shift onto the curtain plane behind the glass
-  const cUVx = clamp(wUV.x.add(dirX.div(dirZ).mul(0.06)), 0.0, 1.0).toVar();
-  const wSeed1 = hash2D(cid.add(vec2(seedNode.mul(0.8), 41.2))).toVar();
-  const wSeed2 = hash2D(cid.add(vec2(17.9, seedNode.mul(1.3)))).toVar();
-
-  const sL = smoothstep(0.18, 1.0, wSeed1);
-  const sR = smoothstep(0.18, 1.0, wSeed2);
-  const lw = sL.mul(sL).mul(0.48); // Left drape width (0..48% of window width)
-  const rw = sR.mul(sR).mul(0.48); // Right drape width (0..48% of window width)
-  // Drape edges widen to the pixel footprint & pleats fade to their mean shade once they'd shrink below a few pixels
-  const cFw = float(drapeFwNode).toVar();
-  const drapeAA = cFw.add(0.015).toVar();
-  const inLeftDrape = smoothstep(lw.add(drapeAA), lw.sub(drapeAA), cUVx).mul(step(0.03, lw));
-  const inRightDrape = smoothstep(float(1.0).sub(rw).sub(drapeAA), float(1.0).sub(rw).add(drapeAA), cUVx).mul(step(0.03, rw));
-  const inDrape = mix(clamp(max(inLeftDrape, inRightDrape), 0.0, 1.0), 0.29, lod).toVar(); // 0.29: mean drape coverage
-
-  // Domestic curtain fabric palette (cream, taupe, warm grey, dusty blue, sage green, faded terracotta)
-  const pick = fract(seed1.mul(5.7)).mul(5.0);
-  const sw0 = mix(color(0xcabfa6), color(0xd8cdb8), seed2);
-  const sw1 = mix(color(0x8a7a64), color(0x9b8c72), seed2);
-  const sw2 = mix(color(0x5f7079), color(0x6f818b), seed2);
-  const sw3 = mix(color(0x6c7558), color(0x79835f), seed2);
-  const sw4 = mix(color(0x8c5a44), color(0x9a6a52), seed2);
-  const fabric = mix(
-    mix(mix(mix(sw0, sw1, step(1.0, pick)), sw2, step(2.0, pick)), sw3, step(3.0, pick)),
-    sw4,
-    step(4.0, pick)
-  );
-  const pleatWave = sin(cUVx.mul(48.0).add(wSeed1.mul(6.28))).mul(float(1.0).sub(smoothstep(0.6, 1.6, cFw.mul(48.0))));
-  const pleat = pleatWave.mul(0.205).add(0.945);
-  const drapeCol = fabric.mul(pleat).mul(0.92).toVar();
-
-  // A drape only transmits a little of the room's glow (0.20), never out-glowing the interior!
-  const bestCol = mix(shadedRoom, drapeCol, inDrape);
-  const bestEmit = mix(float(1.0), float(0.20), inDrape);
-  const roomWarmth = mix(vec3(1.0), lightCol, lit.mul(0.85));
-  const finalRoomCol = bestCol.mul(roomWarmth).mul(mix(float(0.85), float(1.35), lit));
-
-  const distantLit = distantWindowLight(vec2(gridU, v.div(fH)), fwNode, litProbNode, seedNode, lod);
-  return vec4(finalRoomCol, mix(litRoom, distantLit, lod).mul(bestEmit));
-});
-
-// Pixel footprint of the drapes' parallax-shifted coordinate (`cUVx` above). Derivatives need uniform control flow, so
-// it is taken before the branch in apartmentInteriorBehind().
-const interiorDrapeFootprint = Fn(([winUV]) => {
-  const rayWorld = normalize(positionWorld.sub(cameraPosition));
-  const tSign = mix(sign(facadeWorldNormal.z).negate(), sign(facadeWorldNormal.x), facadeAlongZ);
-  const dirX = dot(rayWorld, vec3(facadeWorldNormal.z.negate(), 0.0, facadeWorldNormal.x).mul(tSign));
-  const dirZ = max(abs(dot(rayWorld, facadeWorldNormal)), 0.05);
-  return fwidth(clamp(vec2(winUV).x.add(dirX.div(dirZ).mul(0.06)), 0.0, 1.0));
-});
-
-/**
- * The apartment interior, raycast only where `coverage` (the share of the pixel that is glazing) is non-zero. Walls,
- * frames, spandrels and roofs skip it: their outputs weight the interior by that coverage, or by a narrower mask.
- */
-function apartmentInteriorBehind(coverage, uCoord, vCoord, winUV, cellId, winW, floorH, seed, warmth, litProb, fw) {
-  const drapeFootprint = interiorDrapeFootprint(winUV);
-  return Fn(() => {
-    // Both derivative-based inputs are evaluated here, outside the branch
-    const fwv = vec2(fw).toVar();
-    const drapeFw = float(drapeFootprint).toVar();
-    const room = vec4(0.0).toVar();
-    If(coverage.greaterThan(0.0), () => {
-      room.assign(evaluateApartmentInterior(uCoord, vCoord, winUV, cellId, winW, floorH, seed, warmth, litProb, fwv, drapeFw));
-    });
-    return room;
-  })();
+/** Makes these textures for the present area, `id`, in slices. Returns { signSpans }: how wide the letters of each shop sign are, as a share of its cell */
+function* makeAreaTextures(id) {
+  const placeOf = ({ x0, z0, width, depth }) => [x0, z0, 1 / width, 1 / depth];
+  const road = yield* roadMap();
+  roadMaps.set(id, road.texture, placeOf(road));
+  yield;
+  const shore = yield* shoreMap();
+  shoreMaps.set(id, shore.texture, placeOf(shore));
+  yield;
+  const { canvas, spans } = drawSigns(), map = new THREE.CanvasTexture(thriftyCanvas(canvas));
+  map.anisotropy = 8; // signs are mostly read along the street
+  signAtlases.set(id, map, [SIGN_ROWS, 0, 0, 0]);
+  return { signSpans: spans };
 }
 
-// Street fronts may have shops; courtyard walls have windows and shared lot-line walls are solid masonry.
-const WALL_KINDS = { shop: 0, front: 1, rear: 2, lotLine: 3 };
-
-/**
- * Shared facade coordinates and masks. World-space by default; createFacadeBoxes and createBuildingFootprints
- * supply wall dimensions to fit whole window bays between the corners. `cornerPier` reserves solid masonry
- * at each end above the ground-floor shops. Partial storeys and the coping remain solid at each wall's top.
- */
-function facadeCell(windowWidth, floorHeight, boxLocal, cornerPier = 0, footprintLocal = false) {
-  // Local walls use geometry normals; world-space walls use the stable facade frame.
-  const nWall = boxLocal ? normalGeometry : facadeWorldNormal;
-  const nW = abs(nWall);
-  const isRoof = step(0.75, nW.y);
-  const alongZ = boxLocal ? step(nW.z, nW.x) : facadeAlongZ;
-  let uCoord = mix(positionWorld.x, positionWorld.z, alongZ);
-  let bayWidth = float(windowWidth);
-  let gridU = uCoord.div(bayWidth);
-  let inPier = float(0.0);
-  let kind = float(WALL_KINDS.front);
-  let tone = float(0.5);
-  let wallS = float(0.0);
-  let wallW = float(1.0);
-  let wallH = float(1.0);
-  let exposedHeight = float(1.0);
-  let fromTop = float(0.0);
-  let boxSeed = float(0.0);
-
-  if (boxLocal) {
-    const box = attribute('box', 'vec4'); // width, height, depth (exposed height for footprints), seed + tone
-    // Merged footprints carry normalized distance along each wall, metres below its top, and its WALL_KINDS treatment.
-    const wall = footprintLocal ? attribute('facadeWall', 'vec3') : null;
-    const wallWidth = footprintLocal ? box.x : mix(box.x, box.z, alongZ);
-    if (footprintLocal) kind = wall.z;
-    // The seed's fraction (0.1..0.9, never near an integer so floor() is stable on inexact varyings) is the tone
-    tone = fract(box.w).sub(0.1).div(0.8);
-    boxSeed = floor(box.w);
-    // Whole-bay offset per wall so walls don't repeat each other's windows
-    const wallSeed = floor(box.w.add(dot(nWall, vec3(17.0, 0.0, 37.0))));
-    const along = footprintLocal ? wall.x : mix(positionGeometry.x, positionGeometry.z, alongZ).add(0.5); // 0..1 along the wall
-    wallW = wallWidth;
-    // Read painted signs left to right when facing the wall.
-    const flip = mix(step(nWall.z, 0.0), step(0.0, nWall.x), alongZ);
-    wallS = mix(along, float(1.0).sub(along), flip).mul(wallWidth);
-    wallH = box.y;
-    exposedHeight = footprintLocal ? box.z : box.y;
-    fromTop = footprintLocal ? wall.y : float(0.5).sub(positionGeometry.y).mul(box.y);
-    if (cornerPier > 0) {
-      const pier = min(float(cornerPier), wallWidth.mul(0.2));
-      const inner = wallWidth.sub(pier.mul(2.0));
-      const bays = max(floor(inner.div(windowWidth).add(0.5)), 1.0);
-      const s = along.mul(wallWidth); // metres from the wall's corner
-      bayWidth = inner.div(bays);
-      gridU = s.sub(pier).div(bayWidth).add(wallSeed);
-      inPier = float(1.0).sub(step(pier, s).mul(step(s, wallWidth.sub(pier))));
-    } else {
-      const bays = max(floor(wallWidth.div(windowWidth).add(0.5)), 1.0);
-      bayWidth = wallWidth.div(bays);
-      gridU = along.mul(bays).add(wallSeed);
-    }
-    uCoord = gridU.mul(bayWidth);
-  }
-
-  const vCoord = positionWorld.y;
-  const gridV = vCoord.div(floorHeight);
-  const cellId = vec2(floor(gridU), floor(gridV));
-  const cellUV = vec2(fract(gridU), fract(gridV));
-  const fw = vec2(fwidth(gridU), fwidth(gridV));
-
-  // Ground floor is strictly floor index 0 (0.0 <= gridV < 1.0) so floor 1 is never sliced in half
-  // and below-grade skirt/foundation vertices (gridV < 0) do not render ground-floor storefronts!
-  const floor0 = step(0.0, gridV).mul(float(1.0).sub(step(1.0, gridV)));
-  const wall = float(1.0).sub(isRoof);
-  const isGroundFloor = floor0.mul(float(1.0).sub(step(WALL_KINDS.shop + 0.5, kind)));
-  const blank = step(WALL_KINDS.lotLine - 0.5, kind).mul(wall);
-  const back = step(WALL_KINDS.rear - 0.5, kind).mul(wall);
-  const baseWall = floor0.sub(isGroundFloor).mul(float(1.0).sub(back)).mul(wall);
-  // A box that isn't a whole number of storeys (landmark tiers) ends in a solid parapet instead of slicing a row of
-  // windows, and starts with one above the roof it stands on; every wall is capped by a coping at its top
-  let partial = float(0.0);
-  let coping = float(0.0);
-  if (boxLocal) {
-    const top = vCoord.add(fromTop);
-    const floorBase = floor(gridV).mul(floorHeight);
-    const belowTop = step(floorBase.add(floorHeight), top.add(0.05));
-    // Surveyed walls start at the sidewalk; only stacked boxes need a bottom cutoff.
-    const whole = footprintLocal ? belowTop : step(top.sub(wallH).sub(0.05), floorBase).mul(belowTop);
-    partial = float(1.0).sub(whole).mul(wall);
-    coping = float(1.0).sub(step(0.32, fromTop)).mul(wall);
-  }
-  const solid = max(max(inPier.mul(float(1.0).sub(isGroundFloor)), blank), max(partial, baseWall));
-  return {
-    isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone,
-    wallS, wallW, wallH, exposedHeight, fromTop, boxSeed, partial, coping, kind
-  };
+function dropAreaTextures(id) {
+  for (const maps of [roadMaps, shoreMaps, signAtlases]) maps.drop(id);
 }
 
-// The shops: the name on their sign bands and awnings (a 64 px row each of the label atlas, white on clear) and the
-// word on their blade signs (js/storefront-details.js)
-const STOREFRONTS = [
-  ['CORNER MARKET', 'DELI'], ['COFFEE & BAKERY', 'CAFE'], ['BOOKS & RECORDS', 'BOOKS'], ['NEIGHBORHOOD DELI', 'DELI'],
-  ['CLEANERS', 'CLEANERS'], ['FLOWERS', 'FLOWERS'], ['HARDWARE', 'HARDWARE'], ['PIZZA', 'PIZZA'],
-  ['NAIL SALON', 'NAILS'], ['WINE & LIQUORS', 'WINE'], ['PHARMACY', 'PHARMACY'], ['BAGELS', 'BAGELS'],
-  ['LAUNDROMAT', 'LAUNDRY'], ['OPTICIAN', 'OPTICAL'], ['SHOE REPAIR', 'SHOES'], ['THAI KITCHEN', 'THAI']
-].map(([name, blade]) => ({ name, blade }));
-let _storefrontSignTexture;
-
-function getStorefrontSignTexture() {
-  if (_storefrontSignTexture) return _storefrontSignTexture;
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 64 * STOREFRONTS.length;
-  const ctx = canvas.getContext('2d');
-  ctx.fillStyle = '#fff';
-  ctx.font = '700 32px sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  STOREFRONTS.forEach(({ name }, i) => ctx.fillText(name, 256, i * 64 + 32, 464));
-  _storefrontSignTexture = new THREE.CanvasTexture(canvas);
-  return _storefrontSignTexture;
+// How much of a letter of `sign` covers the point at u (0..1 left to right) and v (0..1 down its cell). `across` and
+// `down`: what u and v change by from pixel to pixel, vec2s for screen x and y; the caller may be inside a branch.
+function signInk(sign, u, v, across, down) {
+  const { columns } = SIGN_CELL, share = thrift.lightShaders ? 0.5 : 1; // (thriftyCanvas)
+  const width = SIGN_CELL.width * share, height = SIGN_CELL.height * share;
+  const cell = floor(sign.div(3).add(0.01)), row = floor(cell.div(columns).add(0.01));
+  const rows = signAtlases.place.x;
+  const at = vec2(cell.sub(row.mul(columns)).add(u.clamp(0, 1)).div(columns), float(1).sub(row.add(v.clamp(0, 1)).div(rows)));
+  const dx = vec2(across.x.div(columns), down.x.div(rows)), dy = vec2(across.y.div(columns), down.y.div(rows));
+  const texel = texture(signAtlases.node, at).grad(dx, dy);
+  const channel = sign.sub(cell.mul(3));
+  const letter = mix(mix(texel.r, texel.g, step(0.5, channel)), texel.b, step(1.5, channel));
+  // Up close, where a texel covers several pixels, the edges are drawn sharper than the filter leaves them
+  const texels = max(length(vec2(across.x.mul(width), down.x.mul(height))), length(vec2(across.y.mul(width), down.y.mul(height))));
+  return letter.sub(0.5).mul(float(1).div(max(texels, 0.001)).clamp(1, 4)).add(0.5).clamp(0, 1)
+    .mul(step(abs(u.sub(0.5)), 0.5)).mul(step(abs(v.sub(0.5)), 0.5)).mul(float(1).sub(smoothstep(8, 16, texels)));
 }
 
-// The shop name in `row` of the label atlas, at u (0..1 left to right) and v (0..1 down the letters)
-function storefrontLabel(row, u, v) {
-  const rows = STOREFRONTS.length;
-  return texture(getStorefrontSignTexture(), vec2(u.clamp(0, 1), float(1).sub(row.add(v.clamp(0, 1)).div(rows))));
-}
-
-// Shop signs, backlit awnings and the lights under them come on with the evening: 0 by day and at golden hour (an
+// Shop signs, tubes and the lights under the canopies come on with the evening: 0 by day and at golden hour (an
 // uInteriorGlow of 0.24 and 0.48), 1 from twilight on (1.25 and 1.55)
 const SHOP_NIGHT = [0.5, 1.4];
 const shopNightFactor = () => smoothstep(SHOP_NIGHT[0], SHOP_NIGHT[1], cityUniforms.uInteriorGlow);
@@ -626,236 +307,277 @@ const shopNightFactor = () => smoothstep(SHOP_NIGHT[0], SHOP_NIGHT[1], cityUnifo
 // The value of `values` at t (0..1), stepping through them in equal shares: colours (hex) or nodes
 const pickNode = (t, values, make = color) => values.map((v) => typeof v === 'number' ? make(v) : v)
   .reduce((acc, v, i) => mix(acc, v, step(i / values.length, t)));
+// The colours of sign board number `board`: its face, the Arabic and the Latin letters (0 to 2 of BOARDS)
+let _boardColors;
+function boardColor(board, part) {
+  _boardColors ??= uniformArray(BOARDS.flat().map((hex) => { const c = new THREE.Color(hex); return new THREE.Vector4(c.r, c.g, c.b, 1); }), 'vec4');
+  return _boardColors.element(int(board.mul(3).add(part + 0.5))).rgb;
+}
 
-// The front of one shop (a quad of building-footprints.js). wall: metres from its left end seen from the street, its
-// width and the height of its top; shop: who keeps it (building-details.js shopAt): a seed for the hashes that pick its
-// door side, frame, base and sign, its name, whether it is lit and whether an awning carries its name instead of the
-// sign band; y: world height. The glass shows the shop behind it, and the dark ones pull their roll-down gates in the
-// evening. Returns a mat3: colour, emission, and roughness, metalness & relief.
+// What is behind the front of a shop: its colour (rgb) and how much of it is a lamp (a). Stock lines the back and the side
+// walls and stands or hangs behind the window, three layers that shift against each other as we pass. `goods`: GOODS;
+// x, y: metres on the front; width, open, choice: the shop; fw: the pixel's size there.
+const shopInterior = Fn(([x, y, width, goods, open, choice, fw]) => {
+  const is = (...kinds) => kinds.map((kind) => step(abs(goods.sub(kind)), 0.5)).reduce((a, b) => a.add(b));
+  const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
+  const n = facadeWorldNormal;
+  const ray = positionWorld.sub(cameraPosition);
+  const inward = max(abs(dot(ray, n)), 0.1);
+  const dx = dot(ray, vec3(n.z, 0, n.x.negate())).div(inward).toVar(), dy = ray.y.div(inward).toVar();
+  const DEPTH = 3.8, CEILING = 2.72, FLOOR = 0.24;
+  const tx = mix(x, width.sub(x), step(0, dx)).div(max(abs(dx), 0.001));
+  const ty = mix(y.sub(FLOOR), float(CEILING).sub(y), step(0, dy)).div(max(abs(dy), 0.001));
+  const depth = min(min(tx, ty), DEPTH).max(0).toVar();
+  const px = x.add(dx.mul(depth)), py = y.add(dy.mul(depth)).toVar();
+  const onSide = step(tx, min(ty, DEPTH)), onLevel = step(ty, min(tx, DEPTH));
+  const ceiling = onLevel.mul(step(0, dy)), ground = onLevel.sub(ceiling), wall = float(1).sub(onLevel);
+  const u = mix(px, depth.add(7), onSide).toVar(); // along the back or a side wall
+  const roomFw = fw.mul(float(1).add(depth.div(inward))).toVar();
+
+  // The walls: shelves of packets or jars, rails of cloth, jewels on velvet, or plain paint and tiles with a poster
+  const seed = choice.mul(37);
+  const shelfH = mix(mix(float(0.36), float(1.06), is(GOODS.cloth)), float(0.27), is(GOODS.jewels));
+  const shelf = py.sub(0.3).div(shelfH);
+  // Tins and jars on one shelf, wide boxes on the next
+  const sizes = hash2D(vec2(floor(shelf), floor(u.div(1.45))).add(seed)).mul(0.22).add(0.11);
+  const itemW = mix(mix(sizes, float(0.24), is(GOODS.cloth, GOODS.jewels)), sizes.mul(0.5).add(0.03),
+    is(GOODS.sacks, GOODS.bottles)).toVar();
+  const item = u.div(itemW);
+  const itemSeed = hash2D(vec2(floor(item), floor(shelf)).add(seed)).toVar();
+  const tall = mix(itemSeed.mul(0.45).add(0.45), float(0.93), is(GOODS.cloth));
+  const lower = mix(float(0.08), float(1).sub(tall), is(GOODS.cloth));
+  const stocked = filteredPulse(fract(item), 0.06, 0.94, roomFw.x.div(itemW))
+    .mul(band(fract(shelf), lower, lower.add(tall).min(0.99), roomFw.y.div(shelfH))).mul(band(py, 0.35, 2.5, roomFw.y));
+  const bright = pickNode(fract(itemSeed.mul(13.7)), [0xc8261f, 0xe9b01e, 0x1c5fae, 0xe8e2d2, 0x1f8a4c, 0xe46f1d, 0x6b2f86, 0x9ec6d8]);
+  const earthy = pickNode(fract(itemSeed.mul(13.7)), [0xb5651d, 0xc9952c, 0x7c3b1a, 0x8c7a3a, 0xa33a1f, 0xd9c08a]);
+  // Labels on the packets, folds in the cloth and necklaces laid out on velvet
+  const at = fract(item).sub(0.5), rise = fract(shelf);
+  const near = float(1).sub(smoothstep(0.012, 0.04, max(roomFw.x, roomFw.y))).toVar();
+  const label = band(abs(at), -1, 0.3, roomFw.x.div(itemW)).mul(band(rise, 0.2, 0.42, roomFw.y.div(shelfH)));
+  const pattern = mix(label.mul(0.55).add(0.9), abs(fract(at.mul(4).add(itemSeed)).sub(0.5)).mul(0.5).add(0.76), is(GOODS.cloth));
+  const chain = abs(length(vec2(at.mul(1.1), rise.sub(0.62))).sub(0.3)), pendant = length(vec2(at.mul(1.1), rise.sub(0.27)));
+  const necklace = max(float(1).sub(smoothstep(0.035, 0.075, chain)).mul(step(rise, 0.7)), float(1).sub(smoothstep(0.06, 0.1, pendant)));
+  const scents = pickNode(fract(itemSeed.mul(13.7)), [0xd9a441, 0xf0dcae, 0x8c4a1f, 0xe8e4da, 0xa8455f, 0x5c3a78]);
+  const velvet = mix(color(0x6d0f1c), color(0xe9dfc8), step(0.5, fract(choice.mul(9.7))));
+  const jewels = mix(mix(velvet, color(0xf0b840), 0.3), mix(velvet, color(0xffcb4a), necklace), near);
+  const colors = mix(mix(bright, earthy, is(GOODS.sacks, GOODS.lamps)), scents, is(GOODS.bottles));
+  const stock = mix(colors.mul(mix(1, pattern, near)), jewels, is(GOODS.jewels));
+  const plain = is(GOODS.seats, GOODS.desk);
+  const tiles = max(filteredPulse(fract(u.div(0.25)), 0, 0.05, roomFw.x.div(0.25)), filteredPulse(fract(py.div(0.25)), 0, 0.05, roomFw.y.div(0.25)));
+  const paint = mix(pickNode(choice, [0xd9d3c4, 0xbfd3d6, 0xe6dcb8, 0xcfd8c2]), color(0x9a978e), tiles.mul(is(GOODS.seats)).mul(0.6));
+  const wallCell = u.div(1.25), wallSeed = hash2D(vec2(floor(wallCell), 5).add(seed)).toVar();
+  const low = wallSeed.mul(0.4).add(1.15), high = fract(wallSeed.mul(5.3)).mul(0.35).add(1.75), wide = fract(wallSeed.mul(8.1)).mul(0.22).add(0.12);
+  const poster = band(abs(fract(wallCell).sub(0.5)), -1, wide, roomFw.x.div(1.25)).mul(band(py, low, high, roomFw.y));
+  const picture = band(abs(fract(wallCell).sub(0.5)), -1, wide.sub(0.05), roomFw.x.div(1.25)).mul(band(py, low.add(0.18), high.sub(0.06), roomFw.y));
+  const posterColor = mix(color(0xe9e6dc), pickNode(fract(wallSeed.mul(13.7)), [0x9c4a3a, 0x3f6f9c, 0xcaa44e, 0x5d7f5c, 0x7f8fa0]), picture);
+  const backing = mix(color(0x4a4239), velvet, is(GOODS.jewels));
+  const walls = mix(mix(backing, stock, stocked), mix(paint, posterColor, poster), plain);
+  const floorTiles = mix(color(0x8f8a7e), color(0x6f6a60), step(0.5, fract(px.div(0.6))).mul(0.5));
+  const room = mix(mix(walls, floorTiles, ground), color(0xc9c8c0), ceiling).toVar();
+  // Tubes run into the depth of the shop under its ceiling
+  const lamp = band(fract(px.div(1.5)), 0.44, 0.56, roomFw.x.div(1.5)).mul(ceiling).toVar();
+  room.mulAssign(mix(float(1), smoothstep(0, 0.45, min(min(px, width.sub(px)), depth.add(0.2))).mul(0.3).add(0.7), wall));
+
+  // Tables and chairs, or a counter, halfway in
+  const midX = x.add(dx.mul(1.5)), midY = y.add(dy.mul(1.5)), midFw = fw.mul(1.6);
+  const table = max(band(midY, 0.9, 0.96, midFw.y), band(fract(midX.div(1.3)), 0.45, 0.55, midFw.x.div(1.3)).mul(band(midY, 0.24, 0.9, midFw.y)));
+  const chairs = band(fract(midX.div(0.65).add(0.25)), 0.2, 0.75, midFw.x.div(0.65)).mul(band(midY, 0.62, 1.12, midFw.y));
+  const counter = band(midY, 0.24, 1.2, midFw.y).mul(band(midX, width.mul(0.3), width.sub(0.15), midFw.x));
+  const inside = step(1.5, depth);
+  room.assign(mix(room, color(0x2f6fa6), chairs.mul(is(GOODS.seats)).mul(inside)));
+  room.assign(mix(room, color(0xb9ab92), table.mul(is(GOODS.seats)).mul(inside)));
+  const served = counter.mul(is(GOODS.desk, GOODS.jewels, GOODS.bottles)).mul(inside);
+  room.assign(mix(room, pickNode(choice, [0x7a5a3c, 0xd8d4ca, 0x54606a]), served));
+
+  // Right behind the window or in the doorway: a bench of wares, open sacks with a rounded heap, or cloth on hangers
+  const back1 = mix(float(0.45), float(0.12), open), nearX = x.add(dx.mul(back1)), nearY = y.add(dy.mul(back1)), nearFw = fw.mul(1.2);
+  const slotW = mix(float(0.26), float(0.46), is(GOODS.sacks)), slot = nearX.div(slotW), t = fract(slot).sub(0.5);
+  const slotSeed = hash2D(vec2(floor(slot), 11).add(seed)).toVar();
+  const heap = float(0.2).sub(t.mul(t).mul(0.8)).max(0);
+  const bench = mix(float(0.78), float(0.55), is(GOODS.sacks));
+  const wareTop = bench.add(mix(slotSeed.mul(0.3).add(0.12), heap, is(GOODS.sacks)));
+  const ware = band(nearY, bench, wareTop, nearFw.y).mul(filteredPulse(fract(slot), 0.05, 0.95, nearFw.x.div(slotW)));
+  const under = band(nearY, 0.24, bench, nearFw.y);
+  const lines = band(nearX, 0.25, width.sub(mix(float(1.35), float(1.1), open)), nearFw.x).mul(step(back1, depth)).mul(float(1).sub(plain));
+  const wareColor = mix(mix(pickNode(fract(slotSeed.mul(7.9)), [0xd8322a, 0xf0b71f, 0x2f7f3b, 0xe8e0cf, 0xe5761f, 0x2463a8]),
+    pickNode(fract(slotSeed.mul(7.9)), [0xd99a1c, 0xb8431c, 0x8a6b2c, 0xe3c84a, 0x6f7a35, 0x7a3a22]), is(GOODS.sacks)),
+  mix(velvet, color(0xf0c050), 0.5), is(GOODS.jewels, GOODS.bottles));
+  const benchColor = mix(pickNode(fract(choice.mul(5.3)), [0x7d6a50, 0xa9a59a, 0x3f5f7a]), color(0xcbb78c), is(GOODS.sacks));
+  room.assign(mix(mix(room, benchColor, under.mul(lines)), wareColor, ware.mul(lines)));
+  const hangW = float(0.3), hang = nearX.div(hangW).add(3), hangSeed = hash2D(vec2(floor(hang), 23).add(seed)).toVar();
+  const garment = band(nearY, hangSeed.mul(0.5).add(1.05), 2.36, nearFw.y).mul(filteredPulse(fract(hang), 0.04, 0.9, nearFw.x.div(hangW)))
+    .mul(step(0.42, fract(hangSeed.mul(9.7)))).mul(is(GOODS.cloth)).mul(step(back1, depth));
+  const fabric = pickNode(fract(hangSeed.mul(5.1)), [0xb01c4b, 0xe0a020, 0x15707c, 0xf0e6d6, 0x5a2a7a, 0x1d3e8c, 0x18181c, 0x1d7a46]);
+  // Dresses, scarves and lengths of cloth, some of them patterned
+  const folds = abs(fract(fract(hang).mul(3).add(hangSeed)).sub(0.5)).mul(0.5).add(0.75);
+  const print = mix(1, step(0.5, fract(nearY.mul(9).add(nearX.mul(9)))).mul(0.45).add(0.7), step(0.6, fract(hangSeed.mul(31.3))));
+  room.assign(mix(room, fabric.mul(mix(1, folds.mul(print), near)), garment));
+
+  // Lanterns of coloured glass hang in three rows, one behind the other
+  If(is(GOODS.lamps).greaterThan(0.5), () => {
+    for (const [k, back] of [2.1, 1.1, 0.2].entries()) {
+      const lx = x.add(dx.mul(back)), ly = y.add(dy.mul(back)), cell = lx.div(0.36).add(k * 0.37);
+      const pick = hash2D(vec2(floor(cell), 41 + k * 7).add(seed)).toVar();
+      const drop = float(2.3).sub(pick.mul(0.62)), radius = fract(pick.mul(17.3)).mul(0.05).add(0.08);
+      const px2 = fract(cell).sub(0.5).mul(0.36), py2 = ly.sub(drop);
+      const globe = smoothstep(radius.add(fw.x), radius.sub(fw.x), length(vec2(px2, py2.mul(1.15))));
+      const chain = band(px2, -0.008, 0.008, fw.x).mul(step(0, py2));
+      const glass = pickNode(fract(pick.mul(6.3)), [0xffb24a, 0xff6a3a, 0xffd98a, 0x57b0e8, 0xf4f0e0, 0x7fd06a, 0xd24a86]);
+      const mosaic = fract(px2.mul(31)).sub(0.5).mul(fract(py2.mul(27)).sub(0.5)).mul(1.6).add(0.95);
+      const visible = step(back, depth);
+      room.assign(mix(room, color(0x3a2c1c), chain.mul(visible)));
+      room.assign(mix(room, glass.mul(mosaic), globe.mul(visible)));
+      lamp.assign(mix(lamp, float(0.55), globe.mul(visible)));
+    }
+  });
+  return vec4(room, lamp);
+});
+
+// The front of one shop (building-details.js addShopFronts). wall: metres from its left end seen from the street, its
+// width, the height of its top, and the part: the wall, the face of the sign board or its other sides; shop: a seed for the
+// hashes, the number of its sign, its look (GOODS + 8 * BOARDS + 128 without a window + 256 with one line on the sign) and
+// the uInteriorGlow at which its shutter comes down; y: world height. Returns a mat3: colour, emission, and roughness,
+// metalness & relief.
 function storefront(wall, shop, y) {
-  const x = wall.x, width = wall.y, top = wall.z;
+  const x = wall.x, width = wall.y, top = wall.z, part = wall.w;
   const fw = vec2(fwidth(x), fwidth(y)).toVar();
-  // Walls too narrow for a shop are left as dark panels
-  const mask = step(2.4, width);
+  const along = vec2(x.dFdx(), x.dFdy()).toVar(), up = vec2(y.dFdx(), y.dFdy()).toVar(), partFw = fwidth(part).toVar();
 
   // One branch works out all of the outputs at once
   return Fn(() => {
     const out = mat3(vec3(0.07, 0.068, 0.064), vec3(0), vec3(0.55, 0, 0)).toVar();
-    If(mask.greaterThan(0.001), () => {
-      const id = vec2(shop.x, 0);
-      const lit = shop.z;
-      const choice = hash2D(id.add(vec2(3.1, 17.2)));
-      const style = hash2D(id.add(vec2(5.3, 71.9)));
-      const signPick = hash2D(id.add(vec2(61.7, 2.9)));
-      const gatePick = hash2D(id.add(vec2(91.7, 13.3)));
-      const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
-      const night = shopNightFactor();
+    // Whole again after interpolation: the hashes would turn its rounding errors into noise
+    const seed = floor(shop.x.add(0.5)).toVar(), look = floor(shop.z.add(0.5)).toVar(), closes = shop.w;
+    const single = step(255.5, look), open = step(127.5, look.sub(single.mul(256)));
+    const rest = look.sub(single.mul(256)).sub(open.mul(128)).toVar();
+    const board = floor(rest.div(8).add(0.01)).toVar(), goods = rest.sub(board.mul(8)).toVar();
+    const id = vec2(seed, 0);
+    const choice = hash2D(id.add(vec2(3.1, 17.2))).toVar(), style = hash2D(id.add(vec2(5.3, 71.9))).toVar();
+    const gatePick = hash2D(id.add(vec2(91.7, 13.3))).toVar();
+    const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
+    const glow = cityUniforms.uInteriorGlow, night = shopNightFactor();
+    const shut = smoothstep(closes.sub(0.03), closes.add(0.03), glow).toVar();
+    const kept = step(0.01, closes); // not one of those shut all day
+    const face = boardColor(board, 0).toVar();
+    // Boards stay lit until closing time, a third of them all night
+    const shining = kept.mul(night).mul(max(float(1).sub(shut), step(0.68, fract(gatePick.mul(5.3))))).toVar();
 
-      // The door at one end; the display window fills the rest, split into panes of about 2 m under a row of transoms
-      const doorRight = step(0.5, choice);
-      const doorX = mix(float(0.24), width.sub(1.36), doorRight);
-      const door = band(x, doorX, doorX.add(1.12), fw.x);
-      const spanA = mix(doorX.add(1.18), float(0.18), doorRight);
-      const spanB = mix(width.sub(0.18), doorX.sub(0.06), doorRight);
-      const paneW = spanB.sub(spanA).div(max(floor(spanB.sub(spanA).div(2.1).add(0.5)), 1));
-      const paneBar = float(0.028).div(paneW);
-      const mullion = filteredPulse(fract(x.sub(spanA).div(paneW).add(0.5)), float(0.5).sub(paneBar), float(0.5).add(paneBar), fw.x.div(paneW))
-        .mul(band(x, spanA.add(0.1), spanB.sub(0.1), fw.x));
-      const inDisplay = band(x, spanA, spanB, fw.x);
-      const display = inDisplay.mul(band(y, 0.58, 2.46, fw.y)).mul(float(1).sub(mullion));
-      const lightW = width.sub(0.36).div(max(floor(width.sub(0.36).div(1.25).add(0.5)), 1));
-      const lightBar = float(0.022).div(lightW);
-      const transomBar = filteredPulse(fract(x.sub(0.18).div(lightW).add(0.5)), float(0.5).sub(lightBar), float(0.5).add(lightBar), fw.x.div(lightW));
-      const transom = band(x, 0.18, width.sub(0.18), fw.x).mul(band(y, 2.53, 2.86, fw.y)).mul(float(1).sub(transomBar));
-      const doorPane = band(x, doorX.add(0.09), doorX.add(1.03), fw.x).mul(band(y, 0.36, 2.38, fw.y));
-      const handle = band(x, doorX.add(0.85), doorX.add(0.89), fw.x).mul(band(y, 1.05, 1.46, fw.y));
-      const kickplate = door.mul(band(y, 0.23, 0.34, fw.y));
-      const glazing = max(max(display, transom), doorPane).mul(float(1).sub(handle)).clamp(0, 1);
-      const bulkhead = inDisplay.mul(band(y, 0, 0.58, fw.y));
-      const housing = band(y, 2.88, 2.99, fw.y);
-      // The sign band fills the rest of the shop front, up to a thin coping
-      const signTop = top.sub(0.08);
-      const signPanel = band(x, 0.1, width.sub(0.1), fw.x).mul(band(y, 2.99, signTop, fw.y));
+    If(part.greaterThan(0.5), () => {
+      // The sign board, a light box in an aluminium frame: Arabic above English
+      const high = top.sub(0.04).sub(mod(seed, 3).mul(SHOP_FRONT.step)), low = min(max(high.sub(SHOP_FRONT.most), SHOP_FRONT.sill), high.sub(SHOP_FRONT.least));
+      const height = high.sub(low), v = y.sub(low);
+      const cellW = min(height.sub(0.12).mul(SIGN_CELL.width / SIGN_CELL.height), width.sub(0.16)), cellH = cellW.mul(SIGN_CELL.height / SIGN_CELL.width);
+      const textV = float(0.5).sub(v.sub(height.mul(0.5)).div(cellH)).toVar();
+      const ink = signInk(floor(shop.y.add(0.5)), x.sub(width.mul(0.5)).div(cellW).add(0.5), textV, along.div(cellW), up.negate().div(cellH));
+      const letters = mix(boardColor(board, 1), boardColor(board, 2), step(0.61, textV).mul(float(1).sub(single)));
+      const rim = float(1).sub(band(x, 0.04, width.sub(0.04), fw.x).mul(band(v, 0.035, height.sub(0.035), fw.y)));
+      const dust = noise2D(vec2(x.mul(1.3), y.mul(5)).add(seed)).mul(0.1).add(0.9);
+      const printed = mix(face, letters, ink).mul(dust);
+      // Two rows of tubes behind the acrylic
+      const tubes = abs(fract(v.div(height).mul(2)).sub(0.5)).mul(-0.5).add(1.1);
+      const front = float(1).sub(step(2.5, part)), below = step(2.5, part).mul(float(1).sub(step(4.5, part)));
+      // Under the board a tube or two light the pavement and the window, by day as well
+      const strip = band(part, 3.45, 3.7, partFw).mul(filteredPulse(fract(x.div(1.35)), 0.04, 0.96, fw.x.div(1.35)))
+        .mul(below).mul(step(0.35, fract(style.mul(9.1)))).mul(kept).mul(float(1).sub(shut));
+      const metal = max(rim, float(1).sub(front));
+      const casing = mix(color(0xb4b7b8), face.mul(0.75), step(0.5, fract(style.mul(4.3))).mul(float(1).sub(front)));
+      out.assign(mat3(mix(mix(printed, casing, metal), color(0xf4f6f4), strip),
+        mix(printed.mul(tubes).mul(shining.mul(0.9).add(0.07)).mul(float(1).sub(metal)), color(0xe8f2ff).mul(night.mul(1.6).add(0.9)), strip),
+        vec3(mix(0.32, 0.45, metal), rim.mul(front).mul(0.8), rim.mul(0.006))));
+    }).Else(() => {
+      const { opening, sill } = SHOP_FRONT;
+      // Piers of tiles, marble or paint at both ends, a step of concrete along the foot
+      const pier = fract(choice.mul(5.7)).mul(0.1).add(0.12), wide = width.sub(pier.mul(2));
+      const between = band(x, pier, width.sub(pier), fw.x);
+      const foot = band(y, 0, 0.34, fw.y);
+      const inFront = between.mul(band(y, 0.34, opening, fw.y)).toVar();
 
-      // Roll-down gates: shops that stay dark close at their own moment of the evening (time-of-day changes animate
-      // uInteriorGlow, so the gates come down one after another), and vacant ones stay shut all day
-      const dark = float(1).sub(lit);
-      const vacant = dark.mul(step(gatePick, 0.25));
-      const closeAt = mix(0.55, 1.35, fract(gatePick.mul(7.31)));
-      const lowered = max(vacant, dark.mul(smoothstep(closeAt.sub(0.06), closeAt.add(0.06), cityUniforms.uInteriorGlow)));
-      const gateBottom = mix(float(2.88), float(0.22), lowered);
-      const gate = band(x, 0.1, width.sub(0.1), fw.x).mul(band(y, gateBottom, 2.88, fw.y)).toVar();
-      const slats = filteredPulse(fract(y.sub(gateBottom).div(0.095)), 0, 0.2, fw.y.div(0.095));
-      const seen = glazing.mul(float(1).sub(gate)).toVar();
+      // Behind glass: the door at one end, a window in panes of about 1.5 m over a tiled plinth, in aluminium
+      const doorX = mix(pier.add(0.05), width.sub(pier).sub(0.95), step(0.5, choice));
+      const door = band(x, doorX, doorX.add(0.9), fw.x);
+      const doorPane = band(x, doorX.add(0.08), doorX.add(0.82), fw.x).mul(band(y, 0.44, opening - 0.09, fw.y));
+      const panes = max(floor(wide.div(1.5).add(0.5)), 1), pane = fract(x.sub(pier).div(wide).mul(panes));
+      const paneBar = float(0.03).mul(panes).div(wide);
+      const glassX = filteredPulse(pane, paneBar, float(1).sub(paneBar), fw.x.mul(panes).div(wide));
+      const sash = band(y, 0.76, 1.98, fw.y).add(band(y, 2.03, opening - 0.05, fw.y));
+      const outside = band(x, doorX.sub(0.05), doorX.add(0.95), fw.x).oneMinus();
+      const plinth = inFront.mul(outside).mul(band(y, 0.34, 0.72, fw.y)).mul(open.oneMinus());
+      const handle = band(x, doorX.add(0.75), doorX.add(0.79), fw.x).mul(band(y, 1.05, 1.5, fw.y)).mul(open.oneMinus());
+      const glazing = mix(max(glassX.mul(sash).mul(outside), doorPane).mul(handle.oneMinus()), float(1), open).mul(inFront).toVar();
+      // A price list or an advertisement stuck on the glass of the door
+      const notice = band(x, doorX.add(0.16), doorX.add(0.74), fw.x).mul(band(y, 0.7, 1.75, fw.y)).mul(open.oneMinus())
+        .mul(step(0.62, fract(style.mul(6.1)))).mul(inFront).toVar();
 
-      // Anodised aluminium, dark bronze or black steel frames, or painted wood; polished granite, stone, a panel or
-      // tiles under the windows
-      const paint = pickNode(fract(style.mul(7.7)), [0x24432f, 0x5c1f1d, 0x1f2c46, 0xcfc6ae]);
-      const frameColor = pickNode(style, [0xa3a7a9, 0xa3a7a9, 0x3b3027, 0x1b1d1f, paint, paint]);
-      const frameRough = pickNode(style, [0.34, 0.34, 0.38, 0.42, 0.56, 0.56], float);
-      const frameMetal = pickNode(style, [0.85, 0.85, 0.75, 0.55, 0, 0], float);
-      const basePick = fract(style.mul(13.7));
-
-      // Sign bands: dark, red, green or blue with gold or white letters, or cream with black or red; most open shops
-      // light their letters at night
-      const signBg = pickNode(signPick, [0x121314, 0x173a2a, 0x7c1518, 0x15274b, 0xe4dac2, 0x2a2a2e]);
-      const lightSign = step(4 / 6, signPick).mul(float(1).sub(step(5 / 6, signPick)));
-      const inkPick = step(0.5, fract(signPick.mul(13.1)));
-      const ink = mix(mix(color(0xd8b25c), color(0xf2efe6), inkPick), mix(color(0x1b1b1b), color(0x9c1c1c), inkPick), lightSign);
-      const signGlow = lit.mul(step(0.35, fract(signPick.mul(5.3)))).mul(float(1).sub(lightSign));
-      // Under an awning the band is a plain fascia: the awning carries the name
-      const lettered = float(1).sub(shop.w);
-      const border = signPanel.mul(step(0.5, fract(signPick.mul(3.7)))).mul(lettered)
-        .mul(float(1).sub(band(x, 0.15, width.sub(0.15), fw.x).mul(band(y, 3.035, signTop.sub(0.045), fw.y))));
-      // The name, centred on the band in the atlas's 8:1 proportions: up to 0.62 m tall, narrower shops get smaller ones
-      const textW = min(min(signTop.sub(3.09), 0.62).mul(8), width.mul(0.82));
-      const textH = textW.div(8);
-      const signUV = vec2(x.sub(width.mul(0.5)).div(textW).add(0.5), y.sub(signTop.add(2.99).mul(0.5)).div(textH).add(0.5));
-      const signLod = log2(max(fw.x.mul(512).div(textW), fw.y.mul(64).div(textH)));
-      const signMask = band(signUV.x, 0, 1, fw.x.div(textW))
-        .mul(band(signUV.y, 0, 1, fw.y.div(textH))).mul(float(1).sub(smoothstep(4, 6, signLod))).mul(lettered);
-      const signInk = float(0).toVar();
-      If(signMask.greaterThan(0.001), () => {
-        const row = floor(shop.y.mul(STOREFRONTS.length));
-        signInk.assign(storefrontLabel(row, signUV.x, float(1).sub(signUV.y)).level(signLod.clamp(0, 5)).a.mul(signMask));
-      });
-
-      // Granite speckle and tile grout under the windows, averaged away before they get smaller than a pixel
-      const base = pickNode(basePick, [0x16171a, 0x6f6c67, frameColor.mul(0.85), 0xd6cfbd]).toVar();
-      If(bulkhead.greaterThan(0.001), () => {
-        const fine = float(1).sub(smoothstep(0.004, 0.015, max(fw.x, fw.y)));
-        const speckle = noise2D(vec2(x, y).mul(70)).sub(0.5).mul(fine).mul(step(basePick, 0.5));
-        const grout = max(filteredPulse(fract(x.div(0.15)), 0, 0.08, fw.x.div(0.15)), filteredPulse(fract(y.div(0.15)), 0, 0.08, fw.y.div(0.15)))
-          .mul(step(0.75, basePick));
-        base.assign(mix(base.mul(speckle.mul(0.7).add(1)), color(0x8f8a80), grout));
-      });
-      const frame = mix(frameColor, color(0x9a9c98), max(handle, kickplate));
-      const hood = mix(frameColor, color(0x7d8082), 0.6);
-      const signFace = mix(signBg, ink, max(signInk, border));
-      const surface = mix(mix(mix(frame, base, bulkhead), hood, housing), signFace, signPanel);
-
-      const gateFinish = fract(gatePick.mul(3.3));
+      // Steel roller shutters: some stay down all day, most come down before midnight, each at its own moment (time-of-day
+      // changes animate uInteriorGlow). Galvanised, grey, blue, or blue below cream as in the lanes of the souq.
+      const gateBottom = mix(float(opening), float(0.3), shut);
+      const gate = between.mul(band(y, gateBottom, opening, fw.y)).toVar();
+      const housing = between.mul(band(y, opening, sill, fw.y));
+      const steel = pickNode(gatePick, [0xb4b8b8, 0xb4b8b8, 0x959a9b, 0x2f6db0, 0x3f82c0, 0xc6c4b2]);
+      const twoTone = step(5 / 6, gatePick), lowPart = float(1).sub(smoothstep(1.28, 1.31, y));
+      const slats = filteredPulse(fract(y.sub(gateBottom).div(0.1)), 0, 0.24, fw.y.div(0.1));
       const gateColor = vec3(0).toVar();
-      If(gate.greaterThan(0.001), () => {
-        const steel = pickNode(gateFinish, [0x8b8e8d, 0x8b8e8d, 0x74777a, 0x2f4a3a, 0x6e2a24, 0x2c3f5c]);
-        const rise = y.sub(gateBottom);
-        const grime = smoothstep(1.2, 0.0, rise).mul(0.3).add(noise2D(vec2(x.mul(0.8), y.mul(3.0)).add(id)).mul(0.15));
-        const ribbed = mix(steel, steel.mul(0.55), slats).mul(float(1).sub(grime));
-        // Graffiti, kept off the bottom bar: marker tags scribbled in patches (iso-lines of noise) on most gates, and
-        // a bubble-letter piece (filled noise blobs with a dark outline) on a third of them
-        const wall = band(y, 0.45, 2.3, fw.y).mul(band(x, 0.3, width.sub(0.3), fw.x));
-        const where = vec2(x, y).add(id.mul(17.0));
-        const patch = smoothstep(0.5, 0.58, noise2D(where.mul(vec2(0.9, 1.6)))).mul(band(y, 0.8, 2.0, fw.y));
-        const scribble = noise2D(where.mul(vec2(4.5, 7.5)));
-        const tag = float(1).sub(smoothstep(0.03, 0.055, abs(scribble.sub(0.5)))).mul(patch).mul(step(0.3, fract(gatePick.mul(11.7))));
-        const blob = noise2D(where.mul(vec2(0.9, 1.5)).add(5.3));
-        const piece = step(0.67, fract(gatePick.mul(5.9)));
-        const fill = smoothstep(0.62, 0.65, blob).mul(piece);
-        const outline = smoothstep(0.57, 0.6, blob).mul(piece).sub(fill).max(0);
-        const tagCol = pickNode(fract(gatePick.mul(31.7)), [0x111111, 0x111111, 0xeeeeee, 0x2a62c9, 0xc22a2a]);
-        const pieceCol = pickNode(fract(gatePick.mul(23.1)), [0xe0478f, 0x3fa7e0, 0xf2c230, 0x5bc85b, 0xeeeeee]);
-        const painted = mix(mix(mix(ribbed, pieceCol, fill.mul(wall)), color(0x121212), outline.mul(wall)), tagCol, tag.mul(wall));
-        gateColor.assign(mix(painted, color(0x3a3c3d), band(rise, 0, 0.07, fw.y)));
+      If(max(gate, housing).greaterThan(0.001), () => {
+        const rust = smoothstep(0.52, 0.8, noise2D(vec2(x.mul(2.2), y.mul(0.7)).add(seed))).mul(0.22);
+        const grime = smoothstep(1.3, 0.2, y).mul(0.22).add(noise2D(vec2(x.mul(0.8), y.mul(3)).add(seed)).mul(0.14));
+        const painted = mix(steel, color(0x2d6fae), twoTone.mul(lowPart));
+        gateColor.assign(mix(painted.mul(slats.mul(0.34).oneMinus()).mul(grime.oneMinus()), color(0x7a4f32), rust)
+          .mul(band(y, 0.3, 0.38, fw.y).mul(0.4).oneMinus()));
       });
-      // Finish the opaque parts first, so that few of their values stay live through the glass
-      const opaque = mix(surface, gateColor, gate).toVar();
-      const signEmission = ink.mul(signInk).mul(signGlow).mul(night).mul(1.6).mul(float(1).sub(gate)).toVar();
-      const glassRough = float(0.06).add(float(1).sub(smoothstep(0.3, 0.9, y)).mul(0.14));
-      const baseRough = pickNode(basePick, [0.16, 0.3, frameRough, 0.32], float);
-      const baseMetal = pickNode(basePick, [0.02, 0.02, frameMetal, 0.02], float);
-      const flatRough = mix(mix(mix(frameRough, baseRough, bulkhead), float(0.5), signPanel), glassRough, seen);
-      const flatMetal = mix(mix(mix(frameMetal, baseMetal, bulkhead), float(0.05), signPanel), float(0.02), seen);
-      const gateMetal = mix(float(0.6), float(0.1), step(0.5, gateFinish));
-      const finish = vec3(mix(flatRough, float(0.48), gate), mix(flatMetal, gateMetal, gate),
-        mix(float(1).sub(glazing).mul(0.008).add(handle.mul(0.004)).add(housing.mul(0.012)), float(0.014).sub(slats.mul(0.008)), gate)).toVar();
 
-      // How much of its light the glass reflects rather than lets through: a tenth face on, most of it at grazing angles
-      const view = normalize(positionWorld.sub(cameraPosition));
-      const grazing = float(1).sub(abs(dot(view, facadeWorldNormal))).clamp(0, 1);
-      const sheen = grazing.mul(grazing).mul(grazing).mul(0.72).add(0.1);
-      const glassColor = vec3(0).toVar();
-      const glassEmission = vec3(0).toVar();
+      // Aluminium as it is, white, bronze or gold anodised; tiles on the piers and the plinth
+      const frame = pickNode(style, [0xb2b5b6, 0xb2b5b6, 0xb2b5b6, 0xeceae4, 0x5d4a3a, 0xa98d58]);
+      const tile = pickNode(fract(choice.mul(11.3)), [0xe6e3da, 0xd8cbb0, 0xb79f82, 0xcfd6d8, 0x8c5a45, 0xece9e2]).toVar();
+      const seams = max(filteredPulse(fract(x.div(0.2)), 0, 0.05, fw.x.div(0.2)), filteredPulse(fract(y.div(0.2)), 0, 0.05, fw.y.div(0.2)));
+      const veins = noise2D(vec2(x, y).mul(9).add(seed)).sub(0.5).mul(0.1).add(1);
+      const tiled = mix(tile.mul(veins), color(0x8f8b82), seams.mul(step(0.25, fract(choice.mul(7.7)))));
+      const structure = mix(mix(tiled, frame, inFront.mul(plinth.oneMinus())), gateColor.mul(1.05), housing);
+      const surface = mix(mix(structure, color(0x9b978d), foot), color(0xd6dadb), handle);
+      const sheet = pickNode(fract(gatePick.mul(8.9)), [0xf3e24a, 0xf2efe6, 0xe44b32, 0x2f86c8]);
+      const print = filteredPulse(fract(y.div(0.075)), 0.3, 0.75, fw.y.div(0.075)).mul(band(x, doorX.add(0.22), doorX.add(0.68), fw.x)).mul(band(y, 0.76, 1.5, fw.y));
+      const opaque = mix(mix(surface, mix(sheet, color(0x2b2b2b), print.mul(0.6)), notice), gateColor, gate).toVar();
+      const seen = glazing.mul(gate.oneMinus()).mul(notice.oneMinus()).toVar();
+      const metal = max(inFront.mul(plinth.oneMinus()), housing).mul(notice.oneMinus());
+      const glassRough = mix(float(0.07), float(0.6), open);
+      const finish = vec3(mix(mix(mix(float(0.42), float(0.36), metal), float(0.5), gate), glassRough, seen),
+        mix(mix(metal.mul(0.5), float(0.25), gate), float(0.02), seen),
+        mix(glazing.oneMinus().mul(0.008).add(housing.mul(0.03)), float(0.013).sub(slats.mul(0.009)), max(gate, housing))).toVar();
+
+      const glassColor = vec3(0).toVar(), glassEmission = vec3(0).toVar();
       If(seen.greaterThan(0.001), () => {
-        const n = facadeWorldNormal;
-        const light = mix(color(0xffd49a), color(0xe0edee), step(0.58, choice));
-        const room = color(0x343330).toVar();
-        const fixture = float(0).toVar();
-        // Fine displays disappear before becoming subpixel; distant shops keep their average light level.
-        const detail = float(1).sub(smoothstep(0.06, 0.20, max(fw.x, fw.y)));
-        If(detail.greaterThan(0.001), () => {
-          const ray = positionWorld.sub(cameraPosition);
-          const inward = max(abs(dot(ray, n)), 0.1);
-          const dx = dot(ray, vec3(n.z, 0, n.x.negate())).div(inward);
-          const dy = ray.y.div(inward);
-          const ox = x.sub(width.mul(0.5)), oy = y.sub(1.55);
-          const tx = width.mul(0.5).sub(ox.mul(sign(dx))).div(max(abs(dx), 0.001));
-          const ty = float(1.55).sub(oy.mul(sign(dy))).div(max(abs(dy), 0.001));
-          const depth = min(min(tx, ty), 3.6);
-          const px = x.add(dx.mul(depth)), py = y.add(dy.mul(depth));
-          const onSide = step(tx, min(ty, 3.6));
-          const onHorizontal = step(ty, min(tx, 3.6));
-          const ceiling = onHorizontal.mul(step(0, dy));
-          const floorMask = onHorizontal.mul(float(1).sub(step(0, dy)));
-          const back = float(1).sub(max(onSide, onHorizontal));
-          const roomFw = fw.mul(float(1).add(float(3.6).div(inward)));
-          const shelfY = py.div(0.55);
-          const shelves = filteredPulse(fract(shelfY), 0.05, 0.13, roomFw.y.div(0.55))
-            .mul(band(py, 0.5, 2.3, roomFw.y)).mul(band(px, 0.3, width.sub(0.3), roomFw.x)).mul(back);
-          const goodsX = px.div(0.28);
-          const goodsSeed = hash2D(vec2(floor(goodsX), floor(shelfY)).add(choice.mul(31)));
-          const goods = filteredPulse(fract(goodsX), 0.12, 0.88, roomFw.x.div(0.28))
-            .mul(filteredPulse(fract(shelfY), 0.14, goodsSeed.mul(0.28).add(0.5), roomFw.y.div(0.55)))
-            .mul(band(py, 0.5, 2.3, roomFw.y)).mul(back).mul(step(0.3, choice));
-          const wallColor = mix(color(0x716557), color(0x596462), choice);
-          const shell = mix(mix(wallColor, color(0x33302b), floorMask), color(0x9b9689), ceiling);
-          const stock = mix(color(0x88654a), color(0x617b80), goodsSeed);
-          const stocked = mix(mix(shell, stock, goods), color(0x30251b), shelves);
-          // A counter sits nearer the glass than the rear shelves, so they shift at different rates as we pass.
-          const displayX = x.add(dx.mul(1.3)), displayY = y.add(dy.mul(1.3));
-          const counter = band(displayY, 0.65, 1.10, fw.y.mul(1.5))
-            .mul(band(displayX, 0.2, width.sub(0.2), fw.x.mul(1.5))).mul(step(1.3, depth)).mul(float(1).sub(door));
-          const furnished = mix(stocked, color(0x453a2d), counter.mul(0.82));
-          // Merchandise on a platform just behind the display window, nearer still, in two shops out of three
-          const showX = x.add(dx.mul(0.45)), showY = y.add(dy.mul(0.45));
-          const showFw = fw.mul(1.2);
-          const platform = band(showY, 0.5, 0.8, showFw.y);
-          const slot = showX.sub(spanA).div(0.26);
-          const itemSeed = hash2D(vec2(floor(slot), choice.mul(57)));
-          const itemW = itemSeed.mul(0.25).add(0.1);
-          const item = filteredPulse(fract(slot), float(0.5).sub(itemW), float(0.5).add(itemW), showFw.x.div(0.26))
-            .mul(band(showY, 0.8, fract(itemSeed.mul(7.3)).mul(0.32).add(0.88), showFw.y)).mul(step(0.25, itemSeed));
-          const dressed = step(0.35, fract(choice.mul(9.1)));
-          const showcase = max(platform, item).mul(band(showX, spanA.add(0.05), spanB.sub(0.05), showFw.x)).mul(inDisplay).mul(dressed);
-          const goodsCol = pickNode(fract(itemSeed.mul(13.7)), [0x8c3b2e, 0x2f5d74, 0xc49a45, 0x3e6b3a, 0x6b4a7a, 0xcfc4ae]);
-          const wares = mix(color(0x2b2522), goodsCol.mul(showY.sub(0.8).mul(1.5).add(0.6).clamp(0.6, 1)), item);
-          const edgeShade = smoothstep(0, 0.5, min(px, width.sub(px))).mul(0.35).add(0.65);
-          const shaded = mix(furnished.mul(edgeShade), wares, showcase);
-          room.assign(mix(room, shaded.mul(mix(0.58, 1, lit)), detail));
-          const lamp = band(px, width.mul(0.18), width.mul(0.82), roomFw.x)
-            .mul(band(depth, 0.65, 0.82, roomFw.y)).mul(ceiling);
-          const backLight = band(py, 2.45, 2.52, roomFw.y).mul(back)
-            .mul(band(px, 0.5, width.sub(0.5), roomFw.x));
-          fixture.assign(max(lamp, backLight).mul(detail).mul(float(1).sub(showcase)));
-        });
-        const interior = mix(room.mul(light).mul(mix(0.35, 0.95, lit)), light, fixture.mul(lit));
-        const interiorGlow = lit.mul(float(0.55).add(fixture.mul(2.2)));
-        // The glass lets less of the interior through at grazing angles. Its reflection of the street is a featureless
-        // blur (pavement below, the daylit facades across at eye level, the sky higher up), so the glass of dark shops
-        // is not black by day; any windows or rooflines in it would match none of the real buildings opposite. SSR adds
-        // the real street where it is on screen. Shop walls are vertical, so the reflected ray climbs as the view ray does.
+        // How much of its light the glass reflects rather than lets through: a tenth face on, most of it at grazing angles
+        const view = normalize(positionWorld.sub(cameraPosition));
+        const grazing = float(1).sub(abs(dot(view, facadeWorldNormal))).clamp(0, 1);
+        const sheen = grazing.mul(grazing).mul(grazing).mul(0.66).add(0.08).mul(open.oneMinus());
+        // Fluorescent white mostly, warmer over gold and lanterns
+        const warm = max(max(step(abs(goods.sub(GOODS.jewels)), 0.5), step(abs(goods.sub(GOODS.lamps)), 0.5)), step(6.5, goods));
+        const light = mix(pickNode(fract(choice.mul(3.9)), [0xf2f7ff, 0xe4f0ff, 0xfff0d2]), color(0xffeac2), warm);
+        // Fine displays disappear before becoming subpixel; distant shops keep their average colour and light
+        const average = mix(color(0x6e6353), color(0x86795c), choice);
+        const inside = vec4(average, 0.06).toVar();
+        const detail = float(1).sub(smoothstep(0.07, 0.24, max(fw.x, fw.y))).toVar();
+        if (!thrift.lightShaders) {
+          If(detail.greaterThan(0.001), () => {
+            inside.assign(mix(inside, shopInterior(x, y, width, goods, open, choice, fw), detail));
+          });
+        }
+        const room = inside.rgb.mul(light);
+        // Shops are lit by day as well as by night, so their stock still reads through the glass by day
+        const power = kept.mul(max(glow, 0.7));
+        const lamplit = room.mul(inside.a.mul(3.4).add(0.62)).mul(power);
+        // The reflection of the street is a featureless blur (pavement below, the sunlit walls across at eye level, the sky
+        // higher up), so the glass of dark shops is not black by day; any windows or rooflines in it would match none of
+        // the real buildings opposite. SSR adds the real street where it is on screen.
         const rise = view.y;
-        const daylight = float(1).sub(night);
         const sky = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, smoothstep(0.4, 0.9, rise));
-        const street = mix(color(0x45443f), color(0x5f5148), smoothstep(-0.25, 0.05, rise)).mul(daylight);
+        const street = mix(color(0x6a655a), color(0x9a8d78), smoothstep(-0.25, 0.05, rise)).mul(float(1).sub(night));
         const reflected = mix(street, sky, smoothstep(0.45, 0.85, rise));
-        glassColor.assign(interior.mul(float(1).sub(sheen)));
-        // Shops are lit by day as well as by night, so their interiors still read through the glass by day
-        glassEmission.assign(interior.mul(interiorGlow).mul(float(1).sub(sheen)).mul(max(cityUniforms.uInteriorGlow, 0.62))
-          .add(reflected.mul(sheen).mul(0.9)));
+        glassColor.assign(room.mul(mix(0.3, 0.85, kept)).mul(sheen.oneMinus()));
+        glassEmission.assign(lamplit.mul(sheen.oneMinus()).add(reflected.mul(sheen).mul(0.9)));
       });
 
-      // The gate covers the glass (seen is zero under it)
-      out.assign(mat3(mix(opaque, glassColor, seen), glassEmission.mul(seen).add(signEmission), finish));
+      // The shutter covers the glass (seen is zero under it)
+      out.assign(mat3(mix(opaque, glassColor, seen), glassEmission.mul(seen), finish));
     });
     return out;
   })().toVar();
@@ -865,7 +587,7 @@ function storefront(wall, shop, y) {
 // alone, so the facade shaders above them never carry the storefront's code.
 function createStorefrontMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial();
-  const shop = storefront(attribute('shopWall', 'vec3'), attribute('shop', 'vec4'), positionWorld.y);
+  const shop = storefront(attribute('shopWall', 'vec4'), attribute('shop', 'vec4'), positionWorld.y);
   mat.colorNode = shop.element(0);
   mat.emissiveNode = shop.element(1);
   mat.roughnessNode = shop.element(2).x;
@@ -876,698 +598,10 @@ function createStorefrontMaterial() {
   return mat;
 }
 
-// Entrances share the facade surface, including its lighting, shadows and distance filtering.
-function createBuildingEntrance(facade, trim, local, modern = false) {
-  const { wallS, wallW, wallH, fromTop, boxSeed, uCoord, vCoord, back, isRoof, coping, kind } = facade;
-  const width = local ? wallW.div(max(floor(wallW.div(28).add(0.5)), 1)) : float(28);
-  const horizontal = local ? wallS : uCoord.mul(mix(sign(facadeWorldNormal.z), sign(facadeWorldNormal.x).negate(), facadeAlongZ));
-  const grid = horizontal.div(width);
-  const x = fract(grid).sub(0.5).mul(width), y = vCoord.sub(0.22);
-  const fw = vec2(fwidth(horizontal), fwidth(vCoord)).toVar();
-  const band = (p, a, b, w) => boxCoverage(p, a, b, w.mul(0.5));
-  const doubleDoor = step(modern ? 5 : 18, width);
-  const halfWidth = min(mix(0.56, 0.95, doubleDoor), width.mul(0.5).sub(0.28));
-  const height = local ? min(2.48, vCoord.add(fromTop).sub(0.74)) : float(2.48);
-  const grounded = local ? float(1).sub(step(0.35, vCoord.add(fromTop).sub(wallH))) : float(1);
-  const mask = band(x, halfWidth.add(0.20).negate(), halfWidth.add(0.20), fw.x)
-    .mul(band(y, 0, height.add(0.20), fw.y)).mul(grounded).mul(step(WALL_KINDS.shop + 0.5, kind))
-    .mul(float(1).sub(max(max(back, isRoof), coping))).mul(step(1.3, width)).mul(step(1.7, height)).toVar();
-  const recess = band(x, halfWidth.add(0.07).negate(), halfWidth.add(0.07), fw.x)
-    .mul(band(y, 0.06, height.add(0.07), fw.y));
-  const leaf = band(x, halfWidth.negate(), halfWidth, fw.x).mul(band(y, 0.10, height, fw.y));
-  const leafX = mix(x, abs(x).sub(halfWidth.mul(0.5)), doubleDoor);
-  const leafWidth = mix(halfWidth, halfWidth.mul(0.5), doubleDoor);
-  const inset = band(leafX, leafWidth.sub(0.10).negate(), leafWidth.sub(0.10), fw.x);
-  const glass = inset.mul(band(y, height.mul(0.48), height.sub(0.16), fw.y)).mul(leaf);
-  const panel = inset.mul(band(y, 0.25, height.mul(0.40), fw.y)).mul(leaf);
-  const handleX = mix(halfWidth.sub(0.13), float(0.12), doubleDoor);
-  const handle = band(mix(x, abs(x), doubleDoor), handleX.sub(0.02), handleX.add(0.02), fw.x)
-    .mul(band(y, 0.98, 1.34, fw.y)).mul(leaf);
-  const seam = band(x, -0.018, 0.018, fw.x).mul(doubleDoor).mul(leaf);
-  const glazing = glass.mul(float(1).sub(max(handle, seam)));
-  const colorNode = Fn(() => {
-    const result = vec3(0).toVar();
-    If(mask.greaterThan(0.001), () => {
-      const choice = hash2D(vec2(boxSeed, floor(grid)));
-      const paint = modern ? color(0x282d32) : mix(color(0x49372a), color(0x263d33), step(0.5, choice));
-      const door = mix(mix(paint, paint.mul(0.62), panel), color(0x14191c), seam);
-      const view = normalize(cameraPosition.sub(positionWorld));
-      const fresnel = pow(float(1).sub(abs(dot(view, facadeWorldNormal))).clamp(0, 1), 2);
-      const glassColor = mix(color(0x23302c), cityUniforms.uSkyHorizonColor, fresnel.mul(0.5).add(0.10));
-      const doorColor = mix(mix(door, glassColor, glazing), color(0xa6a69b), handle);
-      result.assign(mix(mix(trim.mul(0.85), color(0x101515), recess), doorColor, leaf));
-    });
-    return result;
-  })();
-  return {
-    mask,
-    color: colorNode,
-    emissive: color(0xffd6a0).mul(glazing).mul(0.09).mul(cityUniforms.uInteriorGlow),
-    roughness: mix(mix(0.72, 0.43, leaf), 0.16, max(glazing, handle)),
-    relief: recess.mul(-0.025).add(leaf.mul(0.009)).sub(panel.mul(0.004)).add(handle.mul(0.012))
-  };
-}
-
-/**
- * Curtain-Wall Glass Skyscraper TSL Material
- * Features:
- * - Mikkelsen `bumpNormal` 3D Mullion Relief & Per-Pane Thermal Glass Warble
- * - Interior mapping for apartments (shop floors have their own material, createStorefrontMaterial)
- * - Urban Canyon Global Illumination (`aoNode` + warm bounce)
- */
-function createCurtainWallMaterial(opts = {}) {
-  const {
-    glassTint = 0x162c42,
-    frameTint = 0x26323e,
-    windowWidth = 2.8,
-    floorHeight = 3.8,
-    mullionThickness = 0.075,
-    spandrelRatio = 0.20,
-    litProbability = 0.36,
-    warmth = 0.62,
-    reflectivity = 0.92,
-    seed = 1.0,
-    boxLocal = false,
-    footprintLocal = false
-  } = opts;
-
-  const cacheKey = `${glassTint}_${frameTint}_${windowWidth}_${floorHeight}_${litProbability}_${warmth}_${reflectivity}_${seed}_${boxLocal}_${footprintLocal}`;
-  if (_curtainWallCache.has(cacheKey)) {
-    return _curtainWallCache.get(cacheKey);
-  }
-
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.72,
-    roughness: 0.12
-  });
-
-  // The style's parameters are uniforms (not baked-in constants), so every curtain-wall style compiles to one shader
-  const cGlass = uniform(new THREE.Color(glassTint));
-  const cFrame = uniform(new THREE.Color(frameTint));
-  const uWindowWidth = uniform(windowWidth);
-  const uFloorHeight = uniform(floorHeight);
-  const uLitProbability = uniform(litProbability);
-  const uWarmth = uniform(warmth);
-  const uReflectivity = uniform(reflectivity);
-  const uSeed = uniform(seed);
-  const cCanyonBounce = color(0xe89c68);
-
-  mat.aoNode = canyonSkyAONode();
-
-  // The facade cell and the apartment behind each pane are built once and shared by every output below, so the
-  // shader carries a single copy of them (and evaluates the interior mapping once per pixel)
-  const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, 0, footprintLocal);
-  const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, solid, coping } = facade;
-  // Pane UV inside the mullions and spandrel.
-  const winUV = clamp(
-    vec2(
-      cellUV.x.sub(mullionThickness).div(max(0.01, 1.0 - 2.0 * mullionThickness)),
-      cellUV.y.sub(spandrelRatio).div(max(0.01, 1.0 - spandrelRatio - mullionThickness))
-    ),
-    vec2(0.0),
-    vec2(1.0)
-  );
-  // Solid walls and coping have no glazing. The emissive pane mask below lies inside this one.
-  const isGlassPane = filteredPulse(cellUV.x, mullionThickness * 0.5, 1.0 - mullionThickness * 0.5, fw.x)
-    .mul(filteredPulse(cellUV.y, spandrelRatio + 0.015, 1.0 - mullionThickness * 0.5, fw.y))
-    .mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
-  const aptRoom = apartmentInteriorBehind(isGlassPane, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.65), fw);
-  const entrance = createBuildingEntrance(facade, cFrame, boxLocal || footprintLocal, true);
-  const floorIdx = floor(gridV);
-  const isMechFloor = float(1.0).sub(step(1.0, mod(floorIdx.add(uSeed), 16.0))).mul(step(4.0, floorIdx));
-
-  mat.colorNode = Fn(() => {
-    const louverStripes = sin(vCoord.mul(22.0)).mul(0.5).add(0.5);
-
-    // Per-Pane Thermal/Wind Glass Warble & Pillow Distortion
-    const paneRandX = hash2D(cellId.add(vec2(uSeed, 3.7))).sub(0.5);
-    const paneRandY = hash2D(cellId.add(vec2(11.3, uSeed))).sub(0.5);
-    const pillowBowX = cellUV.x.sub(0.5).mul(0.11).add(paneRandX.mul(0.09));
-    const pillowBowY = cellUV.y.sub(0.55).mul(0.11).add(paneRandY.mul(0.09));
-
-    const sunDir = normalize(cityUniforms.uSkySunDir);
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const nPane = normalize(normalWorldGeometry.add(vec3(pillowBowX, pillowBowY, pillowBowX.negate())));
-    const reflectDir = reflect(viewDir.negate(), nPane);
-
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, nPane))), 0.0, 1.0), 2.1);
-    const reflectElev = clamp(reflectDir.y.mul(0.65).add(0.38), 0.0, 1.0);
-
-    // Reflected neighboring Manhattan skyscrapers silhouette, its edge & window grid filtered by their screen footprint
-    const refAzimuth = uCoord.mul(0.045).add(reflectDir.x.mul(3.8)).add(reflectDir.z.mul(3.8));
-    const neighborTowerH = hash2D(vec2(floor(refAzimuth.mul(2.4)), uSeed)).mul(0.46).add(0.16);
-    const elevAA = fwidth(reflectElev).add(0.004);
-    const inReflectedTower = smoothstep(neighborTowerH.add(elevAA), neighborTowerH.sub(elevAA), reflectElev);
-    const refCols = refAzimuth.mul(15.0);
-    const refRows = reflectElev.mul(30.0);
-    const refWinGrid = filteredPulse(fract(refCols), 0.32, 1.0, fwidth(refCols))
-      .mul(filteredPulse(fract(refRows), 0.32, 1.0, fwidth(refRows)));
-    const reflectedBuildingCol = mix(
-      color(0x0c1420),
-      color(0xffd494),
-      refWinGrid.mul(0.42).mul(cityUniforms.uInteriorGlow)
-    );
-
-    const skyReflect = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, clamp(reflectElev.mul(1.4), 0.0, 1.0));
-    const envReflection = mix(skyReflect, reflectedBuildingCol, inReflectedTower.mul(0.62));
-    const sunSpec = pow(max(dot(reflectDir, sunDir), 0.0), 48.0).mul(1.25);
-
-    // Interior mapping behind the upper-floor glazing.
-    const pooledDirt = float(1.0).sub(smoothstep(spandrelRatio, spandrelRatio + 0.22, cellUV.y)).mul(0.32);
-    const grime = float(0.56).add(pooledDirt).clamp(0.0, 0.92);
-    const glazedBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, grime);
-
-    const glassColor = mix(glazedBase, envReflection, fresnel.mul(uReflectivity).add(0.18))
-      .add(cityUniforms.uSunColor.mul(sunSpec));
-
-    const spandrelDark = cFrame.mul(0.52);
-    const frameBase = mix(cFrame, spandrelDark, filteredPulse(cellUV.y, 0.0, spandrelRatio, fw.y));
-
-    const canyonBand = smoothstep(0.0, 14.0, vCoord).mul(float(1.0).sub(smoothstep(22.0, 75.0, vCoord)));
-    const canyonGlow = cCanyonBounce.mul(canyonBand.mul(cityUniforms.uCanyonBounce).mul(0.16));
-
-    const roofNoise = noise2D(positionWorld.xz.mul(0.35));
-    const roofColor = mix(color(0x202429), color(0x3b4149), roofNoise);
-
-    const facadeCol = mix(frameBase, glassColor, isGlassPane.mul(float(1.0).sub(isMechFloor))).add(canyonGlow);
-    const mechCol = mix(cFrame.mul(0.36), cFrame.mul(0.76), louverStripes);
-    const finalWall = mix(facadeCol, mechCol, isMechFloor.mul(float(1.0).sub(isRoof)));
-
-    // Brushed-aluminium coping capping every wall
-    const withCap = mix(finalWall, mix(cFrame, color(0xc9ced3), 0.45), coping);
-
-    return mix(mix(withCap, roofColor, isRoof), entrance.color, entrance.mask);
-  })();
-
-  mat.roughnessNode = Fn(() => {
-    const isFrame = float(1.0).sub(
-      filteredPulse(cellUV.x, mullionThickness, 1.0 - mullionThickness, fw.x).mul(filteredPulse(cellUV.y, spandrelRatio, 1.0, fw.y))
-    );
-    const sillDirt = float(1.0).sub(smoothstep(spandrelRatio, spandrelRatio + 0.18, cellUV.y)).mul(0.18);
-    const glassOrFrame = mix(float(0.05).add(sillDirt), float(0.54), max(max(isFrame, isRoof), solid));
-    return mix(mix(glassOrFrame, float(0.36), coping), entrance.roughness, entrance.mask);
-  })();
-
-  // Hardware derivative bumpNormal for raised curtain-wall mullions & spandrel channels (ramps >= 2px, see pre-war)
-  mat.normalNode = Fn(() => {
-    const camDist = length(positionWorld.sub(cameraPosition));
-    const detailFade = float(1.0).sub(smoothstep(18.0, 140.0, camDist)).mul(float(1.0).sub(isRoof))
-      .mul(float(1.0).sub(smoothstep(0.03, 0.1, max(fw.x, fw.y))));
-
-    const ramp = fw.mul(2.0).max(0.02);
-    const inPane = filteredPulse(cellUV.x, mullionThickness + 0.01, 0.99 - mullionThickness, ramp.x)
-      .mul(filteredPulse(cellUV.y, spandrelRatio + 0.01, 0.99 - mullionThickness, ramp.y))
-      .mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
-    const mullionRelief = float(1.0).sub(inPane).mul(0.014).add(coping.mul(0.01));
-
-    return bumpNormal(mix(mullionRelief, entrance.relief, entrance.mask).mul(detailFade));
-  })();
-
-  mat.emissiveNode = Fn(() => {
-    const inPane = filteredPulse(cellUV.x, mullionThickness + 0.015, 1.0 - mullionThickness - 0.015, fw.x)
-      .mul(filteredPulse(cellUV.y, spandrelRatio + 0.02, 1.0 - mullionThickness * 0.5, fw.y));
-    const paneMask = inPane.mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(isMechFloor))
-      .mul(float(1.0).sub(solid)).mul(float(1.0).sub(coping));
-
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 2.0);
-    const transmission = float(1.0).sub(fresnel.mul(0.75));
-
-    const emission = aptRoom.xyz.mul(aptRoom.w)
-      .mul(transmission)
-      .mul(paneMask)
-      .mul(cityUniforms.uInteriorGlow)
-      .mul(0.72);
-    return mix(emission, entrance.emissive, entrance.mask);
-  })();
-
-  _curtainWallCache.set(cacheKey, mat);
-  return mat;
-}
-
-/**
- * Pre-War Limestone, Terra Cotta, Running-Bond Brick & Brownstone TSL Material
- * Features (ported from SkyscraperGenerator.js):
- * - Anti-Aliased Running-Bond Brickwork with Domed Brick Face Relief (`bumpNormal`)
- * - Fast 3D Apartment Interior Mapping on Upper Floors
- * - Protruding Window Air-Conditioner Units (`acUnits`) with Louver Relief & Condensate Grime
- * - Grimy Soda-Lime Window Glazing (pooled sill dirt + vertical rain streaks)
- * - Urban Canyon Global Illumination (`aoNode` + warm terracotta bounce)
- */
-function createPreWarBuildingMaterial(opts = {}) {
-  const {
-    stoneColor = 0xd8ceb8,
-    trimColor = 0x9e937f,
-    windowGlassColor = 0x162432,
-    windowWidth = 2.7,
-    floorHeight = 3.8,
-    windowRatioX = 0.50,
-    windowRatioY = 0.58,
-    litProbability = 0.36,
-    warmth = 0.82,
-    crownGlowHeight = 9999.0,
-    crownGlowColor = 0xffe0a3,
-    seed = 42.0,
-    boxLocal = false,
-    footprintLocal = false,
-    cornerPier = 1.2 // solid masonry at both ends of every wall above the shopfronts (box-local mode)
-  } = opts;
-
-  const cacheKey = `${stoneColor}_${trimColor}_${windowWidth}_${floorHeight}_${litProbability}_${warmth}_${crownGlowHeight}_${seed}_${boxLocal}_${footprintLocal}_${cornerPier}`;
-  if (_preWarCache.has(cacheKey)) {
-    return _preWarCache.get(cacheKey);
-  }
-
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.06,
-    roughness: 0.76
-  });
-
-  // The style's parameters are uniforms (not baked-in constants), so every masonry style compiles to one shader
-  const cStone = uniform(new THREE.Color(stoneColor));
-  const cTrim = uniform(new THREE.Color(trimColor));
-  const cGlass = uniform(new THREE.Color(windowGlassColor));
-  const cCrown = uniform(new THREE.Color(crownGlowColor));
-  const uWindowWidth = uniform(windowWidth);
-  const uFloorHeight = uniform(floorHeight);
-  const uLitProbability = uniform(litProbability);
-  const uWarmth = uniform(warmth);
-  const uCrownGlowHeight = uniform(crownGlowHeight);
-  const uSeed = uniform(seed);
-  const cSoot = color(0x4a4236);
-  const cCanyonBounce = color(0xe89c68);
-
-  const halfWinX = (1.0 - windowRatioX) * 0.5;
-  const halfWinY = (1.0 - windowRatioY) * 0.5;
-
-  mat.aoNode = canyonSkyAONode();
-
-  // The facade cell, the window opening and the apartment behind it are built once and shared by every output below,
-  // so the shader carries a single copy of them (and evaluates the interior mapping once per pixel)
-  const facade = facadeCell(uWindowWidth, uFloorHeight, boxLocal || footprintLocal, cornerPier, footprintLocal);
-  const { isRoof, uCoord, vCoord, gridV, cellId, cellUV, fw, bayWidth, isGroundFloor, solid, back, blank, tone, coping } = facade;
-  const { wallS, wallW, wallH, exposedHeight, fromTop, boxSeed } = facade;
-  const open = float(1.0).sub(solid);
-  const front = float(1.0).sub(back);
-  const effHalfX = float(halfWinX);
-  const effHalfY = float(halfWinY);
-  // Glazing UV inside the apartment window opening.
-  const winUV = clamp(
-    vec2(
-      cellUV.x.sub(effHalfX).div(max(0.01, float(1.0).sub(effHalfX.mul(2.0)))),
-      cellUV.y.sub(effHalfY).div(max(0.01, float(1.0).sub(effHalfY.mul(2.0))))
-    ),
-    vec2(0.0),
-    vec2(1.0)
-  );
-  // The window opening: the glass (colour) and the glow (emissive) masks below both lie inside it
-  const windowOpening = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), fw.x).mul(open)
-    .mul(filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY), fw.y)).mul(float(1.0).sub(isRoof));
-  const aptRoom = apartmentInteriorBehind(windowOpening, uCoord, vCoord, winUV, cellId, bayWidth, uFloorHeight, uSeed, uWarmth, uLitProbability.mul(0.62), fw);
-  const entrance = createBuildingEntrance(facade, cTrim, boxLocal || footprintLocal);
-  // Window AC units (~12% of upper-floor windows), none in the floor the band course covers
-  const beltFloor = step(5.0, mod(floor(gridV), 6.0)).mul(front);
-  const acRand = hash2D(cellId.add(vec2(uSeed.mul(1.3).add(7.1), 91.7)));
-  const hasAC = step(0.88, acRand).mul(float(1.0).sub(isGroundFloor)).mul(float(1.0).sub(isRoof)).mul(open).mul(float(1.0).sub(beltFloor));
-
-  mat.colorNode = Fn(() => {
-    const oneMinusEffX = float(1.0).sub(effHalfX);
-    const oneMinusEffY = float(1.0).sub(effHalfY);
-
-    const inX = filteredPulse(cellUV.x, effHalfX, oneMinusEffX, fw.x).mul(open);
-    const inY = filteredPulse(cellUV.y, effHalfY, oneMinusEffY, fw.y);
-
-    // Horizontal cornice belt every 6 floors (street fronts only) + ground floor storefront fascia at top of floor 0
-    const cornicePhase = fract(gridV.div(6.0));
-    const isCornice = max(
-      filteredPulse(cornicePhase, 0.86, 1.0, fw.y.div(6.0)).mul(front),
-      isGroundFloor.mul(filteredPulse(cellUV.y, 0.86, 1.0, fw.y))
-    );
-
-    // Double-hung meeting rails.
-    const sashBarY = lineAA(cellUV.y.sub(0.52), 0.012).mul(float(1.0).sub(isGroundFloor));
-    const sashBarX = lineAA(cellUV.x.sub(0.50), 0.009).mul(float(1.0).sub(isGroundFloor)).mul(0.55);
-    const sashMask = max(sashBarY, sashBarX);
-
-    // Protruding Window Air-Conditioner Unit, sitting on the sill (see hasAC)
-    const acMinX = float(0.31);
-    const acMaxX = float(0.69);
-    const acMinY = effHalfY;
-    const acMaxY = effHalfY.add(0.22);
-    const inACBox = filteredPulse(cellUV.x, acMinX, acMaxX, fw.x)
-      .mul(filteredPulse(cellUV.y, acMinY, acMaxY, fw.y))
-      .mul(hasAC);
-    const acUV = clamp(
-      vec2(cellUV.x.sub(acMinX).div(0.38), cellUV.y.sub(acMinY).div(0.22)),
-      vec2(0.0),
-      vec2(1.0)
-    );
-    const acGrille = smoothstep(0.08, 0.16, acUV.x).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.x)))
-      .mul(smoothstep(0.14, 0.22, acUV.y)).mul(float(1.0).sub(smoothstep(0.84, 0.92, acUV.y)));
-    const acSlats = fract(acUV.y.mul(6.0));
-    const acPlastic = mix(color(0xf0eee8), color(0xcac6bc), fract(acRand.mul(7.3)));
-    const acColor = acPlastic.mul(mix(float(1.0), mix(float(0.38), float(0.75), acSlats), acGrille));
-    const acUnderShadow = filteredPulse(cellUV.x, acMinX.sub(0.02), acMaxX.add(0.02), fw.x)
-      .mul(filteredPulse(cellUV.y, effHalfY.sub(0.09), effHalfY, fw.y))
-      .mul(hasAC).mul(0.42);
-
-    const isWindowOpening = inX.mul(inY).mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(isCornice));
-    const isWindowGlass = isWindowOpening.mul(float(1.0).sub(sashMask)).mul(float(1.0).sub(inACBox));
-
-    // Anti-Aliased Running-Bond Brickwork & Ashlar Stone Coursing
-    const brickH = 0.24;
-    const brickL = 0.56;
-    const rowCoord = vCoord.div(brickH);
-    const courseRow = floor(rowCoord);
-    const colCoord = uCoord.div(brickL).add(mod(courseRow, 2.0).mul(0.5));
-    // Courtyard and party walls use common brick, with weathered parging on some party walls.
-    const backBrick = mix(
-      mix(color(0x6c3d30), color(0x8a503e), fract(tone.mul(7.31))),
-      mix(color(0x9a8669), color(0xb09a7a), fract(tone.mul(5.17))),
-      step(0.58, tone)
-    );
-    const parged = float(0.0).toVar();
-    If(blank.greaterThan(0.5), () => {
-      const patch = smoothstep(0.6, 0.76, noise2D(vec2(uCoord.mul(0.11), vCoord.mul(0.07)).add(tone.mul(37.0))));
-      parged.assign(max(step(0.74, fract(tone.mul(3.7))), patch.mul(0.85)));
-    });
-    const backTint = mix(backBrick, color(0x8f8b84), parged);
-    const mortarJoint = max(
-      gridLine(colCoord.mul(brickL), brickL, 0.016),
-      gridLine(vCoord, brickH, 0.016)
-    ).mul(float(1.0).sub(isRoof)).mul(float(1.0).sub(parged)).mul(float(1.0).sub(coping));
-
-    // Per-brick tint fades out once bricks shrink to a pixel (and soot streaks once they do), so neither can shimmer
-    const uFw = fwidth(uCoord);
-    const brickVar = float(1.0).sub(smoothstep(0.5, 1.0, max(uFw.div(brickL), fwidth(rowCoord))));
-    const brickCell = vec2(floor(colCoord), courseRow);
-    const brickRnd = hash2D(brickCell.add(vec2(uSeed, 5.3))).sub(0.5).mul(brickVar);
-    const brickWarmShift = hash2D(brickCell.add(vec2(17.1, uSeed))).sub(0.5).mul(0.12).mul(brickVar);
-    const brickShiftVec = vec3(float(1.0).add(brickWarmShift), float(1.0), float(1.0).sub(brickWarmShift));
-
-    const streakNoise = mix(float(0.5), noise2D(vec2(uCoord.mul(1.4), vCoord.mul(0.05))), float(1.0).sub(smoothstep(0.5, 1.0, uFw.mul(1.4))));
-    const sootDirt = smoothstep(0.25, 0.78, streakNoise).mul(float(1.0).sub(smoothstep(0.0, 180.0, vCoord))).mul(0.36);
-
-    const lintelShadow = smoothstep(oneMinusEffY.sub(0.14), oneMinusEffY, cellUV.y).mul(0.58);
-    const jambShadow = float(1.0).sub(smoothstep(effHalfX, effHalfX.add(0.08), cellUV.x)).mul(0.42);
-    // No sills in the floor the band course covers
-    const sillSpan = filteredPulse(cellUV.x, effHalfX.sub(0.045), oneMinusEffX.add(0.045), fw.x).mul(open).mul(float(1.0).sub(beltFloor));
-    const isSillTop = filteredPulse(cellUV.y, effHalfY.sub(0.032), effHalfY, fw.y).mul(sillSpan);
-    const isSillUnderShadow = filteredPulse(cellUV.y, effHalfY.sub(0.075), effHalfY.sub(0.032), fw.y).mul(sillSpan);
-
-    const corniceShadow = smoothstep(0.76, 0.86, cornicePhase).mul(0.32).mul(front);
-
-    const canyonBand = smoothstep(0.0, 14.0, vCoord).mul(float(1.0).sub(smoothstep(22.0, 75.0, vCoord)));
-    const canyonGlow = cCanyonBounce.mul(canyonBand.mul(cityUniforms.uCanyonBounce).mul(0.22));
-
-    // Faded advertisements on broad party walls. Lettering is evaluated only within the painted panel.
-    const signW = max(min(wallW.sub(3.0), 18.0), 0.1);
-    const signH = max(min(min(min(wallH.mul(0.3), signW.mul(0.42)), 6.5), exposedHeight.sub(1.8)), 0.1);
-    const hasSign = blank.mul(float(1.0).sub(step(0.74, fract(tone.mul(3.7)))))
-      .mul(step(0.8, fract(tone.mul(13.7).add(boxSeed.mul(0.618)))))
-      .mul(step(5.0, signW)).mul(step(2.6, signH));
-    const su = wallS.sub(wallW.sub(signW).mul(0.5)).div(signW);
-    const sv = fromTop.sub(1.2).div(signH);
-    const signFw = vec2(fwidth(su), fwidth(sv));
-    const panel = boxCoverage(su, 0.0, 1.0, signFw.x.mul(0.5)).mul(boxCoverage(sv, 0.0, 1.0, signFw.y.mul(0.5))).mul(hasSign);
-    const signPaint = vec4(0.0).toVar();
-    If(panel.greaterThan(0.001), () => {
-      const pal = fract(tone.mul(29.3));
-      const ground = mix(mix(color(0xd3c9ae), color(0x86392b), step(0.5, pal)), color(0x2b3340), step(0.8, pal));
-      const ink = mix(mix(color(0x6b2a20), color(0xddd2b6), step(0.5, pal)), color(0xd5c086), step(0.8, pal));
-      const border = float(1.0).sub(filteredPulse(su, 0.02, 0.98, signFw.x).mul(filteredPulse(sv, 0.045, 0.955, signFw.y)));
-      const lettering = (v0, v1, line) => {
-        const glyphW = signH.mul((v1 - v0) * 0.64);
-        const n = floor(signW.mul(0.86).div(glyphW));
-        const gx = su.mul(signW).sub(signW.sub(n.mul(glyphW)).mul(0.5)).div(glyphW);
-        const fy = sv.sub(v0).div(v1 - v0);
-        const wx = signFw.x.mul(signW).div(glyphW);
-        const wy = signFw.y.div(v1 - v0);
-        const fx = fract(gx);
-        const h1 = hash2D(vec2(floor(gx).add(line * 31.0), tone.mul(91.0)));
-        const h2 = hash2D(vec2(floor(gx).add(line * 31.0 + 7.0), tone.mul(53.0)));
-        const verticals = max(
-          max(filteredPulse(fx, 0.1, 0.28, wx).mul(step(0.22, h1)), filteredPulse(fx, 0.41, 0.59, wx).mul(step(h1, 0.22))),
-          filteredPulse(fx, 0.72, 0.9, wx).mul(step(0.45, h2))
-        );
-        const bars = max(
-          max(filteredPulse(fy, 0.0, 0.17, wy).mul(step(0.35, fract(h1.mul(7.0)))), filteredPulse(fy, 0.42, 0.58, wy).mul(step(0.5, fract(h2.mul(5.0))))),
-          filteredPulse(fy, 0.83, 1.0, wy).mul(step(0.4, fract(h1.mul(3.0))))
-        ).mul(filteredPulse(fx, 0.1, 0.9, wx));
-        const inText = boxCoverage(gx, 0.0, n, wx.mul(0.5)).mul(boxCoverage(fy, 0.0, 1.0, wy.mul(0.5))).mul(step(0.1, fract(h2.mul(11.0))));
-        return max(verticals, bars).mul(inText);
-      };
-      const letters = max(lettering(0.14, 0.56, 0), lettering(0.66, 0.86, 1));
-      const flake = smoothstep(0.5, 0.74, noise2D(vec2(wallS.mul(0.7), fromTop.mul(1.1)).add(tone.mul(31.0))));
-      const cover = mix(float(0.34), float(0.66), fract(tone.mul(7.7))).mul(float(1.0).sub(flake.mul(0.9))).mul(panel);
-      signPaint.assign(vec4(mix(ground, ink, max(letters, border)), cover));
-    });
-
-    const wallTint = mix(mix(cStone, backTint, back), signPaint.xyz, signPaint.w);
-    // Trim stone on the band courses, the storefront fascia and the coping capping every wall
-    const trimMix = max(isCornice.mul(0.62).add(isGroundFloor.mul(0.28)), coping.mul(0.8));
-    const masonryTint = mix(wallTint, cTrim, trimMix)
-      .mul(brickRnd.mul(0.14).add(1.0))
-      .mul(brickShiftVec);
-    const masonryWithMortar = mix(masonryTint, masonryTint.mul(0.62), mortarJoint);
-    const masonryWeathered = mix(masonryWithMortar, cSoot, sootDirt)
-      .mul(float(1.0).sub(corniceShadow))
-      .mul(float(1.0).sub(isSillUnderShadow.mul(0.42)))
-      .mul(float(1.0).sub(acUnderShadow))
-      .add(cityUniforms.uSunColor.mul(isSillTop.mul(0.24)))
-      .add(canyonGlow);
-
-    // Upper apartment floors use interior mapping behind grimy soda-lime glazing.
-    const pooledDirt = float(1.0).sub(smoothstep(0.0, 0.32, winUV.y)).mul(0.36);
-    // Grimy soda-lime glazing film (SkyscraperGenerator.js line 1688): baseline haze so panes read as glass, not open holes
-    const upperGrime = float(0.52).add(sootDirt.mul(0.35)).add(pooledDirt).clamp(0.0, 0.90);
-
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 2.0);
-    const recessShade = float(1.0).sub(max(lintelShadow, jambShadow));
-
-    const upperGlassBase = mix(aptRoom.xyz.mul(color(0xb6c6bf)), cGlass, upperGrime);
-    const glassCol = mix(upperGlassBase, cityUniforms.uSkyHorizonColor, fresnel.mul(0.52).add(0.08)).mul(recessShade);
-
-    const frameCol = masonryTint.mul(0.46).mul(recessShade);
-    const roofNoise = noise2D(positionWorld.xz.mul(0.35));
-    const roofCol = mix(cTrim.mul(0.42), cTrim.mul(0.62), roofNoise);
-
-    const wallOrRoof = mix(masonryWeathered, roofCol, isRoof);
-    const withFrames = mix(wallOrRoof, frameCol, isWindowOpening.mul(sashMask));
-    const withGlass = mix(withFrames, glassCol, isWindowGlass);
-    return mix(mix(withGlass, acColor, inACBox), entrance.color, entrance.mask);
-  })();
-
-  mat.roughnessNode = Fn(() => {
-    const belt = filteredPulse(gridV.div(6.0), 0.86, 1.0, fw.y.div(6.0)).mul(front);
-    const inX = filteredPulse(cellUV.x, halfWinX, 1.0 - halfWinX, fw.x).mul(open).mul(float(1.0).sub(belt));
-    const inY = filteredPulse(cellUV.y, halfWinY, 1.0 - halfWinY, fw.y);
-    const isWindow = inX.mul(inY).mul(float(1.0).sub(isRoof));
-
-    const winY = clamp(cellUV.y.sub(halfWinY).div(max(0.01, 1.0 - 2.0 * halfWinY)), 0.0, 1.0);
-    const pooledRough = float(1.0).sub(smoothstep(0.0, 0.32, winY)).mul(0.38);
-    const glassRough = float(0.14).add(pooledRough);
-
-    const stoneGrain = noise2D(vec2(uCoord.mul(8.0), vCoord.mul(8.0))).mul(0.12);
-    return mix(mix(float(0.78).add(stoneGrain), glassRough, isWindow), entrance.roughness, entrance.mask);
-  })();
-
-  // Hardware derivative bumpNormal for domed brickwork, stone courses, recessed windows & AC louvers. Edges ramp over
-  // >= 2px and the fine brick & louver relief fades before it shrinks to pixels: sharper height steps turn into
-  // derivative sparkles that crawl along every mortar joint & sill as the camera moves
-  mat.normalNode = Fn(() => {
-    const camDist = length(positionWorld.sub(cameraPosition));
-    const detailFade = float(1.0).sub(smoothstep(16.0, 150.0, camDist)).mul(float(1.0).sub(isRoof))
-      .mul(float(1.0).sub(smoothstep(0.03, 0.1, max(fw.x, fw.y))));
-    const ramp = fw.mul(2.0);
-    const footprint = max(fwidth(uCoord), fwidth(vCoord)); // Meters per pixel
-
-    // Stone band course every 6 floors on street fronts: no window recesses, sills or AC units in it
-    const belt = filteredPulse(gridV.div(6.0), 0.86, 1.0, ramp.y.div(6.0)).mul(front);
-    const inX = filteredPulse(cellUV.x, effHalfX, float(1.0).sub(effHalfX), ramp.x).mul(open).mul(float(1.0).sub(belt));
-    const inY = filteredPulse(cellUV.y, effHalfY, float(1.0).sub(effHalfY), ramp.y);
-    const isWindow = inX.mul(inY);
-
-    const brickH = 0.24;
-    const brickL = 0.56;
-    const rowCoord = vCoord.div(brickH);
-    const courseRow = floor(rowCoord);
-    const colCoord = uCoord.div(brickL).add(mod(courseRow, 2.0).mul(0.5));
-    const distU = float(0.5).sub(abs(fract(colCoord).sub(0.5))).mul(brickL);
-    const distV = float(0.5).sub(abs(fract(rowCoord).sub(0.5))).mul(brickH);
-    const brickDome = smoothstep(0.0, 0.018, distU).mul(smoothstep(0.0, 0.018, distV)).mul(0.0045)
-      .mul(float(1.0).sub(smoothstep(0.006, 0.012, footprint)));
-
-    const sillLedge = filteredPulse(cellUV.y, effHalfY.sub(0.032), effHalfY, ramp.y).mul(inX).mul(0.016);
-    const corniceLedge = belt.mul(0.022);
-
-    const inACBox = filteredPulse(cellUV.x, 0.31, 0.69, ramp.x)
-      .mul(filteredPulse(cellUV.y, effHalfY, effHalfY.add(0.22), ramp.y))
-      .mul(hasAC);
-    const acLouverHeight = fract(cellUV.y.sub(effHalfY).div(0.22).mul(6.0)).mul(0.012)
-      .mul(float(1.0).sub(smoothstep(0.012, 0.025, footprint)));
-
-    const wallHeight = brickDome.mul(float(1.0).sub(coping)).add(sillLedge).add(corniceLedge).add(coping.mul(0.024));
-    const totalHeight = mix(wallHeight, acLouverHeight.mul(inACBox), isWindow);
-
-    return bumpNormal(mix(totalHeight, entrance.relief, entrance.mask).mul(detailFade));
-  })();
-
-  mat.emissiveNode = Fn(() => {
-    // The glow stays a hair inside the glazing
-    const glowHalfX = float(halfWinX + 0.015);
-    const glowHalfY = float(halfWinY + 0.015);
-
-    const inX = filteredPulse(cellUV.x, glowHalfX, float(1.0).sub(glowHalfX), fw.x).mul(open);
-    const inY = filteredPulse(cellUV.y, glowHalfY, float(1.0).sub(glowHalfY), fw.y);
-    const isCornice = max(
-      filteredPulse(fract(gridV.div(6.0)), 0.86, 1.0, fw.y.div(6.0)).mul(front),
-      isGroundFloor.mul(filteredPulse(cellUV.y, 0.86, 1.0, fw.y))
-    );
-
-    const sashBarY = lineAA(cellUV.y.sub(0.52), 0.014).mul(float(1.0).sub(isGroundFloor));
-    const sashBarX = lineAA(cellUV.x.sub(0.50), 0.010).mul(float(1.0).sub(isGroundFloor)).mul(0.55);
-    const sashMask = max(sashBarY, sashBarX);
-
-    const inACBox = filteredPulse(cellUV.x, 0.31, 0.69, fw.x)
-      .mul(filteredPulse(cellUV.y, glowHalfY, glowHalfY.add(0.22), fw.y))
-      .mul(hasAC);
-
-    const isWindow = inX.mul(inY)
-      .mul(float(1.0).sub(isRoof))
-      .mul(float(1.0).sub(isCornice))
-      .mul(float(1.0).sub(sashMask))
-      .mul(float(1.0).sub(inACBox));
-
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorldGeometry))), 0.0, 1.0), 1.8);
-    const transmission = float(1.0).sub(fresnel.mul(0.82));
-
-    const winEmit = aptRoom.xyz.mul(aptRoom.w).mul(0.76)
-      .mul(transmission)
-      .mul(isWindow)
-      .mul(cityUniforms.uInteriorGlow);
-
-    const crownMask = smoothstep(uCrownGlowHeight, uCrownGlowHeight.add(26.0), vCoord).mul(float(1.0).sub(isRoof.mul(0.5)));
-    const crownFlood = cCrown.mul(crownMask).mul(cityUniforms.uInteriorGlow).mul(0.55);
-
-    const emission = mix(winEmit, entrance.emissive, entrance.mask);
-    return emission.add(crownFlood);
-  })();
-
-  _preWarCache.set(cacheKey, mat);
-  return mat;
-}
-
-// Axis-aligned landmark boxes, with dimensions and a seed for whole-bay facade layouts.
-function createFacadeBoxes(material, boxes) {
-  const geometry = new THREE.BoxGeometry(1, 1, 1);
-  const box = new THREE.InstancedBufferAttribute(new Float32Array(boxes.length * 4), 4);
-  geometry.setAttribute('box', box);
-
-  const mesh = new THREE.InstancedMesh(geometry, material, boxes.length);
-  const matrix = new THREE.Matrix4();
-  boxes.forEach((b, i) => {
-    mesh.setMatrixAt(i, matrix.makeScale(b.w, b.h, b.d).setPosition(b.x, b.y, b.z));
-    box.setXYZW(i, b.w, b.h, b.d, ((i * 29) % 1000) + 0.5);
-  });
-  return mesh;
-}
-
-/**
- * Chrysler Building & Architectural Stainless-Steel Crown TSL Material
- */
-let _chryslerCrownMat = null;
 const _carPaintCache = new Map();
 
-function createChryslerCrownMaterial() {
-  if (_chryslerCrownMat) return _chryslerCrownMat;
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.86,
-    roughness: 0.11
-  });
-
-  const cSteel = color(0xe4edf5);
-  const cSeam = color(0x8e9ba8);
-  const cWindowFrame = color(0x28323c);
-  const cWindowGlass = color(0x162432);
-  const cGoldGlow = color(0xffe094);
-
-  // Evaluates the 7 radiating Art Deco triangular sunburst dormer windows per crown tier face
-  const evaluateSunburstArch = Fn(() => {
-    const p = uv();
-    const isVertFace = float(1.0).sub(step(0.70, abs(normalWorldGeometry.y)));
-
-    // 7 radial bays across each tier face, following a parabolic Art Deco arch curve
-    const bayCoord = p.x.mul(7.0);
-    const bayIdx = floor(bayCoord);
-    const bayUVx = fract(bayCoord);
-    const bayCenterNorm = bayIdx.add(0.5).div(7.0).sub(0.5).mul(2.0); // -1..1 across face
-    const inInnerBays = step(abs(bayCenterNorm), 0.78); // 5 central bays per face
-
-    const archProfile = float(1.0).sub(bayCenterNorm.mul(bayCenterNorm).mul(0.72));
-    const vBase = float(0.14).add(archProfile.mul(0.10));
-    const vApex = vBase.add(archProfile.mul(0.56));
-    const tY = clamp(p.y.sub(vBase).div(max(0.04, vApex.sub(vBase))), 0.0, 1.0);
-
-    // Triangular window tapering to a sharp apex at tY = 1.0
-    const halfTriOuter = float(0.36).mul(float(1.0).sub(tY));
-    const halfTriInner = float(0.28).mul(float(1.0).sub(tY.mul(1.06)));
-    const distFromCenter = abs(bayUVx.sub(0.5));
-
-    const inYOuter = step(vBase, p.y).mul(step(p.y, vApex));
-    const inYInner = step(vBase.add(0.035), p.y).mul(step(p.y, vApex.sub(0.035)));
-
-    const outerTri = step(distFromCenter, halfTriOuter).mul(inYOuter).mul(inInnerBays).mul(isVertFace);
-    const innerGlass = step(distFromCenter, max(0.0, halfTriInner)).mul(inYInner).mul(inInnerBays).mul(isVertFace);
-
-    // Radiating stainless-steel standing seams across the arch
-    const radialSeam = lineAA(fract(p.x.mul(14.0)).sub(0.5), 0.045).mul(isVertFace);
-    return vec3(outerTri, innerGlass, radialSeam);
-  });
-
-  mat.colorNode = Fn(() => {
-    const mask = evaluateSunburstArch();
-    const outerTri = mask.x;
-    const innerGlass = mask.y;
-    const radialSeam = mask.z;
-
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const fresnel = pow(clamp(float(1.0).sub(abs(dot(viewDir, normalWorld))), 0.0, 1.0), 1.6);
-    const skyReflect = mix(cityUniforms.uSkyHorizonColor, color(0xffffff), 0.60);
-    const steelSurface = mix(mix(cSteel, cSeam, radialSeam.mul(0.55)), skyReflect, fresnel.mul(0.68));
-
-    const glowAmt = clamp(cityUniforms.uInteriorGlow.mul(0.85).add(0.28), 0.28, 1.0);
-    const glassCol = mix(cWindowGlass, cGoldGlow, glowAmt.mul(0.78));
-    const withFrame = mix(steelSurface, cWindowFrame, outerTri);
-    return mix(withFrame, glassCol, innerGlass);
-  })();
-
-  mat.roughnessNode = Fn(() => {
-    const mask = evaluateSunburstArch();
-    return mix(float(0.10).add(mask.z.mul(0.18)), float(0.05), mask.y);
-  })();
-
-  mat.metalnessNode = Fn(() => {
-    const mask = evaluateSunburstArch();
-    return mix(float(0.88), float(0.15), mask.x);
-  })();
-
-  mat.emissiveNode = Fn(() => {
-    const mask = evaluateSunburstArch();
-    const innerGlass = mask.y;
-    const outerTri = mask.x;
-    const glowFactor = max(float(0.42), cityUniforms.uInteriorGlow);
-    return cGoldGlow.mul(innerGlass.mul(1.85).add(outerTri.mul(0.18)).add(0.08)).mul(glowFactor);
-  })();
-
-  _chryslerCrownMat = mat;
-  return mat;
-}
-
-// Vehicle paint with Fresnel reflections and a sharp sun highlight.
-function createCarPaintMaterial(baseHex = 0xffc218) {
+// Gloss paint (the bicycle's frame) with Fresnel reflections and a sharp sun highlight.
+function createCarPaintMaterial(baseHex) {
   if (_carPaintCache.has(baseHex)) return _carPaintCache.get(baseHex);
   const mat = new THREE.MeshStandardNodeMaterial({
     metalness: 0.56,
@@ -1600,7 +634,9 @@ class FoliageLightingModel extends THREE.PhysicalLightingModel {
     if (translucency) {
       const scatter = normalize(lightDirection.add(normalView.mul(0.3)));
       const through = pow(clamp(dot(positionViewDirection, scatter.negate()), 0.0, 1.0), 3.0);
-      reflectedLight.directDiffuse.addAssign(lightColor.mul(translucency).mul(through));
+      // and what a leaf scatters evenly, seen from its shaded side
+      const even = clamp(dot(normalView, lightDirection).negate(), 0.0, 1.0).mul(0.2);
+      reflectedLight.directDiffuse.addAssign(lightColor.mul(translucency).mul(through.add(even)));
     }
     super.direct(lightData, builder);
   }
@@ -1621,24 +657,28 @@ class TreeNodeMaterial extends THREE.MeshStandardNodeMaterial {
   }
 }
 
-// Prevailing wind (xz, blowing from the west-north-west across Manhattan)
+// Prevailing wind (xz): the shamal, blowing from the north-west
 const TREE_WIND = vec2(0.86, 0.51);
 
 /**
- * Instanced street & park tree material (js/trees.js): bark tubes and alpha-tested leaf cards in ONE draw per mesh.
+ * Instanced palm & street tree material (js/trees.js): trunks, fronds and alpha-tested leaf cards in ONE draw per mesh.
  * Geometry attributes:
- * - uv: leaf-atlas coordinates on the cards; on the bark (metres round the stem, metres along it)
- * - normal: on the cards, crown-shell normals (out from the crown centre, blended with the card face), so a crown
- *   shades as one leafy volume and both sides of a card light alike (the back faces keep them unflipped)
- * - aTree (vec4): x = 1 on leaf cards / 0 on bark, y = crown occlusion (0 deep inside .. 1 on the outer shell),
- *   z = sway weight (0 on the trunk .. 1 at the twig tips & cards), w = per-card random (leaf flutter phase)
+ * - uv: leaf-atlas coordinates on the foliage; on the bark (metres round the stem, for palms the count of leaf bases
+ *   round it; metres along it)
+ * - normal: on the leaf cards, crown-shell normals (out from the crown centre, blended with the card face), so a crown
+ *   shades as one leafy volume and both sides of a card light alike (the back faces keep them unflipped); fronds have
+ *   their own, and their lower sides lie in their own shade
+ * - aTree (vec4): x = 0 bark, 1 leaf card, 1.25 solid mass of leaves, 2 palm frond, 3 dead frond, 4 dates; y = crown occlusion (0 deep inside .. 1
+ *   on the outer shell), z = sway weight (0 on the trunk .. 1 at the twig tips & cards, 2.4 at the tips of the fronds),
+ *   w = per-card random (leaf flutter phase; which palms bear dates)
  * - aTreeData (instanced vec4): rgb = per-tree linear foliage tint, w = species index + per-tree random fraction
- *   (species 0 London plane: flaking camouflage bark, 1 honey locust & 2 elm: dark furrowed bark)
+ *   (species 0 date palm: diamonds of old leaf bases, 1 fan palm: a fissured, faintly ringed stem, 2 & 3 ficus: smooth
+ *   pale grey, 4 ghaf: dark furrowed bark)
  * Leaf atlas texels: r = leaf brightness, g = per-leaf hue jitter, b = twig / stalk mask, a = coverage (its mipmaps
  * keep the coverage, so distant crowns stay full).
- * Shading: per-tree tint with sun-yellowed & cooler leaves, deep leaves darker and occluded from the sky, sunlight
- * shining through the leaves toward the camera (FoliageLightingModel), alpha-to-coverage leaf edges on the MSAA scene
- * pass (alpha-tested in the shadow maps: dappled shadows). Wind: gusts rolling across the city sway the crowns
+ * Shading: per-tree tint with dry, yellowed & cooler leaves, deep leaves darker and occluded from the sky, sunlight
+ * shining through the leaves toward the camera (FoliageLightingModel), alpha-to-coverage leaves on the MSAA scene
+ * pass (cut out in the shadow maps: dappled shadows). Wind: gusts rolling across the city sway the crowns
  * (shadows follow), branches bob and leaves flutter.
  */
 function createTreeMaterial(leafAtlas) {
@@ -1651,7 +691,11 @@ function createTreeMaterial(leafAtlas) {
 
   const aTree = attribute('aTree', 'vec4');
   const aData = attribute('aTreeData', 'vec4');
-  const isLeaf = aTree.x;
+  const isLeaf = step(0.5, aTree.x);
+  const isSolid = step(1.1, aTree.x).sub(step(1.4, aTree.x));
+  const isFrond = step(1.5, aTree.x);
+  const isDry = step(2.5, aTree.x);
+  const isDate = step(3.5, aTree.x);
   const crownAO = aTree.y;
   const rnd = fract(aData.w);
   const species = floor(aData.w);
@@ -1678,179 +722,76 @@ function createTreeMaterial(leafAtlas) {
     return p.add(sway).add(vec3(0.0, bob, 0.0)).add(normalLocal.mul(flutter));
   })();
 
-  // Coverage: leaf cards from the atlas; bark is opaque from outside (its back faces are dropped)
-  const alpha = mix(float(frontFacing), leaf.a, isLeaf);
-  mat.alphaTest = 0.5;
+  // Coverage: foliage from the atlas, dates on a third of the date palms; bark is opaque from outside (its back faces
+  // are dropped)
+  const fruiting = float(1.0).sub(isDate.mul(step(0.34, rnd)));
+  const alpha = mix(float(frontFacing), max(leaf.a.mul(fruiting), isSolid), isLeaf);
+  mat.maskShadowNode = alpha.greaterThan(0.5);
+  // Leaves larger than a texel get an edge one pixel wide. Smaller ones cover a share of the pixel's samples: a cutoff
+  // would dissolve the thin arms of a distant palm and leave a ball. (More than their share: the layers of a crown pick
+  // the same samples, so the sky would show through them all.) Without samples to share out, cut off as well
+  const coverage = ({ renderer }) => {
+    const a = alpha.toVar();
+    if (!(renderer.currentSamples > 0)) return step(0.5, a);
+    const texels = fwidth(uv()).mul(leafAtlas.image.width).toVar();
+    const edge = clamp(a.sub(0.5).div(max(fwidth(a), 0.0001)).add(0.5), 0.0, 1.0);
+    return mix(edge, smoothstep(0.08, 0.68, a), smoothstep(2.0, 8.0, max(texels.x, texels.y)).mul(isLeaf));
+  };
 
-  mat.colorNode = Fn(() => {
-    // Leaves: per-tree tint x atlas brightness, a share of sun-yellowed and of cooler leaves, brown twigs & stalks,
+  mat.colorNode = Fn((builder) => {
+    const covered = coverage(builder).toVar();
+    covered.lessThan(0.1).discard();
+    // Leaves: per-tree tint x atlas brightness, a share of dry yellowed and of cooler leaves, brown twigs & pale stalks,
     // darker deep in the crown
-    const tint = aData.xyz;
-    const base = tint.mul(leaf.r.mul(1.4));
-    const warm = smoothstep(0.62, 1.0, leaf.g).mul(0.55);
+    const pigment = mix(mix(aData.xyz, color(0xb09468), isDry), color(0xd98a2e), isDate);
+    const base = pigment.mul(leaf.r.mul(1.4));
+    const warm = smoothstep(0.66, 1.0, leaf.g).mul(0.4);
     const cool = smoothstep(0.38, 0.0, leaf.g).mul(0.45);
-    const leafCol = mix(mix(base, base.mul(vec3(1.25, 1.08, 0.5)), warm), base.mul(vec3(0.8, 0.92, 1.05)), cool);
-    const foliage = mix(leafCol, color(0x4a3b2c), leaf.b).mul(crownAO.mul(0.45).add(0.55));
+    const leafCol = mix(mix(base, base.mul(vec3(1.3, 1.1, 0.7)), warm), base.mul(vec3(0.82, 0.92, 1.05)), cool);
+    const stalk = mix(color(0x57493a), color(0xa3985f), isFrond).mul(leaf.r.mul(0.7).add(0.45));
+    const foliage = mix(leafCol, stalk, leaf.b).mul(crownAO.mul(0.45).add(0.55)).toVar();
 
-    // Bark (uv in metres): furrowed grey-brown ridges, or the London plane's olive bark flaking to cream & tan
-    const bu = uv();
-    const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
-    const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
-    const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
-    const furrowed = mix(color(0x2e261f), color(0x5c5043), smoothstep(0.35, 0.9, ridge));
-    const planeBark = mix(mix(color(0x645e4b), color(0x948c73), smoothstep(0.56, 0.66, n2)), color(0x4a3f31), smoothstep(0.3, 0.22, n2));
-    const bark = mix(furrowed, planeBark, step(species, 0.5)).mul(crownAO.mul(0.4).add(0.6));
-
-    return vec4(mix(bark, foliage, isLeaf), alpha);
+    // Bark, skipped where there is foliage
+    const bu = uv().toVar();
+    const footprint = fwidth(bu).toVar();
+    const out = foliage.toVar();
+    If(isLeaf.lessThan(0.5), () => {
+      const n1 = noise2D(vec2(bu.x.mul(5.0), bu.y.mul(1.1)).add(rnd.mul(17.0)));
+      const n2 = noise2D(bu.mul(vec2(3.2, 1.9)).add(rnd.mul(31.0)));
+      const ridge = float(1.0).sub(abs(n1.sub(0.5).mul(2.0)));
+      // Date palm: rows of leaf bases like the scales of a fir cone, each with a pale cut end at its upper corner and
+      // the shadow of the next ones on its foot. s, t run along the diagonals of the lattice, up the stem
+      const row = bu.y.div(0.17);
+      const s = row.add(bu.x).add(n1.mul(0.28)).toVar(), t = row.sub(bu.x).add(n2.mul(0.28)).toVar();
+      const cell = vec2(fract(s), fract(t));
+      const rise = cell.x.add(cell.y).mul(0.5);
+      const edge = min(min(cell.x, cell.y), min(cell.x.oneMinus(), cell.y.oneMinus()));
+      const tone = hash2D(vec2(floor(s).add(floor(t)), mod(floor(s).sub(floor(t)), 18.0)));
+      const scale = smoothstep(0.0, 0.24, edge).mul(smoothstep(0.0, 0.5, rise)).mul(tone.mul(0.6).add(0.55));
+      const scales = mix(color(0x645541), color(0xab987d), scale).add(color(0x453b2c).mul(smoothstep(0.66, 0.9, rise)).mul(tone));
+      // too fine to resolve: its mean
+      const datePalm = mix(scales, color(0x8d7c63), smoothstep(0.14, 0.6, max(footprint.x, footprint.y.div(0.17))));
+      const fanPalm = mix(color(0x776b5d), color(0xa4988a), smoothstep(0.35, 0.9, ridge)).mul(n2.mul(0.2).add(0.86));
+      const smooth = mix(color(0x6a6256), color(0x9a9384), n2).mul(ridge.mul(0.3).add(0.76))
+        .mul(noise2D(bu.mul(vec2(9.0, 38.0))).mul(0.24).add(0.88));
+      const furrowed = mix(color(0x3a3128), color(0x6d6050), smoothstep(0.35, 0.9, ridge));
+      const palm = mix(datePalm, fanPalm, step(0.5, species));
+      out.assign(mix(palm, mix(smooth, furrowed, step(3.5, species)), step(1.5, species)).mul(crownAO.mul(0.4).add(0.6)));
+    });
+    return vec4(out, covered);
   })();
 
-  mat.roughnessNode = mix(float(0.93), float(0.72).sub(leaf.r.mul(0.1)), isLeaf);
+  mat.roughnessNode = mix(float(0.93), float(0.78).sub(leaf.r.mul(0.1)), isLeaf);
 
-  // Card normals are crown-shell normals on both faces: no back-face flip
-  mat.normalNode = normalViewGeometry;
+  // Card normals are crown-shell normals on both faces: no back-face flip. Fronds are flipped
+  mat.normalNode = normalViewGeometry.mul(mix(float(1.0), float(frontFacing).mul(2.0).sub(1.0), isFrond));
 
   // Sky light: street-canyon occlusion, deep inside the crown far less
   mat.aoNode = canyonSkyAONode().mul(crownAO.mul(0.75).add(0.25));
 
-  // Light through the leaves: yellow-green, strongest out on the thin shell
-  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.2, 0.45)).mul(leaf.r.mul(1.5)).mul(crownAO.mul(0.8).add(0.2)).mul(isLeaf);
-
-  return mat;
-}
-
-// Pointy-top hexagon cell of p (in hex units): x = distance to the cell edge (0 at the joint .. 0.5 at the centre),
-// yz = cell id
-const hexCell = Fn(([p]) => {
-  const pv = vec2(p).toVar();
-  const r = vec2(1.0, 1.7320508);
-  const h = vec2(0.5, 0.8660254);
-  const a = mod(pv, r).sub(h).toVar();
-  const b = mod(pv.sub(h), r).sub(h).toVar();
-  const gv = mix(b, a, step(dot(a, a), dot(b, b))).toVar();
-  const q = abs(gv);
-  const edge = float(0.5).sub(max(dot(q, vec2(0.5, 0.8660254)), q.x));
-  return vec3(edge, pv.sub(gv));
-});
-
-// Joint mask (1 in the joints) of the park / plaza paving style at world xz
-const pavingJoints = Fn(([style, wx, wz]) => {
-  const hex = hexCell(vec2(wx, wz).div(0.21));
-  const hexAA = fwidth(hex.x).max(0.0001);
-  const hexJoint = smoothstep(hexAA.add(0.035), float(0.035).sub(hexAA), hex.x);
-  const offG = mod(floor(wz.div(0.45)), 2.0).mul(0.45);
-  const granJoint = max(gridLine(wx.add(offG), 0.9, 0.01), gridLine(wz, 0.45, 0.01));
-  const blueJoint = max(gridLine(wx, 0.6, 0.012), gridLine(wz, 0.6, 0.012));
-  const isGranite = step(0.5, style).mul(float(1.0).sub(step(1.5, style)));
-  return mix(mix(hexJoint, granJoint, isGranite), blueJoint, step(1.5, style));
-});
-
-/**
- * NYC Parks Paths & Pedestrian Plaza Paving TSL Material: one shared material (one batched draw call) whose
- * paving style is picked per mesh through its uv.x:
- * - 0: NYC Parks hexagonal asphalt paver blocks (charcoal 8-inch hexes with sanded joints)
- * - 1: Light-grey granite plaza pavers in running bond with scattered dark pavers (Times Sq, Herald Sq, Flatiron)
- * - 2: Bluestone & granite square slabs (fountain & monument plazas)
- */
-function createParkPavingMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.86
-  });
-
-  mat.aoNode = canyonSkyAONode();
-
-  mat.colorNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-    const style = uv().x;
-    const camDist = length(positionWorld.sub(cameraPosition));
-    const detail = smoothstep(170.0, 12.0, camDist);
-    const grime = noise2D(vec2(wx.mul(0.35), wz.mul(0.35)));
-    const grit = noise2D(vec2(wx.mul(13.0), wz.mul(13.0))).sub(0.5).mul(0.06).mul(detail);
-    const joints = pavingJoints(style, wx, wz).mul(detail);
-
-    // 0: charcoal hex asphalt pavers with per-block tone
-    const hexTone = hash2D(hexCell(vec2(wx, wz).div(0.21)).yz);
-    const hexCol = mix(color(0x41413e), color(0x5c5b57), hexTone);
-
-    // 1: granite running bond, 15% darker pavers
-    const rowG = floor(wz.div(0.45));
-    const idG = vec2(floor(wx.add(mod(rowG, 2.0).mul(0.45)).div(0.9)), rowG);
-    const granCol = mix(
-      mix(color(0x9d9c95), color(0xbab9b1), hash2D(idG)),
-      color(0x6a6964),
-      step(0.85, hash2D(idG.add(vec2(17.3, 5.1))))
-    );
-
-    // 2: bluestone squares
-    const blueCol = mix(color(0x62686d), color(0x878b8c), hash2D(floor(vec2(wx, wz).div(0.6))));
-
-    const isGranite = step(0.5, style).mul(float(1.0).sub(step(1.5, style)));
-    const base = mix(mix(hexCol, granCol, isGranite), blueCol, step(1.5, style));
-    return base.mul(grime.mul(0.18).add(0.91)).add(grit).mul(float(1.0).sub(joints.mul(0.42)));
-  })();
-
-  mat.roughnessNode = Fn(() => {
-    const style = uv().x;
-    return mix(mix(float(0.9), float(0.72), step(0.5, style)), float(0.78), step(1.5, style));
-  })();
-
-  mat.normalNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-    const camDist = length(positionWorld.sub(cameraPosition));
-    const detail = smoothstep(110.0, 10.0, camDist);
-    const grain = noise2D(vec2(wx.mul(5.0), wz.mul(5.0))).sub(0.5).mul(0.0025);
-    return bumpNormal(grain.sub(pavingJoints(uv().x, wx, wz).mul(0.006)).mul(detail));
-  })();
-
-  return mat;
-}
-
-/**
- * Central Park Perimeter Wall TSL Material: coursed grey schist & gneiss ashlar with recessed mortar joints on
- * the vertical faces and a smoother pale bluestone coping on top (axis-aligned walls, world-space courses).
- */
-function createParkWallMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.9
-  });
-
-  mat.aoNode = canyonSkyAONode();
-
-  const wallField = (wp, n) => {
-    const u = wp.x.mul(abs(n.z)).add(wp.z.mul(abs(n.x)));
-    const row = floor(wp.y.div(0.31));
-    const off = hash2D(vec2(row, 3.7)).mul(1.3);
-    const blockL = hash2D(vec2(row, 9.1)).mul(0.35).add(0.62);
-    const id = hash2D(vec2(floor(u.add(off).div(blockL)), row));
-    const mortar = max(gridLine(wp.y, 0.31, 0.016), gridLine(u.add(off), blockL, 0.018));
-    return vec3(id, mortar, u);
-  };
-
-  mat.colorNode = Fn(() => {
-    const wp = positionWorld;
-    const n = normalWorldGeometry;
-    const f = wallField(wp, n);
-    const camDist = length(wp.sub(cameraPosition));
-    const detail = smoothstep(160.0, 12.0, camDist);
-    const rough = noise2D(vec2(f.z, wp.y).mul(5.0));
-    const stone = mix(color(0x55524d), color(0x8a8378), f.x).mul(rough.mul(0.24).add(0.86));
-    const wall = mix(stone, color(0x3a3833), f.y.mul(detail).mul(0.75));
-    const coping = mix(color(0x8f8e88), color(0x75746d), noise2D(wp.xz.mul(0.7)));
-    return mix(wall, coping, smoothstep(0.6, 0.9, n.y));
-  })();
-
-  mat.normalNode = Fn(() => {
-    const wp = positionWorld;
-    const n = normalWorldGeometry;
-    const f = wallField(wp, n);
-    const camDist = length(wp.sub(cameraPosition));
-    const detail = smoothstep(90.0, 8.0, camDist).mul(float(1.0).sub(smoothstep(0.6, 0.9, n.y)));
-    const relief = noise2D(vec2(f.z, wp.y).mul(3.0)).mul(0.012).sub(f.y.mul(0.012));
-    return bumpNormal(relief.mul(detail));
-  })();
+  // Light through the leaves: yellow-green, strongest out on the thin shell; the leathery fronds let less through
+  mat.translucencyNode = aData.xyz.mul(vec3(1.0, 1.1, 0.5)).mul(leaf.r).mul(crownAO.mul(0.8).add(0.2))
+    .mul(isLeaf.sub(isFrond.mul(0.35))).mul(isDry.mul(0.7).oneMinus()).mul(isSolid.mul(0.8).oneMinus());
 
   return mat;
 }
@@ -1887,7 +828,7 @@ function createIronFenceMaterial() {
 }
 
 /**
- * NYC Parks Lamppost Glass Globe: milky white by day, warm glow (bloom) at dusk & night.
+ * Park Lamppost Glass Globe: milky white by day, warm glow (bloom) at dusk & night.
  */
 function createParkLampGlobeMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -1915,119 +856,30 @@ function createParkLampPoolMaterial() {
     return color(0xffc890).mul(falloff.mul(night).mul(0.32));
   })();
   mat.opacityNode = float(1.0);
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the walks & lawns underneath
+  mat.mrtNode = _transparentEffectMRT; // the passes behind the picture keep seeing the walks & lawns underneath
   return mat;
 }
 
 /**
- * Darkness inside a tunnel mouth: a black, depth-tested layer laid over the tunnel's road, walls and ceiling whose
- * opacity rises with uv.x (0 at the mouth -> 1 at the far end of the layer), standing in for the missing sky
- * occlusion so the bore fades from daylit concrete at the portal to black within a few metres.
+ * Tree pits (street-details.js): dry, clodded soil inside an edge of pale concrete kerbstones, both dusty. uv.x: 0 soil,
+ * 1 kerb; uv.y: metres along the kerb.
  */
-function createTunnelShadeMaterial() {
-  const mat = new THREE.MeshBasicNodeMaterial({ color: 0x000000, transparent: true, depthWrite: false });
-  mat.opacityNode = Fn(() => float(0.22).add(smoothstep(0.0, 1.0, uv().x).mul(0.76)))();
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the road underneath
-  return mat;
-}
-
-/**
- * Duffy Square TKTS red glass bleacher steps: glossy ruby glass treads with bright LED-lit riser nosings and a
- * gentle inner glow by day that becomes a strong red beacon at dusk & night. Risers are `riserH` tall from `baseY`.
- */
-function createTktsStepMaterial(baseY = 0.24, riserH = 0.18) {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    color: 0xb3122a,
-    roughness: 0.14,
-    metalness: 0.08
-  });
-  const stepFract = () => fract(positionWorld.y.sub(baseY).div(riserH));
-  mat.colorNode = Fn(() => {
-    const n = normalWorldGeometry;
-    const riser = abs(n.z).mul(float(1.0).sub(abs(n.y)));
-    const scuff = noise2D(positionWorld.xz.mul(1.7)).mul(0.12);
-    return mix(color(0xa30f24), color(0xd4182e), riser.mul(0.6)).mul(float(0.94).sub(scuff));
-  })();
-  mat.emissiveNode = Fn(() => {
-    const n = normalWorldGeometry;
-    const night = smoothstep(0.35, 1.3, cityUniforms.uInteriorGlow);
-    const riser = abs(n.z).mul(float(1.0).sub(abs(n.y)));
-    const nosing = smoothstep(0.82, 0.97, stepFract()).mul(riser);
-    const glow = mix(float(0.16), float(1.35), night);
-    return color(0xff1430).mul(glow.mul(riser.mul(0.55).add(0.45))).add(color(0xff5a66).mul(nosing.mul(mix(0.3, 2.2, night))));
-  })();
-  return mat;
-}
-
-/**
- * Weathered Tuckahoe Marble Ashlar TSL Material for park monuments (Washington Square Arch): coursed blocks with
- * fine joints on the vertical faces, faint veining & per-block tone, rain streaks and ground-splash grime.
- */
-function createMarbleAshlarMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.6 });
-  mat.aoNode = canyonSkyAONode();
-  mat.colorNode = Fn(() => {
-    const wp = positionWorld;
-    const n = normalWorldGeometry;
-    const vertical = float(1.0).sub(abs(n.y));
-    const u = wp.x.mul(abs(n.z)).add(wp.z.mul(abs(n.x)));
-    const row = floor(wp.y.div(0.62));
-    const off = hash2D(vec2(row, 5.3)).mul(1.4);
-    const detail = smoothstep(240.0, 15.0, length(wp.sub(cameraPosition)));
-    const joints = max(gridLine(wp.y, 0.62, 0.012), gridLine(u.add(off), 1.45, 0.012)).mul(vertical).mul(detail);
-    const blockTone = hash2D(vec2(floor(u.add(off).div(1.45)), row));
-    const vein = noise2D(vec2(u.mul(1.3).add(wp.y.mul(0.7)), wp.y.mul(2.1)));
-    const base = mix(color(0xa9a293), color(0xc4bdae), blockTone.mul(0.55).add(vein.mul(0.45)));
-    const streaks = smoothstep(0.55, 0.9, noise2D(vec2(u.mul(2.7), wp.y.mul(0.08)))).mul(0.14).mul(vertical);
-    const grime = smoothstep(3.6, 0.2, wp.y).mul(0.24);
-    return base.mul(float(1.0).sub(streaks).sub(grime)).mul(float(1.0).sub(joints.mul(0.4)));
-  })();
-  return mat;
-}
-
-/**
- * Concentric Cast-Iron Sidewalk Tree Pit Grate TSL Material (ported from StreetTreeGenerator.js)
- */
-function createTreeGrateMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.45,
-    roughness: 0.68
-  });
+function createTreePitMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.95 });
 
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
-    const r = length(positionLocal.xz);
-    const concentricSlots = smoothstep(0.35, 0.52, fract(r.mul(11.0)));
-    const radialRibs = smoothstep(0.25, 0.45, abs(sin(positionLocal.x.mul(14.0)).mul(cos(positionLocal.z.mul(14.0)))));
-    return mix(color(0x141312), color(0x3b3936), max(concentricSlots, radialRibs));
+    const p = positionWorld.xz;
+    const blotch = noise2D(p.mul(2.3));
+    const clods = mix(noise2D(p.mul(19.0)), float(0.5), smoothstep(12.0, 45.0, length(positionWorld.sub(cameraPosition))));
+    const soil = mix(color(0x7a6549), color(0xb39a74), blotch.mul(0.6).add(clods.mul(0.4)));
+    const joints = gridLine(uv().y, 0.5, 0.006);
+    const kerb = color(0xbdb4a2).mul(blotch.mul(0.18).add(0.86)).mul(float(1.0).sub(joints.mul(0.4)));
+    return mix(soil, kerb, step(0.5, uv().x));
   })();
 
   return mat;
-}
-
-// Post-rain puddle field (organic standing rainwater pools) shared by every road surface channel
-function roadPuddleField(wx, wz) {
-  const nMacro = tableNoise(vec2(wx.mul(0.095), wz.mul(0.075))).x;
-  const nMid = tableNoise(vec2(wx.mul(0.25).add(19.4), wz.mul(0.22).add(11.8))).y;
-  const nDetail = tableNoise(vec2(wx.mul(0.68).sub(7.3), wz.mul(0.68).add(29.1))).z;
-  const spawnPool = smoothstep(4.2, 1.4, length(vec2(wx.sub(1.6), wz.sub(122.8)))).mul(0.10);
-  return nMacro.mul(0.52).add(nMid.mul(0.34)).add(nDetail.mul(0.14)).add(spawnPool);
-}
-
-/**
- * Wetness masks over a puddle field, driven by cityUniforms.uRoadWetness (0 = bone dry … 1 = right after a downpour):
- * x = damp stains (darker, satin), y = standing water (mirror-smooth; none on a dry day), z = wet film over everything.
- * Water collects in the field's highest (lowest-lying) spots first, so pools appear, grow & merge as wetness rises;
- * `drainage` raises the water line for better-drained surfaces such as the crowned sidewalk flags.
- */
-function roadWetMasks(field, drainage = 0.0) {
-  const w = cityUniforms.uRoadWetness;
-  const level = mix(float(0.86), float(0.56), clamp(w.sub(0.1).div(0.55), 0.0, 1.0)).add(drainage);
-  const damp = smoothstep(level.sub(0.09), level.sub(0.015), field);
-  const puddle = smoothstep(level, level.add(0.022), field).mul(smoothstep(0.1, 0.22, w));
-  const film = smoothstep(0.2, 0.8, w);
-  return vec3(damp, puddle, film);
 }
 
 /**
@@ -2044,60 +896,22 @@ function fadedDetail(active, flat, detail) {
 }
 
 /**
- * Wear & repairs of the asphalt at world xz, `px` metres a pixel, given the two noise-table entries of its 11 m patch
- * cell (patchCell) and how worn the surface is there (roadWorn): x = signed distance to the edge of a rectangular
- * utility-cut patch (m, < 0 inside), y = pothole depth (0 .. 1 at the bottom of the bowl), z = 1 where the 11 m cell has
- * a patch. Potholes are only traced in their cells.
+ * One family of cracks in the asphalt: lines running along v, one in each band `spacing` metres wide across u, set at
+ * random in its band, meandering over metres, jagged over centimetres, and broken into runs. One in five carries a band
+ * of tar sealant 3-6 cm wide, the rest are open cracks 2-6 mm wide. fu & fv are the pixel's world-space footprint along
+ * u & v; each line is box-filtered for the footprint across it (its jagged course tilts it a little off the axis), so a
+ * crack running away from the camera stays sharp far down the street while one crossing the view thins & fades before it
+ * can alias. Returns (open crack, sealant) coverage.
  */
-const patchCell = (wxz) => floor(wxz.div(11.0));
-// Worn stretches (0 .. 1): about a quarter of the roadway, in patches a block or so across
-const roadWorn = (wxz) => smoothstep(0.5, 0.78, tableNoise(wxz.mul(0.045).add(71.0)).x);
-const roadWear = Fn(([wxz, px, pa, pb, worn]) => {
-  // Rectangular utility-cut patches (ConEd, water & sewer trenches): one 11 m cell in two, kept inside its cell. Some
-  // are squarish cuts, others long narrow trenches running along the avenue or across it
-  const pCell = patchCell(wxz);
-  const hasPatch = step(0.5, pa.x);
-  const trench = step(0.6, pa.y);
-  const alongX = step(0.5, pa.z);
-  const pCentre = pCell.add(0.5).add(vec2(pa.w, pb.x).sub(0.5).mul(mix(float(0.4), float(0.08), trench))).mul(11.0);
-  const cutHalf = vec2(pb.y.mul(1.8).add(0.6), pb.z.mul(1.4).add(0.5));
-  const trenchLong = pb.w.mul(2.0).add(2.4);
-  const trenchNarrow = fract(pa.x.mul(7.31).add(pb.w.mul(3.17))).mul(0.25).add(0.3);
-  const trenchHalf = mix(vec2(trenchNarrow, trenchLong), vec2(trenchLong, trenchNarrow), alongX);
-  const pHalf = mix(cutHalf, trenchHalf, trench);
-  const pq = abs(wxz.sub(pCentre)).sub(pHalf);
-  const patchDist = max(pq.x, pq.y);
-
-  // Potholes, mostly in the worn stretches: a ragged bowl a hand or two across
-  const hCell = floor(wxz.div(7.0)).toVar();
-  const ha = tableCell(hCell.add(vec2(53.0, 211.0))).toVar();
-  const hCentre = hCell.add(ha.xy.mul(0.6).add(0.2)).mul(7.0);
-  const pothole = float(0.0).toVar();
-  If(ha.z.greaterThanEqual(float(0.975).sub(worn.mul(0.12))), () => {
-    const hRadius = ha.w.mul(0.24).add(0.12);
-    const hDist = length(wxz.sub(hCentre)).mul(tableNoise(wxz.mul(6.0)).w.sub(0.5).mul(0.5).add(1.0));
-    pothole.assign(smoothstep(hRadius.add(px), hRadius.mul(0.35), hDist));
-  });
-
-  return vec3(patchDist, pothole, hasPatch);
-});
-
-/**
- * One family of cracks: lines running along v, one in each band `spacing` metres wide across u, set at random in its
- * band, meandering over metres, jagged over centimetres, and broken into runs (`runShare` of the line's length).
- * `sealedShare` of the lines carry a band of tar sealant 3-6 cm wide, the rest are open cracks 2-6 mm wide. fu & fv
- * are the pixel's world-space footprint along u & v; each line is box-filtered for the footprint across it (its jagged
- * course tilts it a little off the axis). Returns (open crack, sealant) coverage.
- */
-function crackFamily(u, v, fu, fv, spacing, seed, sealedShare, runShare) {
+function crackFamily(u, v, fu, fv, spacing, seed) {
   const band = floor(u.div(spacing)).toVar();
   const line = tableCell(vec2(band, seed)).toVar();
-  const course = tableNoise(vec2(v.mul(0.22), band.mul(7.13).add(seed))).x.sub(0.5).mul(spacing * 0.1)
-    .add(tableNoise(vec2(v.mul(3.1), band.mul(3.71).add(seed + 0.5))).y.sub(0.5).mul(0.04))
-    .add(tableNoise(vec2(v.mul(17.0), band.mul(1.37).add(seed + 0.25))).z.sub(0.5).mul(0.012));
+  const bend = tableNoise(vec2(v.mul(0.22), band.mul(7.13).add(seed))).toVar();
+  const course = bend.x.sub(0.5).mul(spacing * 0.1)
+    .add(tableNoise(vec2(v.mul(3.1), band.mul(3.71).add(seed + 0.5))).y.sub(0.5).mul(0.05));
   const dist = abs(u.sub(band.add(line.x.mul(0.6).add(0.2)).mul(spacing)).sub(course));
-  const run = smoothstep(0.5 - runShare * 0.5, 0.56 - runShare * 0.5, tableNoise(vec2(v.mul(0.14), band.mul(5.31).add(seed + 0.75))).w);
-  const sealed = step(1.0 - sealedShare, line.y);
+  const run = smoothstep(0.52, 0.6, bend.w);
+  const sealed = step(0.8, line.y);
   const halfWidth = mix(line.z.mul(0.002).add(0.001), line.z.mul(0.015).add(0.015), sealed);
   const across = fu.add(fv.mul(0.3));
   const effWidth = max(halfWidth, across.mul(0.6));
@@ -2106,45 +920,19 @@ function crackFamily(u, v, fu, fv, spacing, seed, sealedShare, runShare) {
 }
 
 /**
- * Cracks in the asphalt at world xz, `foot` the pixel's world-space footprint along x & z (fwidth), `worn` how worn the
- * surface is (roadWorn). Asphalt cracks across the carriageway as it shrinks in the cold (transverse cracks, every
- * several metres) and along it at the joints between paving passes & in the wheel paths (longitudinal), and the city
- * seals the wider cracks with tar ("tar snakes"); Manhattan's streets run along the world axes, so each kind is a family
- * of lines along one of them. Worn stretches have also broken up into blocks a metre or so across (block cracking).
- * Returns (open crack, sealant) coverage. Each line is filtered for the footprint across it, so a crack running away
- * from the camera stays sharp far down the street while one crossing the view thins & fades before it can alias.
- */
-const roadCracks = Fn(([wxz, foot, worn]) => {
-  const out = vec2(0.0).toVar();
-  If(min(foot.x, foot.y).lessThan(0.3), () => {
-    const alongX = crackFamily(wxz.y, wxz.x, foot.y, foot.x, 6.5, 11.0, 0.55, 0.45);
-    const alongZ = crackFamily(wxz.x, wxz.y, foot.x, foot.y, 7.5, 151.0, 0.55, 0.45);
-    out.assign(max(alongX, alongZ));
-    If(worn.greaterThan(0.001).and(min(foot.x, foot.y).lessThan(0.03)), () => {
-      const blocksX = crackFamily(wxz.y, wxz.x, foot.y, foot.x, 1.3, 83.0, 0.0, 0.7);
-      const blocksZ = crackFamily(wxz.x, wxz.y, foot.x, foot.y, 1.1, 197.0, 0.0, 0.7);
-      out.x.assign(max(out.x, max(blocksX.x, blocksZ.x).mul(worn)));
-    });
-  });
-  return out;
-});
-
-/**
  * The asphalt's relief as octaves of footprint-filtered value noise (frequency in cells a metre, height in metres, lattice
- * turn in radians): the megatexture of a worn surface (ravelled patches & dips a few centimetres across) and the
- * macrotexture of its stones (5-11 mm across, ~0.8 mm RMS height & ~0.26 RMS slope: an aged, coarse surface course).
- * Value noise of height (n - 0.5) * a over cells 1 / f m across has an RMS slope of 0.384 a f along each axis (measured).
- * An octave shades through the bump while its cells span a few pixels (asphaltReliefResolved), and hands its slope
- * variance over to the specular roughness as they shrink below that (asphaltReliefUnresolved): nearer Nyquist, the
- * screen-space derivatives behind the bump would turn it into steep, sparkling noise.
+ * turn in radians): the stones of a coarse, sun-dried surface course, 8-45 mm across. Value noise of height (n - 0.5) * a
+ * over cells 1 / f m across has an RMS slope of 0.384 a f along each axis (measured). An octave shades through the bump
+ * while its cells span a few pixels (asphaltReliefResolved), and hands its slope variance over to the specular roughness
+ * as they shrink below that (asphaltReliefUnresolved): nearer Nyquist, the screen-space derivatives behind the bump would
+ * turn it into steep, sparkling noise.
  */
 const ASPHALT_RELIEF = [
-  { f: 8.5, a: 0.005, turn: 0.3 },
-  { f: 19.0, a: 0.0022, turn: 1.1 },
-  { f: 36.0, a: 0.0016, turn: 2.3 },
-  { f: 90.0, a: 0.003, turn: 0.7 },
-  { f: 200.0, a: 0.002, turn: 1.9 }
+  { f: 23.0, a: 0.0016, turn: 1.1 },
+  { f: 55.0, a: 0.0016, turn: 2.3 },
+  { f: 120.0, a: 0.0024, turn: 0.7 }
 ];
+const ASPHALT_RELIEF_GONE = 0.5 / ASPHALT_RELIEF[0].f; // m a pixel: beyond this no octave is left in the bump
 // How much of octave i the pixel resolves along the short & the long axes of its footprint (fwidth of world xz)
 const reliefCellsPerPixel = (i, extent) => extent.mul(ASPHALT_RELIEF[i].f);
 const asphaltReliefResolved = (i, foot) => float(1.0).sub(smoothstep(0.2, 0.5, reliefCellsPerPixel(i, min(foot.x, foot.y))));
@@ -2158,297 +946,174 @@ function asphaltReliefOctave(i, xz, gx, gy) {
   return tableNoiseFiltered(turned(xz).add(13.7 * i), turned(gx), turned(gy)).x.sub(0.5).mul(ASPHALT_RELIEF[i].a);
 }
 
+// Where one of the maps of ground-maps.js holds what is at world xz; `place`: its corner and one over its size
+const mapUV = (place, xz) => xz.sub(place.xy).mul(place.zw);
+const fromByte = (v, { least, most }) => v.mul(most - least).add(least);
+
 /**
- * Unified Manhattan Roadway Asphalt with physically based reflectances: weathered asphalt (aggregate in an oxidised
- * binder) averages about 9% (fresh blacktop 4-5%, only in the newer patches), and the cast-iron manhole covers are bare
- * metal where tyres polish them. The stones' relief (ASPHALT_RELIEF) shades through `bumpNormal` where the pixel
- * resolves it; where it is finer than the pixel its slopes widen the specular lobe (GGX roughness) instead, and the
- * diffuse is rough (EON, energy-preserving Oren-Nayar): the stones shadow each other under a low sun and the surface
- * brightens with the sun behind the viewer. Footprint-filtered aggregate grain, wear & repairs (transverse, longitudinal & block cracks, tar snakes, tar-sealed utility-cut
- * patches & trenches, potholes, oil drips, exposed stone chips, a gentle swell of the paving; see roadWear &
- * roadCracks) & post-rain wetness (upgraded with techniques from CityGenerator.js `createRoadMaterial`).
- * cityUniforms.uRoadWetness drives damp stains, a faint wet sheen & standing puddles (roadWetMasks): bone dry at
- * midday, a few small pools at golden hour, glossy stains & pools mirroring the lights at night. Water's Fresnel rides
- * on metalness (as for the rivers), so puddles reflect the street through SSR at grazing angles yet only darken seen
- * from above.
- * Its noise all comes from the noise table (tableNoise, tableNoiseFiltered, tableCell; tableNoiseFine for the relief):
- * the roadway covers most of the screen, and a texture fetch costs a fraction of the four hashes behind each noise2D
- * value.
+ * Dry asphalt under a strong sun: bleached to a pale grey in the side streets and on the parking lots, still dark on the
+ * highways, which are resurfaced now and then. Along the main roads the tyres keep the same tracks darker and smoother
+ * than the rest, and oil drips between them. Wind blows sand off the bare plots over everything: a thin film that gathers
+ * along the kerbs. Few repairs: a utility-cut patch here and there, now and then a manhole cover, thin cracks where the
+ * sun has made the binder brittle. Where the lanes, the kerbs and the highways are comes from a small texture baked from
+ * the map (ground-maps.js); all noise comes from the noise table: the roadway covers most of the screen, and a texture
+ * fetch costs a fraction of the four hashes behind each noise2D value. What is finer than a pixel is skipped.
+ * The stones' relief (ASPHALT_RELIEF) shades through `bumpNormal` where the pixel resolves it; where it is finer than the
+ * pixel its slopes widen the specular lobe instead.
  * Lane markings are separate geometry built from the road network (js/road-paint.js).
  */
 function createRoadSurfaceMaterial() {
-  const mat = new THREE.MeshPhysicalNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.65
-  });
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.88 });
 
-  // Albedos: weathered asphalt between its dark binder & its exposed stone (9% on average), utility-cut patches either
-  // fresh blacktop or old & greyer, black tar sealant; cast iron (bare & polished: its specular colour as a metal) and
-  // the grime packed around its pattern
-  const cAsphaltDark = color(0x3e4043);
-  const cAsphaltLight = color(0x6a6c70);
-  const cOldPatch = color(0x77787a);
-  const cFreshPatch = color(0x3b3c3f);
-  const cSealant = color(0x343537);
-  const cIron = color(0x7a7875);
-  const cGrime = color(0x3b3631);
+  const cNew = color(0x3e3f41); // the binder still black
+  const cBleached = color(0x84827e); // oxidised, the stones showing through
+  const cPatch = color(0x55565a);
+  const cSealant = color(0x3a3a3b);
+  const cIron = color(0x55504a);
+  const cSand = color(0xbcae97);
 
-  // World size of a pixel (the long axis of its footprint), and its footprint along x & z
-  const pixelSize = length(fwidth(positionWorld.xz));
-  const footprint = fwidth(positionWorld.xz);
-  // Utility-cut patches & potholes, and the cracks, shared by every channel below (see roadWear, roadCracks)
-  const pCell = patchCell(positionWorld.xz);
-  const patchA = tableCell(pCell), patchB = tableCell(pCell.add(vec2(101.0, 37.0)));
-  const worn = roadWorn(positionWorld.xz);
-  const wear = roadWear(positionWorld.xz, pixelSize, patchA, patchB, worn);
-  const patchDist = wear.x;
-  const pothole = wear.y;
-  const hasPatch = wear.z;
-  const patchCover = smoothstep(pixelSize, pixelSize.negate(), patchDist).mul(hasPatch);
-  // The tar sealing the saw-cut edge of each patch, a few centimetres wide
-  const sealWidth = max(float(0.022), pixelSize.mul(0.75));
-  const patchSeal = float(1.0).sub(smoothstep(sealWidth, sealWidth.add(pixelSize), abs(patchDist))).mul(float(0.022).div(sealWidth)).mul(hasPatch);
-  // Fresh patches are darker & tighter than the roadway, old ones paler & greyer
-  const patchFresh = step(0.55, patchB.x);
-  // Cracks & tar snakes, none in the (newer) patches
-  const cracks = roadCracks(positionWorld.xz, footprint, worn).mul(float(1.0).sub(patchCover));
-  const crack = cracks.x;
-  const tarSnake = cracks.y;
-  // Exposed light stone chips in the worn surface: one candidate stone per 2.4 cm cell of a lattice turned off the
-  // street grid, jittered in its cell, two in five showing, each its own size, elongation, heading & shade (8-14 mm
-  // across); they settle to their average where they shrink to a pixel
-  const chipCell = 0.024;
-  const chips = Fn(() => {
-    const px = float(pixelSize).toVar();
-    return fadedDetail(px.lessThan(0.012), 0.036, () => {
-      const wxz = positionWorld.xz;
-      const q = vec2(wxz.x.mul(0.8).sub(wxz.y.mul(0.6)), wxz.x.mul(0.6).add(wxz.y.mul(0.8))).div(chipCell);
-      const cell = floor(q).toVar();
-      const ca = tableCell(cell), cb = tableCell(cell.add(vec2(127.0, 61.0)));
-      const v = fract(q).sub(ca.xy.mul(0.4).add(0.3)).toVar();
-      const shape = ca.z.toVar();
-      const heading = shape.mul(Math.PI * 7.0);
-      const dir = vec2(cos(heading), sin(heading));
-      const along = dot(v, dir);
-      const across = dot(v, vec2(dir.y, dir.x.mul(-1.0)));
-      const radius = ca.w.mul(0.13).add(0.17);
-      const d = length(vec2(along, across.mul(shape.mul(0.6).add(1.0)))).sub(radius);
-      const aa = px.div(chipCell);
-      const stone = smoothstep(aa.mul(0.5), aa.mul(-0.5), d).mul(step(0.6, cb.x));
-      const tone = cb.y.mul(0.6).add(0.4);
-      return mix(float(0.036), stone.mul(tone), smoothstep(0.012, 0.006, px));
-    });
-  })();
-  // Oil & coolant drips from parked & idling cars: ragged dark blots a hand or two across, one 2.5 m cell in three
-  const oilDrip = Fn(() => {
-    const px = float(pixelSize).toVar();
-    const oilCell = floor(positionWorld.xz.div(2.5)).toVar();
-    const oil = tableCell(oilCell.add(vec2(17.0, 233.0))).toVar();
-    return fadedDetail(oil.x.greaterThanEqual(0.66), 0.0, () => {
-      const oilCentre = oilCell.add(oil.yz.mul(0.6).add(0.2)).mul(2.5);
-      const oilDist = length(positionWorld.xz.sub(oilCentre)).mul(tableNoise(positionWorld.xz.mul(5.0)).z.sub(0.5).mul(0.8).add(1.0));
-      const oilRadius = oil.w.mul(0.25).add(0.1);
-      return smoothstep(oilRadius.add(px), oilRadius.mul(0.3), oilDist).mul(fract(oil.x.mul(5.37)).mul(0.6).add(0.4));
-    });
-  })();
+  const xz = positionWorld.xz;
+  const footprint = fwidth(xz);
+  const pixelSize = length(footprint); // the long axis of the pixel's footprint
+  const street = streetFrame(xz);
+  const here = texture(roadMaps.node, mapUV(roadMaps.place, xz));
+  const kerb = fromByte(here.w, KERB);
+  // Parking lots and drives lie on the blocks, a kerb above the streets. What is higher is a raised road: like the others
+  // up its ramp; from where another road may pass below it, whose lanes the map may hold, that of a highway without tracks
+  const above = positionWorld.y;
+  const lot = step(0.2, above).mul(step(above, 0.26)).mul(step(kerb, 0.0));
+  const deck = smoothstep(3.0, 4.5, above);
+  const newness = mix(here.z.mul(float(1.0).sub(lot)), float(0.8), deck);
+  const lane = fromByte(here.x, LANES);
+  const tracks = here.y.mul(float(1.0).sub(lot)).mul(float(1.0).sub(deck));
+  // Slow changes over tens of metres (the paving of another year, dust), and over a stride or so
+  const broad = tableNoise(xz.mul(0.041).add(71.0));
+  const mottle = tableNoise(xz.mul(0.62).add(41.0));
 
-  // Cast-iron manhole covers (ConEd & DEP sewer), one 14 m cell in three: a 66 cm cover seated in a steel frame ring,
-  // with a raised pattern (a waffle of square bosses, or concentric rings & spokes) inside a plain rim, and two pick
-  // holes. Tyres polish the raised faces & the frame to bare iron; grime packs the recesses.
-  // x = coverage of cover & frame, y = bare polished iron (settling to its share where the pattern shrinks below a
-  // pixel), z = relief (m) relative to the cover's face
-  const mhCell = floor(positionWorld.xz.div(14.0));
-  const mh = tableCell(mhCell.add(vec2(71.0, 149.0)));
-  const mhCentre = mhCell.add(mh.xy.mul(0.6).add(0.2)).mul(14.0);
-  const mhOffset = positionWorld.xz.sub(mhCentre);
-  const mhDist = length(mhOffset);
-  const manhole = Fn(() => {
+  // One 13 m cell in eight has a utility-cut patch (x: metres to its edge, negative inside), one in seven a manhole
+  // cover (y: how much of the pixel it covers, z: its pattern)
+  const repairs = Fn(() => {
     const px = float(pixelSize).toVar();
-    const r = float(mhDist).toVar();
-    const out = vec3(0.0).toVar();
-    If(mh.z.greaterThanEqual(0.66).and(r.lessThan(px.add(0.4))), () => {
-      const aa = max(px, float(0.002));
-      const inside = smoothstep(aa.mul(0.5).add(0.4), aa.mul(-0.5).add(0.4), r);
-      const frame = smoothstep(0.33, aa.add(0.33), r);
-      const rim = smoothstep(0.285, aa.add(0.285), r);
-      const seam = float(1.0).sub(smoothstep(0.004, aa.add(0.004), abs(r.sub(0.33))));
-      // The pattern in the cover's own frame, turned at random
-      const turn = mh.w.mul(Math.PI * 2.0);
-      const c = cos(turn), s = sin(turn);
-      const q = vec2(mhOffset.x.mul(c).sub(mhOffset.y.mul(s)), mhOffset.x.mul(s).add(mhOffset.y.mul(c))).toVar();
-      const edge = aa.div(0.05).mul(0.5);
-      const boss = abs(fract(q.div(0.05)).sub(0.5));
-      const waffle = smoothstep(edge.add(0.32), float(0.32).sub(edge), max(boss.x, boss.y));
-      const ringEdge = aa.div(0.045).mul(0.5);
-      const ring = smoothstep(ringEdge.add(0.28), float(0.28).sub(ringEdge), abs(fract(r.div(0.045)).sub(0.5)));
-      const spokeAngle = fract(atan(q.y, q.x).mul(12.0 / (Math.PI * 2.0)));
-      const spokeDist = float(0.5).sub(abs(spokeAngle.sub(0.5))).mul(r).mul(Math.PI * 2.0 / 12.0);
-      const spoke = smoothstep(aa.mul(0.5).add(0.008), aa.mul(-0.5).add(0.008), spokeDist);
-      const rings = max(ring, spoke.mul(step(0.06, r)));
-      const pattern = mix(waffle, rings, step(0.5, fract(mh.w.mul(13.7))));
-      const raised = mix(float(0.5), pattern, smoothstep(0.02, 0.008, px));
-      const pick = float(1.0).sub(smoothstep(0.012, aa.add(0.012), min(length(q.sub(vec2(0.24, 0.0))), length(q.add(vec2(0.24, 0.0))))));
-      const polished = max(raised, max(rim, frame.mul(0.85))).mul(float(1.0).sub(seam)).mul(float(1.0).sub(pick));
-      const relief = polished.mul(0.004).sub(seam.mul(0.008)).sub(pick.mul(0.012));
-      out.assign(vec3(inside, polished, relief));
+    const cell = floor(street.div(13.0)).toVar();
+    const dice = tableCell(cell).toVar();
+    const out = vec3(10.0, 0.0, 0.0).toVar();
+    If(dice.x.greaterThan(0.86), () => {
+      const centre = cell.add(0.5).add(dice.yz.sub(0.5).mul(0.35)).mul(13.0);
+      const long = dice.w.mul(2.6).add(0.7);
+      const narrow = fract(dice.w.mul(7.31)).mul(1.1).add(0.35);
+      const half = mix(vec2(narrow, long), vec2(long, narrow), step(0.5, fract(dice.w.mul(3.17))));
+      const q = abs(street.sub(centre)).sub(half);
+      out.x.assign(max(q.x, q.y));
+    }).ElseIf(dice.x.lessThan(0.14), () => {
+      const q = street.sub(cell.add(dice.yz.mul(0.6).add(0.2)).mul(13.0)).toVar();
+      const r = length(q).toVar();
+      const boss = abs(fract(q.div(0.06)).sub(0.5));
+      const pattern = smoothstep(0.42, 0.3, max(boss.x, boss.y)).mul(step(r, 0.3));
+      out.y.assign(smoothstep(px.add(0.36), float(0.36).sub(px.mul(0.25)), r));
+      out.z.assign(mix(pattern, float(0.5), smoothstep(0.008, 0.02, px)).mul(float(1.0).sub(smoothstep(0.012, px.add(0.012), abs(r.sub(0.32))))));
     });
     return out;
   })();
-  const isManhole = manhole.x;
-  const mhPolish = manhole.y;
+  const patchCover = smoothstep(pixelSize, pixelSize.negate(), repairs.x);
+  const cover = repairs.y;
 
-  // Puddle field & wetness masks shared by every channel below (each node is generated once per fragment); potholes
-  // hold water first
-  const puddleField = roadPuddleField(positionWorld.x, positionWorld.z).add(pothole.mul(0.45));
-  const wet = roadWetMasks(puddleField);
-  const damp = wet.x;
-  const puddle = wet.y;
-  const film = wet.z;
-  const viewDir = normalize(cameraPosition.sub(positionWorld));
-  const waterFresnel = pow(float(1.0).sub(clamp(viewDir.y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
+  // Cracks across the carriageway & along it, thinned out where the asphalt is new and gone in the patches
+  const cracks = Fn(() => {
+    const foot = vec2(fwidth(street)).toVar();
+    const out = vec2(0.0).toVar();
+    If(min(foot.x, foot.y).lessThan(0.2), () => {
+      out.assign(max(
+        crackFamily(street.y, street.x, foot.y, foot.x, 6.5, 11.0),
+        crackFamily(street.x, street.y, foot.x, foot.y, 7.5, 151.0)
+      ));
+    });
+    return out;
+  })().mul(float(1.0).sub(patchCover)).mul(float(1.0).sub(newness)).mul(float(1.0).sub(cover));
+  const crack = cracks.x;
+  const tarSnake = cracks.y;
+
+  // Drips of oil from parked & queueing cars: ragged dark blots a hand or two across
+  const oil = Fn(() => {
+    const px = float(pixelSize).toVar();
+    const cell = floor(xz.div(2.5)).toVar();
+    const dice = tableCell(cell.add(vec2(17.0, 233.0))).toVar();
+    return fadedDetail(dice.x.greaterThan(0.72).and(px.lessThan(0.3)), 0.0, () => {
+      const ragged = tableNoise(xz.mul(5.0)).z.sub(0.5).mul(0.8).add(1.0);
+      const dist = length(xz.sub(cell.add(dice.yz.mul(0.6).add(0.2)).mul(2.5))).mul(ragged);
+      const radius = dice.w.mul(0.22).add(0.08);
+      return smoothstep(radius.add(px), radius.mul(0.3), dist).mul(smoothstep(0.35, 0.7, broad.w)).mul(smoothstep(0.3, 0.1, px));
+    });
+  })();
+
+  // Two dark tracks 1.6 m apart in every lane, and the thin dark line of drips between them
+  const across = fract(lane).sub(0.5).mul(3.5);
+  const aa = fwidth(lane).mul(1.75);
+  const wheels = smoothstep(aa.add(0.42), 0.08, abs(abs(across).sub(0.82))).mul(tracks);
+  const drips = smoothstep(aa.add(0.35), 0.0, abs(across)).mul(tracks);
+
+  // Sand along the kerbs: a ragged band that peters out over a metre or two, wider in the quiet streets, and a film
+  // over everything there
+  const reach = mix(float(1.15), float(0.5), tracks).mul(broad.y.add(0.1));
+  const ragged = mottle.x.sub(0.5).mul(0.7).add(tableNoise(xz.mul(3.7)).w.sub(0.5).mul(0.5));
+  const drift = smoothstep(reach, reach.mul(0.15), kerb.add(ragged)).mul(step(-1.9, kerb)).mul(step(above, 0.1)); // (none on the lots, nor on a deck from the kerbs below it)
+  const film = smoothstep(0.35, 0.8, broad.z.mul(0.7).add(mottle.y.mul(0.3))).mul(mix(float(0.3), float(0.1), max(tracks, newness)));
+  const dust = max(drift.mul(float(0.62).sub(tracks.mul(0.2))), film);
 
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-    const camDist = length(positionWorld.sub(cameraPosition)).toVar();
-    const detail = smoothstep(240.0, 22.0, camDist).toVar();
+    // The grain of the aggregate in two octaves, filtered like a texture (tableNoiseFiltered) so that it reaches far down
+    // the street, on lattices turned off the world's axes & off each other so that it reads as an even speckle
+    const gx = vec2(xz.dFdx()).toVar();
+    const gy = vec2(xz.dFdy()).toVar();
+    const coarse = (v) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8))).mul(21.0);
+    const fine = (v) => vec2(v.x.mul(0.93).add(v.y.mul(0.37)), v.y.mul(0.93).sub(v.x.mul(0.37))).mul(52.0);
+    const grain = tableNoiseFiltered(coarse(xz), coarse(gx), coarse(gy)).x.sub(0.5).mul(0.55)
+      .add(tableNoiseFiltered(fine(xz).add(17.0), fine(gx), fine(gy)).z.sub(0.5));
 
-    // Asphalt is even at the scale of metres; its texture is the grain of the aggregate, filtered like a texture
-    // (tableNoiseFiltered) so that it reaches far down the street. Two-scale aggregate grit, faint patchwork pours &
-    // mottling, and oily wear stains (the grit in two octaves on lattices turned off the street grid & off each other,
-    // so that it reads as an even speckle rather than as the lattice's blocks)
-    const gx = vec2(positionWorld.xz.dFdx()).toVar();
-    const gy = vec2(positionWorld.xz.dFdy()).toVar();
-    const grit = (v) => vec2(v.x.mul(0.8).sub(v.y.mul(0.6)), v.x.mul(0.6).add(v.y.mul(0.8))).mul(14.0);
-    const fineGrit = (v) => vec2(v.x.mul(0.93).add(v.y.mul(0.37)), v.y.mul(0.93).sub(v.x.mul(0.37))).mul(33.0);
-    const microAggregate = tableNoiseFiltered(grit(positionWorld.xz), grit(gx), grit(gy)).x
-      .add(tableNoiseFiltered(fineGrit(positionWorld.xz).add(17.0), fineGrit(gx), fineGrit(gy)).z.sub(0.5));
-    const fineGrain = tableNoiseFiltered(positionWorld.xz.mul(3.2), gx.mul(3.2), gy.mul(3.2)).y;
-    const patchNoise = tableNoise(vec2(wx.mul(0.18), wz.mul(0.18))).z;
-    const oilyStain = fadedDetail(camDist.lessThan(240.0), 0.0, () =>
-      smoothstep(0.58, 0.84, tableNoise(vec2(wx.mul(0.42), wz.mul(0.42))).w).mul(detail));
-    // Binder-rich (dark) & ravelled, aggregate-exposed (pale) mottling a stride or so across
-    const mottle = tableNoise(vec2(wx.mul(0.9), wz.mul(0.9)).add(41.0)).x.mul(0.65).add(tableNoise(vec2(wx.mul(2.3), wz.mul(2.3)).add(7.0)).y.mul(0.35));
-
-    const baseAsphalt = mix(
-      cAsphaltDark,
-      cAsphaltLight,
-      microAggregate.sub(0.5).mul(0.3).add(fineGrain.sub(0.5).mul(0.16)).add(patchNoise.sub(0.5).mul(0.08))
-        .add(smoothstep(0.3, 0.7, mottle).sub(0.5).mul(0.08)).add(0.45)
-    )
-      .mul(float(1.0).sub(oilyStain.mul(0.18)));
-
-    // Utility-cut patches with their tar-sealed edges, stone chips, tar snakes, oil drips, cracks & potholes
-    const patchCol = mix(mix(baseAsphalt, cOldPatch, 0.45).mul(1.08), cFreshPatch, patchFresh);
-    const repaired = mix(baseAsphalt, patchCol, patchCover)
-      .mul(float(1.0).sub(patchSeal.mul(0.5)))
-      .add(chips.mul(0.065).mul(float(1.0).sub(patchCover.mul(patchFresh))).mul(float(1.0).sub(max(tarSnake, crack))))
-      .mul(float(1.0).sub(oilDrip.mul(0.45)))
-      .mul(float(1.0).sub(pothole.mul(0.4)));
-    // Sealant over its cracks; an open crack is a shadowed slot, dark but for the sky it lets in
-    const sealedCracked = mix(repaired, cSealant, tarSnake).mul(float(1.0).sub(crack.mul(0.75)));
-
-    // Water filling the pores darkens the surface: damp stains & pools most, the overall wet film a little
-    const wetDarkening = mix(mix(float(1.0), float(0.72), damp), float(0.6), puddle).mul(mix(float(1.0), float(0.8), film));
-    return mix(sealedCracked, mix(cGrime, cIron, mhPolish), isManhole).mul(wetDarkening);
+    const age = float(0.86).sub(newness.mul(0.72)).add(lot.mul(0.16))
+      .add(broad.x.sub(0.5).mul(0.24)).add(mottle.z.sub(0.5).mul(0.12)).add(grain.mul(float(0.3).sub(newness.mul(0.12))))
+      .sub(wheels.mul(0.13)).sub(drips.mul(0.08));
+    const asphalt = mix(cNew, cBleached, clamp(age, 0.0, 1.25));
+    const patched = mix(asphalt, cPatch.mul(grain.mul(0.3).add(1.0)), patchCover.mul(0.75));
+    const worn = mix(patched, cSealant, tarSnake).mul(float(1.0).sub(crack.mul(0.7))).mul(float(1.0).sub(oil.mul(0.4)));
+    const ironed = mix(worn, cIron.mul(repairs.z.mul(0.9).add(0.45)), cover);
+    return mix(ironed, cSand.mul(grain.mul(0.16).add(1.0)), dust);
   })();
 
   mat.roughnessNode = Fn(() => {
-    // The micro roughness of the stones' traffic-polished faces & of the binder (rougher where the binder has
-    // oxidised & ravelled), widened by the slope variance of the relief too fine for the pixel: GGX alpha^2 grows by
-    // twice the per-axis slope variance of each octave the pixel cannot resolve (it shades through the bump where it can)
+    // The stones' faces, widened by the slope variance of the relief too fine for the pixel: GGX alpha^2 grows by twice
+    // the per-axis slope variance of each octave the pixel cannot resolve (it shades through the bump where it can)
     const foot = vec2(footprint).toVar();
     let unresolved = float(0.0);
     for (let i = 0; i < ASPHALT_RELIEF.length; i++) {
       const slope = 0.384 * ASPHALT_RELIEF[i].a * ASPHALT_RELIEF[i].f;
       unresolved = unresolved.add(asphaltReliefUnresolved(i, foot).mul(2.0 * slope * slope));
     }
-    const micro = float(0.58).add(worn.mul(0.06)).add(tableNoise(positionWorld.xz.mul(0.7).add(5.0)).w.sub(0.5).mul(0.1));
+    const micro = float(0.72).sub(wheels.mul(0.1)).sub(newness.mul(0.05));
     const asphalt = sqrt(sqrt(pow(micro, 4.0).add(unresolved)));
-    // Tar sealant is a smooth film of bitumen, oil satin, fresh patches a little tighter, potholes & cracks rougher.
-    // Bare iron is polished by the traffic, the grime around it rough.
-    const dry = mix(asphalt, float(0.45), max(patchSeal, tarSnake))
-      .sub(oilDrip.mul(0.15))
-      .sub(patchCover.mul(patchFresh).mul(0.06))
-      .add(pothole.mul(0.1))
-      .add(crack.mul(0.1));
-    const road = mix(dry, mix(float(0.88), float(0.56), mhPolish), isManhole);
-    // The wet film only takes the edge off the asphalt's mattness (a soft sheen, too rough for SSR); real gloss is kept
-    // for the damp stains and the standing water
-    const filmed = mix(road, float(0.68), film.mul(0.7));
-    const wetRough = mix(filmed, float(0.4), damp.mul(0.85));
-    return mix(wetRough, float(0.1), puddle);
+    const road = asphalt.sub(oil.mul(0.2)).sub(tarSnake.mul(0.2)).sub(cover.mul(0.2));
+    return mix(road, float(0.96), dust);
   })();
 
-  // Bare iron is a metal. Water's Fresnel (F0 = 0.02): weights SSR & trades diffuse for reflection in pools (fully),
-  // damp stains (partly) and the wet film (barely)
-  const waterMetal = clamp(waterFresnel.mul(1.6), 0.0, 0.85).mul(max(puddle, max(damp.mul(0.35), film.mul(0.15))));
-  mat.metalnessNode = mix(waterMetal, mhPolish, isManhole.mul(float(1.0).sub(puddle)));
-
-  // Rough diffuse (EON): the pores & stone flanks between the stones shadow & mask each other; tar sealant is
-  // smoother, and water filling the texture levels it
-  mat.diffuseRoughnessNode = float(0.4).mul(float(1.0).sub(tarSnake.mul(0.6)))
-    .mul(float(1.0).sub(max(puddle, max(damp.mul(0.8), film.mul(0.5)))));
-
-  // Relief via bumpNormal (from CityGenerator.js): a gentle swell & sag of the paving, shallow ruts & ripples, the
-  // megatexture & the stones (ASPHALT_RELIEF, filtered for the pixel: where it cannot resolve them they flatten here
-  // and roughen the specular instead; a film of water partly fills them), stone chips, crack grooves, raised patches
-  // with their tar seals, tar-snake beads, pothole bowls and the manhole covers' frames, patterns, seams & pick holes.
-  // Steps ramp over >= 2 px so no edge sparkles. Flattens to mirror-smooth 0.0 inside standing rainwater puddles so SSR
-  // reflections stay crisp!
+  // Relief via bumpNormal: the stones (filtered for the pixel; dust fills them), crack grooves and the step at a patch
   mat.normalNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
     const px = float(pixelSize).toVar();
-    const coarseFade = smoothstep(0.12, 0.035, px).toVar();
-    const midFade = smoothstep(0.035, 0.012, px).toVar();
-    const ramp = max(float(0.012), px.mul(2.0));
-    const gx = vec2(positionWorld.xz.dFdx()).toVar();
-    const gy = vec2(positionWorld.xz.dFdy()).toVar();
-
-    const swell = tableNoiseFine(vec2(wx.mul(0.55), wz.mul(0.55)).add(23.0)).x.sub(0.5).mul(0.02)
-      .add(tableNoiseFine(vec2(wx.mul(1.9), wz.mul(1.9))).y.sub(0.5).mul(0.005));
-    const ripples = fadedDetail(px.lessThan(0.3), 0.0, () =>
-      tableNoiseFine(vec2(wx.mul(3.6), wz.mul(3.6)).add(61.0)).z.sub(0.5).mul(0.004).mul(smoothstep(0.3, 0.1, px)));
+    const gx = vec2(xz.dFdx()).toVar();
+    const gy = vec2(xz.dFdy()).toVar();
     const foot = vec2(footprint).toVar();
-    let relief = float(0.0);
-    for (let i = 0; i < ASPHALT_RELIEF.length; i++) {
-      relief = relief.add(asphaltReliefOctave(i, positionWorld.xz, gx, gy).mul(asphaltReliefResolved(i, foot)));
-    }
-    const chipRelief = chips.mul(0.0015).mul(midFade);
-    const snakeBead = tarSnake.mul(0.0018);
-    const crackGroove = crack.mul(0.003).mul(smoothstep(0.03, 0.006, px));
-    const patchStep = smoothstep(ramp, ramp.negate(), patchDist).mul(hasPatch).mul(0.004);
-    const sealBead = float(1.0).sub(smoothstep(0.0, max(float(0.03), ramp), abs(patchDist))).mul(hasPatch).mul(0.0015);
-    const bowl = pothole.mul(0.03);
-    // The cover sits a few millimetres below the asphalt in its frame
-    const manholeRelief = manhole.z.sub(0.004).mul(coarseFade);
-
-    const height = swell.add(ripples).add(relief.mul(float(1.0).sub(film.mul(0.5)))).add(chipRelief).add(snakeBead)
-      .sub(crackGroove).add(patchStep).add(sealBead).sub(bowl);
-    return bumpNormal(mix(height, manholeRelief, isManhole).mul(float(1.0).sub(puddle)));
-  })();
-
-  mat.emissiveNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-
-    const roadFresnel = pow(clamp(float(1.0).sub(abs(viewDir.y)), 0.0, 1.0), 2.3);
-
-    const skyMirror = mix(cityUniforms.uSkyHorizonColor, cityUniforms.uSkyTopColor, 0.40).mul(0.10).toVar();
-
-    // Neon tint only within reach of Times Square
-    const tsDist = clamp(float(1.0).sub(length(vec2(wx.add(212.0), wz.add(45.0))).div(145.0)), 0.0, 1.0).toVar();
-    const reflectCol = vec3(skyMirror).toVar();
-    If(tsDist.greaterThan(0.0), () => {
-      const neonPatch = tableNoise(vec2(wx.mul(0.15), wz.mul(0.15))).x;
-      const neonCol = mix(color(0xff2a85), color(0x2ad4ff), neonPatch).mul(0.32);
-      reflectCol.assign(mix(skyMirror, neonCol, tsDist.mul(0.65)));
+    const stones = fadedDetail(min(foot.x, foot.y).lessThan(ASPHALT_RELIEF_GONE), 0.0, () => {
+      let relief = float(0.0);
+      for (let i = 0; i < ASPHALT_RELIEF.length; i++) {
+        relief = relief.add(asphaltReliefOctave(i, xz, gx, gy).mul(asphaltReliefResolved(i, foot)));
+      }
+      return relief;
     });
-
-    return reflectCol.mul(max(puddle, film.mul(0.35))).mul(roadFresnel).mul(cityUniforms.uInteriorGlow).mul(0.07);
+    const ramp = max(float(0.012), px.mul(2.0));
+    const height = stones.mul(float(1.0).sub(max(dust.mul(0.6), cover)))
+      .sub(crack.mul(0.003).mul(smoothstep(0.03, 0.006, px)))
+      .add(smoothstep(ramp, ramp.negate(), repairs.x).mul(0.004));
+    return bumpNormal(height);
   })();
 
   return mat;
@@ -2458,7 +1123,7 @@ function createRoadSurfaceMaterial() {
  * Road markings built from the road network (js/road-paint.js): vertex-coloured strips whose `paint` attribute
  * holds (metres along the strip, pattern period, duty cycle) and `side` the offset from the strip's centre line.
  * Strips thinner than ~1.5 px are widened on screen and faded to match (phone-wire AA) and dashes are box-filtered,
- * so distant markings fade out smoothly instead of breaking up and flickering. Worn, and dark & glossy in puddles.
+ * so distant markings fade out smoothly instead of breaking up and flickering. Worn.
  */
 let _roadPaintMaterial = null;
 
@@ -2470,15 +1135,15 @@ function createRoadPaintMaterial() {
     depthWrite: false,
     metalness: 0.0
   });
-  mat.mrtNode = _transparentEffectMRT; // SSR keeps seeing the asphalt (and its puddles) underneath
+  mat.mrtNode = _transparentEffectMRT; // the passes behind the picture keep seeing the asphalt underneath
 
   const paint = attribute('paint', 'vec3');
-  const side = attribute('side', 'vec2');
-  const sideOffset = vec3(side.x, 0.0, side.y);
+  const sideOffset = attribute('side', 'vec3');
 
   // How much to widen the strip so it is at least 1.5 px wide on screen (1 when it already is)
   const widen = Fn(() => {
-    const toClip = (p) => cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(p, 1.0)));
+    const lift = vec3(0.0, terrainLift(positionGeometry.xz).sub(cameraLift), 0.0); // (as in js/terrain.js)
+    const toClip = (p) => cameraProjectionMatrix.mul(cameraViewMatrix.mul(vec4(p.sub(cameraPosition).add(lift), 0.0)).add(vec4(0.0, 0.0, 0.0, 1.0)));
     const edge = toClip(positionGeometry).toVar();
     const centre = toClip(positionGeometry.sub(sideOffset)).toVar();
     const halfWidthPx = length(edge.xy.div(edge.w).sub(centre.xy.div(centre.w)).mul(screenSize).mul(0.5));
@@ -2490,14 +1155,17 @@ function createRoadPaintMaterial() {
   // Exact box filter of the dashes (on for `duty` of each period) over the pixel footprint
   const t = paint.x.div(paint.y);
   const footprint = max(fwidth(t), 0.0001);
-  const duty = paint.z;
+  // A duty of 2 and more: the gaps are painted too, in black (kerb-paint.js)
+  const twoColored = step(1.5, paint.z);
+  const duty = paint.z.sub(twoColored.mul(2.0));
   const onSoFar = (x) => floor(x).mul(duty).add(clamp(fract(x).sub(float(1.0).sub(duty).mul(0.5)), 0.0, duty));
   const dashes = onSoFar(t.add(footprint.mul(0.5))).sub(onSoFar(t.sub(footprint.mul(0.5)))).div(footprint);
 
   const xz = positionWorld.xz;
   const camDist = length(positionWorld.sub(cameraPosition));
   const detail = smoothstep(70.0, 15.0, camDist);
-  const distFade = smoothstep(1650.0, 1300.0, camDist);
+  // (an evenly grey kerb long before that)
+  const distFade = smoothstep(mix(float(1650.0), float(560.0), twoColored), mix(float(1300.0), float(380.0), twoColored), camDist);
   const wear = Fn(() => {
     const w = float(0.5).toVar();
     If(detail.greaterThan(0.001), () => {
@@ -2505,19 +1173,11 @@ function createRoadPaintMaterial() {
     });
     return w;
   })();
-  mat.opacityNode = dashes.mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade);
+  mat.opacityNode = mix(dashes, float(1.0), twoColored).mul(varying(float(1.0).div(widen))).mul(smoothstep(0.1, 0.6, wear).mul(0.4).add(0.55)).mul(distFade);
 
-  // Standing-water puddle mask is zero when uRoadWetness <= 0.1 (e.g. midday); evaluate once and share across channels
-  const puddle = Fn(() => {
-    const p = float(0.0).toVar();
-    If(cityUniforms.uRoadWetness.greaterThan(0.1), () => {
-      p.assign(roadWetMasks(roadPuddleField(positionWorld.x, positionWorld.z)).y);
-    });
-    return p;
-  })();
-  const film = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness);
-  mat.colorNode = vec3(mix(float(1.0), float(0.72), puddle).mul(mix(float(1.0), float(0.86), film)));
-  mat.roughnessNode = mix(mix(float(0.62), float(0.42), film), float(0.2), puddle);
+  // The dark stones between the white ones of a painted kerb
+  mat.colorNode = vec3(mix(float(1.0), mix(float(0.035), float(1.0), dashes), twoColored));
+  mat.roughnessNode = float(0.7);
   mat.aoNode = canyonSkyAONode();
 
   _roadPaintMaterial = mat;
@@ -2525,550 +1185,112 @@ function createRoadPaintMaterial() {
 }
 
 /**
- * NYC Concrete Sidewalk Flags: 5 ft squares with filter-width anti-aliased 6 mm tooled joints (rounded `bumpNormal`
- * grooves, trowelled margins & joint grime), per-flag tone, paler replacement flags, slightly heaved flags, hairline
- * cracks, flattened chewing gum, weathering stains & Post-Rain Damp Patches
- * that follow cityUniforms.uRoadWetness like the roadway (better drained: fewer, smaller pools)
- * (Ported from SidewalkGenerator.js)
+ * Pavements: interlocking concrete blocks of 10 x 20 cm in pinkish red and grey, or pale tiles, laid square to the
+ * block's longest kerb. uv = metres along that kerb and across it, u shifted by the paving's kind times PAVING_SHIFT:
+ * - 0: herringbone in faded pinkish red, 1: herringbone in grey and sand, 2: basket weave, red with grey bands
+ * - 3: pale stone tiles of 40 cm with a darker band every few metres (the corniche, the towers, squares)
+ * Rows of blocks a pixel can't resolve settle to their mean. Dust fills the joints and lies in the corners.
  */
+const PAVING_SHIFT = 2048;
+const PAVING = { red: 0, grey: 1, basket: 2, tiles: 3 };
 function createSidewalkMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.88
-  });
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.86 });
 
-  const cConcreteA = color(0xa7a197);
-  const cConcreteB = color(0x8e887e);
-  const cGumOld = color(0x77756f);
-  const cGumNew = color(0x34332f);
+  const cRed = color(0xa4867d), cRedPale = color(0xb8a298);
+  const cGrey = color(0x9f9b94), cSandy = color(0xb8ab98);
+  const cTile = color(0xbfb7a9), cTileDark = color(0x968f85);
+  const cSand = color(0xc4b8a2);
 
-  // Damp patches & pools on the flags, shared by every channel below (own field; drains better than the roadway)
-  const swField = noise2D(vec2(positionWorld.x.mul(0.14).add(7.4), positionWorld.z.mul(0.14).sub(13.1))).mul(0.65)
-    .add(noise2D(vec2(positionWorld.x.mul(0.38), positionWorld.z.mul(0.38))).mul(0.35));
-  const swWet = roadWetMasks(swField, 0.06);
-  const swPuddle = swWet.y.mul(smoothstep(0.5, 0.9, normalWorldGeometry.y));
-  const swFresnel = pow(float(1.0).sub(clamp(normalize(cameraPosition.sub(positionWorld)).y, 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
+  const kind = floor(uv().x.div(PAVING_SHIFT).add(0.5));
+  const isKind = (k) => step(abs(kind.sub(k)), 0.5);
+  const tiles = isKind(PAVING.tiles), basket = isKind(PAVING.basket);
+  const p = vec2(uv().x.sub(kind.mul(PAVING_SHIFT)), uv().y);
   const pixelSize = length(fwidth(positionWorld.xz));
 
-  // 5 ft (1.524 m) flags poured in place: the flag, where in it (-0.5 .. 0.5) and how far to its tooled joints (m)
-  const FLAG = 1.524;
-  const wxz = positionWorld.xz;
-  const flagCoord = wxz.div(FLAG);
-  const flagId = floor(flagCoord);
-  const flagHash = hash2D(flagId);
-  const flagLocal = fract(flagCoord).sub(0.5);
-  const edgeDist = float(0.5).sub(max(abs(flagLocal.x), abs(flagLocal.y))).mul(FLAG);
-  // One flag in seven is a newer, paler replacement that hasn't collected the grime & gum of its neighbours yet
-  const replaced = step(0.86, flagHash);
-  // 6 mm tooled joints filled with dirt, the grime that collects either side of them and the smooth trowelled margin the
-  // jointing tool leaves beyond that (filter-width anti-aliased: each settles to its mean once below a pixel)
-  const gridBand = (halfWidth) => max(gridLine(positionWorld.x, FLAG, halfWidth), gridLine(positionWorld.z, FLAG, halfWidth));
-  const joints = gridBand(0.003);
-  const jointGrime = gridBand(0.018);
-  const tooledBand = gridBand(0.045).sub(jointGrime).max(0.0);
-
-  // Flattened chewing gum: a dark fresh blob here and there, grey ghosts of older ones, thickest on busy stretches.
-  // Only traced where blobs can show, and only the cells that have one
-  const gumCell = 0.32;
-  const gumCoord = wxz.div(gumCell);
-  const gumId = floor(gumCoord);
-  const gum = Fn(() => {
+  // The block under the pixel: x = metres to its nearest edge, yz = which one, w = 1 if it lies along the kerb
+  const laid = Fn(() => {
+    const q = p.div(0.1).toVar();
+    const cell = floor(q).toVar();
+    // Herringbone: along each row the cells repeat every four, two of a block lying down, two of upright ones
+    const turn = mod(cell.x.sub(cell.y), 4.0).toVar();
+    const lying = step(turn, 1.5);
+    const herringbone = cell.sub(vec2(step(0.5, turn).mul(lying), step(1.5, turn).sub(step(2.5, turn))));
+    // Basket weave: squares of two blocks side by side, turned from one to the next
+    const square = floor(q.div(2.0)).toVar();
+    const lyingPair = mod(square.x.add(square.y), 2.0);
+    const pair = mix(vec2(cell.x, square.y.mul(2.0)), vec2(square.x.mul(2.0), cell.y), lyingPair);
+    const along = mix(lying, lyingPair, basket);
+    const corner = mix(mix(herringbone, pair, basket), floor(q.div(4.0)).mul(4.0), tiles).toVar();
+    const size = mix(mix(vec2(1.0, 2.0), vec2(2.0, 1.0), along), vec2(4.0), tiles);
+    const inside = q.sub(corner);
+    const edge = min(min(inside.x, size.x.sub(inside.x)), min(inside.y, size.y.sub(inside.y)));
+    return vec4(edge.mul(0.1), corner, along);
+  })().toVar();
+  // Its joint, 4 mm and two chamfers wide, at least a pixel, fading to its share of the surface
+  const jointWidth = float(0.006);
+  const joint = Fn(() => {
     const px = float(pixelSize).toVar();
-    const notReplaced = float(1.0).sub(replaced.mul(0.8)).toVar();
-    const coord = vec2(gumCoord).toVar();
-    const id = vec2(gumId).toVar();
-    return fadedDetail(px.lessThan(0.04), 0.0, () => {
-      const gumDensity = smoothstep(0.3, 0.8, noise2D(wxz.mul(0.07).add(5.3))).mul(0.4).add(0.12).mul(notReplaced);
-      return fadedDetail(hash2D(id.add(vec2(7.7, 3.3))).greaterThanEqual(float(1.0).sub(gumDensity)), 0.0, () => {
-        const gumCentre = vec2(hash2D(id.add(vec2(11.3, 2.9))), hash2D(id.add(vec2(23.9, 17.4)))).mul(0.6).add(0.2);
-        const gumRadius = hash2D(id.add(vec2(4.1, 31.7))).mul(0.011).add(0.006);
-        const gumWobble = noise2D(coord.mul(9.0)).sub(0.5).mul(0.35).add(1.0);
-        const gumDist = length(fract(coord).sub(gumCentre)).mul(gumCell).mul(gumWobble);
-        const gumAA = max(px, 0.001);
-        return smoothstep(gumRadius.add(gumAA), gumRadius.sub(gumAA.mul(0.5)), gumDist).mul(smoothstep(0.04, 0.015, px));
-      });
-    });
+    const wide = max(jointWidth, px.mul(0.5)).toVar();
+    return smoothstep(wide.add(px.mul(0.5)), wide.mul(0.5), laid.x).mul(jointWidth.div(wide)).mul(smoothstep(0.12, 0.04, px));
   })();
-  const gumAge = hash2D(gumId.add(vec2(19.1, 0.7)));
+  const broad = tableNoise(positionWorld.xz.mul(0.057).add(29.0));
+  const mottle = tableNoise(positionWorld.xz.mul(0.73).add(11.0));
 
-  // Hairline settlement cracks across about one flag in eight, wandering a little
-  const crackAngle = hash2D(flagId.add(vec2(5.5, 1.3))).mul(Math.PI);
-  const crackOffset = hash2D(flagId.add(vec2(8.8, 6.2))).sub(0.5).mul(0.6);
-  const crackWander = noise2D(wxz.mul(7.0)).sub(0.5).mul(0.02).add(noise2D(wxz.mul(1.7).add(3.7)).sub(0.5).mul(0.07));
-  const crackDist = dot(flagLocal, vec2(cos(crackAngle), sin(crackAngle))).sub(crackOffset).mul(FLAG).add(crackWander);
-  const hasCrack = step(0.875, hash2D(flagId.add(vec2(41.7, 9.2)))).mul(float(1.0).sub(replaced));
-  const crack = lineAA(crackDist, 0.0012).mul(hasCrack).mul(smoothstep(0.004, 0.02, edgeDist));
-
+  // Sand, lawns and parking lots lie on it, a few millimetres higher. From the air, where the corners of triangles are drawn
+  // some millimetres off, it would show through them in patches: so it sinks by 0.1 m a km, which is less than a pixel
+  mat.positionNode = positionGeometry.sub(vec3(0.0, max(length(positionGeometry.sub(cameraPosition)).sub(80.0), 0.0).mul(0.0001), 0.0));
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
     const px = float(pixelSize).toVar();
-    const camDist = length(positionWorld.sub(cameraPosition)).toVar();
-    const detail = smoothstep(190.0, 16.0, camDist).toVar();
-
-    // Pour-to-pour tone, broad traffic-worn & weathered stains, and fine exposed aggregate
-    const tone = noise2D(vec2(wx.mul(0.48), wz.mul(0.48)));
-    const stainField = noise2D(vec2(wx.mul(0.8), wz.mul(0.8)).add(17.0)).mul(0.65).add(noise2D(vec2(wx.mul(2.6), wz.mul(2.6))).mul(0.35));
-    const stain = smoothstep(0.52, 0.86, stainField).mul(mix(float(0.24), float(0.08), replaced));
-    const grit = fadedDetail(px.lessThan(0.07).and(camDist.lessThan(190.0)), 0.0, () =>
-      noise2D(vec2(wx.mul(14.0), wz.mul(14.0))).sub(0.5).mul(0.07).mul(detail).mul(smoothstep(0.07, 0.02, px)));
-    // Cloudy trowel & curing mottling a hand or two across
-    const mottle = fadedDetail(px.lessThan(0.15), 0.0, () =>
-      noise2D(vec2(wx.mul(3.1), wz.mul(3.1)).add(41.0)).mul(0.6).add(noise2D(vec2(wx.mul(7.3), wz.mul(7.3))).mul(0.4))
-        .sub(0.5).mul(0.12).mul(smoothstep(0.15, 0.05, px)));
-    const aggregate = fadedDetail(px.lessThan(0.02), 0.0, () =>
-      noise2D(vec2(wx.mul(55.0), wz.mul(55.0))).sub(0.5).mul(0.08).mul(smoothstep(0.02, 0.006, px)));
-
-    const flagTone = flagHash.sub(0.5).mul(0.2).add(1.0).mul(mix(float(1.0), float(1.1), replaced));
-    const concrete = mix(cConcreteB, cConcreteA, tone)
-      .mul(flagTone)
-      .mul(float(1.0).sub(stain))
-      .mul(mottle.add(1.0))
-      .add(grit.add(aggregate).mul(0.6))
-      .mul(tooledBand.mul(0.06).add(1.0))
-      .mul(float(1.0).sub(jointGrime.mul(0.18)));
-
-    const withGum = mix(concrete, mix(cGumNew, cGumOld, gumAge), gum.mul(mix(float(0.9), float(0.45), gumAge)));
-    const withJoints = withGum.mul(float(1.0).sub(joints.mul(0.55).mul(detail))).mul(float(1.0).sub(crack.mul(0.45)));
-
-    // Post-rain damp patches, pools & the overall wet film darken the flags
-    return withJoints
-      .mul(mix(float(1.0), float(0.72), max(swWet.x, swPuddle)))
-      .mul(mix(float(1.0), float(0.8), swWet.z));
+    const dice = mix(vec4(0.5), tableCell(laid.yz.add(vec2(3.0, 91.0))), smoothstep(0.16, 0.05, px)).toVar();
+    // Rows of grey across the red ones, and of darker tiles along the pale ones
+    const band = filteredPulse(p.x.div(mix(float(4.8), float(6.0), tiles)), 0.0, mix(float(0.125), float(0.0667), tiles),
+      fwidth(p.x).div(5.0));
+    const red = mix(cRed, cRedPale, dice.x);
+    const grey = mix(cGrey, cSandy, dice.y.mul(0.8));
+    const blocks = mix(red, grey, max(isKind(PAVING.grey), basket.mul(band)));
+    const laidColor = mix(blocks, mix(cTile, cTileDark, band.mul(0.8)), tiles);
+    const tone = dice.z.sub(0.5).mul(0.16).add(broad.x.sub(0.5).mul(0.16)).add(mottle.x.sub(0.5).mul(0.1)).add(1.0);
+    const dirt = smoothstep(0.62, 0.85, mottle.y.mul(0.6).add(broad.y.mul(0.4))).mul(0.18);
+    const worn = laidColor.mul(tone).mul(float(1.0).sub(dirt));
+    const dust = smoothstep(0.35, 0.75, broad.z.mul(0.65).add(mottle.z.mul(0.35))).mul(0.4);
+    return mix(mix(worn, cSand, dust), cSand.mul(0.5), joint.mul(0.75));
   })();
 
-  mat.roughnessNode = Fn(() => {
-    const dry = float(0.9).sub(flagHash.mul(0.06)).sub(tooledBand.mul(0.1)).sub(gum.mul(0.25));
-    const wetRough = mix(dry, float(0.55), max(swWet.z, swWet.x.mul(0.7)));
-    return mix(wetRough, float(0.2), swPuddle);
-  })();
+  mat.roughnessNode = mix(float(0.88), float(0.7), tiles);
 
-  // Water's Fresnel (F0 = 0.02) on pools & the wet film, as for the roadway
-  mat.metalnessNode = clamp(swFresnel.mul(1.6), 0.0, 0.85).mul(max(swPuddle, swWet.z.mul(0.3)));
-
-  // 6 mm tooled joint grooves with rounded edges, flags heaved a little out of true by tree roots & frost, hairline
-  // cracks, gum blobs and concrete grain via bumpNormal. Edges ramp over >= 2 px so nothing sparkles along the joints.
+  // Chamfered edges, each block a hair out of true
   mat.normalNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
     const px = float(pixelSize).toVar();
-    const camDist = length(positionWorld.sub(cameraPosition)).toVar();
-    const detail = smoothstep(140.0, 14.0, camDist);
-    const rampPx = px.mul(2.0);
-
-    const groove = float(1.0).sub(smoothstep(0.003, max(float(0.012), rampPx), edgeDist)).mul(0.006).mul(smoothstep(0.02, 0.006, px));
-    const tiltAngle = hash2D(flagId.add(vec2(2.3, 13.1))).mul(Math.PI * 2.0);
-    const tiltSlope = hash2D(flagId.add(vec2(29.3, 3.7))).mul(0.012).mul(float(1.0).sub(replaced));
-    const tilt = dot(flagLocal, vec2(cos(tiltAngle), sin(tiltAngle))).mul(FLAG).mul(tiltSlope)
-      .mul(smoothstep(0.0, max(float(0.06), px.mul(3.0)), edgeDist));
-    // The whole relief fades out with distance, so its grain is skipped beyond that
-    const grain = fadedDetail(camDist.lessThan(140.0), 0.0, () => noise2D(vec2(wx.mul(4.5), wz.mul(4.5))).sub(0.5).mul(0.003));
-    const pores = fadedDetail(px.lessThan(0.012), 0.0, () =>
-      noise2D(vec2(wx.mul(38.0), wz.mul(38.0))).sub(0.5).mul(0.0008).mul(smoothstep(0.012, 0.004, px)));
-    const height = grain.add(pores).add(tilt).sub(groove).sub(crack.mul(0.0015)).add(gum.mul(0.0008))
-      .mul(detail).mul(float(1.0).sub(swPuddle));
-    return bumpNormal(height);
+    const bevel = fadedDetail(px.lessThan(0.012), 0.0, () =>
+      smoothstep(0.0, max(float(0.012), px.mul(2.0)), laid.x).mul(0.004).mul(smoothstep(0.012, 0.004, px)));
+    const grain = fadedDetail(px.lessThan(0.008), 0.0, () =>
+      tableNoise(positionWorld.xz.mul(61.0)).x.sub(0.5).mul(0.0012).mul(smoothstep(0.008, 0.003, px)));
+    return bumpNormal(bevel.add(grain));
   })();
 
   return mat;
 }
 
-/**
- * NYC Dressed Granite Curbstone TSL Material (ported from SidewalkGenerator.js `createCurbMaterial`)
- * Dense cool grey flamed granite with 1.5m segment joints, grimier road-facing vertical face,
- * and `bumpNormal` granite grain.
- */
+/** Kerbstones: plain pale cast concrete in lengths of a metre, dusty at the foot of the face towards the road */
 function createCurbMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.06,
-    roughness: 0.72
-  });
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.84 });
 
   mat.aoNode = canyonSkyAONode();
 
   mat.colorNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-    const camDist = length(positionWorld.sub(cameraPosition)).toVar();
-    const detail = smoothstep(180.0, 16.0, camDist).toVar();
-
-    const tone = noise2D(vec2(wx.mul(0.6), wz.mul(0.6)));
-    const speckle = fadedDetail(camDist.lessThan(180.0), 0.0, () =>
-      noise2D(vec2(wx.mul(18.0), wz.mul(18.0))).sub(0.5).mul(0.06).mul(detail));
-    const stone = mix(color(0x4c4c45), color(0x63635a), tone).add(speckle);
-
-    const joints = max(gridLine(wx, 1.5, 0.005), gridLine(wz, 1.5, 0.005)).mul(detail);
+    const { x, y, z } = positionWorld;
+    const tone = tableNoise(positionWorld.xz.mul(0.8));
+    const concrete = mix(color(0xa8a296), color(0xc4beb1), tone.x.mul(0.7).add(tone.y.mul(0.3)));
     const topFace = smoothstep(0.5, 0.85, normalWorldGeometry.y);
-    const wetFilm = smoothstep(0.2, 0.8, cityUniforms.uRoadWetness); // rain-darkened granite, like the roadway's film
-    return mix(stone.mul(0.68), stone, topFace).mul(float(1.0).sub(joints.mul(0.42))).mul(mix(float(1.0), float(0.78), wetFilm));
+    // Measured along the face, which runs at any angle
+    const along = x.mul(normalWorldGeometry.z).sub(z.mul(normalWorldGeometry.x));
+    const joints = gridLine(along, 1.0, 0.005).mul(float(1.0).sub(topFace));
+    const foot = smoothstep(0.09, 0.0, y.add(tone.z.mul(0.05))).mul(float(1.0).sub(topFace));
+    return mix(concrete, color(0xb8a98c), foot.mul(0.7)).mul(float(1.0).sub(joints.mul(0.4)));
   })();
 
-  mat.roughnessNode = mix(float(0.72), float(0.5), smoothstep(0.2, 0.8, cityUniforms.uRoadWetness));
-
-  mat.normalNode = Fn(() => {
-    const wx = positionWorld.x;
-    const wz = positionWorld.z;
-    const camDist = length(positionWorld.sub(cameraPosition)).toVar();
-    const grain = fadedDetail(camDist.lessThan(120.0), 0.0, () =>
-      noise2D(vec2(wx.mul(5.5), wz.mul(5.5))).sub(0.5).mul(0.0022).mul(smoothstep(120.0, 12.0, camDist)));
-    return bumpNormal(grain);
-  })();
-
-  return mat;
-}
-
-/**
- * High-Definition Times Square / Broadway LED Video Wall TSL Material
- * Features 6 crisp, non-pixelated HDR shader themes with fine sub-pixel LED scanlines.
- */
-const _billboardCache = new Map();
-
-function createBillboardCanvasTexture(themeKey) {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
-  const ctx = c.getContext('2d');
-
-  if (themeKey === 0) {
-    // Theme 0: Broadway Musical Marquee ("PHANTOM OF MANHATTAN · MAJESTIC THEATRE")
-    const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, '#2a0412');
-    grad.addColorStop(0.5, '#580a22');
-    grad.addColorStop(1, '#1c030c');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // Golden Art Deco border & chaser bulb frame
-    ctx.strokeStyle = '#ffcf58';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(10, 10, 492, 236);
-    ctx.strokeStyle = '#ff9824';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(18, 18, 476, 220);
-
-    // Stage spotlight halo
-    const rad = ctx.createRadialGradient(256, 118, 12, 256, 118, 185);
-    rad.addColorStop(0, 'rgba(255, 214, 102, 0.55)');
-    rad.addColorStop(1, 'rgba(40, 4, 18, 0.0)');
-    ctx.fillStyle = rad;
-    ctx.fillRect(18, 18, 476, 220);
-
-    ctx.fillStyle = '#ffdf78';
-    ctx.font = '800 18px Inter, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('★  BROADWAY MUSICAL SPECTACULAR  ★', 256, 46);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 44px Inter, Arial, sans-serif';
-    ctx.fillText('METROPOLIS', 256, 102);
-
-    ctx.fillStyle = '#ffc845';
-    ctx.font = '900 26px Inter, Arial, sans-serif';
-    ctx.fillText('LIVE ON BROADWAY', 256, 138);
-
-    ctx.fillStyle = '#18040a';
-    ctx.fillRect(36, 158, 440, 42);
-    ctx.strokeStyle = '#ffcf58';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(36, 158, 440, 42);
-
-    ctx.fillStyle = '#fff3c4';
-    ctx.font = '800 20px Inter, Arial, sans-serif';
-    ctx.fillText('★★★★★  "UNFORGETTABLE!" — NY TIMES', 256, 185);
-
-    ctx.fillStyle = '#ffae42';
-    ctx.font = '700 16px JetBrains Mono, monospace';
-    ctx.fillText('MAJESTIC THEATRE · 44TH ST WEST · TONIGHT 8 PM', 256, 226);
-  } else if (themeKey === 1) {
-    // Theme 1: NASDAQ / Wall St MarketSite Financial Display
-    const grad = ctx.createLinearGradient(0, 0, 0, 256);
-    grad.addColorStop(0, '#04122c');
-    grad.addColorStop(1, '#08264e');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // Financial terminal grid lines
-    ctx.strokeStyle = 'rgba(56, 189, 248, 0.18)';
-    ctx.lineWidth = 1;
-    for (let x = 32; x < 512; x += 32) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 256); ctx.stroke();
-    }
-    for (let y = 32; y < 256; y += 32) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(512, y); ctx.stroke();
-    }
-
-    // Header bar
-    ctx.fillStyle = '#0052cc';
-    ctx.fillRect(0, 0, 512, 46);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 24px Inter, Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('NASDAQ · TIMES SQ MARKETSITE', 18, 31);
-    ctx.fillStyle = '#00f5a0';
-    ctx.textAlign = 'right';
-    ctx.font = '800 20px JetBrains Mono, monospace';
-    ctx.fillText('LIVE ▲ +2.84%', 494, 31);
-
-    // Bullish emerald chart area & line
-    const pts = [
-      [24, 182], [75, 168], [125, 174], [175, 142], [225, 148],
-      [280, 116], [335, 124], [390, 92], [445, 78], [492, 64]
-    ];
-    ctx.beginPath();
-    ctx.moveTo(pts[0][0], 200);
-    for (const [px, py] of pts) ctx.lineTo(px, py);
-    ctx.lineTo(pts[pts.length - 1][0], 200);
-    ctx.closePath();
-    const areaGrad = ctx.createLinearGradient(0, 60, 0, 200);
-    areaGrad.addColorStop(0, 'rgba(0, 245, 160, 0.50)');
-    areaGrad.addColorStop(1, 'rgba(0, 245, 160, 0.02)');
-    ctx.fillStyle = areaGrad;
-    ctx.fill();
-
-    ctx.beginPath();
-    for (let i = 0; i < pts.length; i++) {
-      if (i === 0) ctx.moveTo(pts[i][0], pts[i][1]);
-      else ctx.lineTo(pts[i][0], pts[i][1]);
-    }
-    ctx.strokeStyle = '#00f5a0';
-    ctx.lineWidth = 5;
-    ctx.stroke();
-
-    // Bottom stock ticker ribbon
-    ctx.fillStyle = '#030b1a';
-    ctx.fillRect(0, 206, 512, 50);
-    ctx.fillStyle = '#38d8ff';
-    ctx.font = '800 20px JetBrains Mono, monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText('NDX 21,490 ▲   SPX 6,145 ▲   DOW 44,880 ▲   NYC 100 ▲', 256, 238);
-  } else if (themeKey === 2) {
-    // Theme 2: Gotham Cola / Iconic Red & White Wave Billboard
-    const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, '#b8061e');
-    grad.addColorStop(0.5, '#e6122e');
-    grad.addColorStop(1, '#9e0418');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // Classic dynamic white wave ribbon
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.moveTo(0, 170);
-    ctx.bezierCurveTo(160, 110, 340, 225, 512, 148);
-    ctx.lineTo(512, 192);
-    ctx.bezierCurveTo(340, 260, 160, 150, 0, 210);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.fillStyle = '#ffe082';
-    ctx.font = '800 18px Inter, Arial, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillText('ICE COLD · EST. 1898 · NEW YORK', 256, 48);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = 'italic 900 54px Georgia, serif';
-    ctx.fillText('Gotham Cola', 256, 108);
-
-    ctx.fillStyle = '#fff5cc';
-    ctx.font = '800 22px Inter, Arial, sans-serif';
-    ctx.fillText('TASTE THE MANHATTAN SKYLINE', 256, 148);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '700 17px JetBrains Mono, monospace';
-    ctx.fillText('REFRESHING TIMES SQUARE 24 HOURS A DAY', 256, 236);
-  } else if (themeKey === 3) {
-    // Theme 3: Fifth Avenue Luxury Watch & Couture ("CHRONO GENÈVE")
-    const grad = ctx.createRadialGradient(256, 128, 16, 256, 128, 260);
-    grad.addColorStop(0, '#2c2218');
-    grad.addColorStop(1, '#0c0908');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    ctx.strokeStyle = '#d4af37';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(12, 12, 488, 232);
-
-    // Watch dial on left
-    const cx = 118;
-    const cy = 128;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 74, 0, Math.PI * 2);
-    ctx.fillStyle = '#14110e';
-    ctx.fill();
-    ctx.lineWidth = 6;
-    ctx.strokeStyle = '#e5c158';
-    ctx.stroke();
-
-    // Hour tick marks & hands
-    for (let h = 0; h < 12; h++) {
-      const a = (h * Math.PI) / 6;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(a) * 58, cy + Math.sin(a) * 58);
-      ctx.lineTo(cx + Math.cos(a) * 67, cy + Math.sin(a) * 67);
-      ctx.strokeStyle = '#f5d97e';
-      ctx.lineWidth = h % 3 === 0 ? 4 : 2;
-      ctx.stroke();
-    }
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx - 26, cy - 34);
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + 44, cy - 22);
-    ctx.strokeStyle = '#ffe89e';
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    // Luxury typography on right
-    ctx.fillStyle = '#f5d97e';
-    ctx.textAlign = 'center';
-    ctx.font = '800 16px Inter, Arial, sans-serif';
-    ctx.fillText('SWISS MANUFACTURE · SINCE 1884', 345, 66);
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 38px Georgia, serif';
-    ctx.fillText('CHRONO GENÈVE', 345, 114);
-
-    ctx.fillStyle = '#e5c158';
-    ctx.font = '700 22px Inter, Arial, sans-serif';
-    ctx.fillText('FIFTH AVENUE FLAGSHIP', 345, 154);
-
-    ctx.fillStyle = '#c8b89a';
-    ctx.font = '600 16px JetBrains Mono, monospace';
-    ctx.fillText('5TH AVE AT 57TH ST · NEW YORK', 345, 202);
-  } else if (themeKey === 4) {
-    // Theme 4: NY1 Live Skyline News & Weather Broadcast
-    const grad = ctx.createLinearGradient(0, 0, 512, 200);
-    grad.addColorStop(0, '#0a2246');
-    grad.addColorStop(1, '#1c569e');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // Top live header
-    ctx.fillStyle = '#07162e';
-    ctx.fillRect(0, 0, 512, 48);
-    ctx.fillStyle = '#38b6ff';
-    ctx.font = '900 26px Inter, Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('NY1 NEWS · LIVE MANHATTAN', 18, 33);
-
-    ctx.fillStyle = '#ffd15c';
-    ctx.textAlign = 'right';
-    ctx.font = '800 22px JetBrains Mono, monospace';
-    ctx.fillText('NYC 72°F ☀', 492, 33);
-
-    // Center headline graphic
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.font = '900 36px Inter, Arial, sans-serif';
-    ctx.fillText('MIDTOWN SKYLINE REPORT', 256, 104);
-    ctx.fillStyle = '#a8dcff';
-    ctx.font = '700 20px Inter, Arial, sans-serif';
-    ctx.fillText('CLEAR SKIES FROM HARLEM TO BATTERY PARK', 256, 138);
-
-    // Red BREAKING NEWS badge
-    ctx.fillStyle = '#e6192e';
-    ctx.fillRect(20, 154, 178, 34);
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '900 19px Inter, Arial, sans-serif';
-    ctx.fillText('BREAKING NEWS', 109, 177);
-
-    // White Broadcast Lower-Third Chyron
-    ctx.fillStyle = '#f4f7fb';
-    ctx.fillRect(0, 188, 512, 68);
-    ctx.fillStyle = '#0a192f';
-    ctx.font = '900 24px Inter, Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('EXPRESS: 5TH AVE & BROADWAY CLEAR', 20, 220);
-    ctx.fillStyle = '#c8102e';
-    ctx.font = '800 16px JetBrains Mono, monospace';
-    ctx.fillText('LIVE HD · EMPIRE STATE · CHRYSLER · ONE WTC · CENTRAL PARK', 20, 244);
-  } else {
-    // Theme 5: Times Square Neon Nights & TKTS Booth
-    const grad = ctx.createLinearGradient(0, 0, 512, 256);
-    grad.addColorStop(0, '#1e0638');
-    grad.addColorStop(0.5, '#6a0dad');
-    grad.addColorStop(1, '#d81b60');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, 512, 256);
-
-    // Glowing neon sun disc
-    ctx.beginPath();
-    ctx.arc(256, 118, 72, 0, Math.PI * 2);
-    const sunGrad = ctx.createLinearGradient(256, 46, 256, 190);
-    sunGrad.addColorStop(0, '#fff176');
-    sunGrad.addColorStop(1, '#ff6f00');
-    ctx.fillStyle = sunGrad;
-    ctx.fill();
-
-    // Stylized dark skyline silhouette across the neon sun
-    ctx.fillStyle = '#160428';
-    const bars = [
-      [30, 60], [65, 85], [95, 55], [130, 110], [168, 75], [202, 138],
-      [242, 156], [282, 125], [320, 88], [358, 118], [398, 70], [435, 95], [470, 65]
-    ];
-    for (const [bx, bh] of bars) {
-      ctx.fillRect(bx, 198 - bh, 28, bh);
-    }
-
-    ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
-    ctx.font = '900 42px Inter, Arial, sans-serif';
-    ctx.fillText('TIMES SQUARE NYC', 256, 62);
-
-    ctx.fillStyle = '#ffea70';
-    ctx.font = '800 22px Inter, Arial, sans-serif';
-    ctx.fillText('THE CROSSROADS OF THE WORLD', 256, 94);
-
-    ctx.fillStyle = '#120322';
-    ctx.fillRect(0, 198, 512, 58);
-    ctx.fillStyle = '#ff4081';
-    ctx.font = '900 24px JetBrains Mono, monospace';
-    ctx.fillText('TKTS · 50% OFF BROADWAY SHOWS TONIGHT', 256, 234);
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
-}
-
-function createBillboardMaterial(themeIndex = 0) {
-  const key = ((themeIndex % 6) + 6) % 6;
-  if (_billboardCache.has(key)) return _billboardCache.get(key);
-
-  const mat = new THREE.MeshBasicNodeMaterial();
-  const canvasTex = createBillboardCanvasTexture(key);
-
-  mat.colorNode = Fn(() => {
-    const p = uv();
-    const t = time;
-
-    const basePoster = texture(canvasTex, p).xyz;
-
-    // Fine RGB LED matrix pitch & cabinet bezel border
-    const ledScanX = sin(p.x.mul(360.0)).mul(0.035).add(0.965);
-    const ledScanY = sin(p.y.mul(200.0)).mul(0.045).add(0.955);
-    const borderMask = smoothstep(0.0, 0.018, p.x)
-      .mul(smoothstep(0.0, 0.018, p.y))
-      .mul(float(1.0).sub(smoothstep(0.982, 1.0, p.x)))
-      .mul(float(1.0).sub(smoothstep(0.982, 1.0, p.y)));
-
-    // Animated stage spotlight sweep & scrolling LED ticker pulse
-    const sweepPos = sin(t.mul(1.15 + key * 0.18)).mul(0.38).add(0.5);
-    const spotlightSweep = pow(clamp(float(1.0).sub(abs(p.x.sub(sweepPos)).mul(2.4)), 0.0, 1.0), 3.0).mul(0.28);
-    const tickerBand = float(1.0).sub(step(0.20, p.y));
-    const tickerPulse = smoothstep(0.2, 0.8, sin(p.x.mul(42.0).add(t.mul(5.2)))).mul(tickerBand).mul(0.22);
-
-    const animatedCol = basePoster
-      .mul(float(1.18).add(spotlightSweep))
-      .add(basePoster.mul(tickerPulse));
-
-    return animatedCol.mul(ledScanX).mul(ledScanY).mul(borderMask);
-  })();
-
-  _billboardCache.set(key, mat);
   return mat;
 }
 
@@ -3223,289 +1445,177 @@ function getWaterWaveTexture() {
   return tex;
 }
 
+// Wind waves: [tile size (m), rotation (rad), RMS slope], incommensurate scales & angles so that no pattern repeats. The
+// sea around the islands is shallow and sheltered: a light chop, no swell.
+const WAVE_LAYERS = [
+  [61.0, 0.0, 0.03],
+  [23.3, 1.93, 0.038],
+  [8.7, 4.07, 0.046],
+  [3.3, 2.71, 0.05]
+];
+// How far off (m) the city's reflection in the water is looked up along the reflected ray, and at which mip level of the
+// shore map: cones that widen with the distance, so that nothing between two steps is missed
+const SKYLINE_STEPS = [[28, 0.5], [85, 1.7], [240, 3.0], [680, 4.4]];
+
 /**
- * Hudson River, East River, Upper Bay & Central Park Lakes: Physically Based Estuary Water TSL Material
- * - Wave normals (normalNode) from 4 rotated, scaled & drifting samples of the LEAN wave texture whose energy follows
- *   slowly drifting wind patches; the slope variance below each pixel footprint (plus always-unresolved capillary
- *   ripples) becomes GGX roughness, so crisp chop near the piers turns into a soft glitter path towards the horizon
- *   and from the air, without shimmer or visible tiling.
- * - Murky, sediment-laden green-grey body colour lit as a diffuse volume. Metalness carries the water's Fresnel
- *   (F0 = 0.02): it hands the transmitted share to the body colour and weights the pipeline's SSR, so reflections come
- *   only from the sky IBL, the sun's GGX specular and SSR (no painted-in glint).
- * - Night: the lit skyline & far shores sit beyond SSR's reach, so an analytic city (lots, lit windows, storefronts &
- *   riverside lamps on Manhattan's shoreline, the NJ / Queens / Brooklyn waterfronts & Central Park's rim) is reflected
- *   through the same wave normals & Fresnel, blurred by the unresolved slopes into the familiar vertical light streaks.
- * - Park lakes, the Reservoir & fountains (well above the harbour) get finer, calmer ripples and a greener, duller body.
+ * The sea: turquoise over the sand of the shallows, deep blue-green farther out, with sandbanks and beds of seagrass
+ * between them. How far off the shore is comes from two small textures (ground-maps.js), a fine one around the city and a
+ * coarse one for the whole country, which run into each other.
+ * - Wave normals from 4 rotated, scaled & drifting samples of the LEAN wave texture whose energy follows slowly drifting
+ *   wind patches and dies down near the shores; the slope variance below each pixel footprint (plus always-unresolved
+ *   capillary ripples) becomes GGX roughness, so crisp chop near the piers turns into a soft glitter path towards the
+ *   horizon and from the air, without shimmer or visible tiling.
+ * - Seen from above the light comes from the sand and the water itself, at grazing angles from the mirrored sky (F0 =
+ *   0.02). `sky` is the environment map, mirrored at its full brightness.
+ * - The skyline stands in the water too, as the shore map knows it: a darker band by day, streaks of light at night,
+ *   the longer and brighter the taller what stands on the shore.
  */
-function createWaterMaterial() {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.25
-  });
+function createWaterMaterial(sky = null) {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.25 });
+  mat.onTerrain = false; // (js/terrain.js)
+  mat.envMap = sky;
+  mat.envMapIntensity = 0.9;
 
   const waveTex = getWaterWaveTexture();
-  const harbourY = ISLAND_BOUNDS ? ISLAND_BOUNDS.waterLevel : -2.2;
-  const pond = smoothstep(harbourY + 1.0, harbourY + 2.0, positionWorld.y);
+  const xz = positionWorld.xz;
+  const near = shoreMaps.place, far = coastMap();
 
-  // [tile size (m), rotation (rad), RMS slope]: incommensurate scales & angles so no pattern repeats
-  const LAYERS = [
-    [61.0, 0.0, 0.052],
-    [23.3, 1.93, 0.06],
-    [8.7, 4.07, 0.064],
-    [3.3, 2.71, 0.064]
-  ];
+  // Metres to the nearest shore (x), and how much of it the fine map knows (y)
+  const shore = Fn(() => {
+    const at = mapUV(near, xz).toVar();
+    const inFine = smoothstep(0.0, 0.04, min(min(at.x, at.y), min(float(1.0).sub(at.x), float(1.0).sub(at.y)))).toVar();
+    const coarse = texture(far.texture, mapUV(vec4(far.x0, far.z0, 1 / far.width, 1 / far.depth), xz)).x;
+    return vec2(max(mix(coarse, texture(shoreMaps.node, at).level(0).x, inFine), 0.0), inFine);
+  })().toVar();
+  const camDist = length(positionWorld.sub(raisedCameraPosition));
 
   // vec4(mean slope x, mean slope z, unresolved slope variance, crest height)
   const waves = Fn(() => {
-    const p = positionWorld.xz;
     const t = time;
-    const q = p.mul(mix(float(1.0), float(2.6), pond)); // sheltered ponds: finer ripples
-
     // Wind patches drifting with the breeze: large-scale wave energy that reads from the air and hides tiling
-    const gustA = noise2D(p.mul(0.0047).add(vec2(t.mul(0.011), t.mul(-0.007))));
-    const gustB = noise2D(p.mul(0.0135).add(vec2(t.mul(-0.009), t.mul(0.013))).add(31.7));
+    const gustA = tableNoise(xz.mul(0.0047).add(vec2(t.mul(0.011), t.mul(-0.007)))).x;
+    const gustB = tableNoise(xz.mul(0.0135).add(vec2(t.mul(-0.009), t.mul(0.013))).add(31.7)).y;
     const gust = smoothstep(0.18, 0.82, gustA.mul(0.62).add(gustB.mul(0.38)));
-    const energy = mix(float(0.45), float(1.3), gust).mul(mix(float(1.0), float(0.42), pond)).toVar();
+    const energy = mix(float(0.45), float(1.3), gust).mul(mix(float(0.55), float(1.1), smoothstep(10.0, 700.0, shore.x))).toVar();
 
     const slope = vec2(0.0, 0.0).toVar();
-    const variance = energy.mul(energy).mul(0.0022).toVar(); // capillary ripples, always below a pixel
+    const variance = energy.mul(energy).mul(0.0014).toVar(); // capillary ripples, always below a pixel
     const crest = float(0.0).toVar();
-    for (const [L, rot, sigma] of LAYERS) {
+    for (const [L, rot, sigma] of WAVE_LAYERS) {
       const c = Math.cos(rot);
       const s = Math.sin(rot);
       const speed = (0.8 * Math.sqrt(L / 9)) / L; // ~phase speed of the tile's dominant waves, in tiles per second
-      const uv = vec2(q.x.mul(c).sub(q.y.mul(s)), q.x.mul(s).add(q.y.mul(c))).div(L)
+      const at = vec2(xz.x.mul(c).sub(xz.y.mul(s)), xz.x.mul(s).add(xz.y.mul(c))).div(L)
         .add(vec2(Math.cos(0.3) * speed, Math.sin(0.3) * speed).mul(t));
-      const smp = texture(waveTex, uv);
+      const smp = texture(waveTex, at);
       const amp = energy.mul(sigma);
       slope.addAssign(vec2(smp.x.mul(c).add(smp.y.mul(s)), smp.y.mul(c).sub(smp.x.mul(s))).mul(amp));
       variance.addAssign(max(smp.z.sub(dot(smp.xy, smp.xy)), 0.0).mul(amp.mul(amp)));
       crest.addAssign(smp.w.mul(sigma));
     }
-    return vec4(slope, variance, crest.mul(4.0));
-  })();
+    return vec4(slope, variance, crest.mul(5.0));
+  })().toVar();
 
-  const slope = waves.xy;
-  const variance = waves.z;
-  // Fountain rims & other non-horizontal faces keep their own normal
-  const flatTop = smoothstep(0.5, 0.9, normalWorldGeometry.y);
-  const waterNormal = normalize(mix(normalWorldGeometry, vec3(slope.x.negate(), 1.0, slope.y.negate()), flatTop));
+  const waterNormal = normalize(vec3(waves.x.negate(), 1.0, waves.y.negate()));
   mat.normalNode = cameraViewMatrix.transformDirection(waterNormal);
+  // GGX alpha ≈ RMS slope of the unresolved waves (Beckmann m), roughness = sqrt(alpha)
+  mat.roughnessNode = clamp(pow(waves.z, 0.25), 0.08, 0.65);
 
-  // GGX alpha ≈ RMS slope of the unresolved waves (Beckmann m), roughness = sqrt(alpha); murkier ponds a touch duller
-  mat.roughnessNode = clamp(pow(variance, 0.25).add(pond.mul(0.05)), 0.08, 0.65);
-
-  const viewDir = normalize(cameraPosition.sub(positionWorld));
-  const fresnel = pow(float(1.0).sub(clamp(dot(waterNormal, viewDir), 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
-  mat.metalnessNode = clamp(fresnel.mul(1.6), 0.0, 0.9);
-
-  // Sediment-laden estuary: deep blue-green grey ↔ silty olive grey; thin sunlit crests transmit a greener tint
   mat.colorNode = Fn(() => {
-    const silt = noise2D(positionWorld.xz.mul(0.0031).add(7.3));
-    const body = mix(color(0x162d2c), color(0x2e3f36), smoothstep(0.25, 0.85, silt));
-    const lake = mix(color(0x24321f), color(0x33402a), silt);
-    const crestTint = smoothstep(0.6, 2.4, waves.w).mul(0.35).add(1.0);
-    return mix(body, lake, pond).mul(crestTint);
+    // The sand reaches farther out in some places than in others, and rises to banks here and there; beds of seagrass
+    // darken the rest
+    const broad = tableNoise(xz.mul(0.0019).add(7.3)).toVar();
+    const patches = tableNoise(xz.mul(0.0087).add(3.1)).toVar();
+    const off = shore.x;
+    const reach = broad.x.mul(190.0).add(patches.x.mul(90.0)).add(45.0);
+    const shallow = exp2(off.div(reach).negate());
+    const bank = smoothstep(0.6, 0.8, broad.y.mul(0.7).add(patches.y.mul(0.3))).mul(smoothstep(6000.0, 1500.0, off)).mul(0.55);
+    const seagrass = smoothstep(0.5, 0.75, patches.z.mul(0.5).add(broad.w.mul(0.5))).mul(0.3);
+    const light = max(shallow, bank).mul(float(1.0).sub(seagrass)).toVar();
+    const deep = mix(color(0x14333c), color(0x1a3f47), broad.z);
+    const teal = mix(deep, color(0x2f5c5d), smoothstep(0.08, 0.45, light));
+    const turquoise = mix(teal, color(0x5d8077), smoothstep(0.45, 0.95, light));
+    const beach = mix(turquoise, color(0x98a08a), exp2(off.div(3.5).negate()).mul(0.6));
+    // (by night the glow of the sky, stronger here than the real one, would make the sand shine)
+    const lit = float(1.0).sub(smoothstep(1.0, 1.5, cityUniforms.uInteriorGlow).mul(0.65));
+    return beach.mul(clamp(waves.w, -1.5, 2.5).mul(0.05).add(1.0)).mul(lit);
   })();
 
-  // Night: the lit city seen along the reflected ray. Manhattan is a stack of boxes roughly inscribed in its shoreline;
-  // across the rivers stand the NJ & Queens / Brooklyn waterfronts, and around the park lakes Central Park's rim.
-  // Each is a row of lots with varied heights, lit windows, storefronts & riverside lamps, box-filtered by the unresolved
-  // wave slopes (vertically) & the foreshortened lateral slopes (horizontally), so distant lights smear into streaks.
-  // The boxes & shorelines come from the real geography (city-config.js): [minX, minZ, maxX, maxZ] slabs inscribed in
-  // the island ~1.1 km apart, the NJ shore west of it & the Brooklyn / Queens shore east of it every 900 m of z
-
-  const IB = ISLAND_BOUNDS;
-  const MANHATTAN_BOXES = [];
-  for (let z0 = IB.minZ; z0 < IB.maxZ - 1; z0 += 1140) {
-    const z1 = Math.min(IB.maxZ, z0 + 1140);
-    let x0 = -Infinity, x1 = Infinity;
-    for (let z = z0; z <= z1 + 0.1; z += (z1 - z0) / 8) {
-      const s = getIslandBoundsAtZ(z);
-      x0 = Math.max(x0, s.westX + 40);
-      x1 = Math.min(x1, s.eastX - 40);
-    }
-    if (x1 - x0 > 100) MANHATTAN_BOXES.push([Math.round(x0), Math.round(z0), Math.round(x1), Math.round(z1)]);
-  }
-  const crossings = (polys, z) => {
-    const xs = [];
-    for (const poly of polys) {
-      for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-        const a = poly[i], b = poly[j];
-        if ((a.z > z) !== (b.z > z)) xs.push(a.x + ((z - a.z) * (b.x - a.x)) / (b.z - a.z));
+  // The skyline along the reflected ray: rgb = its light (tinted), w = how much of the mirrored sky it hides
+  const viewDir = normalize(raisedCameraPosition.sub(positionWorld));
+  const fresnel = pow(float(1.0).sub(clamp(dot(waterNormal, viewDir), 0.0, 1.0)), 5.0).mul(0.98).add(0.02);
+  const skyline = Fn(() => {
+    const out = vec4(0.0).toVar();
+    const ray = reflect(viewDir.negate(), waterNormal).toVar();
+    const flat = max(length(ray.xz), 0.01);
+    const rise = max(ray.y, 0.0).div(flat).toVar();
+    const heading = ray.xz.div(flat).toVar();
+    const spread = sqrt(waves.z).mul(2.0).add(0.03).toVar(); // how far the ripples in the pixel scatter the ray
+    const known = shore.y.toVar();
+    const start = vec2(xz).toVar();
+    If(rise.lessThan(1.5).and(known.greaterThan(0.01)).and(camDist.lessThan(4500.0)), () => {
+      const night = smoothstep(0.6, 1.3, cityUniforms.uInteriorGlow).toVar();
+      const day = cityUniforms.uSkyHorizonColor.mul(mix(float(0.5), float(0.03), night)).toVar();
+      for (const [distance, level] of SKYLINE_STEPS) {
+        const at = start.add(heading.mul(distance)).toVar();
+        const there = texture(shoreMaps.node, mapUV(near, at)).level(level).toVar(); // y height, z light, w built share
+        const top = there.y.div(max(there.w, 0.02));
+        const up = rise.mul(distance);
+        const below = smoothstep(top.add(spread.mul(distance)).add(2.0), top.mul(0.5), up);
+        const open = float(1.0).sub(out.w).toVar(); // not hidden by what stands nearer
+        If(night.greaterThan(0.0), () => {
+          // Windows, lamps and signs, a few metres wide on the shore: each stands in the water as a streak towards the
+          // viewer, so they are looked up at one and the same distance from the camera all along it
+          const away = exp2(floor(log2(camDist.add(distance)).mul(2.0)).mul(0.5));
+          const spots = tableNoise(cameraPosition.xz.add(heading.mul(away)).mul(0.13).add(distance)).toVar();
+          const warm = mix(vec3(1.0, 0.55, 0.22), vec3(1.0, 0.80, 0.55), spots.y);
+          const tint = mix(warm, vec3(0.45, 0.85, 1.0), smoothstep(0.72, 0.85, spots.z).mul(0.6));
+          const lights = there.z.mul(smoothstep(0.4, 0.95, spots.x).mul(2.0).add(0.08)).mul(night);
+          out.addAssign(vec4(tint.mul(lights).mul(below).mul(open), 0.0));
+        });
+        const cover = below.mul(smoothstep(0.02, 0.3, there.w)).mul(open).toVar();
+        out.addAssign(vec4(day.mul(cover), cover));
       }
-    }
-    return xs;
-  };
-  const westShore = [], eastShore = [];
-  for (let z = IB.minZ - 900; z <= IB.maxZ + 900; z += 900) {
-    const s = getIslandBoundsAtZ(Math.max(IB.minZ, Math.min(IB.maxZ, z)));
-    const w = crossings([NJ_SHORELINE_POLYGON], z).filter((x) => x < s.westX - 150);
-    const e = crossings(LONG_ISLAND_POLYGONS || [], z).filter((x) => x > s.eastX + 100);
-    westShore.push([z, w.length ? Math.max(...w) : s.westX - 1300]);
-    eastShore.push([z, e.length ? Math.min(...e) : s.eastX + 900]);
-  }
-  // A shoreline x(z) through its control points, linear from one to the next. Built as a balanced sum of independent
-  // per-segment terms: a 17-deep chain of nested mix() nodes takes TSL's node build exponentially long (getNodeType
-  // recurses unmemoized into every path) and stalls the page
-  const shoreAt = (pts, z) => {
-    let terms = [];
-    for (let i = 1; i < pts.length; i++) {
-      const [za, xa] = pts[i - 1];
-      const [zb, xb] = pts[i];
-      const t = clamp(z.sub(za).div(zb - za), 0.0, 1.0);
-      const before = float(1.0).sub(step(zb, z));
-      const inSeg = i === 1 ? before : i === pts.length - 1 ? step(za, z) : step(za, z).mul(before);
-      terms.push(inSeg.mul(mix(float(xa), float(xb), t)));
-    }
-    while (terms.length > 1) {
-      const next = [];
-      for (let i = 0; i < terms.length; i += 2) next.push(i + 1 < terms.length ? terms[i].add(terms[i + 1]) : terms[i]);
-      terms = next;
-    }
-    return terms[0];
-  };
-  const CPB = CENTRAL_PARK_BOUNDS;
-  const zSt = (n) => streetZ(n);
-  mat.emissiveNode = Fn(() => {
-    const emit = vec3(0.0).toVar();
-    const night = smoothstep(0.55, 1.35, cityUniforms.uInteriorGlow);
-    // Uniform time-of-day gate: skips reflection vector, derivatives & skyline raycast completely in daytime presets
-    If(night.greaterThan(0.0001), () => {
-      const P = positionWorld.xz;
-      // The analytic skyline only models the rivers along the detailed island: fade it out up the Hudson & Harlem River
-      // and down the Upper Bay, where its shorelines no longer match the boroughs
-      const region = smoothstep(IB.minZ - 400.0, IB.minZ - 100.0, P.y)
-        .mul(float(1.0).sub(smoothstep(IB.maxZ + 200.0, IB.maxZ + 600.0, P.y)));
-      const weight = night.mul(region);
-
-      const R = reflect(viewDir.negate(), waterNormal);
-      const horiz = max(length(R.xz), 0.001);
-      const dir = R.xz.div(horiz).toVar();
-      const tanEl = R.y.div(horiz).toVar();
-      // Materialize derivatives in uniform control flow (.toVar() emits before the spatial region branch)
-      const fwPSum = fwidth(P.x.add(P.y)).toVar();
-      const fwDirSum = fwidth(dir.x.add(dir.y)).toVar();
-      const fwTanEl = fwidth(tanEl).toVar();
-
-      If(weight.greaterThan(0.0001), () => {
-        const sgn = vec2(mix(float(-1.0), float(1.0), step(0.0, dir.x)), mix(float(-1.0), float(1.0), step(0.0, dir.y)));
-        const inv = sgn.div(max(abs(dir), vec2(0.0001))).toVar();
-
-        // Nearest Manhattan face entered from outside
-        const tIsland = float(1e5).toVar();
-        for (const [x0, z0, x1, z1] of MANHATTAN_BOXES) {
-          const ta = vec2(x0, z0).sub(P).mul(inv);
-          const tb = vec2(x1, z1).sub(P).mul(inv);
-          const tn = max(min(ta.x, tb.x), min(ta.y, tb.y));
-          const tf = min(max(ta.x, tb.x), max(ta.y, tb.y));
-          tIsland.assign(min(tIsland, mix(float(1e5), tn, step(0.0, tn).mul(step(tn, tf)))));
-        }
-        // Across the rivers: the New Jersey waterfront to the west, Queens & Brooklyn to the east
-        const xWest = shoreAt(westShore, P.y).toVar();
-        const xEast = shoreAt(eastShore, P.y).toVar();
-        const tShoreRaw = mix(xWest, xEast, step(0.0, dir.x)).sub(P.x).mul(inv.x).toVar();
-        const tShore = mix(float(8000.0), clamp(tShoreRaw, 60.0, 8000.0), step(0.0, tShoreRaw)).toVar();
-        const onIsland = step(tIsland, tShore);
-        // Park lakes: the walls of buildings around Central Park's rectangle, seen from inside it
-        const ca = vec2(CPB.minX, CPB.minZ).sub(P).mul(inv);
-        const cb = vec2(CPB.maxX, CPB.maxZ).sub(P).mul(inv);
-        const tPark = clamp(min(max(ca.x, cb.x), max(ca.y, cb.y)), 60.0, 4200.0);
-        const lake = step(0.5, pond);
-
-        const tHit = mix(min(tIsland, tShore), tPark, lake).toVar();
-        const hit = P.add(dir.mul(tHit)).toVar();
-        const hRefl = tHit.mul(tanEl); // height up the facades that this reflection sees
-        const u = hit.x.add(hit.y); // runs along whichever face was hit
-
-        // Skyline heights: Midtown (60th to 28th St) & the Financial District (south of Chambers St) stand tallest
-        const midtown = smoothstep(zSt(80), zSt(60), hit.y).mul(float(1.0).sub(smoothstep(zSt(28), zSt(14), hit.y)));
-        const manhattanS = mix(float(70.0), float(215.0), max(midtown, smoothstep(4400.0, 4950.0, hit.y)));
-        // Across the rivers: the Jersey City towers (Newport to Exchange Place) & Long Island City (opposite 60th-26th St)
-        const jerseyCity = smoothstep(3300.0, 3900.0, hit.y).mul(float(1.0).sub(smoothstep(6100.0, 6500.0, hit.y))).mul(step(hit.x, 0.0));
-        const lic = smoothstep(zSt(62), zSt(57), hit.y).mul(float(1.0).sub(smoothstep(zSt(30), zSt(25), hit.y))).mul(step(0.0, hit.x));
-        const S = mix(mix(mix(float(30.0), float(120.0), max(jerseyCity, lic)), manhattanS, onIsland), float(120.0), lake);
-        const brightness = mix(mix(float(0.6), float(1.0), onIsland), float(0.8), lake);
-
-        // Footprint on the facades (m): unresolved slopes tilt the reflection ±2σ, laterally foreshortened at grazing views
-        const sigma2 = sqrt(variance).mul(2.0);
-        const fwH = tHit.mul(fwTanEl).add(abs(tanEl).mul(fwPSum));
-        const fwU = fwPSum.add(tHit.mul(fwDirSum));
-        const sV = tHit.mul(sigma2).add(fwH).add(0.5).toVar();
-        const sU = tHit.mul(sigma2).mul(max(viewDir.y, 0.05)).add(fwU).add(0.3).toVar();
-
-        // Lots 24 m wide with heights 0.3–1.3× the district skyline (averaged once a footprint spans several lots)
-        const lot = floor(u.div(24.0));
-        const r1 = hash2D(vec2(lot, 5.1));
-        const r2 = hash2D(vec2(lot, 9.7));
-        const r3 = hash2D(vec2(lot, 13.3));
-        const lotMix = smoothstep(5.0, 20.0, sU);
-        const upper = mix(boxCoverage(hRefl, 4.5, S.mul(r1.mul(r1).add(0.3)), sV), boxCoverage(hRefl, 4.5, S.mul(0.63), sV), lotMix);
-        const ground = boxCoverage(hRefl, 0.0, 4.5, sV);
-
-        // Lit windows (3.2 m bays × 3.6 m floors), resolving to each lot's mean occupancy, then the street's
-        const dens = mix(float(0.2), float(0.6), r2);
-        const bayF = u.div(3.2);
-        const floorF = hRefl.div(3.6);
-        const litWin = step(hash2D(floor(vec2(bayF, floorF)).add(lot.mul(0.731))), dens);
-        const pane = filteredPulse(fract(bayF), 0.16, 0.84, sU.div(3.2)).mul(filteredPulse(fract(floorF), 0.3, 0.88, sV.div(3.6)));
-        const winDetail = float(1.0).sub(smoothstep(0.7, 1.8, max(sU.div(3.2), sV.div(3.6))));
-        const windows = mix(mix(dens.mul(0.394), litWin.mul(pane), winDetail), float(0.4 * 0.394), lotMix);
-        const tint = mix(mix(color(0xffc58a), color(0xdde6ff), step(0.62, r3)), color(0xf6d3aa), lotMix);
-        const shopLit = mix(mix(float(0.1), float(1.0), step(0.35, r3)), float(0.7), lotMix);
-
-        // Riverside promenade / highway lamps every 30 m, heads at ~8.5 m
-        const lampDist = abs(fract(u.div(30.0)).sub(0.5)).mul(30.0);
-        const lampU = mix(boxCoverage(lampDist, -0.45, 0.45, sU), float(0.9 / 30.0), smoothstep(5.0, 14.0, sU));
-        const lamps = lampU.mul(boxCoverage(hRefl, 8.2, 8.8, sV)).mul(70.0);
-
-        const city = tint.mul(windows.mul(upper).mul(0.95))
-          .add(color(0xffcf9a).mul(ground.mul(shopLit).mul(0.4)))
-          .add(color(0xffd9b0).mul(lamps));
-        const treeline = mix(float(1.0), smoothstep(0.2, 0.42, tanEl), lake); // lake shores: only towers above the trees
-        emit.assign(city.mul(brightness).mul(treeline).mul(fresnel).mul(weight));
-      });
+      out.mulAssign(known);
     });
-    return emit;
-  })();
+    return out;
+  })().toVar();
+
+  mat.setupSpecular = function () {
+    specularColor.assign(vec3(0.02));
+    specularColorBlended.assign(vec3(0.02));
+    specularF90.assign(float(1.0).sub(skyline.w.mul(0.9)));
+  };
+  mat.emissiveNode = skyline.xyz.mul(fresnel);
 
   return mat;
 }
 
 /**
- * Central Park & Manhattan Park Lush Multi-Octave Turf, Clover & Mowing Stripes TSL Material
+ * Lawns kept alive by sprinklers: a dusty green, yellowed and thin where the water doesn't reach, down to bare sandy
+ * soil in places.
  */
-function createParkLawnMaterial(isMeadow = false) {
-  const mat = new THREE.MeshStandardNodeMaterial({
-    metalness: 0.0,
-    roughness: 0.86
-  });
-
-  const cGrassDeep = color(isMeadow ? 0x2c5c28 : 0x224c20);
-  const cGrassMid = color(isMeadow ? 0x457d36 : 0x36682c);
-  const cGrassSun = color(0x6b9c3e);
+function createParkLawnMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0, roughness: 0.9 });
+  const xz = positionWorld.xz;
 
   mat.colorNode = Fn(() => {
-    const wp = positionWorld.xz;
-    const macroPatch = noise2D(wp.mul(0.06));
-    const midClover = noise2D(wp.mul(0.35));
-    const microBlade = noise2D(wp.mul(3.8));
-    const mowStripe = sin(wp.x.mul(0.55).add(wp.y.mul(0.25))).mul(0.5).add(0.5);
-
-    const baseLawn = mix(
-      cGrassDeep,
-      cGrassMid,
-      macroPatch.mul(0.45).add(midClover.mul(0.35)).add(mowStripe.mul(0.20))
-    );
-    return mix(baseLawn, cGrassSun, microBlade.mul(0.38));
+    const px = length(fwidth(xz)).toVar();
+    const broad = tableNoise(xz.mul(0.043).add(9.0));
+    const patch = tableNoise(xz.mul(0.31).add(3.0));
+    const tufts = fadedDetail(px.lessThan(0.5), 0.5, () => mix(float(0.5), tableNoise(xz.mul(2.3).add(5.0)).x, smoothstep(0.5, 0.15, px)));
+    const blades = fadedDetail(px.lessThan(0.08), 0.5, () => mix(float(0.5), tableNoise(xz.mul(17.0)).y, smoothstep(0.08, 0.02, px)));
+    // (summed over the scales, so that the edges of the patches are frayed)
+    const watered = broad.x.mul(0.5).add(patch.x.mul(0.25)).add(tufts.mul(0.17)).add(blades.mul(0.08));
+    const green = mix(color(0x474e33), color(0x6a704d), patch.y.mul(0.35).add(tufts.mul(0.3)).add(blades.mul(0.35)));
+    const dry = mix(color(0x8e8459), color(0xaa9d76), blades.mul(0.6).add(tufts.mul(0.4)));
+    const grass = mix(green, dry, smoothstep(0.55, 0.39, watered).mul(0.8));
+    return mix(grass, color(0xb7a98d), smoothstep(0.36, 0.29, watered).mul(0.85));
   })();
 
   mat.normalNode = Fn(() => {
-    const wp = positionWorld.xz;
-    const camDist = length(positionWorld.sub(cameraPosition));
-    const detail = smoothstep(85.0, 10.0, camDist);
-    const turf = noise2D(wp.mul(7.5)).sub(0.5).mul(0.008);
-    return bumpNormal(turf.mul(detail));
+    const px = length(fwidth(xz)).toVar();
+    return bumpNormal(fadedDetail(px.lessThan(0.1), 0.0, () => tableNoise(xz.mul(9.0)).z.mul(0.012).mul(smoothstep(0.1, 0.03, px))));
   })();
 
   // Grass is a canopy of blades that shadow each other, not a flat dielectric: at grazing angles a plain F0 = 0.04 /
@@ -3520,236 +1630,20 @@ function createParkLawnMaterial(isMeadow = false) {
 }
 
 /**
- * Synthesizes a 256x256 procedural domain-warped multi-octave turbulent smoke/steam cloud texture
- * for camera-facing SpriteNodeMaterial particles (following webgpu_particles.html):
- * - R: local 3D cloud billow illumination (top-left warm sun catch)
- * - G: vertical hemisphere self-shadowing gradient (1 at top rim, 0 at shadowed belly)
- * - B: inner core vapor density
- * - A: soft, wispy, multi-lobe cloud silhouette that feathers to 0.0 well inside the quad edges
+ * The colour of bare ground, but where it is as steep as only a cliff is (js/terrain.js turns the normals of what lies on
+ * one): beds of limestone, weathered dark and washed pale by turns, with rubble on them.
  */
-let _smokeCloudTexture = null;
-function getSmokeCloudTexture() {
-  if (_smokeCloudTexture) return _smokeCloudTexture;
+const weathered = (ground) => {
+  const n = normalWorldGeometry, steep = length(n.xz).div(max(n.y, 0.1));
+  const rough = tableNoise(positionWorld.xz.mul(0.9)).toVar(), beds = tableNoise(vec2(raisedHeight.mul(0.55), dot(positionWorld.xz, vec2(0.021, 0.017)))).x;
+  const ledge = smoothstep(0.35, 0.7, beds.mul(0.7).add(rough.z.mul(0.3)));
+  const stones = tableNoise(positionWorld.xz.mul(3.7)).z.mul(0.35).add(tableNoiseFiltered(positionWorld.xz.mul(13), positionWorld.xz.dFdx().mul(13), positionWorld.xz.dFdy().mul(13)).y.mul(0.4)).add(0.62);
+  const rock = mix(color(0x786957), color(0xcab99c), ledge).mul(stones);
+  return mix(ground, rock, smoothstep(0.1, 0.22, steep.add(rough.x.sub(0.5).mul(0.06))).mul(0.9));
+};
 
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const imgData = ctx.createImageData(size, size);
-  const data = imgData.data;
-
-  // Adjacent texels and fBm samples reuse the same lattice points. Keep full-precision hashes for this bake only.
-  const hashRows = [];
-  const hash = (ix, iy) => {
-    const row = hashRows[iy] || (hashRows[iy] = []);
-    if (row[ix] !== undefined) return row[ix];
-    const s = Math.sin(ix * 127.1 + iy * 311.7 + 19.19) * 43758.5453;
-    return row[ix] = s - Math.floor(s);
-  };
-  const vnoise = (x, y) => {
-    const ix = Math.floor(x);
-    const iy = Math.floor(y);
-    const fx = x - ix;
-    const fy = y - iy;
-    const ux = fx * fx * (3.0 - 2.0 * fx);
-    const uy = fy * fy * (3.0 - 2.0 * fy);
-    const a = hash(ix, iy);
-    const b = hash(ix + 1, iy);
-    const c = hash(ix, iy + 1);
-    const d = hash(ix + 1, iy + 1);
-    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
-  };
-  const fbm = (x, y) => {
-    let v = 0.0;
-    let amp = 0.52;
-    let freq = 1.0;
-    for (let o = 0; o < 5; o++) {
-      v += vnoise(x * freq, y * freq) * amp;
-      freq *= 2.05;
-      amp *= 0.5;
-    }
-    return v;
-  };
-
-  for (let py = 0; py < size; py++) {
-    const ny = (py / (size - 1)) * 2.0 - 1.0; // -1 (top) to +1 (bottom)
-    for (let px = 0; px < size; px++) {
-      const nx = (px / (size - 1)) * 2.0 - 1.0;
-      const r = Math.hypot(nx, ny);
-      const idx = (py * size + px) * 4;
-
-      if (r >= 0.98) {
-        data[idx] = 255;
-        data[idx + 1] = 255;
-        data[idx + 2] = 255;
-        data[idx + 3] = 0;
-        continue;
-      }
-
-      // Domain-warped coordinates for swirling turbulent vapor tendrils
-      const u = nx * 2.3 + 4.1;
-      const v = ny * 2.3 + 7.3;
-      const wx = fbm(u, v) - 0.5;
-      const wy = fbm(u + 5.2, v + 1.3) - 0.5;
-      const cloud = fbm(u + wx * 2.2, v + wy * 2.2);
-      const fineWisp = fbm((u + wx) * 2.4 + 11.7, (v + wy) * 2.4 + 3.9);
-
-      // Multi-lobe billowy outer boundary so the puff silhouette is organic, never circular or boxy
-      const angle = Math.atan2(ny, nx);
-      const lobeRadius =
-        0.78 +
-        0.11 * Math.sin(angle * 3.0 + wx * 4.0) +
-        0.07 * Math.cos(angle * 5.0 - wy * 4.0);
-      const normR = r / Math.max(0.25, lobeRadius);
-      const radialFalloff = Math.pow(Math.max(0.0, 1.0 - normR * normR), 1.95);
-
-      const density = radialFalloff * Math.max(0.0, Math.min(1.0, (cloud * 0.72 + fineWisp * 0.38 - 0.14) * 1.45));
-
-      // Finite-difference cloud height gradient for 3D puff self-shadowing
-      const cloudUp = fbm(u + wx * 2.2, v - 0.18 + wy * 2.2);
-      const cloudLeft = fbm(u - 0.18 + wx * 2.2, v + wy * 2.2);
-      const dUp = (cloud - cloudUp) * 1.8 - ny * 0.45;
-      const dLeft = (cloud - cloudLeft) * 1.8 - nx * 0.35;
-      const sunLobe = Math.max(0.0, Math.min(1.0, 0.58 + dUp * 0.42 + dLeft * 0.28));
-      const hemiGrad = Math.max(0.0, Math.min(1.0, (1.0 - ny) * 0.5 * 0.75 + cloud * 0.25));
-
-      data[idx] = Math.round(sunLobe * 255);
-      data[idx + 1] = Math.round(hemiGrad * 255);
-      data[idx + 2] = Math.round(radialFalloff * 255);
-      data[idx + 3] = Math.round(Math.min(1.0, density) * 255);
-    }
-  }
-
-  ctx.putImageData(imgData, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.needsUpdate = true;
-  _smokeCloudTexture = tex;
-  return tex;
-}
-
-/**
- * ConEd Iconic Street Steam Stack Volumetric Billowing SpriteNodeMaterial
- * Modelled after `three.js/examples/webgpu_particles.html`:
- * - Uses `THREE.SpriteNodeMaterial` on an instanced `PlaneGeometry(1, 1)` so every puff is a
- *   camera-facing billboard sprite with zero polygonal facets.
- * - Continuously rises from the orange-and-white ConEd stack nozzle (`life = fract(phase + time * speed)`),
- *   expands (`scaleNode`), curls downwind (`positionNode`), and rotates (`rotateUV`) with soft
- *   sunlit top rims and cool urban-canyon self-shadowing.
- */
-// Transparent decal/effect planes & sprites preserve the underlying road/scene G-buffer in MRT (zero RGB & zero alpha on normal,
-// ssrRough & specular)
-const _transparentEffectMRT = mrt({
-  normal: vec4(0.0, 0.0, 0.0, 0.0),
-  ssrRough: vec4(0.0, 0.0, 0.0, 0.0),
-  specular: vec4(0.0, 0.0, 0.0, 0.0)
-});
-
-function createSteamMaterial() {
-  const smokeMap = getSmokeCloudTexture();
-
-  const mat = new THREE.SpriteNodeMaterial({
-    transparent: true,
-    depthWrite: false
-  });
-  mat.mrtNode = _transparentEffectMRT;
-
-  const aOrigin = attribute('aSmokeOrigin', 'vec3');
-  const aWind = attribute('aSmokeWind', 'vec3');
-  const aParams = attribute('aSmokeParams', 'vec4'); // x: phaseOffset, y: spinSpeed, z: curlSeed, w: scaleMul
-
-  const life = fract(aParams.x.add(time.mul(0.16)));
-
-  // World position of each rising, wind-drifted, turbulent steam sprite
-  mat.positionNode = Fn(() => {
-    const l = life.toVar();
-    const lift = pow(l, 0.78).mul(aWind.y);
-    const drift = pow(l, 1.68).mul(4.6);
-    const curlAng = l.mul(5.4).add(aParams.z).add(time.mul(0.85));
-    const curlAmp = pow(l, 1.15).mul(0.68);
-
-    const px = aOrigin.x.add(aWind.x.mul(drift)).sub(aWind.z.mul(sin(curlAng)).mul(curlAmp));
-    const py = aOrigin.y.add(lift).add(cos(curlAng.mul(1.3)).mul(l).mul(0.25));
-    const pz = aOrigin.z.add(aWind.z.mul(drift)).add(aWind.x.mul(cos(curlAng)).mul(curlAmp));
-    return vec3(px, py, pz);
-  })();
-
-  // Billboard sprite scale: tight jet at stack mouth (~0.88m), billowing wide (~4.3m) as it rises
-  mat.scaleNode = Fn(() => {
-    const l = life.toVar();
-    const s = mix(float(0.88), float(4.35), pow(l, 0.72)).mul(aParams.w);
-    return vec2(s, s);
-  })();
-
-  const rotAngle = aParams.z.add(time.mul(aParams.y));
-  const texNode = texture(smokeMap, rotateUV(uv(), rotAngle));
-
-  mat.colorNode = Fn(() => {
-    const l = life.toVar();
-    const tSample = texNode;
-    const billowLight = tSample.r;
-    const hemiLight = tSample.g;
-
-    const cShadowVapor = mix(color(0x8e9baa), cityUniforms.uSkyTopColor, 0.22);
-    const cMidVapor = mix(color(0xdbe2ea), cityUniforms.uSkyHorizonColor, 0.18);
-    const cLitVapor = mix(color(0xffffff), cityUniforms.uSunColor, 0.22);
-
-    // Pressurized wet steam near the stack mouth is bright white; upper plume picks up warm sun & sky shadow
-    const nozzleWhiteness = smoothstep(0.32, 0.0, l).mul(0.32);
-    const shadeFactor = clamp(
-      hemiLight.mul(0.52).add(billowLight.mul(0.48)).add(nozzleWhiteness),
-      0.0,
-      1.0
-    );
-    const baseVapor = mix(cShadowVapor, cMidVapor, smoothstep(0.0, 0.55, shadeFactor));
-    return mix(baseVapor, cLitVapor, smoothstep(0.42, 0.96, shadeFactor));
-  })();
-
-  mat.opacityNode = Fn(() => {
-    const l = life.toVar();
-    const alphaTex = texNode.a;
-    // Smooth fade-in emerging from the stack nozzle and soft dissipation fade-out at top of plume
-    const fadeIn = smoothstep(0.0, 0.08, l);
-    const fadeOut = pow(clamp(float(1.0).sub(l), 0.0, 1.0), 1.45);
-    const nozzleCore = smoothstep(0.30, 0.02, l).mul(0.22).add(1.0);
-    return clamp(alphaTex.mul(fadeIn).mul(fadeOut).mul(nozzleCore).mul(0.44), 0.0, 0.72);
-  })();
-
-  return mat;
-}
-
-/**
- * Volumetric Canyon Sun Shafts (God Rays) Streaming Through Midtown Cross-Streets
- */
-function createGodRayMaterial() {
-  const mat = new THREE.MeshBasicNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending
-  });
-  mat.mrtNode = _transparentEffectMRT;
-
-  mat.colorNode = Fn(() => {
-    return mix(cityUniforms.uSunColor, cityUniforms.uSkyHorizonColor, 0.35);
-  })();
-
-  mat.opacityNode = Fn(() => {
-    const p = uv();
-    const radialDist = length(p.sub(vec2(0.5, 0.5)).mul(2.0));
-    const radialMask = smoothstep(0.96, 0.18, radialDist);
-    const rays = noise2D(vec2(p.x.mul(7.5).add(time.mul(0.06)), p.y.mul(1.8))).mul(0.45).add(0.55);
-    const viewDir = normalize(cameraPosition.sub(positionWorld));
-    const angleFade = smoothstep(0.15, 0.65, abs(dot(viewDir, normalWorld)));
-    const sunActive = clamp(float(1.45).sub(cityUniforms.uInteriorGlow.mul(0.95)), 0.08, 1.0);
-    return radialMask.mul(rays).mul(angleFade).mul(sunActive).mul(0.065);
-  })();
-
-  return mat;
-}
+// Transparent decals and effects leave the normals of what lies underneath to the ambient occlusion pass
+const _transparentEffectMRT = mrt({ normal: vec4(0.0, 0.0, 0.0, 0.0) });
 
 /**
  * Soft Rounded-Rectangle Under-Vehicle Contact Shadow (Ambient Occlusion) TSL Material
@@ -3776,78 +1670,49 @@ function createContactShadowMaterial() {
 
   mat.colorNode = Fn(() => color(0x020305))();
   mat.opacityNode = shadowOpacity;
-  // Smoothly occlude wet-road SSR under the vehicle footprint proportional to shadow opacity (0 at quad edges)
-  mat.mrtNode = mrt({
-    normal: vec4(0.0, 0.0, 0.0, 0.0),
-    ssrRough: vec4(0.0, 1.0, 0.0, shadowOpacity.mul(0.88)),
-    specular: vec4(0.0, 0.0, 0.0, 0.0)
-  });
-
-  return mat;
-}
-
-/**
- * Car lamp flares for distant traffic (instanced sprites on a unit quad): a soft round glow with a hot core per lamp,
- * placed and sized per instance (`flarePos` = x, y, z, world size) and tinted (`flareCol` = rgb (+ an unused w, so
- * the attribute needs no padding on upload), already including the lamp's visibility from the camera), lit only at
- * dusk & night. Additive, so no fog (it would add fog colour).
- */
-function createCarFlareMaterial() {
-  const mat = new THREE.SpriteNodeMaterial({
-    transparent: true,
-    depthWrite: false,
-    fog: false,
-    blending: THREE.AdditiveBlending
-  });
   mat.mrtNode = _transparentEffectMRT;
-  const p = attribute('flarePos', 'vec4');
-  mat.positionNode = p.xyz;
-  mat.scaleNode = vec2(p.w, p.w);
-  mat.colorNode = Fn(() => {
-    const night = smoothstep(0.35, 1.3, cityUniforms.uInteriorGlow);
-    const r = length(uv().sub(0.5)).mul(2.0);
-    const halo = pow(smoothstep(1.0, 0.0, r), 1.5);
-    const core = smoothstep(0.5, 0.0, r);
-    return attribute('flareCol', 'vec4').rgb.mul(halo.add(core.mul(2.0))).mul(night);
-  })();
-  mat.opacityNode = float(1.0);
+
   return mat;
 }
 
 export {
   cityUniforms,
+  tableNoise,
+  tableNoiseFiltered,
+  tableCell,
+  bumpNormal,
+  fadedDetail,
   WALL_KINDS,
   filteredPulse,
-  STOREFRONTS,
-  storefrontLabel,
+  boxCoverage,
+  hash2D,
+  noise2D,
+  distantWindowLight,
+  canyonSkyAONode,
+  facadeWorldNormal,
+  facadeAlongZ,
+  makeAreaTextures,
+  dropAreaTextures,
+  signInk,
+  boardColor,
   SHOP_NIGHT,
   shopNightFactor,
-  createCurtainWallMaterial,
-  createPreWarBuildingMaterial,
   createStorefrontMaterial,
-  createFacadeBoxes,
-  createChryslerCrownMaterial,
   createCarPaintMaterial,
   createTreeMaterial,
-  createParkPavingMaterial,
-  createParkWallMaterial,
   createIronFenceMaterial,
   createParkLampGlobeMaterial,
   createParkLampPoolMaterial,
-  createTunnelShadeMaterial,
-  createTktsStepMaterial,
-  createMarbleAshlarMaterial,
-  createTreeGrateMaterial,
+  createTreePitMaterial,
   createRoadSurfaceMaterial,
   createRoadPaintMaterial,
   createSidewalkMaterial,
+  PAVING,
+  PAVING_SHIFT,
   createCurbMaterial,
-  createBillboardMaterial,
   createWaterMaterial,
   createParkLawnMaterial,
-  createSteamMaterial,
-  createGodRayMaterial,
+  weathered,
   createContactShadowMaterial,
-  createCarFlareMaterial,
   _transparentEffectMRT as transparentEffectMRT
 };

@@ -181,7 +181,7 @@ test('touching vehicles at equal velocity are never rewound', () => {
 const trafficSource = readFileSync(join(__dirname, '../js/traffic.js'), 'utf8');
 const trafficConst = (name) => trafficSource.match(new RegExp(`^const ${name} = .*$`, 'm'))[0].replace(/^const /, 'var ');
 function trafficHarness(vehicles) {
-  const context = { ...physics, vehicles, contactA: {}, contactB: {}, vehicleHit: {}, impacted: [], collisionStep: 0, clock: 0,
+  const context = { ...physics, together: () => true, vehicles, contactA: {}, contactB: {}, vehicleHit: {}, impacted: [], collisionStep: 0, clock: 0,
     clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)),
     shove(v, dx, dz) { v.x += dx; v.z += dz; },
     reportCollision() {}, spawnCollisionSparks() {}, changeLanes() {},
@@ -300,15 +300,36 @@ test('a car knocked sideways slides to a stop at the tyres\' grip', () => {
   assert.ok(Math.abs(slid - 25 / 15) < 0.05, `slid ${slid.toFixed(2)} m`);
 });
 
+test('a car on a flyover and one passing below it do not touch, two on it do', () => {
+  const together = vm.runInNewContext(`${trafficConst('LEVEL')}\n(${trafficSource.match(/^const together = ([^;]*);/m)[1]})`);
+  for (const [below, touches] of [[0, false], [7.5, true]]) {
+    const over = { ...trafficCar(0, 0, 0.8), y: 7.5 }, under = { ...trafficCar(3, 0), y: below }, h = trafficHarness([over, under]);
+    h.together = together;
+    over.speed = 9;
+    h.collideTraffic();
+    assert.equal(under.speed > 0 || under.z !== 3, touches);
+    const player = { type: 'car', heading: 0, speed: 12, vx: 0, vz: 0, angularVel: 0, pitchVel: 0, rollVel: 0, heaveVel: 0, position: { x: 0, y: 7.5, z: 0 }, prevX: 0, prevZ: 0 };
+    h.player = { entity: player, y: 7.5, halfW: 0.86, halfL: 2.18 };
+    h.collideWithPlayer({ ...trafficCar(3.5, 0), y: below });
+    assert.equal(player.speed < 12, touches);
+  }
+});
+
 test('a shove carries a car up to the curb and no further', () => {
-  const context = { clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)), connector() {}, curvePoint() {},
+  const { linePoint } = loadModule(readFileSync(join(__dirname, '../js/road-network.js'), 'utf8'), { imports: {
+    './bahrain-geodata.js': { GEO: {} }, './city-config.js': {}, './building-collision.js': {}, './polygon.js': {}
+  } });
+  const context = { clamp: (value, lo, hi) => Math.max(lo, Math.min(hi, value)), connector() {}, curvePoint() {}, linePoint, rise() {},
     network: { isRoadClear: (x) => x >= -3.1 && x <= 3.1 } };
   vm.runInNewContext(trafficConst('SHOVE_REACH') + '\n' + trafficSource.match(/^  const sidePoint = .*$/m)[0].replace(/^\s*const /, 'var ')
-    + '\n' + trafficSource.match(/^  const at = .*$/m)[0].replace(/^\s*const /, 'var '), context);
-  for (const name of ['shove', 'sideOnRoad', 'pathPoint', 'lanePoint', 'locate']) {
+    + '\n' + trafficSource.match(/^  const at = .*$/m)[0].replace(/^\s*const /, 'var ')
+    + '\n' + trafficSource.match(/^  const lanePoint = .*$/m)[0].replace(/^\s*const /, 'var '), context);
+  for (const name of ['shove', 'sideOnRoad', 'pathPoint', 'locate']) {
     context[name] = vm.runInNewContext(`(${trafficSource.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`))[0]})`, context);
   }
-  const edge = { sx: 0, sz: 0, dx: 0, dz: 1, rx: -1, rz: 0, len: 500, lanes: [0] };
+  // A straight road towards +z, whose right is -x
+  const line = { n: 2, len: 500, s: [0, 500], x: [0, 0], z: [0, 500], tx: [0, 0], tz: [1, 1], nx: [-1, -1], nz: [0, 0] };
+  const edge = { line, len: 500, lanes: [0] };
   const car = { edge, lane: 0, s: 50, conn: null, trail: null, dl: 0, half: 2.25, halfWidth: 0.86, yaw: 0, tx: 0, tz: 1 };
   context.locate(car);
   // pushed 4 m towards +x (its left): stopped with its side at the curb, 3.1 - 0.86 m out

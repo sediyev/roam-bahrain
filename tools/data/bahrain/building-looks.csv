@@ -1,0 +1,183 @@
+# Buildings whose look is known from photographs: style and tint as in js/building-styles.js, for every part of the building at that point
+lat,lon,style,tint,name
+26.239504,50.581114,landmark,0,"World Trade Center, west tower"
+26.239813,50.581697,landmark,0,"World Trade Center, east tower"
+26.239722,50.581345,landmark,0,"World Trade Center, entrance hall"
+26.233946,50.575460,landmark,0,"Bab Al Bahrain, west of the street"
+26.234108,50.575800,landmark,0,"Bab Al Bahrain, east of the street"
+26.237473,50.572798,landmark,0,"Financial Harbour, west tower"
+26.238066,50.574101,landmark,0,"Financial Harbour, east tower"
+26.236187,50.577161,silver,2,NBB Tower
+26.236796,50.580894,silver,3,Zamil Tower
+26.238303,50.581801,glass,8,Hotel tower on the World Trade Center podium
+26.243141,50.589479,glass,9,Yusuf Bin Ahmed Kanoo Tower
+26.242640,50.589869,silver,9,Fraser Suites
+26.240102,50.590530,tower,14,The Domain
+26.241047,50.591786,glass,9,"Twin towers, west"
+26.241284,50.592165,glass,9,"Twin towers, east"
+26.239799,50.587364,dark,5,Bahrain Islamic Bank
+26.241455,50.584134,office,7,Bank tower east of GIB
+26.241061,50.583624,office,4,GIB
+26.239212,50.583482,office,2,Sheraton Bahrain Hotel
+26.235889,50.576576,office,3,Concrete grid slab west of NBB
+26.236665,50.580395,silver,10,Tower beside Zamil Tower
+26.305044,50.641551,landmark,0,"Marassi Residences, west"
+26.303698,50.641995,landmark,0,"Marassi Galleria, car park"
+26.305354,50.642559,landmark,0,"Marassi Residences, east"
+26.303675,50.643203,landmark,0,Marassi Galleria
+26.305381,50.643267,landmark,0,"Marassi Galleria, north entrance"
+26.302018,50.643130,landmark,0,pavilion on the promenade
+26.301734,50.643175,landmark,0,"Marassi Galleria, south entrance"
+26.301738,50.643789,landmark,0,pavilion on the promenade
+26.301076,50.643685,landmark,0,"hotel at the mall, south slab"
+26.301115,50.643917,landmark,0,"hotel at the mall, south slab"
+26.302234,50.644058,landmark,0,"Marassi Galleria, hotel entrance"
+26.301817,50.643923,landmark,0,pavilion on the promenade
+26.301822,50.643644,landmark,0,"hotel at the mall, south wing"
+26.301780,50.643860,landmark,0,pavilion on the promenade
+26.304857,50.643960,landmark,0,pavilion on the promenade
+26.305257,50.644164,landmark,0,apartment block north of the mall
+26.304287,50.644086,landmark,0,"Marassi Galleria, main entrance"
+26.305670,50.643858,landmark,0,apartment block north of the mall
+26.305421,50.643592,landmark,0,pavilion on the promenade
+26.303615,50.644943,landmark,0,pavilion on the promenade
+26.303489,50.644858,landmark,0,"hotel at the mall, east slab"
+26.303792,50.644718,landmark,0,pavilion on the promenade
+26.303762,50.644655,landmark,0,Marassi Galleria
+26.304723,50.644653,landmark,0,pavilion on the promenade
+26.305392,50.644896,landmark,0,apartment block north of the mall
+26.305764,50.644386,landmark,0,apartment block north of the mall
+26.303869,50.644395,landmark,0,"hotel at the mall, east wing"
+26.304335,50.644466,landmark,0,pavilion on the promenade
+26.301417,50.644466,landmark,0,beach hut
+26.301395,50.644428,landmark,0,beach hut
+26.301373,50.644392,landmark,0,beach hut
+26.301304,50.644274,landmark,0,beach hut
+26.301351,50.644354,landmark,0,beach hut
+26.300557,50.644368,landmark,0,beach hut
+26.301281,50.644237,landmark,0,beach hut
+26.301259,50.644199,landmark,0,beach hut
+26.300503,50.644410,landmark,0,beach hut
+26.300441,50.644440,landmark,0,beach hut
+26.300379,50.644454,landmark,0,beach hut
+26.300306,50.644452,landmark,0,beach hut
+26.300801,50.644526,landmark,0,beach hut
+26.300861,50.644568,landmark,0,beach hut
+26.300978,50.644642,landmark,0,beach hut
+26.300924,50.644591,landmark,0,beach hut
+26.301915,50.644826,landmark,0,pavilion on the promenade
+26.302677,50.644819,landmark,0,"Marassi Galleria, promenade entrance"
+26.302500,50.645227,landmark,0,pavilion on the promenade
+26.302352,50.645054,landmark,0,pavilion on the promenade
+26.301642,50.644958,landmark,0,pavilion on the promenade
+26.305852,50.645039,landmark,0,apartment block north of the mall
+26.303598,50.645139,landmark,0,"hotel at the mall, east end"
+26.303824,50.645483,landmark,0,beach hut
+26.303803,50.645450,landmark,0,beach hut
+26.303846,50.645518,landmark,0,beach hut
+26.304410,50.645873,landmark,0,Marassi Bay
+26.304713,50.646051,landmark,0,inside a modelled building
+26.303568,50.646080,landmark,0,Cipriani Bahrain
+26.304079,50.646259,landmark,0,pavilion on the promenade
+26.304633,50.646186,landmark,0,inside a modelled building
+26.304523,50.646352,landmark,0,inside a modelled building
+26.303570,50.646373,landmark,0,pavilion on the promenade
+26.303791,50.646435,landmark,0,pavilion on the promenade
+26.303113,50.646440,landmark,0,beach hut
+26.302844,50.646438,landmark,0,beach hut
+26.302809,50.646379,landmark,0,beach hut
+26.302950,50.646390,landmark,0,beach hut
+26.302915,50.646331,landmark,0,beach hut
+26.303057,50.646343,landmark,0,beach hut
+26.303208,50.646297,landmark,0,pavilion on the promenade
+26.303027,50.646291,landmark,0,beach hut
+26.302998,50.646241,landmark,0,beach hut
+26.303142,50.646490,landmark,0,beach hut
+26.303173,50.646542,landmark,0,beach hut
+26.303029,50.646526,landmark,0,beach hut
+26.303063,50.646586,landmark,0,beach hut
+26.302948,50.646617,landmark,0,beach hut
+26.302982,50.646677,landmark,0,beach hut
+26.302791,50.647019,landmark,0,pavilion on the promenade
+26.304610,50.646922,landmark,0,beach hut
+26.304517,50.646928,landmark,0,beach hut
+26.304562,50.646925,landmark,0,beach hut
+26.304909,50.647176,landmark,0,beach hut
+26.305082,50.647115,landmark,0,pavilion on the promenade
+26.306205,50.647199,landmark,0,Address Residences Marassi Vista
+26.305445,50.646665,landmark,0,inside a modelled building
+26.305416,50.646717,landmark,0,inside a modelled building
+26.305343,50.646582,landmark,0,Marassi Shores Residences
+26.305473,50.646616,landmark,0,inside a modelled building
+26.304960,50.647269,landmark,0,beach hut
+26.305204,50.647267,landmark,0,pavilion on the promenade
+26.304934,50.647222,landmark,0,beach hut
+26.247008,50.581652,landmark,0,"Four Seasons Hotel, south-west slab"
+26.247324,50.581916,landmark,0,"Four Seasons Hotel, north-east slab"
+26.247283,50.581621,landmark,0,"Four Seasons Hotel, foot of the rooms"
+26.247166,50.581785,landmark,0,"Four Seasons Hotel, rooms between the slabs"
+26.246841,50.581408,landmark,0,"Four Seasons Hotel, southern podium"
+26.247566,50.581790,landmark,0,"Four Seasons Hotel, northern podium"
+26.247704,50.582118,landmark,0,"Four Seasons Hotel, hall in the northern podium"
+26.248157,50.581870,landmark,0,"Four Seasons Hotel, northernmost podium"
+26.248422,50.582060,landmark,0,"Four Seasons Hotel, service building"
+26.246790,50.580519,landmark,0,"Four Seasons Hotel, villas"
+26.246671,50.580654,landmark,0,"Four Seasons Hotel, villas"
+26.246645,50.580872,landmark,0,"Four Seasons Hotel, villas"
+26.246582,50.581029,landmark,0,"Four Seasons Hotel, villas"
+26.246165,50.580689,landmark,0,"Four Seasons Hotel, beach house"
+26.246260,50.580797,landmark,0,"Four Seasons Hotel, cabana"
+26.246311,50.580854,landmark,0,"Four Seasons Hotel, cabana"
+26.246350,50.581150,landmark,0,"Four Seasons Hotel, cabana"
+26.246393,50.581180,landmark,0,"Four Seasons Hotel, cabana"
+26.246427,50.581223,landmark,0,"Four Seasons Hotel, cabana"
+26.246450,50.581268,landmark,0,"Four Seasons Hotel, cabana"
+26.246459,50.581320,landmark,0,"Four Seasons Hotel, cabana"
+26.246463,50.581375,landmark,0,"Four Seasons Hotel, cabana"
+26.246783,50.577029,landmark,0,"United Tower"
+26.246997,50.576726,landmark,0,"United Tower, car park"
+26.240995,50.598359,landmark,0,"Bahrain National Museum"
+26.242669,50.598677,landmark,0,"Bahrain National Theatre"
+26.219013,50.598322,landmark,0,"Al Fateh Grand Mosque"
+26.233345,50.519997,landmark,0,"Bahrain Fort"
+26.117774,50.562634,landmark,0,"Riffa Fort"
+26.117464,50.562851,landmark,0,"Riffa Fort"
+26.117393,50.562838,landmark,0,"Riffa Fort"
+26.117520,50.562889,landmark,0,"Riffa Fort"
+26.117589,50.562991,landmark,0,"Riffa Fort"
+26.117908,50.563086,landmark,0,"Riffa Fort"
+26.117668,50.563136,landmark,0,"Riffa Fort"
+26.117619,50.563320,landmark,0,"Riffa Fort"
+26.252509,50.627199,landmark,0,"Arad Fort"
+26.253858,50.612876,landmark,0,"Sheikh Isa bin Ali House"
+26.025783,50.511175,landmark,0,"Bahrain International Circuit, victory grandstand 2"
+26.026463,50.512596,landmark,0,"Bahrain International Circuit, victory grandstand 1"
+26.037127,50.512877,landmark,0,"Bahrain International Circuit, university grandstand 2"
+26.037090,50.513688,landmark,0,"Bahrain International Circuit, university grandstand 3"
+26.037160,50.512050,landmark,0,"Bahrain International Circuit, university grandstand 1"
+26.032533,50.511840,landmark,0,"Bahrain International Circuit, east grandstand"
+26.032124,50.510866,landmark,0,"Bahrain International Circuit, pit building"
+26.032069,50.510139,landmark,0,"Bahrain International Circuit, main grandstand"
+26.036034,50.510289,landmark,0,"Bahrain International Circuit, first turn grandstand"
+26.030933,50.511330,landmark,0,"Bahrain International Circuit, team house 1"
+26.031398,50.511350,landmark,0,"Bahrain International Circuit, team house 2"
+26.031864,50.511381,landmark,0,"Bahrain International Circuit, team house 3"
+26.032794,50.511416,landmark,0,"Bahrain International Circuit, team house 4"
+26.032329,50.511396,landmark,0,"Bahrain International Circuit, team house 5"
+26.033261,50.511438,landmark,0,"Bahrain International Circuit, team house 6"
+26.030343,50.511217,landmark,0,"Bahrain International Circuit, team house 7"
+26.035464,50.511544,landmark,0,"Bahrain International Circuit, Sakhir Tower"
+26.267199,50.630348,landmark,0,"Bahrain International Airport, terminal"
+26.267308,50.627995,landmark,0,"Bahrain International Airport, car park B"
+26.185249,50.328606,landmark,0,"King Fahd Causeway, tower, Bahrain"
+26.183654,50.321403,landmark,0,"King Fahd Causeway, tower, Saudi Arabia"
+# Large buildings the rules would take for something else: chosen from what they are, not from photographs
+26.233191,50.553946,hall,1,"City Centre Bahrain"
+26.217244,50.571509,office,0,"Salmaniya Medical Complex"
+26.290075,50.659758,tower,0,"Art Rotana Hotel"
+26.288196,50.662594,flats,0,"The Lagoon, west"
+26.287953,50.664347,flats,0,"The Lagoon, east"
+26.284469,50.664456,flats,0,"Amwaj Gateway"
+26.270335,50.671546,hall,0,"Mall of Dilmunia"
+26.127136,50.572720,hall,1,"Lulu Hypermarket, Riffa"
+26.129878,50.574248,hall,0,"long hall in East Riffa"

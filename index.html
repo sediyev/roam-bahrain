@@ -2,35 +2,114 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Slop New York</title>
-  <link rel="icon" href="data:," />
-  <meta name="description" content="Photorealistic GTA-style 3D Slop New York simulation built with Three.js WebGPURenderer and TSL shaders featuring complete Manhattan street map (125th St to Battery Park), third-person navigation (Person, Car, Cyclist, Helicopter), and 11 cinematic cameras at 60 FPS." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Slop Bahrain</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml" />
+  <!-- On the home screen of a phone it runs full screen -->
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/icon-180.png" />
+  <meta name="theme-color" content="#0a0b0d" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="Bahrain" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="format-detection" content="telephone=no" />
+  <meta name="description" content="Explore Bahrain at 1:1 scale, from Manama and Muharraq to the race track at Sakhir and the Tree of Life, on foot, by car, by bicycle or by helicopter: real streets, buildings and coastline from open map data, drawn with three.js, WebGPU and TSL shaders." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Slop Bahrain: explore Bahrain in your browser" />
+  <meta property="og:description" content="Manama, Muharraq, the Sakhir race track and the Tree of Life at 1:1 scale: walk, drive, cycle and fly. Free, nothing to install." />
+  <!-- The picture shown with a shared link: these two need the full address -->
+  <meta property="og:url" content="https://slop-bahrain.vercel.app/" />
+  <meta property="og:image" content="https://slop-bahrain.vercel.app/icons/share.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="A red and white Bahraini taxi drives towards the World Trade Center in Manama, in the game" />
+  <meta name="twitter:card" content="summary_large_image" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
-  <!-- three.js r188dev, pinned to dev commit 1d37728 (GitHub, served by jsDelivr) -->
+  <!-- three.js r188, the release (npm, served by jsDelivr). Test the game with the very version named here: a development build of r188 can't make the shaders of js/terrain.js -->
+  <script id="arrival">
+    // When a file of the game does not arrive, nothing of it runs and nobody would say so. Then the page loads again by
+    // itself, twice at most (that also answers a server that wants to check the browser first), and then it gives a message.
+    // js/main.js ends this watch once all is there
+    {
+      const AGAIN = 'bahrain-again', WAITS = [1500, 6000], missing = [];
+      let over = false;
+      const say = (text) => { const status = document.getElementById('loading-status'); if (status) status.textContent = text; };
+      const make = (tag, props, ...children) => { const el = Object.assign(document.createElement(tag), props); el.append(...children); return el; };
+      const giveUp = (cause) => {
+        const again = make('button', { type: 'button', className: 'stop-action stop-first', textContent: 'Try again', onclick: () => location.reload() });
+        const message = make('div', { id: 'stop-message' }, make('div', { className: 'stop-box' }, make('h2', { id: 'stop-title', textContent: 'The city did not load' }),
+          make('p', { textContent: 'Some of its files did not arrive. Check the connection and try again.' }),
+          make('pre', { className: 'stop-report', textContent: cause }), make('div', { className: 'stop-actions' }, again)));
+        message.setAttribute('role', 'alertdialog');
+        message.setAttribute('aria-labelledby', 'stop-title');
+        document.body.append(message);
+        again.focus({ preventScroll: true });
+        import('./js/crash-report.js').then(({ sendReport }) => {
+          if (sendReport({ kind: 'unloaded', cause, stage: 'files' })) message.querySelector('p').append(' These details were sent to us; they say nothing about you.');
+        }).catch(() => {});
+      };
+      const failed = (why) => {
+        if (over) return;
+        over = true;
+        let times = WAITS.length; // (without storage nobody could count: no second try then)
+        try {
+          times = Number(sessionStorage.getItem(AGAIN)) || 0;
+          if (times < WAITS.length) sessionStorage.setItem(AGAIN, times + 1);
+          else sessionStorage.removeItem(AGAIN);
+        } catch { times = WAITS.length; }
+        if (times < WAITS.length) {
+          say('Some files did not arrive. Trying again...');
+          setTimeout(() => location.reload(), WAITS[times]);
+        } else giveUp(missing.length ? `not loaded: ${missing.slice(0, 5).join(', ')}` : why);
+      };
+      const own = (text) => /\/js\/|Map data|three/.test(text || ''); // (not what an extension of the browser does wrong)
+      addEventListener('error', ({ target, message, filename }) => {
+        if (target?.localName === 'link') missing.push(target.href.split('/').pop());
+        else if (target?.localName === 'script' && target.type === 'module') setTimeout(failed, 300, 'not loaded: a module that others need'); // (the others' names are on their way)
+        else if (message && own(filename)) failed(message);
+      }, true);
+      addEventListener('unhandledrejection', ({ reason }) => { if (own(`${reason?.message} ${reason?.stack}`)) failed(String(reason?.message || reason)); });
+      window.gameArrived = () => {
+        over = true;
+        try { sessionStorage.removeItem(AGAIN); } catch { /* as above */ }
+      };
+    }
+  </script>
   <script type="importmap">
     {
       "imports": {
-        "three": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/build/three.webgpu.js",
-        "three/webgpu": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/build/three.webgpu.js",
-        "three/tsl": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/build/three.tsl.js",
-        "three/addons/": "https://cdn.jsdelivr.net/gh/mrdoob/three.js@1d3772857eb8970ce24b3757980c5e9d46c0d6ff/examples/jsm/"
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
       }
     }
   </script>
   <!-- Fetch the city modules in parallel before stylesheets; the module graph controls evaluation order. -->
-  <link rel="modulepreload" href="./js/nyc-geodata.js" />
+  <link rel="modulepreload" href="./js/areas-geodata.js" />
+  <link rel="preload" href="./js/areas-geodata.bin.gz" as="fetch" crossorigin />
+  <link rel="modulepreload" href="./js/packed-data.js" />
+  <link rel="modulepreload" href="./js/slices.js" />
+  <link rel="modulepreload" href="./js/bahrain-geodata.js" />
+  <!-- The area of a first visit; whoever was elsewhere last time gets that one (js/bahrain-geodata.js) -->
+  <link rel="preload" href="./js/areas/manama.json.gz" as="fetch" crossorigin />
+  <link rel="preload" href="./js/areas/manama-buildings.bin.gz" as="fetch" crossorigin />
+  <link rel="preload" href="./js/areas/manama-trees.bin.gz" as="fetch" crossorigin />
+  <link rel="preload" href="./js/areas/manama-shops.json" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/city-config.js" />
   <link rel="modulepreload" href="./js/polygon.js" />
   <link rel="modulepreload" href="./js/random.js" />
+  <link rel="modulepreload" href="./js/ground-maps.js" />
+  <link rel="modulepreload" href="./js/area-textures.js" />
   <link rel="modulepreload" href="./js/batching.js" />
   <link rel="modulepreload" href="./js/tsl-materials.js" />
   <link rel="modulepreload" href="./js/trees.js" />
   <link rel="modulepreload" href="./js/tree-placements.js" />
   <link rel="modulepreload" href="./js/tree-geodata.js" />
-  <link rel="preload" href="./js/tree-geodata.bin.gz" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/vehicles.js" />
   <link rel="modulepreload" href="./js/cars.js" />
+  <link rel="modulepreload" href="./js/vehicle-graphics.js" />
   <link rel="modulepreload" href="./js/bus.js" />
   <link rel="modulepreload" href="./js/helicopter.js" />
   <link rel="modulepreload" href="./js/vehicle-lights.js" />
@@ -39,32 +118,56 @@
   <link rel="modulepreload" href="./js/ragdoll.js" />
   <link rel="modulepreload" href="./js/lighting.js" />
   <link rel="modulepreload" href="./js/city-grid.js" />
-  <link rel="modulepreload" href="./js/boroughs.js" />
+  <link rel="modulepreload" href="./js/country.js" />
+  <link rel="modulepreload" href="./js/country-geodata.js" />
+  <link rel="modulepreload" href="./js/flyovers.js" />
+  <link rel="modulepreload" href="./js/ground.js" />
+  <link rel="modulepreload" href="./js/landmark-modules.js" />
+  <link rel="modulepreload" href="./js/world.js" />
+  <link rel="modulepreload" href="./js/travel.js" />
+  <link rel="modulepreload" href="./js/curtain.js" />
+  <link rel="preload" href="./js/country-geodata.bin.gz" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/buildings.js" />
   <link rel="modulepreload" href="./js/building-details.js" />
+  <link rel="modulepreload" href="./js/building-styles.js" />
+  <link rel="modulepreload" href="./js/facade-materials.js" />
+  <link rel="modulepreload" href="./js/roof-placements.js" />
+  <link rel="modulepreload" href="./js/roof-details.js" />
+  <link rel="modulepreload" href="./js/solids.js" />
+  <link rel="modulepreload" href="./js/mosque-details.js" />
   <link rel="modulepreload" href="./js/storefront-details.js" />
+  <link rel="modulepreload" href="./js/shop-signs.js" />
+  <link rel="modulepreload" href="./js/shop-geodata.js" />
   <link rel="modulepreload" href="./js/building-geodata.js" />
-  <link rel="preload" href="./js/building-geodata.bin.gz" as="fetch" crossorigin />
   <link rel="modulepreload" href="./js/building-footprints.js" />
   <link rel="modulepreload" href="./js/building-collision.js" />
-  <link rel="modulepreload" href="./js/fire-escapes.js" />
-  <link rel="modulepreload" href="./js/landmarks.js" />
   <link rel="modulepreload" href="./js/street-details.js" />
+  <link rel="modulepreload" href="./js/street-placements.js" />
   <link rel="modulepreload" href="./js/street-props.js" />
-  <link rel="modulepreload" href="./js/subway-geodata.js" />
-  <link rel="modulepreload" href="./js/subway-entrances.js" />
+  <link rel="modulepreload" href="./js/traffic-signals.js" />
+  <link rel="modulepreload" href="./js/street-signs.js" />
+  <link rel="modulepreload" href="./js/street-geodata.js" />
   <link rel="modulepreload" href="./js/road-network.js" />
   <link rel="modulepreload" href="./js/road-paint.js" />
+  <link rel="modulepreload" href="./js/kerb-paint.js" />
   <link rel="modulepreload" href="./js/traffic.js" />
   <link rel="modulepreload" href="./js/pedestrian-system.js" />
   <link rel="modulepreload" href="./js/pedestrian-routes.js" />
   <link rel="modulepreload" href="./js/controllers.js" />
   <link rel="modulepreload" href="./js/touch-controls.js" />
+  <link rel="modulepreload" href="./js/phone-ui.js" />
   <link rel="modulepreload" href="./js/gamepad-controls.js" />
   <link rel="modulepreload" href="./js/cameras.js" />
-  <link rel="modulepreload" href="./js/nyc-map.js" />
+  <link rel="modulepreload" href="./js/bahrain-map.js" />
   <link rel="modulepreload" href="./js/scene-culling.js" />
   <link rel="modulepreload" href="./js/post-processing.js" />
+  <link rel="modulepreload" href="./js/quality.js" />
+  <link rel="modulepreload" href="./js/thrift.js" />
+  <link rel="modulepreload" href="./js/terrain.js" />
+  <link rel="modulepreload" href="./js/relief.js" />
+  <link rel="modulepreload" href="./js/terrain-geodata.js" />
+  <link rel="modulepreload" href="./js/recovery.js" />
+  <link rel="modulepreload" href="./js/crash-report.js" />
   <link rel="modulepreload" href="./js/audio-synthesis.js" />
   <link rel="modulepreload" href="./js/audio-events.js" />
   <link rel="modulepreload" href="./js/audio-sources.js" />
@@ -72,11 +175,11 @@
   <link rel="modulepreload" href="./js/audio-system.js" />
   <link rel="modulepreload" href="./js/main.js" />
   <script type="module" src="./js/main.js"></script>
-  <!-- Inter (UI) & Overpass (street-name signs: modelled on Highway Gothic, the US road sign typeface) -->
+  <!-- Inter (UI) & Overpass (street-name signs, a typeface drawn for road signs) -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,400..800&amp;family=Overpass:wght@600;700&amp;display=swap" />
-  <link rel="stylesheet" href="./css/style.css?v=20261022-repo-link" />
+  <link rel="stylesheet" href="./css/style.css?v=20261223-phone" />
 </head>
 <body>
   <!-- Icon sprite (24 × 24 stroke icons, drawn in currentColor) -->
@@ -105,6 +208,16 @@
       <symbol id="i-locate" viewBox="0 0 24 24"><circle cx="12" cy="12" r="6.4"/><circle cx="12" cy="12" r="1.7" fill="currentColor"/><path d="M12 2.5v3.1M12 18.4v3.1M2.5 12h3.1M18.4 12h3.1"/></symbol>
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
+      <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+      <symbol id="i-gas" viewBox="0 0 24 24"><path d="m6 12.5 6-6 6 6M6 18.5l6-6 6 6"/></symbol>
+      <symbol id="i-reverse" viewBox="0 0 24 24"><path d="M12 4v15M5.5 12.5 12 19l6.5-6.5"/></symbol>
+      <symbol id="i-brake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2"/><path d="M4.6 6a9.6 9.6 0 0 0 0 12M19.4 6a9.6 9.6 0 0 1 0 12M12 9.4v3.2M12 14.8v.1"/></symbol>
+      <symbol id="i-horn" viewBox="0 0 24 24"><path d="M3 10v4h3.5L17 18.5v-13L6.5 10H3zM7.5 14.3V18h3v-2.4M20 9.5v5"/></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11.5l6-6 6 6"/></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v13.5M6 12.5l6 6 6-6"/></symbol>
+      <symbol id="i-full" viewBox="0 0 24 24"><path d="M9 4H4v5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+      <symbol id="i-home" viewBox="0 0 24 24"><path d="M12 14.5V3.5M8 7l4-3.5L16 7"/><path d="M8.5 10H6v10.5h12V10h-2.5"/></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M9 6H5.5v12.5H18V15M12.5 4.5h7v7M19 5l-8 8"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="m6.5 6.5 11 11M17.5 6.5l-11 11"/></symbol>
     </defs>
   </svg>
@@ -112,24 +225,28 @@
   <!-- Loading Screen -->
   <div id="loading-overlay" role="status" aria-live="polite">
     <div class="loader">
-      <span class="mta-bullet loader-bullet" aria-hidden="true">NY</span>
-      <div class="loader-title">Slop New York</div>
+      <span class="brand-bullet loader-bullet" aria-hidden="true">BH</span>
+      <div class="loader-title">Slop Bahrain</div>
       <div class="loader-track" aria-hidden="true"><span id="loading-progress" class="loader-fill"></span></div>
       <div id="loading-status">Loading city code and data...</div>
+      <!-- Phones only (css/style.css); the size is checked by tests/phone-ui.test.cjs -->
+      <p class="loader-note">The first visit downloads about 4 MB. Then your phone builds the whole city, which takes a while.</p>
+      <p class="loader-note loader-slow">Still on it. Keep this page open and the screen on.</p>
     </div>
+    <p class="map-credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>, Microsoft and TomTom (ODbL), and shop names from Meta, Foursquare and others, via <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Most building heights are estimates based on <a href="https://github.com/zhu-xlab/GlobalBuildingAtlas" target="_blank" rel="noopener noreferrer">GlobalBuildingAtlas</a>, TU Munich (CC BY-NC 4.0). Hills: Copernicus WorldDEM-30 © DLR and Airbus, EU and ESA. Landmarks modelled by hand. Built on <a href="https://github.com/mrdoob/slop-newyork" target="_blank" rel="noopener noreferrer">Slop New York</a> by mrdoob.</p>
   </div>
 
   <!-- 3D WebGPU Viewport Container -->
-  <main id="canvas-container" aria-label="3D Interactive Slop New York Viewport"></main>
+  <main id="canvas-container" aria-label="Slop Bahrain, interactive 3D view"></main>
 
   <!-- Top-Left: Brand & Renderer Telemetry -->
   <header class="hud hud-top-left">
     <div class="panel brand">
-      <span class="mta-bullet" aria-hidden="true">NY</span>
+      <span class="brand-bullet" aria-hidden="true">BH</span>
       <div class="brand-titles">
         <div class="brand-heading">
-          <h1>Slop New York</h1>
-          <a class="repo-link" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer" aria-label="Slop New York on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
+          <h1>Slop Bahrain</h1>
+          <a class="repo-link" href="https://github.com/sediyev/slop-bahrain" target="_blank" rel="noopener noreferrer" aria-label="Slop Bahrain on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
         </div>
         <div class="brand-subtitle">three.js · WebGPU · TSL · <span id="hud-fps" class="fps-ok">60</span> fps</div>
       </div>
@@ -140,10 +257,10 @@
   <div class="hud hud-top-right">
     <div id="hud-toolbar" class="panel toolbar">
       <div class="time-switch" role="group" aria-label="Atmosphere &amp; time of day">
-        <button id="time-golden" class="time-btn active" data-time="golden" type="button" title="Golden Hour">
+        <button id="time-golden" class="time-btn" data-time="golden" type="button" title="Golden Hour">
           <svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg><span class="seg-label">Golden Hour</span>
         </button>
-        <button id="time-midday" class="time-btn" data-time="midday" type="button" title="Sunny Midday">
+        <button id="time-midday" class="time-btn active" data-time="midday" type="button" title="Sunny Midday">
           <svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg><span class="seg-label">Midday</span>
         </button>
         <button id="time-twilight" class="time-btn" data-time="twilight" type="button" title="Blue Hour">
@@ -154,15 +271,22 @@
         </button>
       </div>
       <span class="toolbar-divider" aria-hidden="true"></span>
-      <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player">
+      <button id="btn-teleport" class="tool-btn" type="button" popovertarget="teleport-popover" title="Teleport the active player" aria-label="Teleport">
         <svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg><span class="tool-label">Teleport</span><svg class="icon icon-sm" aria-hidden="true"><use href="#i-chevron-down"/></svg>
       </button>
-      <button id="btn-open-map" class="tool-btn" type="button" title="Full New York City street map [M]">
+      <button id="btn-open-map" class="tool-btn" type="button" title="Street map of Manama and all of Bahrain [M]" aria-label="Map">
         <svg class="icon" aria-hidden="true"><use href="#i-map"/></svg><span class="tool-label">Map</span><kbd>M</kbd>
       </button>
       <span class="toolbar-divider" aria-hidden="true"></span>
       <button id="btn-sound" class="tool-btn icon-only" type="button" title="Mute sound [N]" aria-label="Mute sound" aria-pressed="true">
         <svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg>
+      </button>
+      <!-- Phones: the rest of the toolbar is in the menu -->
+      <button id="btn-cameras" class="tool-btn icon-only touch-only" type="button" popovertarget="camera-popover" aria-label="Cameras">
+        <svg class="icon" aria-hidden="true"><use href="#i-camera"/></svg>
+      </button>
+      <button id="btn-menu" class="tool-btn icon-only touch-only" type="button" popovertarget="menu-popover" aria-label="Menu">
+        <svg class="icon" aria-hidden="true"><use href="#i-menu"/></svg>
       </button>
       <button id="btn-toggle-hud" class="tool-btn icon-only" type="button" title="Clean view: hide the HUD [H]" aria-label="Hide HUD" aria-pressed="false">
         <svg class="icon icon-hide" aria-hidden="true"><use href="#i-eye"/></svg><svg class="icon icon-show" aria-hidden="true"><use href="#i-eye-off"/></svg>
@@ -172,22 +296,68 @@
 
   <!-- Teleport Destinations (native popover: light-dismiss & Esc) -->
   <div id="teleport-popover" class="popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Teleport the active player">
-    <div class="pop-title">Teleport to</div>
-    <button id="tp-empire" class="pop-item tp-btn" data-teleport="empire" type="button"><span class="pop-name">Empire State Building</span><span class="pop-sub">5th Ave · Midtown</span></button>
-    <button id="tp-timessq" class="pop-item tp-btn" data-teleport="timessq" type="button"><span class="pop-name">Times Square</span><span class="pop-sub">7th Ave · Theater District</span></button>
-    <button id="tp-chrysler" class="pop-item tp-btn" data-teleport="chrysler" type="button"><span class="pop-name">Chrysler Building</span><span class="pop-sub">Lexington Ave · Midtown East</span></button>
-    <button id="tp-grandcentral" class="pop-item tp-btn" data-teleport="grandcentral" type="button"><span class="pop-name">Grand Central Terminal</span><span class="pop-sub">Park Ave · Midtown East</span></button>
-    <button id="tp-bryant" class="pop-item tp-btn" data-teleport="bryant" type="button"><span class="pop-name">Bryant Park</span><span class="pop-sub">6th Ave · Midtown</span></button>
-    <button id="tp-flatiron" class="pop-item tp-btn" data-teleport="flatiron" type="button"><span class="pop-name">Flatiron Building</span><span class="pop-sub">5th Ave · Flatiron District</span></button>
-    <button id="tp-centralpark" class="pop-item tp-btn" data-teleport="centralpark" type="button"><span class="pop-name">Central Park</span><span class="pop-sub">6th Ave · Central Park South</span></button>
-    <button id="tp-henge" class="pop-item tp-btn" data-teleport="henge" type="button"><span class="pop-name">Manhattanhenge</span><span class="pop-sub">34th St · best at Golden Hour</span></button>
-    <button id="tp-owtc" class="pop-item tp-btn" data-teleport="owtc" type="button"><span class="pop-name">One World Trade Center</span><span class="pop-sub">Vesey St · Financial District</span></button>
+    <div class="sheet-head touch-only"><h2>Teleport to</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="pop-title">Sights</div>
+    <button id="tp-bab" class="pop-item tp-btn" data-teleport="bab" type="button"><span class="pop-name">Bab Al Bahrain</span><span class="pop-sub">Government Avenue · Manama Souq</span></button>
+    <button id="tp-bwtc" class="pop-item tp-btn" data-teleport="bwtc" type="button"><span class="pop-name">World Trade Center</span><span class="pop-sub">Isa Al Kabeer Avenue</span></button>
+    <button id="tp-harbour" class="pop-item tp-btn" data-teleport="harbour" type="button"><span class="pop-name">Financial Harbour</span><span class="pop-sub">King Faisal Highway</span></button>
+    <button id="tp-bahrainbay" class="pop-item tp-btn" data-teleport="bahrainbay" type="button"><span class="pop-name">Bahrain Bay</span><span class="pop-sub">Road 4611</span></button>
+    <button id="tp-museum" class="pop-item tp-btn" data-teleport="museum" type="button"><span class="pop-name">National Museum</span><span class="pop-sub">Al Fatih Highway</span></button>
+    <button id="tp-fateh" class="pop-item tp-btn" data-teleport="fateh" type="button"><span class="pop-name">Al Fateh Mosque</span><span class="pop-sub">Al Fatih Highway</span></button>
+    <button id="tp-fort" class="pop-item tp-btn" data-teleport="fort" type="button"><span class="pop-name">Bahrain Fort</span><span class="pop-sub">Karbabad</span></button>
+    <button id="tp-isahouse" class="pop-item tp-btn" data-teleport="isahouse" type="button"><span class="pop-name">Shaikh Isa House</span><span class="pop-sub">Old Muharraq</span></button>
+    <button id="tp-aradfort" class="pop-item tp-btn" data-teleport="aradfort" type="button"><span class="pop-name">Arad Fort</span><span class="pop-sub">Road 4213</span></button>
+    <button id="tp-riffafort" class="pop-item tp-btn" data-teleport="riffafort" type="button"><span class="pop-name">Riffa Fort</span><span class="pop-sub">Hunainiyah Valley</span></button>
+    <button id="tp-racetrack" class="pop-item tp-btn" data-teleport="racetrack" type="button"><span class="pop-name">The race track</span><span class="pop-sub">pole position</span></button>
+    <button id="tp-tree" class="pop-item tp-btn" data-teleport="tree" type="button"><span class="pop-name">Tree of Life</span><span class="pop-sub">the desert</span></button>
+    <button id="tp-bridge" class="pop-item tp-btn" data-teleport="bridge" type="button"><span class="pop-name">Causeway bridge</span><span class="pop-sub">King Fahad Causeway</span></button>
+    <button id="tp-galleria" class="pop-item tp-btn" data-teleport="galleria" type="button"><span class="pop-name">Marassi Galleria</span><span class="pop-sub">Diyar Al Muharraq</span></button>
+    <button id="tp-marassibeach" class="pop-item tp-btn" data-teleport="marassibeach" type="button"><span class="pop-name">Marassi Beach</span><span class="pop-sub">Diyar Al Muharraq</span></button>
+    <div class="pop-title">Manama</div>
+    <button id="tp-avenues" class="pop-item tp-btn" data-teleport="avenues" type="button"><span class="pop-name">The Avenues</span><span class="pop-sub">King Faisal Highway</span></button>
+    <button id="tp-souq" class="pop-item tp-btn" data-teleport="souq" type="button"><span class="pop-name">Gold Souq</span><span class="pop-sub">Gold City · Manama Souq</span></button>
+    <button id="tp-diplomatic" class="pop-item tp-btn" data-teleport="diplomatic" type="button"><span class="pop-name">Diplomatic Area</span><span class="pop-sub">Road 1706</span></button>
+    <button id="tp-reef" class="pop-item tp-btn" data-teleport="reef" type="button"><span class="pop-name">Reef Island</span><span class="pop-sub">Road 4652</span></button>
+    <button id="tp-corniche" class="pop-item tp-btn" data-teleport="corniche" type="button"><span class="pop-name">Corniche</span><span class="pop-sub">Al Fatih Highway</span></button>
+    <button id="tp-seef" class="pop-item tp-btn" data-teleport="seef" type="button"><span class="pop-name">Seef Mall</span><span class="pop-sub">King Mohammed VI Avenue</span></button>
+    <button id="tp-citycentre" class="pop-item tp-btn" data-teleport="citycentre" type="button"><span class="pop-name">City Centre</span><span class="pop-sub">Seef</span></button>
+    <button id="tp-seefdistrict" class="pop-item tp-btn" data-teleport="seefdistrict" type="button"><span class="pop-name">Seef towers</span><span class="pop-sub">King Mohammed VI Avenue</span></button>
+    <button id="tp-khamis" class="pop-item tp-btn" data-teleport="khamis" type="button"><span class="pop-name">Khamis Mosque</span><span class="pop-sub">Shaikh Salman Highway</span></button>
+    <button id="tp-jidhafs" class="pop-item tp-btn" data-teleport="jidhafs" type="button"><span class="pop-name">Jidhafs</span><span class="pop-sub">Budaiya Highway</span></button>
+    <button id="tp-hospital" class="pop-item tp-btn" data-teleport="hospital" type="button"><span class="pop-name">Salmaniya Hospital</span><span class="pop-sub">Road 2913</span></button>
+    <button id="tp-zinj" class="pop-item tp-btn" data-teleport="zinj" type="button"><span class="pop-name">Zinj</span><span class="pop-sub">Oman Avenue</span></button>
+    <button id="tp-adliya" class="pop-item tp-btn" data-teleport="adliya" type="button"><span class="pop-name">Adliya</span><span class="pop-sub">Shaikh Isa Avenue</span></button>
+    <button id="tp-gudaibiyapalace" class="pop-item tp-btn" data-teleport="gudaibiyapalace" type="button"><span class="pop-name">Gudaibiya Palace</span><span class="pop-sub">Bani Otbah Avenue</span></button>
+    <button id="tp-juffair" class="pop-item tp-btn" data-teleport="juffair" type="button"><span class="pop-name">Juffair</span><span class="pop-sub">Avenue 22</span></button>
+    <button id="tp-juffairmall" class="pop-item tp-btn" data-teleport="juffairmall" type="button"><span class="pop-name">Juffair Mall</span><span class="pop-sub">Road 2421</span></button>
+    <div class="pop-title">Muharraq and its islands</div>
+    <button id="tp-muharraq" class="pop-item tp-btn" data-teleport="muharraq" type="button"><span class="pop-name">Old Muharraq</span><span class="pop-sub">Shaikh Isa Avenue</span></button>
+    <button id="tp-airport" class="pop-item tp-btn" data-teleport="airport" type="button"><span class="pop-name">Airport</span><span class="pop-sub">Road 2403</span></button>
+    <button id="tp-bumaher" class="pop-item tp-btn" data-teleport="bumaher" type="button"><span class="pop-name">Bu Maher Fort</span><span class="pop-sub">Halat Bu Maher</span></button>
+    <button id="tp-busaiteen" class="pop-item tp-btn" data-teleport="busaiteen" type="button"><span class="pop-name">Busaiteen</span><span class="pop-sub">Ghous Highway</span></button>
+    <button id="tp-kinghamad" class="pop-item tp-btn" data-teleport="kinghamad" type="button"><span class="pop-name">King Hamad Hospital</span><span class="pop-sub">Shaikh Isa Bin Salman Causeway</span></button>
+    <button id="tp-dair" class="pop-item tp-btn" data-teleport="dair" type="button"><span class="pop-name">Dair</span><span class="pop-sub">Rayya Highway</span></button>
+    <button id="tp-samaheej" class="pop-item tp-btn" data-teleport="samaheej" type="button"><span class="pop-name">Samaheej</span><span class="pop-sub">Road 3662</span></button>
+    <button id="tp-galali" class="pop-item tp-btn" data-teleport="galali" type="button"><span class="pop-name">Galali</span><span class="pop-sub">Avenue 58</span></button>
+    <button id="tp-arad" class="pop-item tp-btn" data-teleport="arad" type="button"><span class="pop-name">Arad</span><span class="pop-sub">Shaikh Ebrahim Bin Mohammed Avenue</span></button>
+    <button id="tp-hidd" class="pop-item tp-btn" data-teleport="hidd" type="button"><span class="pop-name">Hidd</span><span class="pop-sub">Ibn Almukarab Avenue</span></button>
+    <button id="tp-easthidd" class="pop-item tp-btn" data-teleport="easthidd" type="button"><span class="pop-name">East Hidd</span><span class="pop-sub">new town</span></button>
+    <button id="tp-hiddcauseway" class="pop-item tp-btn" data-teleport="hiddcauseway" type="button"><span class="pop-name">Hidd Causeway</span><span class="pop-sub">Shaikh Khalifa Bin Salman Causeway</span></button>
+    <button id="tp-amwaj" class="pop-item tp-btn" data-teleport="amwaj" type="button"><span class="pop-name">Amwaj Islands</span><span class="pop-sub">The Lagoon</span></button>
+    <button id="tp-dilmunia" class="pop-item tp-btn" data-teleport="dilmunia" type="button"><span class="pop-name">Dilmunia</span><span class="pop-sub">Mall of Dilmunia</span></button>
+    <div class="pop-title">South and west</div>
+    <button id="tp-riffa" class="pop-item tp-btn" data-teleport="riffa" type="button"><span class="pop-name">East Riffa</span><span class="pop-sub">Riffa Avenue</span></button>
+    <button id="tp-bic" class="pop-item tp-btn" data-teleport="bic" type="button"><span class="pop-name">Int’l Circuit</span><span class="pop-sub">Sakhir</span></button>
+    <button id="tp-exhibition" class="pop-item tp-btn" data-teleport="exhibition" type="button"><span class="pop-name">Exhibition World</span><span class="pop-sub">Sakhir</span></button>
+    <button id="tp-treegate" class="pop-item tp-btn" data-teleport="treegate" type="button"><span class="pop-name">Tree of Life, on foot</span><span class="pop-sub">inside the gate</span></button>
+    <button id="tp-causeway" class="pop-item tp-btn" data-teleport="causeway" type="button"><span class="pop-name">King Fahd Causeway</span><span class="pop-sub">the border island</span></button>
+    <button id="tp-jasra" class="pop-item tp-btn" data-teleport="jasra" type="button"><span class="pop-name">Al Jasra</span><span class="pop-sub">the coast at the causeway</span></button>
   </div>
 
   <!-- Bottom-Left: Street-Name Signs & Live GPS Radar Minimap -->
   <div class="hud hud-bottom-left">
     <div id="hud-location" class="location" aria-live="off"></div>
-    <aside id="minimap-card" class="panel radar" aria-label="Live NYC Street Radar Minimap" title="Open the full New York City street map [M]">
+    <aside id="minimap-card" class="panel radar" aria-label="Live street radar" title="Open the full map [M]">
       <canvas id="minimap-canvas"></canvas>
       <span class="radar-north" aria-hidden="true">N</span>
       <kbd class="radar-key">M</kbd>
@@ -199,16 +369,16 @@
     <div id="hud-controls-hint" class="controls-hint"></div>
     <nav id="mode-switch" class="panel mode-switch" aria-label="Third-Person Navigation Mode">
       <span class="mode-indicator" aria-hidden="true"></span>
-      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Person [1]">
+      <button id="mode-person" class="mode-btn" data-mode="person" type="button" title="Person [1]" aria-label="Walk">
         <svg class="icon" aria-hidden="true"><use href="#i-walk"/></svg><span class="mode-label">Walk</span><kbd>1</kbd>
       </button>
-      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Car · Yellow Cab [2]">
+      <button id="mode-car" class="mode-btn active" data-mode="car" type="button" title="Car [2]" aria-label="Drive">
         <svg class="icon" aria-hidden="true"><use href="#i-car"/></svg><span class="mode-label">Drive</span><kbd>2</kbd>
       </button>
-      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cyclist [3]">
+      <button id="mode-cyclist" class="mode-btn" data-mode="cyclist" type="button" title="Cyclist [3]" aria-label="Cycle">
         <svg class="icon" aria-hidden="true"><use href="#i-bike"/></svg><span class="mode-label">Cycle</span><kbd>3</kbd>
       </button>
-      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Helicopter [4]">
+      <button id="mode-helicopter" class="mode-btn" data-mode="helicopter" type="button" title="Helicopter [4]" aria-label="Fly">
         <svg class="icon" aria-hidden="true"><use href="#i-heli"/></svg><span class="mode-label">Fly</span><kbd>4</kbd>
       </button>
     </nav>
@@ -219,10 +389,10 @@
     <section id="hud-cluster" class="panel cluster" aria-label="Vehicle telemetry and camera">
       <div class="gauge">
         <div class="gauge-top">
-          <span id="hud-active-mode" class="gauge-label">NYC Yellow Taxi</span>
-          <span class="gauge-alt"><span class="gauge-alt-label">Alt</span> <span id="hud-altitude">0</span> ft</span>
+          <span id="hud-active-mode" class="gauge-label">Taxi</span>
+          <span class="gauge-alt"><span class="gauge-alt-label">Alt</span> <span id="hud-altitude">0</span> m</span>
         </div>
-        <div class="gauge-speed"><span id="hud-speed">0</span><span class="gauge-unit">mph</span></div>
+        <div class="gauge-speed"><span id="hud-speed">0</span><span class="gauge-unit">km/h</span></div>
         <div class="gauge-meter" aria-hidden="true"><span id="hud-speed-meter"></span></div>
       </div>
       <div id="camera-switch" class="camera-switch">
@@ -239,70 +409,105 @@
     </section>
   </div>
 
-  <!-- Touch input stays available in clean view; the map temporarily suspends it. -->
+  <!-- Touch input stays available in clean view; the map temporarily suspends it. Which buttons there are, and what they
+       and the stick do, depends on the mode (js/touch-controls.js) -->
   <section id="touch-controls" aria-label="Touch controls" hidden>
-    <div class="touch-movement">
-      <div id="touch-stick" role="group" aria-label="Movement joystick: drag up or down to move, left or right to turn">
-        <span class="touch-stick-axis" aria-hidden="true"></span>
-        <span id="touch-stick-knob" aria-hidden="true"></span>
-      </div>
-      <span class="touch-caption">Move &amp; steer</span>
+    <div id="touch-stick" role="group" aria-label="Steering">
+      <div id="touch-stick-base"><span id="touch-stick-knob" aria-hidden="true"></span></div>
     </div>
-    <p class="touch-look-hint">Drag to look · Pinch to zoom</p>
     <div class="touch-actions" role="group" aria-label="Hold to perform an action">
+      <button class="touch-action" data-touch-action="horn" type="button" aria-label="Horn" aria-pressed="false" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-horn"/></svg><span data-touch-label="horn">Horn</span>
+      </button>
+      <button class="touch-action" data-touch-action="backward" type="button" data-does="reverse" aria-label="Brake, or reverse when stopped" aria-pressed="false" hidden>
+        <svg class="icon if-brake" aria-hidden="true"><use href="#i-brake"/></svg><svg class="icon if-reverse" aria-hidden="true"><use href="#i-reverse"/></svg>
+        <span class="if-brake" data-touch-label="backward">Brake</span><span class="if-reverse">Reverse</span>
+      </button>
+      <button class="touch-action" data-touch-action="forward" type="button" aria-label="Gas" aria-pressed="false" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-gas"/></svg><span data-touch-label="forward">Gas</span>
+      </button>
       <button class="touch-action" data-touch-action="up" type="button" aria-label="Jump" aria-pressed="false" hidden>
-        <span aria-hidden="true">↑</span><span data-touch-label="up">Jump</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-up"/></svg><span data-touch-label="up">Jump</span>
       </button>
       <button class="touch-action" data-touch-action="down" type="button" aria-label="Descend" aria-pressed="false" hidden>
-        <span aria-hidden="true">↓</span><span data-touch-label="down">Descend</span>
+        <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg><span data-touch-label="down">Down</span>
       </button>
     </div>
+    <p id="touch-hint" class="touch-hint" role="status"></p>
   </section>
 
-  <!-- All Cameras: 3 Follow Cameras + 7 Iconic NYC Vantage Cameras + Auto-Director Drone -->
-  <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Multiple Camera Angles">
-    <div class="pop-title">Follow</div>
-    <button id="cam-chase" class="pop-item cam-btn active" data-camera="chase" type="button"><span class="pop-name">3rd-Person Chase</span><kbd>5</kbd></button>
-    <button id="cam-action" class="pop-item cam-btn" data-camera="action" type="button"><span class="pop-name">Low-Angle Action</span><kbd>6</kbd></button>
-    <button id="cam-pov" class="pop-item cam-btn" data-camera="pov" type="button"><span class="pop-name">First-Person / Cockpit</span><kbd>7</kbd></button>
-    <div class="pop-title">Scenic</div>
-    <button id="cam-centralPark" class="pop-item cam-btn" data-camera="centralPark" type="button"><span class="pop-name">Central Park Oasis</span></button>
-    <button id="cam-fifthAve" class="pop-item cam-btn" data-camera="fifthAve" type="button"><span class="pop-name">5th Ave &amp; Empire State</span><kbd>8</kbd></button>
-    <button id="cam-timesSquare" class="pop-item cam-btn" data-camera="timesSquare" type="button"><span class="pop-name">Times Square Crossroads</span><kbd>9</kbd></button>
-    <button id="cam-chryslerGCT" class="pop-item cam-btn" data-camera="chryslerGCT" type="button"><span class="pop-name">42nd St · Chrysler &amp; GCT</span><kbd>0</kbd></button>
-    <button id="cam-observatory" class="pop-item cam-btn" data-camera="observatory" type="button"><span class="pop-name">Empire State 86th Deck</span></button>
-    <button id="cam-bryantPark" class="pop-item cam-btn" data-camera="bryantPark" type="button"><span class="pop-name">Bryant Park &amp; NYPL</span></button>
-    <button id="cam-waterfront" class="pop-item cam-btn" data-camera="waterfront" type="button"><span class="pop-name">East River &amp; Skyline</span></button>
-    <button id="cam-drone" class="pop-item cam-btn" data-camera="drone" type="button"><span class="pop-name">Auto-Director Aerial</span></button>
+  <!-- All cameras: filled in from CAMERA_PRESETS (js/cameras.js) by js/main.js -->
+  <div id="camera-popover" class="popover" popover data-side="above" data-anchor="hud-cluster" data-align="hud-cluster" aria-label="Cameras">
+    <div class="sheet-head touch-only"><h2>Cameras</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
   </div>
 
-  <!-- Full-Screen Interactive New York City Street Map ([M]) -->
-  <section id="fullmap-modal" class="fullmap-modal hidden" role="dialog" aria-modal="true" aria-label="Full New York City Interactive Street Map">
+  <!-- Phones: everything the top row has no room for -->
+  <div id="menu-popover" class="popover" popover aria-label="Menu">
+    <div class="sheet-head touch-only"><h2>Menu</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+    <div class="menu-group">
+      <h3 id="menu-time">Time of day</h3>
+      <div class="menu-choice" role="group" aria-labelledby="menu-time">
+        <button class="choice-btn" data-time="golden" type="button"><svg class="icon" aria-hidden="true"><use href="#i-golden"/></svg>Golden</button>
+        <button class="choice-btn" data-time="midday" type="button"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg>Midday</button>
+        <button class="choice-btn" data-time="twilight" type="button"><svg class="icon" aria-hidden="true"><use href="#i-twilight"/></svg>Dusk</button>
+        <button class="choice-btn" data-time="midnight" type="button"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg>Night</button>
+      </div>
+    </div>
+    <div class="menu-group">
+      <h3 id="menu-quality">Picture <span id="menu-fps"></span></h3>
+      <div class="menu-choice" role="group" aria-labelledby="menu-quality">
+        <button class="choice-btn" data-quality="auto" type="button">Auto</button>
+        <button class="choice-btn" data-quality="fast" type="button">Fast</button>
+        <button class="choice-btn" data-quality="sharp" type="button">Sharp</button>
+      </div>
+    </div>
+    <div class="menu-group menu-rows">
+      <button id="menu-sound" class="menu-row" type="button" aria-pressed="true"><svg class="icon" aria-hidden="true"><use href="#i-sound"/></svg><span>Sound</span><span class="menu-state">On</span></button>
+      <button id="menu-clean" class="menu-row" type="button"><svg class="icon" aria-hidden="true"><use href="#i-eye"/></svg><span>Clean view<small>Only the controls. The eye at the top brings the rest back.</small></span></button>
+      <button id="menu-fullscreen" class="menu-row" type="button" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-full"/></svg><span>Full screen</span><span class="menu-state">Off</span></button>
+      <p id="menu-install" class="menu-row" hidden><svg class="icon" aria-hidden="true"><use href="#i-home"/></svg><span>Play full screen<small>In the browser's share menu choose Add to Home Screen, then start it from there.</small></span></p>
+    </div>
+    <div class="menu-group menu-rows">
+      <h3>About</h3>
+      <a class="menu-row" href="https://github.com/sediyev/slop-bahrain" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop Bahrain on GitHub<small>The code, and how the map is made</small></span></a>
+      <a class="menu-row" href="https://github.com/mrdoob/slop-newyork" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop New York<small>The original by mrdoob that this city is built on</small></span></a>
+      <a class="menu-row" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Map data © OpenStreetMap contributors<small>with Microsoft and TomTom, ODbL</small></span></a>
+      <a class="menu-row" href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>via Overture Maps<small>Shop names, too: from Meta, Microsoft, Foursquare and others</small></span></a>
+      <a class="menu-row" href="https://github.com/zhu-xlab/GlobalBuildingAtlas" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>GlobalBuildingAtlas, TU Munich<small>Most building heights are estimates based on it. CC BY-NC 4.0</small></span></a>
+      <a class="menu-row" href="https://github.com/sediyev/slop-bahrain#license-and-data" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Hills and desert: Copernicus<small>WorldDEM-30 © DLR and Airbus, EU and ESA; modified Sentinel data 2026</small></span></a>
+      <p class="menu-note">If the game stops because of an error, it sends a short technical note to its makers: the error, the browser and the graphics chip. Nothing about you, and no cookies.</p>
+    </div>
+  </div>
+  <!-- Takes the tap that closes a sheet, so that it doesn't press a pedal as well -->
+  <div class="sheet-shade" aria-hidden="true"></div>
+
+  <!-- Full-Screen Interactive Street Map ([M]) -->
+  <section id="fullmap-modal" class="fullmap-modal hidden" role="dialog" aria-modal="true" aria-label="Interactive street map of Bahrain">
     <div id="fullmap-canvas-wrap" class="fullmap-canvas-wrap">
       <canvas id="fullmap-canvas"></canvas>
     </div>
 
     <div class="fullmap-header">
       <div class="panel fullmap-title">
-        <span class="mta-bullet" aria-hidden="true">NY</span>
+        <span class="brand-bullet" aria-hidden="true">BH</span>
         <div>
-          <h2>Manhattan Street Atlas</h2>
-          <p id="fullmap-player-info" class="fullmap-subtitle">You are at 5th Ave &amp; 35th St</p>
+          <h2>Bahrain Street Atlas</h2>
+          <p id="fullmap-player-info" class="fullmap-subtitle">You are at Bab Al Bahrain</p>
         </div>
       </div>
       <label class="panel fullmap-search-wrap">
         <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
-        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Search streets &amp; landmarks — Broadway, Canal, Wall St…" aria-label="Search street or landmark" autocomplete="off" spellcheck="false" />
+        <input id="fullmap-search" class="fullmap-search" type="text" placeholder="Search: Road 1704, Government Avenue, Bab Al Bahrain…" aria-label="Search streets, corners and landmarks, in English or Arabic" dir="auto" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" />
       </label>
-      <button id="close-fullmap-btn" class="panel tool-btn fullmap-close" type="button" title="Close map [M / Esc]">
+      <button id="close-fullmap-btn" class="panel tool-btn fullmap-close" type="button" title="Close map [M / Esc]" aria-label="Close map">
         <svg class="icon" aria-hidden="true"><use href="#i-close"/></svg><span class="tool-label">Close</span><kbd>Esc</kbd>
       </button>
     </div>
 
     <div class="map-controls">
-      <div class="panel map-compass" title="True north · Manhattan's street grid runs 29° east of it">
+      <div class="panel map-compass" title="North is up">
         <svg viewBox="0 0 44 44" aria-hidden="true">
-          <g id="map-compass-needle">
+          <g>
             <path d="M22 9.5 25.6 22h-7.2z" fill="#f05a4f"/>
             <path d="M22 34.5 25.6 22h-7.2z" fill="rgba(255,255,255,0.72)"/>
             <text x="22" y="8" text-anchor="middle">N</text>
@@ -315,23 +520,31 @@
       </div>
       <div class="panel map-zoom">
         <button id="map-center-player" class="icon-btn" type="button" title="Street view around you" aria-label="Center on player"><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg></button>
-        <button id="map-view-all" class="icon-btn" type="button" title="All of Manhattan (125th St to Battery Park)" aria-label="Fit all of Manhattan"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
+        <button id="map-view-all" class="icon-btn" type="button" title="All of central Manama; again for the whole country" aria-label="Fit central Manama, then the whole country"><svg class="icon" aria-hidden="true"><use href="#i-fit"/></svg></button>
       </div>
     </div>
 
     <div class="fullmap-footer">
       <div class="panel fullmap-status">
-        <span id="fullmap-hover-info">Click anywhere to teleport &amp; set your GPS route · Drag to pan · Scroll to zoom</span>
+        <span id="fullmap-hover-info">Click anywhere to teleport · Drag to pan · Scroll to zoom</span>
       </div>
+    </div>
+
+    <!-- A tapped place (touch only): a stray tap must not carry the player away -->
+    <div id="map-pick" class="panel map-pick" hidden>
+      <div class="map-pick-text" role="status"><strong id="map-pick-name"></strong><span id="map-pick-sub"></span></div>
+      <button id="map-pick-go" class="map-pick-go" type="button">Go here</button>
+      <button id="map-pick-close" class="icon-btn" type="button" aria-label="Forget this place"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
 
     <div class="panel fullmap-legend">
       <span class="legend-item"><span class="legend-swatch player-swatch"></span>You</span>
       <span class="legend-item"><span class="legend-swatch landmark-swatch"></span>Landmark</span>
       <span class="legend-item"><span class="legend-swatch gps-swatch"></span>GPS route</span>
-      <span class="legend-item"><span class="legend-swatch bridge-swatch"></span>Bridge / Hwy</span>
+      <span class="legend-item"><span class="legend-swatch highway-swatch"></span>Highway</span>
       <span id="fullmap-counts" class="legend-counts"></span>
     </div>
+    <p class="map-credits"><span class="credits-more">Map data </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a><span class="credits-more">, Microsoft and TomTom (ODbL), via <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights based on GlobalBuildingAtlas, TU Munich (CC BY-NC 4.0).</span></p>
   </section>
 
 </body>

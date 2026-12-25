@@ -11,6 +11,7 @@ const WebGPUCoordinateSystem = 2001;
 
 class Color {
   constructor(hex = 0xffffff) { this.setHex(hex); }
+  setRGB(r, g, b) { this.r = r; this.g = g; this.b = b; return this; }
   setHex(hex) { this.r = ((hex >> 16) & 255) / 255; this.g = ((hex >> 8) & 255) / 255; this.b = (hex & 255) / 255; return this; }
   copy(c) { this.r = c.r; this.g = c.g; this.b = c.b; return this; }
   lerp(c, t) { this.r += (c.r - this.r) * t; this.g += (c.g - this.g) * t; this.b += (c.b - this.b) * t; return this; }
@@ -700,11 +701,9 @@ function loadLighting(globals = {}) {
       this.rayleigh = u();
       this.mieCoefficient = u();
       this.mieDirectionalG = u();
-      this.cloudScale = u();
-      this.cloudSpeed = u();
-      this.cloudCoverage = u();
-      this.cloudDensity = u();
-      this.cloudElevation = u();
+      this.mieColor = u(new Color());
+      this.mieAlbedo = u(new Color());
+      this.cloudCoverage = u(0.4);
       this.showSunDisc = u(1);
       this.sunPosition = u(new Vector3());
       this.material = { colorNode: makeTSLNode(), vertexNode: makeTSLNode() };
@@ -750,7 +749,6 @@ function loadLighting(globals = {}) {
     uSkyHorizonColor: { value: new Color() },
     uSkySunDir: { value: new Vector3() },
     uInteriorGlow: { value: 0 },
-    uRoadWetness: { value: 0 },
     uCanyonBounce: { value: 0 }
   };
 
@@ -763,14 +761,17 @@ function loadLighting(globals = {}) {
       'three/addons/objects/SkyMesh.js': { SkyMesh },
       'three/addons/lights/SunLight.js': { SunLight },
       'three/addons/lights/SunLightNode.js': { SunLightNode: class SunLightNode {} },
-      './tsl-materials.js': { cityUniforms }
+      './tsl-materials.js': { cityUniforms },
+      './terrain.js': { liftOfCamera: () => lift.metres }
     }
   });
 
   return { ...mod, THREE, cityUniforms };
 }
 
-function makeChaseCamera({ x = -1135.4, y = 3.13, z = 1204.1, yawDeg = 20, reversedDepth = true } = {}) {
+const lift = { metres: 0 }; // what js/terrain.js lifts the camera by
+
+function makeChaseCamera({ x = 830, y = 3.13, z = -1144, yawDeg = 20, reversedDepth = true } = {}) {
   const cam = new PerspectiveCamera(50, 840 / 1070, 0.35, 6000);
   cam.coordinateSystem = WebGPUCoordinateSystem;
   cam._reversedDepth = reversedDepth;
@@ -781,13 +782,13 @@ function makeChaseCamera({ x = -1135.4, y = 3.13, z = 1204.1, yawDeg = 20, rever
   return cam;
 }
 
-test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front of cascade near across all yaws and presets', () => {
-  // 30 Hudson Yards (height 386 m) casting onto 9th Ave & W 26th St (~670-753 m downstream at Golden Hour)
-  const hudsonYardsCenter = new Vector3((-1542 - 1423.5) * 0.5, 386 * 0.5, (734 + 897.5) * 0.5);
-  const hudsonYardsSphere = new Sphere(hudsonYardsCenter, Math.hypot(59.25, 193, 81.75));
-  const hudsonYardsRoofNW = new Vector3(-1542, 386, 734);
+test('extended cascade ceiling keeps a 270 m tower in front of cascade near across all yaws and presets', () => {
+  // The Four Seasons on Bahrain Bay (270 m) casting onto the road 380 m south-east of it
+  const towerCenter = new Vector3(618, 135, -1459);
+  const towerSphere = new Sphere(towerCenter, Math.hypot(25, 135, 25));
+  const towerRoofNW = new Vector3(593, 270, -1484);
 
-  // Stock SunLightShadow with far = 220 clips 30 Hudson Yards' roof in the NNW view and culls the whole tower in SSE view.
+  // Stock SunLightShadow with far = 220 clips the tower's roof in the NNW view and culls the whole tower in SSE view.
   {
     const stockLight = new SunLight();
     stockLight.position.set(-0.44, 0.58, -0.68).normalize();
@@ -799,14 +800,14 @@ test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front o
     stockLight.shadow.camera._reversedDepth = true;
 
     stockLight.shadow.updateMatrices(stockLight, makeChaseCamera({ yawDeg: 20 }));
-    assert.ok(stockLight.shadow.getFrustum(1).planes[5].distanceToPoint(hudsonYardsRoofNW) < 0);
+    assert.ok(stockLight.shadow.getFrustum(1).planes[5].distanceToPoint(towerRoofNW) < 0);
 
     stockLight.shadow.updateMatrices(stockLight, makeChaseCamera({ yawDeg: 215 }));
-    assert.equal(stockLight.shadow.getFrustum(0).intersectsSphere(hudsonYardsSphere), false);
-    assert.equal(stockLight.shadow.getFrustum(1).intersectsSphere(hudsonYardsSphere), false);
+    assert.equal(stockLight.shadow.getFrustum(0).intersectsSphere(towerSphere), false);
+    assert.equal(stockLight.shadow.getFrustum(1).intersectsSphere(towerSphere), false);
   }
 
-  // LightingSystem extends each cascade upstream along +Z (sun) so every tower up to 550 m stays inside [near, far].
+  // LightingSystem extends each cascade upstream along +Z (sun) so every tower up to 300 m stays inside [near, far].
   const { LightingSystem, THREE } = loadLighting();
   const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
   const shadow = lighting.sunLight.shadow;
@@ -819,28 +820,28 @@ test('extended cascade ceiling keeps 30 Hudson Yards and 541 m towers in front o
   for (const yawDeg of [0, 20, 45, 90, 135, 180, 215, 270, 315]) {
     const cam = makeChaseCamera({ yawDeg });
     shadow.updateMatrices(lighting.sunLight, cam);
-    assert.ok(shadow.getFrustum(0).planes[5].distanceToPoint(hudsonYardsRoofNW) > 0);
-    assert.ok(shadow.getFrustum(1).planes[5].distanceToPoint(hudsonYardsRoofNW) > 0);
-    assert.equal(shadow.getFrustum(0).intersectsSphere(hudsonYardsSphere), true);
-    assert.equal(shadow.getFrustum(1).intersectsSphere(hudsonYardsSphere), true);
+    assert.ok(shadow.getFrustum(0).planes[5].distanceToPoint(towerRoofNW) > 0);
+    assert.ok(shadow.getFrustum(1).planes[5].distanceToPoint(towerRoofNW) > 0);
+    assert.equal(shadow.getFrustum(0).intersectsSphere(towerSphere), true);
+    assert.equal(shadow.getFrustum(1).intersectsSphere(towerSphere), true);
   }
 
-  // Even a 541 m supertall (One WTC) casting a shadow down to street level stays in front of near in all 4 presets.
+  // A tower higher than any in Bahrain casting a shadow down to street level stays in front of near in all 4 presets.
   for (const preset of ['golden', 'midday', 'twilight', 'midnight']) {
     lighting.applyPreset(preset, true);
     const sunDir = lighting.sunLight.position.clone().normalize();
     const receiver = new Vector3(0, 0, 0);
-    const towerTop = receiver.clone().addScaledVector(sunDir, 541 / sunDir.y);
+    const towerTop = receiver.clone().addScaledVector(sunDir, 295 / sunDir.y);
 
     const cam = makeChaseCamera({ x: 0, y: 3, z: 8, yawDeg: 180 });
     shadow.updateMatrices(lighting.sunLight, cam);
     assert.ok(
       shadow.getFrustum(0).planes[5].distanceToPoint(towerTop) > 0,
-      `541 m supertall stays in front of Cascade 0 near plane in '${preset}' preset`
+      `a 295 m tower stays in front of Cascade 0 near plane in '${preset}' preset`
     );
     assert.ok(
       shadow.getFrustum(1).planes[5].distanceToPoint(towerTop) > 0,
-      `541 m supertall stays in front of Cascade 1 near plane in '${preset}' preset`
+      `a 295 m tower stays in front of Cascade 1 near plane in '${preset}' preset`
     );
   }
 });
@@ -885,12 +886,66 @@ test('extended cascade ceiling preserves texel-snapped X/Y bounds, downstream fa
       );
 
       // Receiver at the taxi position maps strictly inside (0, 1).
-      const clip = new Vector4(-1138, 0, 1197, 1).applyMatrix4(shadow.getMatrix(i));
+      const clip = new Vector4(827, 0, -1151, 1).applyMatrix4(shadow.getMatrix(i));
       const coordZ = clip.z / clip.w;
       if (i === 0) {
         assert.ok(coordZ > 0 && coordZ < 1, `taxi shadowCoord.z=${coordZ} must lie in (0, 1)`);
       }
     }
+  }
+});
+
+test('on a hill the shadows are fitted to what is seen from up there', () => {
+  const { LightingSystem, THREE } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true }), { shadow } = lighting.sunLight;
+  shadow.camera.coordinateSystem = WebGPUCoordinateSystem;
+  shadow.camera._reversedDepth = true;
+  const fitted = (camera, metres) => {
+    lift.metres = metres;
+    const before = [...camera.matrixWorld.elements];
+    shadow.updateMatrices(lighting.sunLight, camera);
+    lift.metres = 0;
+    assert.deepEqual([...camera.matrixWorld.elements], before, 'the camera itself stays in the flat world');
+    return [0, 1].map((i) => [...shadow.getMatrix(i).elements]);
+  };
+  assert.deepEqual(fitted(makeChaseCamera({ y: 3 }), 75), fitted(makeChaseCamera({ y: 78 }), 0));
+});
+
+test('sun and moon stand where they do over Manama on one spring day', () => {
+  const { LightingSystem, THREE } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
+  const rad = Math.PI / 180, latitude = 26.23 * rad;
+  // the declination of a direction (x east, y up, z south): the same for the sun all day long
+  const declination = ({ x, y, z }) => Math.asin(Math.sin(latitude) * y + Math.cos(latitude) * -z / Math.hypot(x, y, z)) / rad;
+  const seen = {};
+  for (const id of ['golden', 'midday', 'twilight', 'midnight']) {
+    lighting.applyPreset(id, true);
+    const { sunDir, lightDir, moon } = lighting.state;
+    seen[id] = sunDir.clone();
+    assert.ok(Math.abs(sunDir.length() - 1) < 1e-9);
+    assert.ok(Math.abs(declination(sunDir) - 7.2) < 0.15, `${id}: declination ${declination(sunDir)}`);
+    assert.equal(moon, id === 'twilight' || id === 'midnight');
+    if (moon) assert.ok(Math.abs(declination(lightDir) + 7.2) < 0.3, `${id}: a full moon is opposite the sun`);
+  }
+  assert.ok(Math.abs(seen.midday.x) < 1e-9 && seen.midday.z > 0, 'the noon sun is due south');
+  assert.ok(seen.golden.x < -0.98 && seen.twilight.y < 0, 'it sets in the west');
+  assert.ok(seen.midnight.z < 0, 'and passes under the north');
+});
+
+test('the air is hazy but clear enough to see the towers from the coast', () => {
+  const { LightingSystem, THREE } = loadLighting();
+  const lighting = new LightingSystem(new THREE.Scene(), { reversedDepthBuffer: true });
+  // how much of a tower the haze hides, as in createAerialFogNode
+  const hidden = (metres) => {
+    const tau = metres * lighting.state.fogDensity;
+    return 1 - Math.exp(-tau * tau / (tau + 1));
+  };
+  for (const id of ['golden', 'midday', 'twilight', 'midnight']) {
+    lighting.applyPreset(id, true);
+    assert.ok(hidden(500) < 0.05, `${id}: the street stays clear`);
+    assert.ok(hidden(2000) > 0.12 && hidden(2000) < 0.4, `${id}: softened from about 2 km (${hidden(2000)})`);
+    assert.ok(hidden(12000) > 0.9, `${id}: gone where the country stops being drawn (${hidden(12000)})`);
+    assert.equal(lighting.sky.cloudCoverage.value, 0);
   }
 });
 

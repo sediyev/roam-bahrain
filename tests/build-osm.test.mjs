@@ -8,6 +8,7 @@ import {
   createFrame, parseLength, parseYear, buildingHeight, buildingYear, canonicalRing, canonicalPolygons, joinWays,
   selfIntersects, signedArea, extract, packBuildings, packTrees, buildingModule, treeModule, parseArgs, overpassQuery
 } from '../tools/build-osm.mjs';
+import { unpackBuildings, unpackTrees } from '../js/packed-data.js';
 
 const TOOL = new URL('../tools/build-osm.mjs', import.meta.url);
 
@@ -148,12 +149,21 @@ test('packed data decodes through the generated loaders exactly', async () => {
   }
 });
 
-test('the generated modules carry the same loaders as the Python generators', () => {
-  // The runtime treats both sources alike: everything below the header comments must match the NYC modules
-  const body = (text) => text.split('\n').filter((l) => !l.startsWith('//')).join('\n');
-  const repo = (f) => fs.readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');
-  assert.equal(body(buildingModule(1, 'building-geodata.bin.gz', 'x')), body(repo('building-geodata.js')));
-  assert.equal(body(treeModule(1, 'tree-geodata.bin.gz', 'x')), body(repo('tree-geodata.js')));
+test('js/packed-data.js reads what the packers here write', () => {
+  // (tools/pack-bahrain.mjs keeps Bahrain's looks in the place of the construction decade: 1 + style + 16 * tint)
+  const square = (x, z, r) => [[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]];
+  const buildings = [
+    { height: 12, year: (3 + 16 * 5 + 160) * 10, polygons: [[square(40, -60, 20), square(40, -60, 5).reverse()], [square(200, 0, 9)]] },
+    { height: 240, year: (10 + 160) * 10, polygons: [[square(-9000, 16000, 33)]] }
+  ];
+  const [first, second] = unpackBuildings(new Uint8Array(packBuildings(buildings)));
+  const halves = (ring) => ring.map(([x, z]) => ({ x: x / 2, z: z / 2 }));
+  assert.deepEqual(first, {
+    height: 12, style: 3, tint: 5, minX: 10, maxX: 104.5, minZ: -40, maxZ: 4.5, cx: 57.25, cz: -17.75,
+    polygons: [{ outer: halves(square(40, -60, 20)), holes: [halves(square(40, -60, 5).reverse())] }, { outer: halves(square(200, 0, 9)), holes: [] }]
+  });
+  assert.deepEqual([second.height, second.style, second.tint, second.cx, second.cz], [240, 10, 0, -4500, 8000]);
+  assert.deepEqual([...unpackTrees(new Uint8Array(packTrees([[3, -5], [-8192, 127], [16385, 0]])))], [1.5, -2.5, -4096, 63.5, 8192.5, 0]);
 });
 
 test('the command line validates its options and writes both modules from a saved response', async () => {

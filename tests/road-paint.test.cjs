@@ -3,6 +3,8 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData, finish } = require('./helpers/areas.cjs');
+const { makeLine, linePoint } = require('./helpers/road-lines.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 
 // Minimal Three.js math/object stub sufficient for road-paint.js and scene-culling.js
@@ -167,12 +169,13 @@ const sharedMat = { name: 'RoadPaintMat', transparent: true };
 const roadPaintSrc = readFileSync(join(__dirname, '../js/road-paint.js'), 'utf8');
 const sceneCullingSrc = readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8');
 
-const { buildRoadPaint, createRoadPaintChunkBuilder } = loadModule(roadPaintSrc, {
+const { buildRoadPaint, createRoadPaintChunkBuilder, yieldRule } = loadModule(roadPaintSrc, {
   filename: 'road-paint.js',
   imports: {
     'three/webgpu': THREE,
-    './road-network.js': { CROSSWALK: 3.8 },
-    './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat }
+    './road-network.js': { CROSSWALK: 3.8, heightOn: () => 0, linePoint },
+    './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat },
+    './kerb-paint.js': { layKerbPaint: function* layKerbPaint() {} } // (street-signs.test.mjs paints the real ones)
   }
 });
 
@@ -181,24 +184,122 @@ const { setupSceneCulling, updateSceneCulling } = loadModule(sceneCullingSrc, {
   imports: { 'three/webgpu': THREE }
 });
 
-test('buildRoadPaint splits markings into spatial chunks that cull with distance, with padded bounds', () => {
-  const makeEdge = (id0, id1, x0, z, len) => ({
-    from: { id: id0, shape: false },
-    to: { id: id1, shape: false },
-    x0, z0: z, sx: x0, sz: z,
-    dx: 1, dz: 0, rx: 0, rz: 1,
-    len, span: len, half: 7.0,
-    axis: 'ave',
-    lanes: [-3.5, 0, 3.5]
+// A straight street along +x from (x, z), as the road network describes it: `lanes` [ahead, against] by their offsets
+// to the right of someone driving that way. Its edges end 3 m before the junctions, where others of rank `main` have the
+// right of way; `ends` adds to them.
+function street(x, z, len, { w = 14, lanes = [[-3.5, 0, 3.5], []], rank = 3, main = 3, ends = [{}, {}], ...more } = {}) {
+  const line = makeLine([{ x, z }, { x: x + len, z }]);
+  const edges = lanes.map((offsets, back) => !offsets.length ? null : {
+    line: back ? makeLine([{ x: x + len - 3, z }, { x: x + 3, z }]) : makeLine([{ x: x + 3, z }, { x: x + len - 3, z }]),
+    len: len - 6, half: w / 2, lanes: offsets, rank, priority: 0, signal: false, crossIn: null, slip: false,
+    to: { ring: -1, in: [{ rank: main, priority: 0 }] },
+    moves: [{ turn: 'S', out: offsets.map((_, i) => i) }], ...ends[back]
   });
+  return { line, w, half: w / 2, lanes: lanes.map((o) => o.length), offsets: lanes, rank, ring: -1, slip: false, stops: [3, 3], edges, ...more };
+}
 
+// What gets painted on it: { ax, az, bx, bz, w, yellow, period, duty, taper }
+function painted(streets, crossings = [], kerb = 7) {
+  const marks = [];
+  buildRoadPaint(new Scene(), { paintEdges: streets, crossings, isRoadClear: (x, z, clear) => Math.abs(z) < kerb - clear }, {
+    strip3D: (ax, ay, az, bx, by, bz, w, col, period, duty, phase, side, taper) =>
+      marks.push({ ax, az, bx, bz, w, yellow: col.b < 0.5, period, duty, taper }),
+    build: function* build() { return new Group(); }
+  });
+  return marks;
+}
+const lengthways = (m) => Math.abs(m.bz - m.az) < 0.01;
+const between = (marks, z0, z1) => marks.filter((m) => lengthways(m) && m.az > z0 && m.az < z1);
+
+test('a two-way street gets a white centre line, unbroken on main roads and broken on the others', () => {
+  for (const [rank, solid] of [[3, true], [5, false]]) {
+    const marks = painted([street(0, 0, 100, { rank, lanes: [[1.8], [1.8]] })]);
+    assert.ok(marks.length && marks.filter((m) => m.yellow).every((m) => Math.abs(m.az) > 6), 'yellow along the kerbs at most');
+    const centre = between(marks, -0.1, 0.1);
+    assert.deepEqual([centre[0].ax, centre.at(-1).bx], [3, 97], 'from stop line to stop line');
+    assert.ok(centre.every((m) => (m.duty === 1) === solid));
+    const others = [...between(marks, -7, -0.1), ...between(marks, 0.1, 7)];
+    assert.ok(others.every((m) => m.yellow) && (others.length > 0) === solid, 'and that on the main roads only');
+  }
+});
+
+test('residential streets have no markings, but for the stop line at the lights', () => {
+  assert.equal(painted([street(0, 0, 100, { rank: 6, lanes: [[1.8], [1.8]], ends: [{ priority: 1 }, {}] })]).length, 0);
+  const [line, ...rest] = painted([street(0, 0, 100, { rank: 6, lanes: [[1.8], [1.8]], ends: [{ signal: true }, {}] })]);
+  assert.ok(rest.length === 0 && !lengthways(line) && line.duty === 1);
+});
+
+test('streets too narrow for traffic and roundabouts stay bare', () => {
+  assert.equal(painted([street(0, 0, 100, { w: 4.6, lanes: [[], []] })]).length, 0);
+  assert.equal(painted([street(0, 0, 100, { ring: 0, lanes: [[0], []] })]).length, 0);
+});
+
+test('lanes are parted by broken lines, unbroken before the lights, and the main roads have yellow edges', () => {
+  const city = painted([street(0, 0, 200, { rank: 4, ends: [{ signal: true }, {}] })]);
+  for (const o of [-1.75, 1.75]) {
+    const line = between(city, o - 0.1, o + 0.1);
+    assert.deepEqual(line.map((m) => m.duty < 1), [true, false]);
+    assert.ok(Math.abs(line[1].bx - line[1].ax - 22) < 0.01 && line[1].bx === 197);
+  }
+  assert.equal(city.filter((m) => m.yellow).length, 0);
+  for (const [rank, period] of [[1, 12], [3, 9]]) {
+    const road = painted([street(0, 0, 200, { rank })]);
+    assert.deepEqual(road.filter((m) => m.yellow).map((m) => m.az.toFixed(2)).sort(), ['-6.65', '6.65']);
+    const [dashed] = between(road, 1.6, 1.9);
+    assert.ok(dashed.period === period && Math.abs(dashed.period * dashed.duty - 3) < 1e-9, '3 m of line, longer gaps on the highways');
+  }
+});
+
+test('stop lines are where the cars stop, over their own side of the road; others give way at a broken line', () => {
+  const at = (marks) => marks.filter((m) => !lengthways(m));
+  const signal = at(painted([street(0, 0, 100, { lanes: [[1.8], [1.8]], ends: [{ signal: true }, {}] })]));
+  assert.equal(signal.length, 1);
+  assert.ok(Math.abs(signal[0].ax - 97.2) < 0.01 && signal[0].duty === 1);
+  assert.ok(Math.min(signal[0].az, signal[0].bz) >= 0 && Math.max(signal[0].az, signal[0].bz) > 6, 'from the centre line to the kerb');
+  const minor = at(painted([street(0, 0, 100, { lanes: [[1.8], [1.8]], ends: [{ priority: 1 }, {}] })]));
+  assert.equal(minor.length, 1);
+  assert.ok(minor[0].duty < 1);
+  assert.equal(at(painted([street(0, 0, 100, { lanes: [[1.8], [1.8]] })])).length, 0, 'none on the main road');
+  const side = at(painted([street(0, 0, 100, { rank: 5, lanes: [[1.8], [1.8]], ends: [{ priority: 1 }, {}] })]));
+  assert.ok(side.length === 1 && side[0].duty === 1, 'a side street stops at a main road');
+});
+
+test('who gives way: by the lights, at roundabouts, onto better roads; side streets among themselves have no rule', () => {
+  const edge = (rank, main, more = {}) => ({ rank, priority: 1, signal: false, to: { ring: -1, in: [{ rank, priority: 1 }, { rank: main, priority: 0 }] }, ...more });
+  assert.equal(yieldRule(edge(6, 2, { signal: true })), 'signal');
+  assert.equal(yieldRule(edge(6, 2, { priority: 0 })), null);
+  assert.equal(yieldRule(edge(6, 2)), 'stop');
+  assert.equal(yieldRule(edge(6, 4)), 'giveway');
+  assert.equal(yieldRule(edge(3, 2)), 'giveway');
+  assert.equal(yieldRule(edge(6, 6)), null);
+  assert.equal(yieldRule(edge(6, 6, { to: { ring: 0, in: [] } })), 'giveway');
+});
+
+test('arrows show each lane the ways its cars may go', () => {
+  const moves = [{ turn: 'L', out: [0, -1] }, { turn: 'S', out: [0, 1] }];
+  const marks = painted([street(0, 0, 60, { lanes: [[-1.8, 1.8], []], ends: [{ moves }, {}] })]);
+  const heads = marks.filter((m) => m.taper < 1);
+  // the left lane (z < 0): ahead and left; the right one: ahead
+  assert.deepEqual(heads.map((m) => [m.az < 0 ? 'left' : 'right', lengthways(m) ? 'S' : m.bz < m.az ? 'L' : 'R'].join(' ')).sort(),
+    ['left L', 'left S', 'right S']);
+  assert.ok(heads.filter(lengthways).every((m) => m.bx > m.ax), 'pointing ahead');
+});
+
+test('marked crossings are zebras of whole stripes from kerb to kerb, others are not painted', () => {
+  const crossing = { ax: 50, az: -7, bx: 50, bz: 7, len: 14, marked: true };
+  const [zebra, ...rest] = painted([], [crossing, { ...crossing, ax: 80, bx: 80, marked: false }]);
+  assert.equal(rest.length, 0);
+  assert.deepEqual([zebra.az, zebra.bz], [-7, 7]);
+  assert.ok(Math.abs(14 / zebra.period - Math.round(14 / zebra.period)) < 1e-9 && zebra.duty === 0.5);
+  assert.ok(zebra.w > 3);
+});
+
+test('buildRoadPaint splits markings into spatial chunks that cull with distance, with padded bounds', () => {
   const scene = new Scene();
-  // Two streets 3.2 km apart in Z (wholly inside cellX = 0) -> must land in 2 separate 450 m spatial chunks
+  // Two streets 3.2 km apart in Z -> must land in 2 separate spatial chunks
   const network = {
-    edges: [
-      makeEdge(1, 2, 100, -1600, 160),
-      makeEdge(3, 4, 100, 1600, 160)
-    ],
+    paintEdges: [street(100, -1600, 170), street(100, 1600, 170)],
+    crossings: [],
     isRoadClear: () => true
   };
 
@@ -227,7 +328,7 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
   const builder = createRoadPaintChunkBuilder('ShoreHighwayMarkings', { cellSize: 450 });
   // 700 m sloped highway stripe from y=0.012 to y=7.012 with period=12, duty=0.25, phase=3.5
   builder.strip3D(0, 0.012, 0, 0, 7.012, 700, 0.15, { r: 1, g: 1, b: 1 }, 12, 0.25, 3.5, 1);
-  const group = builder.build();
+  const group = finish(builder.build());
   assert.equal(group.children.length, 2, '700 m run spans two 450 m cells after 200 m subdivision');
 
   // Collect all 4-vertex quads in Z order and verify continuous u (paint.x) and y ramp
@@ -248,6 +349,9 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
   }
   quads.sort((a, b) => a.z0 - b.z0);
   assert.equal(quads.length, 4, 'ceil(700 / 200) = 4 sub-quads');
+  const { normal, side } = group.children[0].geometry.attributes;
+  assert.deepEqual([...normal.array.slice(0, 4)], [0, 127, 0, 0], 'facing up');
+  assert.equal(side.itemSize, 3);
   assert.ok(Math.abs(quads[0].u0 - 3.5) < 1e-5);
   assert.ok(Math.abs(quads[3].u1 - 703.5) < 1e-4);
   assert.ok(Math.abs(quads[3].y1 - 7.012) < 1e-4);
@@ -258,10 +362,11 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
   }
 });
 
-test('road paint stays plain white when dry and far, and fades out before its chunk is culled', () => {
+test('road paint keeps the colour of its vertices and fades out before its chunk is culled', () => {
   const env = {
     posWorld: [0, 0.012, 0],
-    camPos: [0, 4, 20]
+    camPos: [0, 4, 20],
+    paint: [3.0, 12.0, 1.0]
   };
 
   const arr = (v) => (v instanceof TNode ? v.eval() : typeof v === 'number' ? [v] : v);
@@ -320,7 +425,7 @@ test('road paint stays plain white when dry and far, and fades out before its ch
     cameraProjectionMatrix: { mul: (v) => v },
     cameraViewMatrix: { mul: (v) => v },
     screenSize: wrap([1920, 1080]),
-    attribute: (name) => (name === 'paint' ? wrap([3.0, 12.0, 1.0]) : wrap([0.065, 0.0])),
+    attribute: (name) => (name === 'paint' ? new TNode(() => env.paint) : wrap([0.065, 0.0, 0.0])),
     varying: (v) => v,
     Fn: (builder) => Object.assign((...args) => new TNode(() => arr(args.length ? builder(args) : builder())), { setLayout() { return this; } }),
     If: (cond, body) => { if (arr(cond)[0] > 0) body(); return { ElseIf() { return this; }, Else() { return this; } }; },
@@ -348,25 +453,39 @@ test('road paint stays plain white when dry and far, and fades out before its ch
     fwidth: () => wrap([0.01])
   };
 
-  const { createRoadPaintMaterial, cityUniforms } = loadModule(readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8'), {
+  const { createRoadPaintMaterial } = loadModule(readFileSync(join(__dirname, '../js/tsl-materials.js'), 'utf8'), {
     imports: {
+      './thrift.js': { thrift: { lightShaders: false }, thriftyCanvas: (canvas) => canvas },
       'three/webgpu': orInert({ MeshStandardNodeMaterial: class { constructor(o) { Object.assign(this, o); } } }),
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
-      './random.js': random
+      './random.js': random,
+      './area-textures.js': { AreaTexture: class { node = wrap([0]); place = wrap([0, 0, 1, 1]); } },
+      './ground-maps.js': orInert({}),
+      './terrain.js': orInert({ terrainLift: () => wrap([0]), cameraLift: wrap([0]) }),
+      './shop-signs.js': orInert({})
     }
   });
   const m1 = createRoadPaintMaterial();
 
-  // Dry midday at 120 m
-  cityUniforms.uRoadWetness.value = 0.08;
+  // At 120 m
   env.camPos = [0, 8, 120];
   const opMid = m1.opacityNode.eval()[0];
-  const colDry = m1.colorNode.eval();
   assert.ok(opMid > 0, 'visible at 120 m');
-  assert.deepEqual(colDry, [1, 1, 1]);
+  assert.deepEqual(m1.colorNode.eval(), [1, 1, 1], 'the colour of its vertices');
 
   // Smoothly fades to 0 by the 1,650 m chunk cull distance
   env.camPos = [0, 40, 1660];
   assert.equal(m1.opacityNode.eval()[0], 0, 'fades cleanly to zero before chunk cull distance');
+
+  // Painted kerbs: a duty of 2 more paints the gaps in black, just as opaque; they are gone long before
+  env.camPos = [0, 2, 20];
+  const stone = (along) => {
+    env.paint = [along, 2, 2.5];
+    return { shade: m1.colorNode.eval()[0], opacity: m1.opacityNode.eval()[0] };
+  };
+  const light = stone(1), dark = stone(2);
+  assert.ok(light.shade > 0.99 && dark.shade < 0.05 && dark.opacity === light.opacity && dark.opacity > 0.5);
+  env.camPos = [0, 2, 570];
+  assert.equal(stone(1).opacity, 0);
 });

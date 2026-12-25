@@ -132,14 +132,11 @@ test('acoustic rays measure occupied wall thickness, leaving courtyards open', (
 
 test('road queries preserve the open area inside concave and courtyard bounds', () => {
   const { buildRoadNetwork } = loadModule(readFileSync(join(__dirname, '../js/road-network.js'), 'utf8'), { imports: {
-    './city-config.js': {
-      ALL_AVENUES: [], ALL_STREETS: [], BLOCKS: [], ISLAND_BOUNDS: { minZ: -100, maxZ: 100 },
-      getIslandBoundsAtZ: () => ({ westX: -200, eastX: 200 })
-    },
-    './nyc-geodata.js': { GEO: {} }, './building-collision.js': { polygonBoxOverlaps }
+    './city-config.js': { onGround: () => true }, './bahrain-geodata.js': { GEO: {} },
+    './building-collision.js': { polygonBoxOverlaps }, './polygon.js': loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'))
   } });
   for (const polygon of [concave, courtyard]) {
-    const network = buildRoadNetwork([], [{ minX: 0, maxX: 12, minZ: 0, maxZ: 12, polygon }]);
+    const network = buildRoadNetwork([], [{ minX: 0, maxX: 12, minZ: 0, maxZ: 12, polygon }], { roadGraph: { nodes: [], links: [], names: [] } });
     assert.equal(network.walkable(5, 7, 5, 7), true);
     assert.equal(network.walkable(0.5, 1.5, 5, 7), false);
     assert.equal(network.walkable(2, 4, 5, 7), false);

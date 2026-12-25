@@ -1,0 +1,56 @@
+# Checks every change: the logic and the data (tests/*.test.*), and the game itself in a browser (tests/browser/*.cjs)
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  logic:
+    name: Logic and map data, part ${{ matrix.part }} of 2
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: ls tests/*.test.* tests/tools/*.test.* | awk 'NR % 2 == ${{ matrix.part }} - 1' | xargs node --test --test-reporter=spec
+
+  game:
+    name: The game on ${{ matrix.device }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - device: Desktop Chrome
+            places: riffa,racetrack
+          - device: iPhone 15
+            places: airport,tree
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: node tests/browser/play.cjs "${{ matrix.device }}" "${{ matrix.places }}"
+      - run: node tests/browser/outage.cjs
+        if: matrix.device == 'Desktop Chrome'

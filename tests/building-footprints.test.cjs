@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 class Attribute {
   constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; }
@@ -28,6 +29,12 @@ const THREE = {
   },
   Group: class { constructor() { this.children = []; } add(child) { this.children.push(child); } },
   BufferGeometry: Geometry, Float32BufferAttribute: Attribute, Mesh,
+  Uint8BufferAttribute: class { constructor(array, itemSize, normalized) { this.array = Uint8Array.from(array); Object.assign(this, { itemSize, normalized }); } },
+  Vector4: class { constructor(...v) { this.values = v; } },
+  Color: class {
+    constructor(hex) { [this.r, this.g, this.b] = [16, 8, 0].map(s => ((hex >> s & 255) / 255) ** 2.2); }
+    setRGB(r, g, b) { return Object.assign(this, { r, g, b }); }
+  },
   ShapeUtils: {
     isClockWise: points => signedArea(points) < 0,
     triangulateShape(outer, holes) {
@@ -38,17 +45,38 @@ const THREE = {
   }
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
+const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
+const polygons = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
+const signs = loadModule(readFileSync(join(__dirname, '../js/shop-signs.js'), 'utf8'),
+  { imports: { './bahrain-geodata.js': areaData(), './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } } });
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
-  imports: { './building-collision.js': collision }
+  imports: { './building-collision.js': collision, './building-styles.js': styles, './polygon.js': polygons,
+    './shop-signs.js': signs, './tsl-materials.js': { WALL_KINDS } }
 });
+// Its data and layout; the shaders are not built here
+const facades = loadModule(readFileSync(join(__dirname, '../js/facade-materials.js'), 'utf8'), {
+  imports: { 'three/webgpu': THREE, 'three/tsl': { Fn: () => () => null }, './building-styles.js': styles,
+    './random.js': loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8')), './tsl-materials.js': { WALL_KINDS } }
+});
+const { STYLE } = styles;
 const { createBuildingFootprints } = loadModule(readFileSync(join(__dirname, '../js/building-footprints.js'), 'utf8'), {
-  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS: { shop: 0, front: 1, rear: 2, lotLine: 3 } },
+  imports: { 'three/webgpu': THREE, './tsl-materials.js': { WALL_KINDS }, './facade-materials.js': facades,
     './building-collision.js': collision, './building-details.js': details }
 });
 const p = (x, z) => ({ x, z });
 const square = (x = 0) => [p(x, 0), p(x + 10, 0), p(x + 10, 10), p(x, 10)];
+// The walls of a building whose every side faces a street, as building-details.js streetWalls describes them
+const streetWalls = (polygons, kind) => new Map(polygons.flatMap(({ outer }) => outer.map((a, i) => {
+  const c = outer[(i + 1) % outer.length];
+  return [details.wallKey(a.x, a.z, c.x, c.z), { kind, awning: kind === WALL_KINDS.shop, area: 1 }];
+})));
+// Storeys of 3.5 m over a ground floor up to 3.8
+const facade = { design: 1, paint: { r: 1, g: 0.25, b: 0.04 }, ground: 3.8,
+  storey: 3.5, parapet: 0.9, bay: 3 };
 const record = (outer, extra = {}) => {
-  const b = { polygons: [{ outer, holes: [] }], height: 60, seed: 123, tone: 0.75, storefronts: true, ...extra };
+  const b = { polygons: [{ outer, holes: [] }], height: 60, seed: 123, tone: 0.75, facade, ...extra };
+  b.walls = streetWalls(b.polygons, WALL_KINDS.shop);
   const points = b.polygons.flatMap(p => p.outer);
   b.cx = (Math.min(...points.map(p => p.x)) + Math.max(...points.map(p => p.x))) / 2;
   b.cz = (Math.min(...points.map(p => p.z)) + Math.max(...points.map(p => p.z))) / 2;
@@ -81,6 +109,9 @@ test('arbitrary wall angles preserve dimensions, outward normals and facade attr
     for (let j = i; j < i + 4; j++) {
       [10, 60, 60, 123.7].forEach((v, k) => close(attrs.box.array[j * 4 + k], v));
       close(attrs.facadeWall.array[j * 3 + 1], j < i + 2 ? 60 : 0);
+      // Three whole bays, the storeys and the parapet; the colour as square roots, and the design
+      [3, 3.8, 3.5, 0.9].forEach((v, k) => close(attrs.facadeGrid.array[j * 4 + k], v));
+      assert.deepEqual([...attrs.facadePaint.array.slice(j * 4, j * 4 + 4)], [255, 128, 51, facade.design]);
     }
   }
   assert.equal(mesh.geometry.index.length, 30, 'eight wall triangles and two roof triangles share one mesh');
@@ -96,7 +127,7 @@ test('courtyard walls face the hole and pass the hole to roof triangulation', ()
     const x = attrs.position.array[i * 3], z = attrs.position.array[i * 3 + 2];
     const nx = attrs.normal.array[i * 3], nz = attrs.normal.array[i * 3 + 2];
     assert.ok(nx * (5 - x) + nz * (5 - z) > 0, 'courtyard wall normal faces the void');
-    assert.equal(attrs.facadeWall.array[i * 3 + 2], 2);
+    assert.equal(attrs.facadeWall.array[i * 3 + 2], WALL_KINDS.rear);
   }
   assert.ok(signedArea(triangulations[0].outer) < 0);
   assert.ok(signedArea(triangulations[0].holes[0]) > 0);
@@ -133,13 +164,28 @@ test('non-retail fronts keep their own treatment without changing courtyards or 
   const b = record(square(), { polygons: [{ outer: square(), holes: [[p(3, 3), p(7, 3), p(7, 7), p(3, 7)]] }] });
   const neighbours = () => [reserve(record(square(10), { height: 12 }))];
   const retail = build([b], neighbours).children[0].geometry;
-  const residential = build([{ ...b, storefronts: false }], neighbours).children[0].geometry;
+  const residential = build([{ ...b, walls: streetWalls(b.polygons, WALL_KINDS.front) }], neighbours).children[0].geometry;
   for (let i = 0; i < 32; i++) {
     const kind = retail.attributes.facadeWall.array[i * 3 + 2];
     assert.equal(residential.attributes.facadeWall.array[i * 3 + 2], kind === 0 ? 1 : kind);
   }
   assert.deepEqual(residential.attributes.position.array, retail.attributes.position.array);
   assert.deepEqual(residential.index, retail.index);
+});
+
+test('only the walls on a street have shops or a front: the others are plain sides, whichever way the ring winds', () => {
+  for (const outer of [square(), square().reverse()]) {
+    const b = record(outer);
+    b.walls = new Map([[details.wallKey(0, 0, 10, 0), { kind: WALL_KINDS.shop }], [details.wallKey(10, 10, 10, 0), { kind: WALL_KINDS.front }]]);
+    const attrs = build([b]).children[0].geometry.attributes, kinds = {};
+    for (let i = 0; i < 16; i += 4) {
+      const nx = attrs.normal.array[i * 3], nz = attrs.normal.array[i * 3 + 2];
+      kinds[`${Math.round(nx)},${Math.round(nz)}`] = attrs.facadeWall.array[i * 3 + 2];
+    }
+    assert.deepEqual(kinds, { '0,-1': WALL_KINDS.shop, '1,0': WALL_KINDS.front, '0,1': WALL_KINDS.side, '-1,0': WALL_KINDS.side });
+  }
+  const { walls, ...unmapped } = record(square());
+  assert.deepEqual(wallKinds(build([unmapped]).children[0]), Array(4).fill(WALL_KINDS.side));
 });
 
 test('adjoining masonry walls are blank above lower roofs without adding triangles', () => {
@@ -149,10 +195,10 @@ test('adjoining masonry walls are blank above lower roofs without adding triangl
     if (reversed) outer.reverse();
     const b = record(outer), neighbour = record(rotate(square(10)), { height: 12 });
     const mesh = build([b], () => [reserve(b), reserve(neighbour)]).children[0];
-    assert.equal(wallKinds(mesh).filter(k => k === 3).length, 1);
-    assert.equal(wallKinds(mesh).filter(k => k === 0).length, 3);
+    assert.equal(wallKinds(mesh).filter(k => k === WALL_KINDS.lotLine).length, 1);
+    assert.equal(wallKinds(mesh).filter(k => k === WALL_KINDS.shop).length, 3);
     const attrs = mesh.geometry.attributes;
-    for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === 3) close(attrs.box.array[i * 4 + 2], 48);
+    for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === WALL_KINDS.lotLine) close(attrs.box.array[i * 4 + 2], 48);
     assert.equal(mesh.geometry.index.length, 30);
   }
 });
@@ -175,56 +221,60 @@ test('party-wall sign clearance uses the tallest neighbor and leaves courtyard w
   const court = record([p(3, 3), p(7, 3), p(7, 7), p(3, 7)], { height: 10 });
   const attrs = build([b], () => [reserve(low), reserve(high), reserve(court)]).children[0].geometry.attributes;
   let blankVertices = 0;
-  for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === 3) {
+  for (let i = 0; i < 16; i++) if (attrs.facadeWall.array[i * 3 + 2] === WALL_KINDS.lotLine) {
     close(attrs.box.array[i * 4 + 2], 36);
     blankVertices++;
   }
   assert.equal(blankVertices, 4);
-  for (let i = 16; i < 32; i++) assert.equal(attrs.facadeWall.array[i * 3 + 2], 2);
+  for (let i = 16; i < 32; i++) assert.equal(attrs.facadeWall.array[i * 3 + 2], WALL_KINDS.rear);
 });
 
 test('shop walls draw their ground floor with the storefront material, read left to right from the street', () => {
-  const shopMaterial = {}, facadeMaterial = {}, brickMaterial = {};
+  const shopMaterial = {}, facadeMaterial = {}, otherMaterial = {};
   const b = record(square(), { polygons: [{ outer: square(), holes: [[p(3, 3), p(7, 3), p(7, 7), p(3, 7)]] }] });
   const neighbour = record([p(10, 0), p(20, 0), p(20, 10), p(10, 10)], { height: 12 });
-  const across = record(square(30));
+  const across = record(square(30), { facade: { ...facade, ground: 3.5 } });
   triangulations = [];
   const group = createBuildingFootprints([
-    { material: facadeMaterial, records: [b], getNeighbours: () => [reserve(neighbour)], groundFloor: 3.8 },
-    { material: brickMaterial, records: [across], groundFloor: 3.5 }
+    { material: facadeMaterial, records: [b], getNeighbours: () => [reserve(neighbour)] },
+    { material: otherMaterial, records: [across] }
   ], shopMaterial);
   const shops = group.children.filter(mesh => mesh.material === shopMaterial);
-  const facade = group.children.find(mesh => mesh.material === facadeMaterial).geometry.attributes;
+  const walls = group.children.find(mesh => mesh.material === facadeMaterial).geometry.attributes;
   assert.equal(group.children.length, 3, 'one facade mesh per material and cell, one storefront mesh per cell');
   assert.equal(shops.length, 1);
   assert.equal(shops[0].renderOrder, -1, 'shop floors draw first and hide the walls behind them');
   assert.equal(shops[0].castShadow, true);
   const shop = shops[0].geometry.attributes;
-  // Three of b's walls are shops (its party wall and courtyard keep their whole facade), then the brick building's
-  // four, which end at its own storey height
-  assert.equal(shop.position.array.length / 3, 28);
-  close(shop.position.array[14 * 3 + 1], 3.5);
+  // The fronts themselves (part 0; the sign boards standing out from them are the rest of the mesh): three of b's walls
+  // are shops (its party wall and courtyard keep their whole facade), then the other building's four, which end at its
+  // own storey height
+  const fronts = [];
+  for (let v = 0; v < shop.shopWall.array.length / 4; v += 4) if (shop.shopWall.array[v * 4 + 3] === 0) fronts.push(v);
+  assert.equal(fronts.length, 7 * details.shopsAlong(10));
+  close(shop.position.array[(fronts.at(-1) + 2) * 3 + 1], 3.5);
   for (let w = 0; w < 4; w++) {
-    const kind = facade.facadeWall.array[w * 12 + 2], bottom = facade.position.array[w * 12 + 1];
+    const kind = walls.facadeWall.array[w * 12 + 2], bottom = walls.position.array[w * 12 + 1];
     close(bottom, kind === 0 ? 3.8 : 0.22);
-    close(facade.facadeWall.array[w * 12 + 1], 60.22 - bottom);
+    close(walls.facadeWall.array[w * 12 + 1], 60.22 - bottom);
   }
-  for (let q = 0; q < 3; q++) {
-    const v = (k) => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
+  for (const first of fronts.slice(0, 3)) {
+    const v = (k) => shop.position.array.slice((first + k) * 3, (first + k) * 3 + 3), wall = shop.shopWall.array.slice(first * 4, first * 4 + 16);
     close(v(0)[1], 0.22);
     close(v(2)[1], 3.8);
     const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
-    close(shop.shopWall.array[q * 12 + 1], width / details.shopsAlong(width));
-    close(shop.shopWall.array[q * 12], 0);
-    close(shop.shopWall.array[q * 12 + 3], width);
-    close(shop.shopWall.array[q * 12 + 2], 3.8);
+    close(width, 10 / details.shopsAlong(10));
+    close(wall[1], width);
+    close(wall[0], 0);
+    close(wall[4], width);
+    close(wall[2], 3.8);
     // Seen from outside (looking against the normal), the wall's metres run to the right
-    const n = shop.normal.array.slice(q * 12, q * 12 + 3), dx = v(1)[0] - v(0)[0], dz = v(1)[2] - v(0)[2];
+    const n = shop.normal.array.slice(first * 3, first * 3 + 3), dx = v(1)[0] - v(0)[0], dz = v(1)[2] - v(0)[2];
     assert.ok(dx * n[2] - dz * n[0] > 0);
   }
 });
 
-test('each shop is one quad that knows who keeps it, as the awning hung on it does', () => {
+test('each shop front knows who keeps it, as the canopy and the sign hung on it do', () => {
   const angle = 0.6, rotate = ({ x, z }) => p(x * Math.cos(angle) - z * Math.sin(angle), x * Math.sin(angle) + z * Math.cos(angle));
   const b = record([p(0, 0), p(37, 0), p(37, 23), p(0, 23)].map(rotate));
   const shopMaterial = {};
@@ -232,29 +282,59 @@ test('each shop is one quad that knows who keeps it, as the awning hung on it do
   for (let seed = 1; seed <= 40; seed++) {
     let state = seed * 7919;
     const rand = () => ((state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296);
-    b.awnings = [];
-    details.addBuildingDetails(b, { cornices: [], waterTowers: [], hvacUnits: [], awnings: b.awnings, scaffoldSheds: [] },
-      { masonry: true, rand, neighbours: [b], groundFloor: 3.7 });
+    const awnings = [];
+    details.addBuildingDetails(b, { awnings }, { rand, neighbours: [b], groundFloor: facade.ground });
     triangulations = [];
-    const group = createBuildingFootprints([{ material: {}, records: [b], groundFloor: 3.7 }], shopMaterial);
+    const group = createBuildingFootprints([{ material: {}, records: [b] }], shopMaterial);
     const shop = group.children.find(mesh => mesh.material === shopMaterial).geometry.attributes;
-    // 37 m walls hold five shops and 23 m walls three
-    assert.equal(shop.position.array.length / 12, 16);
-    const quads = Array.from({ length: 16 }, (_, q) => {
+    const quads = [];
+    for (let q = 0; q < shop.position.array.length / 12; q++) {
       const v = k => shop.position.array.slice((q * 4 + k) * 3, (q * 4 + k) * 3 + 3);
-      const width = Math.hypot(v(1)[0] - v(0)[0], v(1)[2] - v(0)[2]);
-      close(shop.shopWall.array[q * 12 + 3], width);
-      close(shop.shopWall.array[q * 12 + 4], width);
-      return { x: (v(0)[0] + v(1)[0]) / 2, z: (v(0)[2] + v(1)[2]) / 2, shop: Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)) };
-    });
-    for (const a of b.awnings) {
+      if (shop.shopWall.array[q * 16 + 3] === 0) {
+        quads.push({ x: (v(0)[0] + v(1)[0]) / 2, z: (v(0)[2] + v(1)[2]) / 2, shop: Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)) });
+      } else {
+        assert.deepEqual(Array.from(shop.shop.array.slice(q * 16, q * 16 + 4)), quads.at(-1).shop, 'the board of the same shop');
+      }
+    }
+    // 37 m walls hold seven shops and 23 m walls five
+    assert.equal(quads.length, 24);
+    for (const a of awnings) {
       const wx = a.x - Math.cos(a.ry) * a.w / 2, wz = a.z + Math.sin(a.ry) * a.w / 2;
       const quad = quads.find(q => Math.hypot(q.x - wx, q.z - wz) < 1e-3);
-      assert.ok(quad, 'the awning hangs over the middle of a shop front');
-      assert.deepEqual(quad.shop, Array.from(new Float32Array([a.seed, a.namePick, a.lit ? 1 : 0, 1])));
+      assert.ok(quad, 'it hangs over the middle of a shop front');
+      assert.deepEqual(quad.shop, Array.from(new Float32Array([a.seed, a.sign, a.look, a.closes])));
       checked++;
     }
-    assert.equal(quads.filter(q => q.shop[3] === 1).length, b.awnings.length, 'the other shops letter their sign bands');
   }
-  assert.ok(checked > 20, 'exercise actual awnings');
+  assert.ok(checked > 20, 'exercise actual canopies');
+});
+
+test('every building gets whole storeys up to its parapet, a colour of its style and bays that fit its walls', () => {
+  for (const [name, style] of Object.entries(STYLE)) for (let height = 4; height <= 120; height += height < 40 ? 1 : 16) {
+    for (const seed of [1, 77, 4211, -90321]) {
+      const f = facades.facadeOf({ style, tint: seed & 7, height }, seed), top = height + 0.22;
+      const upper = (top - f.parapet - f.ground) / f.storey;
+      assert.ok(Math.abs(upper - Math.round(upper)) < 1e-6 && upper > -1e-6, `${name} of ${height} m: ${upper} storeys`);
+      if (upper > 0.5) assert.ok(f.storey > 2.2 && f.storey < (style === STYLE.mosque ? 14 : 9), `${name} of ${height} m: storeys of ${f.storey} m`);
+      assert.ok(f.ground - 0.22 > 2.2 && f.ground < top && f.parapet > 0);
+      assert.ok([f.paint.r, f.paint.g, f.paint.b].every(v => v >= 0 && v <= 1) && f.design >= 0 && f.design < facades.DESIGNS.length);
+      assert.deepEqual(f, facades.facadeOf({ style, tint: seed & 7, height }, seed), 'the same on every visit');
+    }
+  }
+  assert.equal(facades.baysAlong(1.5, 3), 0, 'no window in a wall too narrow for it');
+  assert.equal(facades.baysAlong(2.5, 3), 1);
+  assert.equal(facades.baysAlong(31, 3), 10);
+});
+
+test('neighbours of the same style and colour differ', () => {
+  const looks = Array.from({ length: 40 }, (_, i) => facades.facadeOf({ style: STYLE.old, tint: 1, height: 9 }, i * 31));
+  assert.ok(new Set(looks.map(f => f.design)).size >= 4);
+  assert.equal(new Set(looks.map(f => f.bay.toFixed(2) + f.paint.r.toFixed(3))).size, 40);
+});
+
+test('landmarks are not drawn, curtain walls and rendered walls get a material each', () => {
+  const buildings = Object.values(STYLE).map((style, i) => ({ style, tint: 0, height: 20, seed: i }));
+  const [rendered, curtain] = facades.facadeBuckets(buildings, () => [], [{}, {}]).map(({ records }) => records.map(r => r.style).sort());
+  assert.deepEqual([...curtain], [STYLE.glass, STYLE.dark, STYLE.silver].sort());
+  assert.deepEqual([...rendered], Object.values(STYLE).filter(s => !curtain.includes(s) && s !== STYLE.landmark).sort());
 });

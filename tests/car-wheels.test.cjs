@@ -42,6 +42,7 @@ class TNode {
   greaterThan(b) { return new TNode(() => broadcast(this, b, (x, y) => (x > y ? 1 : 0))); }
   lessThan(b) { return new TNode(() => broadcast(this, b, (x, y) => (x < y ? 1 : 0))); }
   and(b) { return new TNode(() => broadcast(this, b, (x, y) => (x && y ? 1 : 0))); }
+  grad() { return this; } // (a texture sample with its own gradients)
   toVar() {
     let slot = null;
     const variable = new TNode(() => (slot ?? this.eval()));
@@ -79,7 +80,6 @@ function FnImpl(builder) {
   return () => new TNode(() => arr(builder()));
 }
 
-let plateTextureCreated = 0;
 const tslStub = {
   Fn: FnImpl,
   If: IfImpl,
@@ -137,10 +137,7 @@ const tslStub = {
   normalView: wrap([0, 0, 1]),
   positionViewDirection: wrap([0, 0, 1]),
   uniform: (val) => wrap(val.isVector4 ? [val.x, val.y, val.z, val.w] : [val]),
-  texture: () => {
-    plateTextureCreated++;
-    return wrap([0.9, 0.7, 0.1, 1]);
-  },
+  texture: () => wrap([0.9, 0.7, 0.1, 1]),
   time: wrap([0]),
   instanceIndex: wrap([0]),
   struct: (layout) => (...values) => new TNode(() => Object.fromEntries(Object.keys(layout).map((name, i) => [name, arr(values[i])])))
@@ -167,27 +164,33 @@ class Vector4 {
   }
 }
 
-const cars = loadModule(readFileSync(join(__dirname, '../js/cars.js'), 'utf8'), {
+const load = (name, options) => loadModule(readFileSync(join(__dirname, '../js', name), 'utf8'), options);
+const graphics = load('vehicle-graphics.js', {
+  imports: { 'three/webgpu': { CanvasTexture: class {}, SRGBColorSpace: 'srgb' }, 'three/tsl': tslStub },
+  globals: {
+    document: {
+      createElement: () => ({
+        getContext: () => ({ fillRect() {}, fillText() {}, beginPath() {}, moveTo() {}, lineTo() {}, fill() {} })
+      })
+    }
+  }
+});
+const cars = load('cars.js', {
   imports: {
-    'three/webgpu': { MeshStandardNodeMaterial, Vector4, CanvasTexture: class {}, SRGBColorSpace: 'srgb' },
+    'three/webgpu': { MeshStandardNodeMaterial, Vector4 },
     'three/tsl': tslStub,
     'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries: () => ({}) },
     'three/addons/geometries/LoftGeometry.js': { LoftGeometry: class {} },
     './tsl-materials.js': { cityUniforms: { uInteriorGlow: wrap([0.48]), uSkyHorizonColor: wrap([0.8, 0.75, 0.7]) } },
-    './vehicles.js': { part: (g) => g, mirrorSection: (s) => s, roundedRectShape: () => ({}), roundedBox: () => ({}) }
-  },
-  globals: {
-    document: {
-      createElement: () => ({
-        getContext: () => ({ fillRect() {}, fillText() {} })
-      })
-    }
+    './vehicles.js': { part: (g) => g, mirrorSection: (s) => s, roundedRectShape: () => ({}), roundedBox: () => ({}) },
+    './vehicle-graphics.js': graphics,
+    './thrift.js': { thrift: { lightShaders: false } }
   }
 });
 
 const { BODY_SPECS, CAR_PARTS, carStyleCode, createCarWheelMaterial, createLoftedCarMaterial } = cars;
 
-test('near instanced wheels match far proxy wheel shading across NYPD, blackout, and all spoke styles', () => {
+test('near instanced wheels match far proxy wheel shading across police, blackout, and all spoke styles', () => {
   const wheelMat = createCarWheelMaterial({ instanced: true });
   const proxyMat = createLoftedCarMaterial(BODY_SPECS.sedan);
   assert.equal(wheelMat.envMapIntensity, proxyMat.envMapIntensity);
@@ -198,7 +201,7 @@ test('near instanced wheels match far proxy wheel shading across NYPD, blackout,
     carStyleCode({ livery: 0, trim: 0, wheel: 2 }),
     carStyleCode({ livery: 0, trim: 0, wheel: 3 }),
     carStyleCode({ livery: 0, trim: 2, wheel: 0 }), // blackout trim
-    carStyleCode({ livery: 1, trim: 2, wheel: 3 })  // NYPD cruiser steelies + center hubcap
+    carStyleCode({ livery: 1, trim: 2, wheel: 3 })  // police car's steel wheels + center hubcap
   ];
   const samples = [
     { part: CAR_PARTS.ALLOY, y: 0.14, z: 0.06 }, // spoke & brake rotor zone
@@ -251,9 +254,9 @@ test('near instanced wheels match far proxy wheel shading across NYPD, blackout,
     for (let c = 0; c < 3; c++) assert.ok(Math.abs(instRim[c] - fixedRim[c]) < 1e-6);
   }
 
-  // Standard silver alloy (style 0), blackout dark alloy (style 4), and NYPD black steel wheel (style 5) must look distinct!
+  // Standard silver alloy (style 0), blackout dark alloy (style 4), and police black steel wheel (style 5) must look distinct!
   assert.ok(spokeColors[0][0] > spokeColors[4][0] + 0.3, 'silver alloy brighter than blackout alloy');
-  assert.ok(spokeColors[4][0] > spokeColors[5][0] + 0.1, 'blackout alloy brighter than NYPD black steel wheel');
+  assert.ok(spokeColors[4][0] > spokeColors[5][0] + 0.1, 'blackout alloy brighter than police black steel wheel');
 
   // Spoke patterns (wheel 0 vs 1 vs 2) produce distinct geometry inside the spoke band (at wAngle = 0, wheel 1 hits a turbine spoke while wheel 0 sits in its split groove)
   const patternSamples = [0, 1, 2].map((w) => {
