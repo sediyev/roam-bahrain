@@ -31,7 +31,7 @@ test('mapped tree locations are unique, quantized and on the kerb islands of the
     total += REAL_TREES.length / 2;
     check(zone);
   }
-  assert.equal(total, 9676);
+  assert.equal(total, 9652);
   function check(zone) {
     for (let i = 0; i < REAL_TREES.length; i += 2) {
       const x = REAL_TREES[i], z = REAL_TREES[i + 1];

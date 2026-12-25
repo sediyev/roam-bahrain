@@ -4,13 +4,14 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import { GEO, loadArea } from '../js/bahrain-geodata.js';
 import { BLOCKS, ZONES, SIDEWALK_HEIGHT, SIGNAL_TIMING, TELEPORT_LOCATIONS, blockAt, groundDistance } from '../js/city-config.js';
-import { buildRoadNetwork, linePoint } from '../js/road-network.js';
+import { buildRoadNetwork, curveHeight, edgeHeight, heightOn, linePoint } from '../js/road-network.js';
+import { ON_GROUND } from '../js/flyovers.js';
 
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
 const { placeSignals } = loadModule(readFileSync(new URL('../js/traffic-signals.js', import.meta.url), 'utf8'), {
   imports: {
     'three/webgpu': {}, 'three/tsl': { uniform: () => ({}) }, './street-props.js': {}, './random.js': {},
-    './city-config.js': { SIDEWALK_HEIGHT, SIGNAL_TIMING }, './road-network.js': { linePoint }
+    './city-config.js': { SIDEWALK_HEIGHT, SIGNAL_TIMING }, './road-network.js': { edgeHeight, linePoint }
   }
 });
 
@@ -128,6 +129,13 @@ inEveryArea('lanes keep the cars between the kerbs, on streets and through junct
       for (let s = 0; s <= e.len; s += 3) {
         lanePoint(e, i, s);
         n++;
+        const h = edgeHeight(e, s);
+        if (h > ON_GROUND) { // between the parapets of its own deck
+          const deck = network.raised.at(point.x, point.z);
+          assert.ok(deck !== null && Math.abs(deck - h) < 0.7, `${e.name || 'a street'} is ${h.toFixed(1)} m high at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}, its deck ${deck}`);
+          if (network.raised.room(point.x, point.z, 1) < 0.95) tight++;
+          continue;
+        }
         assert.ok(!onSidewalk(point.x, point.z), `${e.name || 'a street'} at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}`);
         if (kerbDistance(point.x, point.z, 1) < 0.95) tight++;
       }
@@ -145,6 +153,11 @@ inEveryArea('lanes keep the cars between the kerbs, on streets and through junct
         let room = 1;
         for (let s = 0; s <= c.len; s += 1) {
           curvePoint(c, s, point);
+          if (curveHeight(c, s) > ON_GROUND) {
+            assert.notEqual(network.raised.at(point.x, point.z), null, `the way over the deck at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}`);
+            room = Math.min(room, network.raised.room(point.x, point.z, 1));
+            continue;
+          }
           assert.ok(!onSidewalk(point.x, point.z), `the way over ${point.x.toFixed(0)}, ${point.z.toFixed(0)}`);
           room = Math.min(room, kerbDistance(point.x, point.z, 1));
         }
@@ -187,10 +200,20 @@ function cross(a, b) {
   const side = ([x, z], [ax, az], [bx, bz]) => (bx - ax) * (z - az) - (bz - az) * (x - ax);
   return a.slice(1).some((p, i) => b.slice(1).some((q, j) => side(p, b[j], q) * side(a[i], b[j], q) < 0 && side(q, a[i], p) * side(b[j], a[i], p) < 0));
 }
+/** Where two polylines cross first, or null */
+function meeting(a, b) {
+  const side = ([x, z], [ax, az], [bx, bz]) => (bx - ax) * (z - az) - (bz - az) * (x - ax);
+  for (let i = 0; i + 1 < a.length; i++) for (let j = 0; j + 1 < b.length; j++) {
+    const s = side(a[i], b[j], b[j + 1]), t = side(a[i + 1], b[j], b[j + 1]);
+    if (s * t < 0 && side(b[j], a[i], a[i + 1]) * side(b[j + 1], a[i], a[i + 1]) < 0) return [0, 1].map((k) => a[i][k] + ((a[i + 1][k] - a[i][k]) * s) / (s - t));
+  }
+  return null;
+}
 const centreline = (e) => Array.from(e.line.x, (x, i) => [x, e.line.z[i]]);
 
-inEveryArea('no road runs through another without a junction', () => {
-  // (as those do that pass over it on a bridge, on the map)
+inEveryArea('no road runs through another without a junction', ({ manama }) => {
+  // (but for the flyovers, which pass well above it)
+  let over = 0;
   const lines = edges.filter((e) => !e.opposite || e.id < e.opposite.id).map((e) => {
     const pts = centreline(e), xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
     return { e, pts, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
@@ -198,9 +221,14 @@ inEveryArea('no road runs through another without a junction', () => {
   for (const [i, a] of lines.entries()) {
     for (const b of lines.slice(i + 1)) {
       if (a.minX > b.maxX || b.minX > a.maxX || a.minZ > b.maxZ || b.minZ > a.maxZ || a.e.street === b.e.street) continue;
-      assert.ok(!cross(a.pts, b.pts), `${a.e.name} / ${b.e.name} at (${a.e.start.x | 0}, ${a.e.start.z | 0})`);
+      const at = meeting(a.pts, b.pts);
+      if (!at) continue;
+      const apart = Math.abs(heightOn(a.e.street.profile, ...at) - heightOn(b.e.street.profile, ...at));
+      if (apart > 4) { over++; continue; }
+      assert.fail(`${a.e.name} / ${b.e.name} at (${at.map(Math.round)}), ${apart.toFixed(1)} m apart`);
     }
   }
+  if (manama) assert.ok(over > 20, `${over} times one road passes over another`);
 });
 
 inEveryArea('roads arriving side by side keep to their sides across a junction', ({ atLeast }) => {
@@ -377,7 +405,7 @@ inEveryArea('streets stay out of the sea', () => {
     for (let s = 0; s <= e.len; s += 6) {
       lanePoint(e, e.lanes.length - 1, s);
       n++;
-      if (groundDistance(point.x, point.z) < 0) wet++;
+      if (edgeHeight(e, s) <= ON_GROUND && groundDistance(point.x, point.z) < 0) wet++;
     }
   }
   assert.ok(wet < n * 2e-3, `${wet} of ${n}`);

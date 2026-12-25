@@ -37,10 +37,12 @@ import {
 import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { createSurfaceChunks } from './batching.js';
 import { distToSegment, offsetOutline, pointInPolygon, polygonArea, polygonBounds } from './polygon.js';
+import { layFlyovers } from './flyovers.js';
 import { finish, inSlices } from './slices.js';
 
-// The ground of an area, from the outlines in city-config.js: the asphalt all roads share, the quays and bridges along the
-// water, the raised blocks with their kerbs and what lies on them; and the sea, which is there for good. Buildings, trees,
+// The ground of an area, from the outlines in city-config.js: the asphalt all roads share, the quays and low bridges along
+// the water, the raised blocks with their kerbs and what lies on them, and over it the flyovers (flyovers.js), of the same
+// asphalt and concrete; and the sea, which is there for good. Buildings, trees,
 // street furniture and lane markings are built elsewhere; the land beyond the area is in country.js.
 
 const SEABED = WATER_LEVEL - 1.2; // how far down walls and piles are built
@@ -534,8 +536,8 @@ function groundMaterials() {
 
 /**
  * Builds the ground of the present area and adds it to the scene. Returns { group, sidewalks, footprints, colliders,
- * roadPaint }: the raised blocks, which bound the roads; nothing else on the ground to keep clear of; the bridges'
- * parapets; and the collector road-paint.js adds the lane markings to, holding those of the parking lots.
+ * roadPaint }: the raised blocks, which bound the roads; nothing else on the ground to keep clear of; the parapets,
+ * walls and piers of the bridges; and the collector road-paint.js adds the lane markings to, holding those of the parking lots.
  */
 const buildCityGrid = (scene) => finish(layCityGrid(scene));
 
@@ -552,6 +554,7 @@ function* layCityGrid(scene) {
     yield;
   }
   const colliders = yield* buildShore(surfaces, { quay, rock });
+  colliders.push(...yield* layFlyovers(surfaces, { asphalt, concrete: quay }));
   yield* buildBlocks(surfaces, { curb, sidewalk, jetty });
 
   // What lies on the paving, [material, metres above it, uv or the kind of paving]: above by enough not to flicker from afar, by less than

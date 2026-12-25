@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, float, fract, max, mix, mod, step, uniform } from 'three/tsl';
 import { SIDEWALK_HEIGHT, SIGNAL_TIMING } from './city-config.js';
-import { linePoint } from './road-network.js';
+import { edgeHeight, linePoint } from './road-network.js';
 import {
   PALE_STEEL, STEEL, beam, box, colored, createPropChunks, createStreetMaterial, merged, ngon, plate, shadowOf, tube
 } from './street-props.js';
@@ -117,12 +117,14 @@ function createSignalModels() {
  * inset) } , the latter a place on the kerb to the right (side 1) or left of lane offset `o` of edge e, near s metres
  * along it: { x, z, dx, dz (e's direction there), out (m from the middle of the lane) }, or null.
  */
-function createKerbside({ onSidewalk, kerbDistance, walkable }) {
+function createKerbside({ onSidewalk, kerbDistance, walkable, raised }) {
   const p = { x: 0, z: 0, dx: 0, dz: 1 };
   const standsAt = (x, z) => onSidewalk(x, z) && kerbDistance(x, z, 0.4) > 0.35 && walkable(x - ROOM, x + ROOM, z - ROOM, z + ROOM);
   function beside(e, s, o, side, most = KERB_REACH, insets = [INSET, INSET + 0.5, INSET + 1], accept = standsAt) {
     for (const back of [0, 1, 2, 3, 4.5, 6, -5.5, -7]) { // (or beyond the crossing)
-      linePoint(e.line, s - back * Math.sign(s - e.len / 2 || 1), o, p);
+      const at = s - back * Math.sign(s - e.len / 2 || 1);
+      if (edgeHeight(e, at) > 0.3) continue; // no kerb beside a flyover, but for that of the road below
+      linePoint(e.line, at, o, p);
       const rx = -p.dz * side, rz = p.dx * side;
       let out = 1;
       while (out < most && !onSidewalk(p.x + rx * out, p.z + rz * out)) out += 0.15;
@@ -134,7 +136,9 @@ function createKerbside({ onSidewalk, kerbDistance, walkable }) {
     }
     return null;
   }
-  return { standsAt, beside };
+  // Does a flyover pass over (x, z)? Nothing taller than its clearance fits there
+  const covered = (x, z) => raised?.any ? raised.at(x, z) !== null : false;
+  return { standsAt, beside, covered };
 }
 
 /**
@@ -142,7 +146,7 @@ function createKerbside({ onSidewalk, kerbDistance, walkable }) {
  * faces), axis, edge }], walks: [{ x, y, z, nx, nz, axis }] (axis: of the traffic people walk alongside) }
  */
 function placeSignals(network) {
-  const { edges, crossings } = network, { standsAt, beside } = createKerbside(network);
+  const { edges, crossings } = network, { standsAt, beside, covered } = createKerbside(network);
   const poles = [], heads = [], walks = [];
   const near = (x, z, r) => poles.find((q) => Math.hypot(q.x - x, q.z - z) < r);
   function pole(x, z, height) {
@@ -170,7 +174,7 @@ function placeSignals(network) {
     if (!at) continue;
     // over the lanes, if more than one: from the pole to the middle of them
     const reach = at.out + (e.lanes[n - 1] - e.lanes[0]) / 2;
-    const over = n > 1 && reach <= ARM;
+    const over = n > 1 && reach <= ARM && ![0, reach / 2, reach + 0.5].some((d) => covered(at.x + at.dz * side * d, at.z - at.dx * side * d));
     const q = pole(at.x, at.z, over ? ARM_Y + 0.4 : LOW_HEAD_Y + 0.75);
     lowHead(q, -at.dx, -at.dz, e);
     if (!over || q.arm) continue;

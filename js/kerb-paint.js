@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { BLOCKS, ROADS, SIDEWALK_HEIGHT, blockAt } from './city-config.js';
 import { roadNear } from './street-placements.js';
+import { RAISED } from './flyovers.js';
 import { polygonArea } from './polygon.js';
 import { finish, inSlices } from './slices.js';
 
@@ -33,8 +34,8 @@ function* layKerbPaint({ quad }, { nodes }, blackGaps) {
       }
     }
   };
-  for (const { rank, pts } of ROADS) {
-    if (rank <= PAINTED) pts.slice(1).forEach((b, i) => {
+  for (const { rank, pts, raised } of ROADS) {
+    if (rank <= PAINTED && !raised) pts.slice(1).forEach((b, i) => {
       const a = pts[i], n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 24);
       for (let k = 0; k <= n; k++) mark(a.x + ((b.x - a.x) * k) / n, a.z + ((b.z - a.z) * k) / n, 16);
     });
@@ -44,7 +45,8 @@ function* layKerbPaint({ quad }, { nodes }, blackGaps) {
     const reach = (n.ring >= 0 ? 6 : n.reach) + NO_STOPPING;
     mark(n.x, n.z, reach, { x: n.x, z: n.z, reach });
   }
-  const colorAt = (x, z) => {
+  const colorAt = (x, z, ox, oz) => {
+    if (RAISED?.isSolid(x + ox * 0.3, z + oz * 0.3)) return null; // no kerb but the wall of a ramp
     const junctions = near.get(cell(x, z));
     if (!junctions) return null;
     const beside = roadNear(x, z, 14);
@@ -67,7 +69,7 @@ function* layKerbPaint({ quad }, { nodes }, blackGaps) {
       if (length > 0.5 && blockAt((a.x + b.x) / 2 + ox * 0.15, (a.z + b.z) / 2 + oz * 0.15)) return;
       const n = Math.ceil(length / PIECE);
       for (let k = 0, from = 0, color; k <= n; k++) {
-        const t = ((k + 0.5) / n) * length, next = k < n ? colorAt(a.x + dx * t, a.z + dz * t) : undefined;
+        const t = ((k + 0.5) / n) * length, next = k < n ? colorAt(a.x + dx * t, a.z + dz * t, ox, oz) : undefined;
         if (k && next !== color) {
           if (color) stones(from, (k / n) * length, color);
           from = (k / n) * length;

@@ -173,7 +173,7 @@ const { buildRoadPaint, createRoadPaintChunkBuilder, yieldRule } = loadModule(ro
   filename: 'road-paint.js',
   imports: {
     'three/webgpu': THREE,
-    './road-network.js': { CROSSWALK: 3.8, linePoint },
+    './road-network.js': { CROSSWALK: 3.8, heightOn: () => 0, linePoint },
     './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat },
     './kerb-paint.js': { layKerbPaint: function* layKerbPaint() {} } // (street-signs.test.mjs paints the real ones)
   }

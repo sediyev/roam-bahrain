@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
-import { buildRoadNetwork, SPEED_STEP } from './road-network.js';
+import { buildRoadNetwork, SPEED_STEP, curveHeight, edgeHeight } from './road-network.js';
 import { createPedestrianSystem } from './pedestrian-system.js';
 import { vehicleContact, resolveVehicleContact, sweptVehicleContact } from './vehicle-physics.js';
 import { createMover, vehicleShape } from './ragdoll.js';
 import { SIGNAL_TIMING, signalPhase, walkSignal } from './city-config.js';
+import { groundHeight } from './ground.js';
 import { cityUniforms, createContactShadowMaterial } from './tsl-materials.js';
 import {
   HEADLIGHTS,
@@ -87,6 +88,11 @@ const CAR_KINDS = {
 const VEHICLE_RADIUS = 380;
 const NEAR_RADIUS = 350;
 const VEHICLE_SPAWN_DISTANCE = 250;
+
+// Who is on a flyover and who passes below it have nothing to do with each other: more than this many metres of height
+// between them. (Along a lane and across a junction all are at one level anyway: the network has no junction between two.)
+const LEVEL = 2.5;
+const together = (a, b) => Math.abs(a.y - b.y) < LEVEL;
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 
@@ -204,8 +210,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       dl: 0, dlv: 0, blink: 0, blinkPhase: Math.random() * 0.8,
       evade: 0, evadeSide: 0, alarm: 0, panic: false, panicAcc: 0, lastDanger: -Infinity, warning: false, shaken: 0, slow: false, near: false, past: false,
       reaction: 0.6 + Math.random() * 0.4,
-      x: 0, z: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
-      pitch: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
+      x: 0, y: 0, z: 0, slope: 0, prevX: 0, prevZ: 0, tx: 0, tz: 1, nose: 0, yaw: 0, yawRate: 0, steer: 0, delta: 0,
+      pitch: 0, tilt: 0, roll: 0, pitchVel: 0, rollVel: 0, vx: 0, vz: 0, yawOffset: 0, yawVel: 0, impactTime: 0,
       pAhead: Infinity, pRight: 0, pSpeed: 0, wheelSpin: Math.random() * Math.PI * 2
     };
   }
@@ -354,9 +360,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   const sparks = [];
   let sparkCursor = 0;
   for (let s = 0; s < MAX_SPARKS; s++) {
-    sparks.push({ x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, life: 0, maxLife: 0.4 });
+    sparks.push({ x: 0, y: -10, z: 0, vx: 0, vy: 0, vz: 0, floor: 0, life: 0, maxLife: 0.4 });
   }
-  function spawnCollisionSparks(x, y, z, nx, nz, impactSpeed) {
+  function spawnCollisionSparks(x, y, z, nx, nz, impactSpeed, floor = 0) { // `floor`: the road they fall on
     const count = Math.min(24, Math.max(8, Math.floor(impactSpeed * 1.4)));
     const tx = -nz;
     const tz = nx;
@@ -366,6 +372,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       const spread = (Math.random() - 0.5) * 2.2;
       const outBoost = (0.3 + Math.random() * 0.9) * Math.min(14.0, impactSpeed * 0.65);
       const tanBoost = spread * Math.min(12.0, impactSpeed * 0.55);
+      sp.floor = floor;
       sp.x = x + (Math.random() - 0.5) * 0.35;
       sp.y = y + (Math.random() - 0.5) * 0.18;
       sp.z = z + (Math.random() - 0.5) * 0.35;
@@ -438,8 +445,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // =========================================================================
   // 3. PEDESTRIAN SYSTEM
   // =========================================================================
-  const player = { active: false, entity: null, x: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0,
+  const player = { active: false, entity: null, x: 0, y: 0, z: 0, vx: 0, vz: 0, fx: 0, fz: 1, heading: 0, yawRate: 0,
     still: 0, halfW: 0.86, halfL: 2.18 }; // still: s it has stood
+  const playerBelow = { ...player }; // for the people, who only walk on the ground: not there while on a flyover
   const nearEdges = [];
   const nearCrossings = [];
   // The vehicles around the focus as the people they knock down see them (ragdoll.js): the player's taxi and traffic,
@@ -471,7 +479,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       return m;
     };
     playerMover = null;
-    if (player.active && activeMode === 'car' && playerEntity.chassisPivot) {
+    if (playerBelow.active && activeMode === 'car' && playerEntity.chassisPivot) {
       const m = playerMover = take();
       const chassis = playerEntity.chassisPivot;
       m.x = player.x; m.z = player.z; m.y = playerEntity.position.y + chassis.position.y;
@@ -485,15 +493,15 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       m.knocks = true;
     }
     for (const v of vehicles) {
-      if (!v.edge || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
+      if (!v.edge || v.y > LEVEL || Math.abs(v.x - focusX) > MOVER_RADIUS || Math.abs(v.z - focusZ) > MOVER_RADIUS) continue;
       const m = take();
       const heading = v.yaw + v.yawOffset;
-      m.x = v.x; m.z = v.z; m.y = 0;
+      m.x = v.x; m.z = v.z; m.y = v.y;
       m.heading = heading;
       m.vx = Math.sin(heading) * v.speed + v.vx;
       m.vz = Math.cos(heading) * v.speed + v.vz;
       m.yawRate = v.yawRate + v.yawVel;
-      m.pitch = v.bus ? 0 : v.pitch; m.roll = v.bus ? 0 : v.roll;
+      m.pitch = v.bus ? 0 : v.pitch + v.tilt; m.roll = v.bus ? 0 : v.roll;
       m.shape = shapeOf(v.bus ? 'bus' : v.bodyType);
       m.mass = v.mass ?? 1600;
       m.ref = v;
@@ -525,12 +533,12 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   }
 
   const pedestrianSystem = createPedestrianSystem(network, {
-    player, nearCrossings, mayCross, walkOn, visible, nearView, movers
+    player: playerBelow, nearCrossings, mayCross, walkOn, visible, nearView, movers
   });
   pedestrianSystem.setHitListener((p, m) => {
     const speed = Math.hypot(m.vx, m.vz);
     const dx = p.x - m.x, dz = p.z - m.z, d = Math.hypot(dx, dz) || 1;
-    reportCollision(m.ref, p, p.x, 0.9, p.z, dx / d, dz / d, speed, 'pedestrian');
+    reportCollision(m.ref, p, p.x, (p.y || 0) + 0.9, p.z, dx / d, dz / d, speed, 'pedestrian');
   });
   group.add(...pedestrianSystem.meshes);
 
@@ -679,19 +687,19 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(viewProjection);
   }
-  // Could the camera see a sphere of radius r around ground point (x, z)? Side planes only: the near and far
-  // planes depend on depth conventions, and the side planes alone already rule out everything behind the camera.
-  function visible(x, z, r) {
+  // Could the camera see a sphere of radius r around ground point (x, z), or `y` metres above it? Side planes only: the near
+  // and far planes depend on depth conventions, and the side planes alone already rule out everything behind the camera.
+  function visible(x, z, r, y = 0) {
     if (!hasView) return false;
     for (let k = 0; k < 4; k++) {
       const { normal, constant } = frustum.planes[k];
-      if (normal.x * x + normal.y + normal.z * z + constant < -r) return false;
+      if (normal.x * x + normal.y * (1 + y) + normal.z * z + constant < -r) return false;
     }
     return true;
   }
 
-  function nearView(x, z, radius, distance) {
-    return hasView && Math.hypot(x - camX, camY, z - camZ) < distance && visible(x, z, radius);
+  function nearView(x, z, radius, distance, y = 0) {
+    return hasView && Math.hypot(x - camX, camY - y, z - camZ) < distance && visible(x, z, radius, y);
   }
 
   // Edges and crossings around the focus, to place vehicles and pedestrians on. Vehicles are spread by the lanes' length
@@ -723,7 +731,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // Where the player is relative to v: metres ahead, metres to the right, how fast it moves v's way
   function relateToPlayer(v) {
     v.pAhead = Infinity;
-    if (!player.active) return;
+    if (!player.active || !together(v, player)) return;
     const dx = player.x - v.x;
     const dz = player.z - v.z;
     if (Math.abs(dx) > LOOKAHEAD + 10 || Math.abs(dz) > LOOKAHEAD + 10) return;
@@ -742,7 +750,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   function fallenGap(v) {
     const list = pedestrianSystem.fallen;
     let gap = Infinity;
-    if (!list.length) return gap;
+    if (!list.length || v.y > LEVEL) return gap; // (nobody walks on the flyovers)
     const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
     for (let i = 0; i < list.length; i++) {
       const dx = list[i].x - v.x, dz = list[i].z - v.z;
@@ -765,7 +773,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // clear the player's all along its way, and if so edges past (v.past), else it stands. With the player ahead in its
   // way it waits for STANDOFF s before it does, and then keeps to a side of its lane if it takes that
   function edgePast(v) {
-    v.slow = player.active && player.still > 1 && v.speed < 2;
+    v.slow = player.active && together(v, player) && player.still > 1 && v.speed < 2;
     const near = v.slow && Math.abs(v.pAhead) < v.half + v.pLong + 4
       && (v.past || Math.abs(v.pRight) < v.halfWidth + v.pWide + AVOID_MARGIN + 0.1);
     const from = v.past ? v.evade : 0;
@@ -814,7 +822,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // Is the player on curve c across the junction, or will it be within 2 s, other than going v's way? A player standing
   // there for good is no reason to wait if v can get past
   function playerOn(v, c) {
-    if (!player.active || Math.hypot(player.x - v.x, player.z - v.z) > c.len + 25) return false;
+    if (!player.active || !together(v, player) || Math.hypot(player.x - v.x, player.z - v.z) > c.len + 25) return false;
     if (player.still > STANDOFF) return !passes(v, 0, c.len) && !EDGE_ASIDE.some((o) => passes(v, o, c.len));
     const speed = Math.hypot(player.vx, player.vz);
     const clear = (v.halfWidth + player.halfW + 0.5) ** 2, reach = player.halfL - player.halfW;
@@ -1445,9 +1453,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     if (v.near) return;
     // (at walking pace there is nothing to dodge about a player standing still, see edgePast; faster, it just stops for
     // one in its way as long as it can do so comfortably)
-    const pg = player.active && player.still > 0.5 ? playerGap(v, 0) : Infinity;
+    const near = player.active && together(v, player), pg = near && player.still > 0.5 ? playerGap(v, 0) : Infinity;
     const stops = pg < LOOKAHEAD && v.speed * v.speed < 2 * v.driver.b * (pg - 1);
-    if (!player.active || v.slow || stops || v.impactTime > 0 || clock < v.shaken) {
+    if (!near || v.slow || stops || v.impactTime > 0 || clock < v.shaken) {
       calm(v);
       return;
     }
@@ -1594,10 +1602,10 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     const ox = v.x + v.tz * v.dl, oz = v.z - v.tx * v.dl;
     const outer = target + Math.sign(target - v.dl || 1) * (v.halfWidth + 0.4);
     for (const a of [0, v.half, v.half + v.speed * t]) {
-      if (!network.isRoadClear(ox + v.tx * a - v.tz * outer, oz + v.tz * a + v.tx * outer, 0.2)) return false;
+      if (!network.isRoadClear(ox + v.tx * a - v.tz * outer, oz + v.tz * a + v.tx * outer, 0.2, v.y + v.slope * a)) return false;
     }
     for (const o of vehicles) {
-      if (o === v || !o.edge) continue;
+      if (o === v || !o.edge || !together(v, o)) continue;
       const rx = o.x - ox, rz = o.z - oz;
       if (Math.abs(rx) > 60 || Math.abs(rz) > 60) continue;
       const heading = o.yaw + o.yawOffset;
@@ -1770,8 +1778,20 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     v.tz = at.dz;
     v.x = at.x - at.dz * v.dl;
     v.z = at.z + at.dx * v.dl;
+    rise(v);
     const nose = Math.atan2(at.dx, at.dz) - v.yaw;
     v.nose = nose - Math.round(nose / (Math.PI * 2)) * Math.PI * 2;
+  }
+
+  // How high its road runs where v is, and how much it climbs per metre
+  const climb = { h: 0, slope: 0 };
+  function rise(v) {
+    const on = v.conn || v.edge;
+    if (!on.h && !v.y) return;
+    if (v.conn) curveHeight(v.conn, v.cs, climb);
+    else edgeHeight(v.edge, v.s, climb);
+    v.y = climb.h;
+    v.slope = climb.slope;
   }
 
   // Move v along and across its path by (dx, dz), as far as the road allows: along within its path, across until its
@@ -1807,7 +1827,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     for (const a of [-0.8 * v.half, 0.8 * v.half]) {
       const x = sidePoint.x + sidePoint.dx * a - sidePoint.dz * outer;
       const z = sidePoint.z + sidePoint.dz * a + sidePoint.dx * outer;
-      if (!network.isRoadClear(x, z, 0.05)) return false;
+      if (!network.isRoadClear(x, z, 0.05, v.y + v.slope * a)) return false;
     }
     return true;
   }
@@ -1827,6 +1847,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     v.pitch = clamp(v.pitch + v.pitchVel * dt, -0.22, 0.22);
     v.rollVel += ((0.01 * v.speed * v.yawRate - v.roll) * 68.0 - v.rollVel * 10.8) * dt;
     v.roll = clamp(v.roll + v.rollVel * dt, -0.26, 0.26);
+    // on a ramp, the whole of it leans with the road
+    v.tilt += (-Math.atan(v.slope) - v.tilt) * (1 - Math.exp(-12 * dt));
+    if (!v.slope && Math.abs(v.tilt) < 1e-4) v.tilt = 0;
   }
 
   // Knock velocity from collisions (a sideways slide, a roll backwards) carries v along and across its path until the
@@ -1897,13 +1920,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   function crunch(a, b, y, speed) {
     const hit = vehicleHit;
     reportCollision(a, b, hit.x, y, hit.z, hit.nx, hit.nz, speed);
-    if (speed > 2.2) spawnCollisionSparks(hit.x, y, hit.z, hit.nx, hit.nz, speed);
+    if (speed > 2.2) spawnCollisionSparks(hit.x, y, hit.z, hit.nx, hit.nz, speed, b.y);
   }
 
   // The player (its car, bike or self) against traffic vehicle v: kept apart (the player taking the share v can't, held
   // by its path and the curb), momentum exchanged
   function collideWithPlayer(v) {
     const pe = player.entity;
+    if (!together(v, player)) return;
     const reach = v.half + player.halfL + player.halfW;
     const prevX = pe.prevX ?? pe.position.x, prevZ = pe.prevZ ?? pe.position.z;
     const dx = pe.position.x - prevX - v.x + v.prevX;
@@ -1946,7 +1970,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       pe.heaveVel += Math.min(0.7, kick * 0.06);
     }
     impact(v, -hit.nx, -hit.nz, hit.impulse / b.mass);
-    if (pe.type !== 'person') crunch(pe, v, 0.58, speed);
+    if (pe.type !== 'person') crunch(pe, v, v.y + 0.58, speed);
   }
 
   // Traffic against traffic. Only vehicles knocked about need pair contacts: they are queued, and so is each vehicle
@@ -1963,7 +1987,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     for (let i = 0; i < impacted.length; i++) {
       const v = impacted[i];
       for (const o of vehicles) {
-        if (o === v || !o.edge || o.contactDone === collisionStep) continue;
+        if (o === v || !o.edge || o.contactDone === collisionStep || !together(v, o)) continue;
         const reach = v.half + o.half + 0.5;
         const dx = v.x - o.x, dz = v.z - o.z;
         if (Math.abs(dx) > reach + Math.abs(dx - v.prevX + o.prevX)
@@ -1981,7 +2005,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
         writeTrafficVelocity(o, contactB);
         impact(v, hit.nx, hit.nz, hit.impulse / contactA.mass);
         impact(o, -hit.nx, -hit.nz, hit.impulse / contactB.mass);
-        crunch(v, o, 0.56, speed);
+        crunch(v, o, v.y + 0.56, speed);
         if (o.contactStep !== collisionStep) {
           o.contactStep = collisionStep;
           impacted.push(o);
@@ -2017,7 +2041,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     v.shaken = 0;
     v.near = v.past = false;
     v.vx = v.vz = v.yawOffset = v.yawVel = v.pitch = v.pitchVel = v.roll = v.rollVel = 0;
+    v.y = v.slope = 0;
     locate(v);
+    v.tilt = -Math.atan(v.slope);
     v.prevX = v.x;
     v.prevZ = v.z;
     v.yaw = Math.atan2(v.tx, v.tz); // (placed heading down its lane)
@@ -2043,7 +2069,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       const s = v.half + 5 + Math.random() * (e.len - 2 * v.half - 10);
       const { x, z } = lanePoint(e, lane, s, spot);
       const d = Math.hypot(x - focusX, z - focusZ);
-      if (d < rMin || d > rMax || (protectView && nearView(x, z, v.half + 4, VEHICLE_SPAWN_DISTANCE))) continue;
+      if (d < rMin || d > rMax || (protectView && nearView(x, z, v.half + 4, VEHICLE_SPAWN_DISTANCE, edgeHeight(e, s)))) continue;
       if (player.active && Math.hypot(x - player.x, z - player.z) < 25) continue;
       if (!laneClear(e.occ[lane], s, v.half + 8)) continue;
       place(v, e, lane, s);
@@ -2059,6 +2085,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // body + 4 separate wheel instances; vehicles outside the view frustum (with a margin for cast shadows and headlight
   // cones) are skipped altogether.
   const CAR_PROXY_DISTANCE = 90;
+  const GRIP = 0.018; // m of the contact shadows above the road
   const carAttributes = createCarAttributes();
   let dirtyWheelStyles = false;
   const litVehicles = [];
@@ -2086,12 +2113,13 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     dummy.scale.set(scale, scale, scale);
     for (let w = 0; w < 2; w++) {
       const wz = w === 0 ? halfBase : -halfBase;
+      const y = v.y + radius + wz * v.slope;
       dummy.rotation.set(v.wheelSpin + w * 0.55, rotY + (w === 0 ? v.steer : 0), roll, 'YXZ');
-      dummy.position.set(v.x - halfTrack * cosY + wz * sinY, radius, v.z + halfTrack * sinY + wz * cosY);
+      dummy.position.set(v.x - halfTrack * cosY + wz * sinY, y, v.z + halfTrack * sinY + wz * cosY);
       dummy.updateMatrix();
       leftInst.setMatrixAt(i * 2 + w, dummy.matrix);
 
-      dummy.position.set(v.x + halfTrack * cosY + wz * sinY, radius, v.z - halfTrack * sinY + wz * cosY);
+      dummy.position.set(v.x + halfTrack * cosY + wz * sinY, y, v.z - halfTrack * sinY + wz * cosY);
       dummy.updateMatrix();
       rightInst.setMatrixAt(i * 2 + w, dummy.matrix);
     }
@@ -2113,7 +2141,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   function considerLit(v, sinY, cosY) {
     const dxCam = v.x - camX;
     const dzCam = v.z - camZ;
-    const distSq = dxCam * dxCam + dzCam * dzCam + camY * camY;
+    const distSq = dxCam * dxCam + dzCam * dzCam + (camY - v.y) * (camY - v.y);
     if (distSq >= MAX_LIGHT_DIST_SQ) return;
     const effDist = headlightDistance(Math.sqrt(distSq), dxCam * camFwdX + dzCam * camFwdZ);
     if (effDist >= MAX_LIGHT_DIST) return;
@@ -2129,14 +2157,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     const cosY = Math.cos(rotY);
     const spec = BODY_SPECS[c.bodyType];
     spinWheels(c, sinY, cosY, spec.wheelRadius);
-    if (hasView && !visible(c.x, c.z, 18)) return;
+    if (hasView && !visible(c.x, c.z, 18, c.y)) return;
 
     const near = Math.hypot(c.x - focusX, c.z - focusZ) < CAR_PROXY_DISTANCE;
     const bodyInst = near ? bodies[c.bodyType].near : bodies[c.bodyType].far;
     const slot = bodyInst.count++;
 
-    dummy.position.set(c.x, 0.0, c.z);
-    dummy.rotation.set(c.pitch, rotY, c.roll, 'YXZ');
+    dummy.position.set(c.x, c.y, c.z);
+    dummy.rotation.set(c.pitch + c.tilt, rotY, c.roll, 'YXZ');
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     bodyInst.setMatrixAt(slot, dummy.matrix);
@@ -2151,8 +2179,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     // Soft Under-Car Contact Shadow (AO) stays flat on the asphalt, sized to the body kind
     const visIdx = visibleCars++;
     const [shadowW, shadowL, shadowZ] = bodies[c.bodyType].shadow;
-    dummy.rotation.set(0, rotY, 0, 'YXZ');
-    dummy.position.set(c.x + sinY * shadowZ, 0.018, c.z + cosY * shadowZ);
+    dummy.rotation.set(-Math.atan(c.slope), rotY, 0, 'YXZ');
+    dummy.position.set(c.x + sinY * shadowZ, c.y + GRIP + shadowZ * c.slope, c.z + cosY * shadowZ);
     dummy.scale.set(shadowW, 1.0, shadowL);
     dummy.updateMatrix();
     carShadowInst.setMatrixAt(visIdx, dummy.matrix);
@@ -2174,18 +2202,18 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     const sinY = Math.sin(rotY);
     const cosY = Math.cos(rotY);
     spinWheels(b, sinY, cosY, BUS_SPEC.wheelRadius);
-    if (hasView && !visible(b.x, b.z, 22)) return;
+    if (hasView && !visible(b.x, b.z, 22, b.y)) return;
 
     const i = visibleBuses++;
-    dummy.position.set(b.x, 0.018, b.z);
-    dummy.rotation.set(0, rotY, 0, 'YXZ');
+    dummy.position.set(b.x, b.y + GRIP, b.z);
+    dummy.rotation.set(-Math.atan(b.slope), rotY, 0, 'YXZ');
     dummy.scale.set(2.92, 1.0, 12.4);
     dummy.updateMatrix();
     busShadowInst.setMatrixAt(i, dummy.matrix);
 
     // Lofted Bus Body is defined in ground-relative Y (0.35m skirt to 3.23m roof fairing crown)
-    dummy.position.set(b.x, 0.0, b.z);
-    dummy.rotation.set(b.pitch, rotY, b.roll, 'YXZ');
+    dummy.position.set(b.x, b.y, b.z);
+    dummy.rotation.set(b.pitch + b.tilt, rotY, b.roll, 'YXZ');
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     busBodyInst.setMatrixAt(i, dummy.matrix);
@@ -2233,8 +2261,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
 
         const baseInt = (v.bus ? HEADLIGHTS.busIntensity : HEADLIGHTS.intensity) * beamScale * fade;
         // Match the body instance, including suspension and impact rotation.
-        dummy.position.set(v.x, 0, v.z);
-        dummy.rotation.set(v.pitch, v.yaw + v.yawOffset, v.roll, 'YXZ');
+        dummy.position.set(v.x, v.y, v.z);
+        dummy.rotation.set(v.pitch + v.tilt, v.yaw + v.yawOffset, v.roll, 'YXZ');
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
         for (let side = -1; side <= 1; side += 2) {
@@ -2260,7 +2288,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       const side = redPhase ? -0.36 : 0.36;
       const pt = policeLightPool[policeLightsUsed++];
       pt.color.setHex(redPhase ? 0xff1828 : 0x1868ff);
-      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY, v.bodyType === 'suv' ? 2.05 : 1.85, v.z - side * v._sinY - 0.25 * v._cosY);
+      pt.position.set(v.x + side * v._cosY - 0.25 * v._sinY, v.y + (v.bodyType === 'suv' ? 2.05 : 1.85), v.z - side * v._sinY - 0.25 * v._cosY);
       pt.distance = 12.0;
       pt.intensity = 42.0 * tailScale * fade * pulse;
     }
@@ -2281,8 +2309,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
         sp.x += sp.vx * dt;
         sp.y += sp.vy * dt;
         sp.z += sp.vz * dt;
-        if (sp.y < 0.03) {
-          sp.y = 0.03;
+        if (sp.y < sp.floor + 0.03) {
+          sp.y = sp.floor + 0.03;
           sp.vy = Math.abs(sp.vy) * 0.45;
           sp.vx *= 0.78;
           sp.vz *= 0.78;
@@ -2350,12 +2378,15 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     refreshNear();
     updateView(camera);
 
-    player.active = Boolean(playerEntity && activeMode !== 'helicopter' && playerEntity.position.y < 2.6);
+    // (jumping, too, unless they land on something high)
+    const { x: px = 0, y: py = 0, z: pz = 0 } = playerEntity?.position || {};
+    player.active = Boolean(playerEntity && activeMode !== 'helicopter' && (py < 2.6 || py - groundHeight(px, pz, py) < 2.6));
     if (playerEntity) {
       const heading = playerEntity.heading || 0;
       const speed = playerEntity.speed || 0;
       player.entity = playerEntity;
       player.x = playerEntity.position.x;
+      player.y = playerEntity.position.y;
       player.z = playerEntity.position.z;
       player.fx = Math.sin(heading);
       player.fz = Math.cos(heading);
@@ -2383,9 +2414,9 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       vehicleCursor = (vehicleCursor + 1) % vehicles.length;
       const d = v.edge ? Math.hypot(v.x - focusX, v.z - focusZ) : Infinity;
       // (longer standing than any light lasts: jammed. Out of sight, that dissolves)
-      const jammed = v.edge && v.wait > JAMMED && !nearView(v.x, v.z, v.half + 4, VEHICLE_SPAWN_DISTANCE);
+      const jammed = v.edge && v.wait > JAMMED && !nearView(v.x, v.z, v.half + 4, VEHICLE_SPAWN_DISTANCE, v.y);
       // (more than quality.js allows by now: they leave where nobody sees them go)
-      const spare = v.edge && placed > most && d > 60 && !visible(v.x, v.z, v.half + 8);
+      const spare = v.edge && placed > most && d > 60 && !visible(v.x, v.z, v.half + 8, v.y);
       if (d <= (jump ? NEAR_RADIUS : VEHICLE_RADIUS) && !jammed && !spare) continue;
       budget--;
       if (spare) placed--;
@@ -2475,6 +2506,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     updateTrafficLights();
 
     // 2. Pedestrians (and the people knocked down)
+    Object.assign(playerBelow, player, { active: player.active && player.y < LEVEL });
     gatherMovers(dt, playerEntity, activeMode);
     pedestrianSystem.update(dt, elapsed, focusX, focusZ, jump, hasView, activeMode, filling);
     feelFallen(playerEntity);
@@ -2482,7 +2514,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     // 3. Collision sparks, including the player's own impacts against buildings
     if (playerEntity && playerEntity.lastCollisionSpark) {
       const bs = playerEntity.lastCollisionSpark;
-      spawnCollisionSparks(bs.x, bs.y, bs.z, bs.nx, bs.nz, bs.speed);
+      spawnCollisionSparks(bs.x, bs.y, bs.z, bs.nx, bs.nz, bs.speed, bs.y - 0.56);
       playerEntity.lastCollisionSpark = null;
     }
     updateSparks(dt);

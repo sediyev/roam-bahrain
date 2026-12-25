@@ -63,7 +63,8 @@ function* layStreetDetails(scene, colliders, { trees = [], streetLights }) {
   const lamps = yield* layLamps(room);
   yield;
   const posts = createSpots();
-  for (const { x, z } of lamps) {
+  for (const { x, y, z } of lamps) {
+    if (y > 1) continue; // on a flyover
     posts.add(x, z);
     addFootprint(x, z, POLE_RADIUS * 1.5, POLE_RADIUS * 1.5);
   }
@@ -159,7 +160,7 @@ function* buildFurniture(group, lamps, furniture) {
     for (const arm of arms) {
       spotSites.push({
         x: x + arm.dx * arm.length, y: y + height - 0.1, z: z + arm.dz * arm.length,
-        tx: x + arm.dx * arm.aim, tz: z + arm.dz * arm.aim, power: SPOT_POWER[kind], color: hex
+        tx: x + arm.dx * arm.aim, ty: y, tz: z + arm.dz * arm.aim, power: SPOT_POWER[kind], color: hex
       });
     }
   });
@@ -322,7 +323,7 @@ function createLightPools({ spots, points }, spotSites, pointSites) {
     });
   }
   const setSpot = (spot, s, level) => {
-    spot.target.position.set(s.tx, 0, s.tz);
+    spot.target.position.set(s.tx, s.ty, s.tz);
     spot.target.updateMatrixWorld();
     spot.color.setHex(s.color);
     spot.intensity = s.power * level;

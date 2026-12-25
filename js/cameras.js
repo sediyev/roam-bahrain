@@ -384,13 +384,15 @@ class CameraSystem {
         this.followOffset.subVectors(this.currentPos, entity.position);
         this.followLookOffset.subVectors(this.currentLookAt, entity.position);
       }
-      const k = 1 - Math.exp(-dt * 8.5);
+      const k = 1 - Math.exp(-dt * 8.5), { controllerManager } = this;
+      if (controllerManager.clearOfDecks) desiredPos.y = controllerManager.clearOfDecks(entity, desiredPos.x, desiredPos.y, desiredPos.z);
       this.followBaseY += (entity.position.y - this.followBaseY) * k;
       this.followOffset.lerp(desiredPos.sub(entity.position), k);
       this.followLookOffset.lerp(desiredLook.sub(entity.position), k);
       this.currentPos.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followOffset);
       this.currentLookAt.set(entity.position.x, this.followBaseY, entity.position.z).add(this.followLookOffset);
       this.currentPos.y = Math.max(0.55, this.currentPos.y);
+      if (controllerManager.clearOfDecks) this.currentPos.y = controllerManager.clearOfDecks(entity, this.currentPos.x, this.currentPos.y, this.currentPos.z);
     } else {
       this.followEntity = null;
       const k = 1 - Math.exp(-dt * 8.5);

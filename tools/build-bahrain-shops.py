@@ -44,6 +44,8 @@ def main():
 
 def choose(rows):
     """The places of an area, those of the same name written the same way and at most SAME of them"""
+    if not rows: # (the desert)
+        return []
     points = shapely.get_coordinates(to_world(shapely.points([(r['lon'], r['lat']) for r in rows])))
     places, times = [], {}
     for r, (x, z) in zip(rows, points):

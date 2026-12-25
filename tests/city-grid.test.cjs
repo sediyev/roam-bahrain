@@ -315,7 +315,7 @@ async function checkShore(all) {
       }
     }
   }
-  if (all) assert.ok(checked > 1000, `${checked} looked at`);
+  if (all && city.DECKS.length) assert.ok(checked > 1000, `${checked} looked at`);
 
   if (all) assert.ok(strips.length > 200, `${strips.length} rows of bays`);
   for (const [ax, , az, bx, , bz] of strips) assert.equal(city.groundKindAt((ax + bx) / 2, (az + bz) / 2), 'parking');

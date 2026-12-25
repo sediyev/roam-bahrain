@@ -191,6 +191,20 @@ function createSurfaceChunks(materials, { chunk = 512, cell = 128 } = {}) {
     }
   }
 
+  /** The convex pieces of a polygon as above, cut along a grid of `size` metres: for what is not flat (js/flyovers.js) */
+  function split({ outer, holes = [] }, size, emit) {
+    const pts = [outer, ...holes].flat(), contour = (ring) => ring.map((p) => new THREE.Vector2(p.x, p.z));
+    for (const face of THREE.ShapeUtils.triangulateShape(contour(outer), holes.map(contour))) splitByGrid(face.map((i) => pts[i]), size, emit);
+  }
+
+  /** Adds ready triangles without uv to the chunk of (x, z): flat x, y, z positions and normals, and their corners' `index` */
+  function add(material, x, z, positions, normals, index) {
+    const b = bufferAt(material, x, z, false), first = b.pos.length / 3;
+    b.pos.push(...positions);
+    b.nor.push(...normals);
+    for (const i of index) b.index.push(first + i);
+  }
+
   /** Adds the meshes to `parent`, all receiving shadows, in slices (js/slices.js) */
   function* build(parent, name) {
     const first = new Map(); // material -> its first mesh, which compiles their shared pipeline
@@ -217,7 +231,7 @@ function createSurfaceChunks(materials, { chunk = 512, cell = 128 } = {}) {
     chunks.clear();
   }
 
-  return { flat, sweep, build };
+  return { flat, sweep, split, add, build };
 }
 
 export { createPartCollector, batchStaticGroupMeshes, geometryFromArrays, createSurfaceChunks };

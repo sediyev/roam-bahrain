@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { attribute, dot, mix, smoothstep, texture, uv, vec3 } from 'three/tsl';
 import { perArea } from './bahrain-geodata.js';
 import { AREA, DISTRICTS, FAR_LANDMARKS, LANDMARKS, ROADS, SIDEWALK_HEIGHT, nearestRoads, zoneAt } from './city-config.js';
-import { linePoint } from './road-network.js';
+import { edgeHeight, linePoint } from './road-network.js';
 import { yieldRule } from './road-paint.js';
 import { createKerbside } from './traffic-signals.js';
 import { createSpots } from './street-placements.js';
@@ -93,6 +93,7 @@ function* layRoutes({ edges }, places) {
   for (const e of edges) for (const m of e.moves) before[m.to.id].push(e);
   const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [], zones = edges.map((e) => zoneAt(e.start.x, e.start.z));
   for (const e of edges) for (let s = 0; s <= e.len; s += Math.max(15, e.len / 40)) {
+    if (edgeHeight(e, s) > 2) continue; // (passing over a place doesn't get one there)
     linePoint(e.line, s, 0, at);
     samples.push({ e, s });
     xz.push(at.x, at.z);
@@ -184,7 +185,7 @@ const placeSigns = (network, obstacles) => finish(laySigns(network, obstacles));
 /** The same in slices */
 function* laySigns(network, { poles = [], trees = [] } = {}) {
   const { edges, nodes, crossings, isRoadClear, walkable, onSidewalk } = network;
-  const { standsAt, beside } = createKerbside(network);
+  const { standsAt, beside, covered } = createKerbside(network);
   const signs = [], taken = createSpots(), trunks = createSpots(), signals = createSpots();
   for (const c of poles) signals.add((c.minX + c.maxX) / 2, (c.minZ + c.maxZ) / 2);
   for (const { x, z } of trees) trunks.add(x, z);
@@ -268,7 +269,7 @@ function* laySigns(network, { poles = [], trees = [] } = {}) {
       const lx = at.dz, lz = -at.dx, arm = at.out + (n > 1 ? (right(e) - e.lanes[0]) / 2 : 0); // (to the left, out to the lanes' middle)
       const cx = at.x + lx * arm, cz = at.z + lz * arm;
       // (above the traffic, but not through a palm)
-      if (arm > 6.5 || trunks.near(cx, cz, width / 2 + 2).length || !isRoadClear(cx, cz, 0.5)) continue;
+      if (arm > 6.5 || trunks.near(cx, cz, width / 2 + 2).length || !isRoadClear(cx, cz, 0.5) || covered(cx, cz) || covered(at.x, at.z)) continue;
       panels.add(at.x, at.z, at);
       add({ kind: 'panel', ...facing(at), edge: e, rows, arm, width });
       return;
@@ -334,7 +335,7 @@ function* laySigns(network, { poles = [], trees = [] } = {}) {
   function placeNames(n) {
     if (n.ring >= 0 || n.outside || new Set([...n.in, ...n.out].map((e) => e.street)).size < 3) return;
     for (const e of n.in.filter((f) => !f.slip).sort((a, b) => b.rank - a.rank)) {
-      const { x, z } = e.end, near = nearestRoads(x, z, 24).map(({ road, dx, dz }) => ({ ...labelOf(road.name), rank: road.rank, dx, dz }));
+      const { x, z } = e.end, near = nearestRoads(x, z, 24).filter(({ road }) => !road.raised).map(({ road, dx, dz }) => ({ ...labelOf(road.name), rank: road.rank, dx, dz }));
       const own = near.find((p) => Math.abs(p.dx * e.end.dx + p.dz * e.end.dz) > 0.8);
       const other = own && near.filter((p) => (p.ar !== own.ar || p.en !== own.en) && Math.abs(p.dx * own.dx + p.dz * own.dz) < 0.85)
         .sort((a, b) => a.rank - b.rank)[0];

@@ -5,6 +5,12 @@ const { join } = require('node:path');
 // js/slices.js only runs generators: the real one stands in wherever a test does not say otherwise
 let slices = null;
 const loadSlices = () => (slices ??= loadModule(readFileSync(join(__dirname, '../../js/slices.js'), 'utf8'), { globals: { performance }, filename: 'slices.js' }));
+// ...and js/flyovers.js, for an area in which no road is raised
+let flyovers = null;
+const loadFlyovers = () => (flyovers ??= loadModule(readFileSync(join(__dirname, '../../js/flyovers.js'), 'utf8'), { filename: 'flyovers.js', imports: {
+  './bahrain-geodata.js': { perArea: (make, use) => use(make({ roadGraph: { nodes: [], links: [] } })) }, './city-config.js': { WATER_LEVEL: -2.2, onGround: () => true },
+  './polygon.js': loadModule(readFileSync(join(__dirname, '../../js/polygon.js'), 'utf8'), { filename: 'polygon.js' })
+} }));
 
 // Keep the existing isolated unit harnesses synchronous. Only the app's static import/export declarations
 // are adapted; dependencies are explicit namespace stubs, and the production function bodies run unchanged.
@@ -17,6 +23,7 @@ function loadModule(source, { imports = {}, globals = {}, filename = 'module.js'
   });
   let code = source.replace(/^import\s+(\*[\s\S]*?|\{[\s\S]*?\})\s+from\s+(['"])([^'"\n]+)\2\s*;/gm, (_declaration, bindings, _quote, specifier) => {
     if (specifier === './slices.js' && !Object.hasOwn(imports, specifier)) imports = { ...imports, [specifier]: loadSlices() };
+    if (specifier === './flyovers.js' && !Object.hasOwn(imports, specifier)) imports = { ...imports, [specifier]: loadFlyovers() };
     if (!Object.hasOwn(imports, specifier)) throw new Error(`Missing import stub: ${specifier}`);
     const namespace = /^\*\s+as\s+([\w$]+)$/.exec(bindings.trim());
     const target = `imports[${JSON.stringify(specifier)}]`;

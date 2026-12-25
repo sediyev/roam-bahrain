@@ -31,8 +31,8 @@ function area(ring) {
 
 test('the compressed survey retains every footprint, courtyard and quantized dimension', async () => {
   const REAL_BUILDINGS = await buildings;
-  assert.equal(REAL_BUILDINGS.length, 6957);
-  assert.equal(REAL_BUILDINGS.filter((b) => b.cx < 5000).length, 6650, 'of them in central Manama');
+  assert.equal(REAL_BUILDINGS.length, 6956);
+  assert.equal(REAL_BUILDINGS.filter((b) => b.cx < 5000).length, 6649, 'of them in central Manama');
   let holes = 0;
   for (const building of REAL_BUILDINGS) {
     assert.ok(Number.isInteger(building.height) && building.height >= 4 && building.height <= 270);

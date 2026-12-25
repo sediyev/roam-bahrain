@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AREA, GEO, closeArea, enterArea, fetchArea, forgetPlans, isOpen, loadArea, openArea, perArea, withArea } from '../js/bahrain-geodata.js';
 import * as city from '../js/city-config.js';
+import { ON_GROUND, RAISED, profileOf } from '../js/flyovers.js';
 import { pointInPolygon } from '../js/polygon.js';
 import { finish } from '../js/slices.js';
 
@@ -31,11 +32,30 @@ function* along(link, step) {
 }
 
 const seen = {}; // in all areas together
-inEveryArea('every road lies on the ground, between the kerbs', (zone) => {
+/** How high the road runs at (x, z), a place on `link` */
+function heightOn(link, x, z) {
+  const pts = profileOf(link, nodes);
+  if (!pts) return 0;
+  let best = Infinity, h = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1], dx = b.x - a.x, dz = b.z - a.z;
+    const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1))), d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z);
+    if (d < best) { best = d; h = a.h + (b.h - a.h) * t; }
+  }
+  return h;
+}
+
+inEveryArea('every road lies on the ground, between the kerbs, or on its deck', (zone) => {
   let n = 0, wet = 0;
   for (const link of links) {
     for (const [x, z] of along(link, 6)) {
       n++;
+      const h = heightOn(link, x, z);
+      if (h > ON_GROUND) {
+        const deck = RAISED.at(x, z);
+        assert.ok(deck !== null && Math.abs(deck - h) < 0.7, `${names[link[2]]} runs ${h.toFixed(1)} m high at ${x}, ${z}, its deck at ${deck}`);
+        continue;
+      }
       assert.equal(city.blockAt(x, z), null, `${names[link[2]]} runs over a block at ${x}, ${z}`);
       if (city.groundDistance(x, z) < -0.5) wet++;
     }
@@ -50,9 +70,13 @@ inEveryArea('the kerbs leave the main roads their mapped width', (zone) => {
   for (const link of links) {
     if (link[3] < 9 || link[4] === 0) continue;
     for (const [x, z, dx, dz] of along(link, 15)) {
-      const off = link[3] / 2 - 0.4;
+      const off = link[3] / 2 - 0.4, up = heightOn(link, x, z) > ON_GROUND;
       for (const side of [-1, 1]) {
         n++;
+        if (up) {
+          if (RAISED.at(x - dz * off * side, z + dx * off * side) === null) tight++;
+          continue;
+        }
         if (city.blockAt(x - dz * off * side, z + dx * off * side)) tight++;
       }
     }

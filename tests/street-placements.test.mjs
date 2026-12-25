@@ -5,6 +5,7 @@ import { ROADS, ZONES, SIDEWALK_HEIGHT, blockAt, groundKindAt, onGround } from '
 import { FURNITURE, createKerbs, createSpots, kerbs, placeFurniture, placeLamps, placeRailings, roadNear } from '../js/street-placements.js';
 import { BUS_STOPS } from '../js/street-geodata.js';
 import { distToSegment } from '../js/polygon.js';
+import { ON_GROUND, RAISED, profileOf } from '../js/flyovers.js';
 
 const open = () => true; // nothing built anywhere
 let lamps, furniture, railings;
@@ -18,9 +19,11 @@ async function goTo(zone) {
   railings = placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 })));
   segments = createSpots(64);
   const { nodes, links } = GEO.roadGraph;
-  for (const [a, b, , width, , , inner] of links) {
-    const flat = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
+  for (const link of links) {
+    const [a, b, , width, , , inner] = link;
+    const flat = profileOf(link, nodes)?.flatMap(({ x, z }) => [x, z]) || [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
     for (let i = 0; i + 3 < flat.length; i += 2) {
+      if (link[7] && [i, i + 2].some((k) => profileOf(link, nodes)[k / 2].h > ON_GROUND)) continue; // up on a flyover
       const [ax, az, bx, bz] = flat.slice(i, i + 4), n = Math.ceil(Math.hypot(bx - ax, bz - az) / 40);
       for (let k = 0; k <= n; k++) segments.add(ax + (bx - ax) * k / n, az + (bz - az) * k / n, [ax, az, bx, bz, width / 2]);
     }
@@ -51,7 +54,14 @@ test('kerb lookups find the nearest edge, its inward normal and what a ray cross
 inEveryArea('street lamps stand inside the kerb or on the edge of a bridge, never on a roadway', (manama) => {
   assert.ok(manama ? lamps.length > 5000 && lamps.length < 9000 : lamps.length > 500, `${lamps.length} lamps`);
   let bridges = 0;
-  for (const { kind, x, y, z } of lamps) {
+  for (const { kind, x, y, z, arms: [arm] } of lamps) {
+    if (y > 1) { // on the parapet of a flyover, the arm over its road
+      bridges++;
+      assert.ok(Math.abs(RAISED.at(x, z) - y) < 0.1 && RAISED.room(x, z, 1) < 0, `the ${kind} lamp at ${x}, ${z}`);
+      assert.ok(RAISED.at(x + arm.dx * arm.length, z + arm.dz * arm.length) !== null);
+      continue;
+    }
+    assert.equal(RAISED.at(x, z), null, `the ${kind} lamp at ${x}, ${z} stands under a flyover`);
     assert.ok(toRoadway(x, z) > 0.1, `the ${kind} lamp at ${x}, ${z} stands on a roadway`);
     if (y === 0) {
       bridges++;
@@ -67,8 +77,9 @@ inEveryArea('street lamps stand inside the kerb or on the edge of a bridge, neve
 
 inEveryArea('their light falls on the road, on that either side of the medians', (manama) => {
   const kinds = { main: 0, street: 0, twin: 0, quad: 0 };
-  for (const { kind, x, z, height, arms } of lamps) {
+  for (const { kind, x, y, z, height, arms } of lamps) {
     kinds[kind]++;
+    if (y > 1) continue; // on a flyover
     const onMedian = kind === 'twin' || kind === 'quad';
     assert.equal(arms.length, onMedian ? 2 : 1);
     for (const { dx, dz, length, aim } of arms) {
@@ -91,8 +102,8 @@ inEveryArea('white lamps and older orange ones, one kind to a street', () => {
   const [older, newer] = Object.values(colors).sort((a, b) => a - b);
   assert.ok(Object.keys(colors).length === 2 && older > lamps.length * 0.15 && newer > older);
   const byStreet = new Map();
-  for (const { kind, x, z, color } of lamps) {
-    if (kind !== 'main') continue;
+  for (const { kind, x, y, z, color } of lamps) {
+    if (kind !== 'main' || y > 1) continue;
     const near = roadNear(x, z);
     if (!near.road.name || near.distance > 1) continue;
     const of = byStreet.get(near.road.name) || new Map();
@@ -110,8 +121,8 @@ inEveryArea('white lamps and older orange ones, one kind to a street', () => {
 
 inEveryArea('lamps are spread along every road', () => {
   const spots = createSpots();
-  for (const { x, z } of lamps) spots.add(x, z);
-  for (const { x, z } of lamps) assert.equal(spots.near(x, z, 7.9).length, 1);
+  for (const { x, y, z } of lamps) spots.add(x, z, y > 1);
+  for (const { x, y, z } of lamps) assert.equal(spots.near(x, z, 7.9).filter(({ item }) => item === y > 1).length, 1); // (on a flyover, or below)
   let points = 0, dark = 0;
   for (const { pts } of ROADS) {
     for (let i = 1; i < pts.length; i++) {

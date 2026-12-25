@@ -1,5 +1,6 @@
 import { GEO } from './bahrain-geodata.js';
 import { AREA, onGround } from './city-config.js';
+import { ON_GROUND, RAISED, createRaised, profileOf } from './flyovers.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { pointInPolygon, distToSegment } from './polygon.js';
 import { finish, inSlices } from './slices.js';
@@ -12,6 +13,11 @@ import { finish, inSlices } from './slices.js';
 // gives an edge per direction of travel, a (curved) centreline from the junction it leaves to the stop line it ends
 // at, with its lanes as offsets to the right of it. Across a junction, vehicles follow curves from lane to lane
 // (makeCurve). A roundabout stays what it is: a ring of short one-way edges with right of way over those joining it.
+//
+// Flyovers: where the map has heights (js/flyovers.js), streets carry their `profile` with them, and edges and the curves
+// between them their heights, `h`: null on the ground. Two roads at different heights have no junction where they cross
+// and know nothing of each other. A raised road is bounded by its parapets instead of the kerbs, and nobody crosses it on
+// foot.
 //
 // Conventions: north = -z, east = +x, traffic keeps right. A direction (dx, dz) has its right at (-dz, dx).
 
@@ -26,6 +32,7 @@ const SIGNAL_SPAN = 60; // last ones are across, and the queues grow)
 const SPAN_MAX = 28; // m: the widest roadway people cross in one go
 const SPAN_INFORMAL = 12.5; // ... where no crossing is marked
 const EDGE_OF_MAP = 1.5; // m
+const APART = 2.5; // m of height between two roads that have nothing to do with each other
 // Speed limits by the map's road rank (0 motorway ... 7 living street), m/s: 80 km/h on the highways, 50 in the
 // streets, and what one actually drives in the lanes of the old town
 const LIMITS = [22.2, 22.2, 18, 14, 12.5, 10, 8.5, 6];
@@ -111,6 +118,16 @@ function indexKerbs(sidewalks) {
     return best;
   }
   return { at, distance };
+}
+
+// What bounds a street, asked as the kerbs are: these, and where it is raised the parapets. `heightAt(x, z)`: of the street
+function boundsAt(kerbs, raised, heightAt) {
+  const beyond = {}; // (what one is on off the deck)
+  const up = (x, z) => heightAt(x, z) > ON_GROUND;
+  return {
+    at: (x, z) => (up(x, z) ? (raised.at(x, z) === null ? beyond : null) : kerbs.at(x, z)),
+    distance: (x, z, reach) => (up(x, z) ? Math.min(reach, Math.max(0, raised.room(x, z, Math.min(reach, 3)))) : kerbs.distance(x, z, reach))
+  };
 }
 
 const OBSTACLE_CELL = 32;
@@ -284,6 +301,61 @@ function cutLine(L, s0, s1, back) {
   return makeLine(back ? pts.reverse() : pts);
 }
 
+/** Height of a street with a profile { line, h } nearest to (x, z); 0 for one without */
+function heightOn(profile, x, z) {
+  if (!profile) return 0;
+  const { line: L, h } = profile, { s } = nearestOn(L, x, z);
+  let lo = 0, hi = L.n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (L.s[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  return h[lo] + (h[hi] - h[lo]) * Math.max(0, Math.min(1, (s - L.s[lo]) / (L.s[hi] - L.s[lo] || 1)));
+}
+/** Heights of line L every SPEED_STEP metres, where the `profile` puts it on the deck; null if all of it is on the ground */
+function heightsAlong(L, profile, raised) {
+  if (!profile) return null;
+  const p = { x: 0, z: 0, dx: 0, dz: 0 }, out = new Float32Array(Math.max(2, Math.ceil(L.len / SPEED_STEP) + 1));
+  let most = 0;
+  for (let k = 0; k < out.length; k++) {
+    linePoint(L, Math.min(L.len, k * SPEED_STEP), 0, p);
+    const guess = heightOn(profile, p.x, p.z), deck = raised.at(p.x, p.z);
+    out[k] = deck !== null && Math.abs(deck - guess) < 1 ? deck : guess;
+    most = Math.max(most, out[k]);
+  }
+  return most > 0.005 ? out : null;
+}
+/** The height s metres along an edge, and with `out` as { h, slope } also how much it rises per metre */
+function edgeHeight({ h, len }, s, out = null) {
+  if (!h) {
+    if (out) out.h = out.slope = 0;
+    return 0;
+  }
+  const n = h.length - 1, end = (n - 1) * SPEED_STEP, c = Math.max(0, Math.min(len, s));
+  // (the last step is shorter)
+  const i = c >= end ? n - 1 : Math.floor(c / SPEED_STEP), step = i === n - 1 ? Math.max(0.01, len - end) : SPEED_STEP;
+  const t = Math.min(1, (c - i * SPEED_STEP) / step), y = h[i] + (h[i + 1] - h[i]) * t;
+  if (out) { out.h = y; out.slope = (h[i + 1] - h[i]) / step; }
+  return y;
+}
+/** The same along a curve across a junction */
+function curveHeight({ h, s: S, n }, s, out = null) {
+  if (!h) {
+    if (out) out.h = out.slope = 0;
+    return 0;
+  }
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (S[mid] <= s) lo = mid;
+    else hi = mid;
+  }
+  const step = S[hi] - S[lo] || 1, y = h[lo] + (h[hi] - h[lo]) * Math.max(0, Math.min(1, (s - S[lo]) / step));
+  if (out) { out.h = y; out.slope = (h[hi] - h[lo]) / step; }
+  return y;
+}
+
 // =====================================================================================================================
 // Streets: chains of the map's links without a junction in between
 // =====================================================================================================================
@@ -312,7 +384,7 @@ function* layLanes(streets, kerbs) {
     const list = [];
     for (let i = 0, n = Math.max(1, Math.round(s.line.len / 5)); i < n; i++) {
       linePoint(s.line, ((i + 0.5) / n) * s.line.len, 0, at);
-      const p = { s, x: at.x, z: at.z, dx: at.dx, dz: at.dz };
+      const p = { s, x: at.x, z: at.z, dx: at.dx, dz: at.dz, h: heightOn(s.profile, at.x, at.z) };
       list.push(p);
       const k = key(Math.floor(p.x / 16), Math.floor(p.z / 16));
       if (cells.has(k)) cells.get(k).push(p);
@@ -328,7 +400,7 @@ function* layLanes(streets, kerbs) {
         for (let i = ix - 1; i <= ix + 1; i++) {
           for (let j = iz - 1; j <= iz + 1; j++) {
             for (const q of cells.get(key(i, j)) || []) {
-              if (q.s === s || Math.abs(p.dx * q.dx + p.dz * q.dz) < 0.94) continue;
+              if (q.s === s || Math.abs(p.dx * q.dx + p.dz * q.dz) < 0.94 || Math.abs(p.h - q.h) > APART) continue;
               const ex = q.x - p.x, ez = q.z - p.z, off = (-ex * p.dz + ez * p.dx) * side;
               if (Math.abs(ex * p.dx + ez * p.dz) >= 3 || off <= 0.5 || off >= s.half + q.s.half) continue;
               gap = Math.min(gap, off - Math.min(q.s.half, off / 2));
@@ -357,11 +429,12 @@ function* layLanes(streets, kerbs) {
   // the way: it is a matter of decimetres)
   function keepOff(s, list) {
     const across = [...s.offsets[0], ...s.offsets[1].map((o) => -o)], right = Math.max(...across), left = Math.min(...across);
+    const bounds = s.bounds || kerbs;
     const free = (o) => {
       let least = 1.2;
       for (const p of list) {
         const x = p.x - p.dz * o, z = p.z + p.dx * o;
-        least = Math.min(least, kerbs.at(x, z) ? -kerbs.distance(x, z, 2) : kerbs.distance(x, z, least > 0 ? least : 0.01));
+        least = Math.min(least, bounds.at(x, z) ? -bounds.distance(x, z, 2) : bounds.distance(x, z, least > 0 ? least : 0.01));
       }
       return least;
     };
@@ -399,11 +472,12 @@ function* readLinks({ roadGraph, roads = [] }) {
   };
   yield;
   const out = [];
-  yield* inSlices(links, 500, ([a, b, name, w, lanes, dir, inner]) => {
+  yield* inSlices(links, 500, (link) => {
+    let [a, b, name, w, lanes, dir, inner] = link, profile = profileOf(link, nodes);
     let pts = [{ x: nodes[a * 2], z: nodes[a * 2 + 1] }];
     for (let i = 0; i < inner.length; i += 2) pts.push({ x: inner[i], z: inner[i + 1] });
     pts.push({ x: nodes[b * 2], z: nodes[b * 2 + 1] });
-    if (dir < 0) { [a, b] = [b, a]; pts = pts.reverse(); }
+    if (dir < 0) { [a, b] = [b, a]; pts = pts.reverse(); profile = profile?.reverse(); }
     let len = 0, mid = 0;
     for (let i = 1; i < pts.length; i++) {
       const l = Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
@@ -412,7 +486,7 @@ function* readLinks({ roadGraph, roads = [] }) {
     }
     const rank = rankAt((pts[mid].x + pts[mid + 1].x) / 2, (pts[mid].z + pts[mid + 1].z) / 2, w);
     out.push({
-      a, b, pts, w, len, rank, name: names[name], ring: -1,
+      a, b, pts, w, len, rank, name: names[name], ring: -1, profile,
       lanes: laneCounts({ w, lanes, dir }), oneWay: dir !== 0, slip: w === LINK_WIDTH && dir !== 0
     });
   });
@@ -454,7 +528,7 @@ function findRings(links, nodeCount) {
 
 // Join links end to end where nothing else meets them. `stays(node)`: keep a node there anyway. Streets: { a, b, line, w,
 // half, lanes, oneWay, rank, name, slip, ring }
-function* joinLinks(links, nodeCount, kerbs, stays) {
+function* joinLinks(links, nodeCount, kerbs, stays, raised) {
   const ends = Array.from({ length: nodeCount }, () => []);
   for (const l of links) { ends[l.a].push({ l, end: 0 }); ends[l.b].push({ l, end: 1 }); }
   const through = (n) => {
@@ -479,15 +553,25 @@ function* joinLinks(links, nodeCount, kerbs, stays) {
       const p = back ? m.pts.slice().reverse() : m.pts;
       pts.push(...(pts.length ? p.slice(1) : p));
     }
+    let high = null;
+    if (parts.some(({ l: m }) => m.profile)) {
+      high = [];
+      for (const { l: m, back } of parts) {
+        const p = m.profile || m.pts.map((q) => ({ ...q, h: 0 }));
+        high.push(...(back ? p.slice().reverse() : p).slice(high.length ? 1 : 0));
+      }
+    }
     let a = start, b = n;
-    if (l0.oneWay && parts[0].back) { [a, b] = [b, a]; pts = pts.reverse(); }
+    if (l0.oneWay && parts[0].back) { [a, b] = [b, a]; pts = pts.reverse(); high = high?.reverse(); }
+    const profile = high && { line: makeLine(high), h: high.map((p) => p.h) };
+    const bounds = profile ? boundsAt(kerbs, raised, (x, z) => heightOn(profile, x, z)) : kerbs;
     const w = Math.min(...parts.map((p) => p.l.w)), main = parts.reduce((p, q) => (q.l.len > p.l.len ? q : p)).l;
     // (round a corner, a single lane may run anywhere between the kerbs, several only in the middle)
     const need = l0.lanes[0] + l0.lanes[1] === 1 ? 1.25 : w / 2 - 0.6;
-    const clear = (x, z) => !kerbs.at(x, z) && kerbs.distance(x, z, need) >= need;
+    const clear = (x, z) => !bounds.at(x, z) && bounds.distance(x, z, need) >= need;
     const line = makeLine(roundCorners(pts, Math.max(0.4, Math.min(1.8, w / 2 - 1.2)), clear));
     streets.push({
-      a, b, line, w, half: w / 2, lanes: l0.lanes, oneWay: l0.oneWay, slip: l0.slip, ring: l0.ring,
+      a, b, line, w, half: w / 2, lanes: l0.lanes, oneWay: l0.oneWay, slip: l0.slip, ring: l0.ring, profile, bounds,
       rank: main.rank, name: main.name, stops: [1, 1], crossing: [null, null]
     });
   };
@@ -641,7 +725,7 @@ function* groupJunctions(streets, pos, signals) {
 // that end), at (m along the crossing), side (+1: the street's right, looking away from that end, is its way) }.
 const LANE_CORNER = 4; // m along such a lane, from the kerb of the street it leaves
 const LANE_CROSSED = 45; // m between the crossings of one
-function* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) {
+function* layCrossings(streets, junctions, lanes, { kerbs, raised, pos, marks, onWide }) {
   const crossings = [];
   // From (x, z) on the roadway towards (nx, nz) to the kerb there: metres, or Infinity beyond `most`
   const toKerb = (x, z, nx, nz, most) => {
@@ -649,6 +733,7 @@ function* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide })
     while (d <= most) {
       const px = x + nx * d, pz = z + nz * d;
       if (kerbs.at(px, pz)) return d;
+      if (raised.isSolid(px, pz)) return Infinity; // the wall of a ramp
       d += Math.max(0.12, kerbs.distance(px, pz, 6) * 0.98);
     }
     return Infinity;
@@ -684,6 +769,7 @@ function* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide })
         if (Math.abs(det) < 1e-6) continue;
         const at = (qx * ez - qz * ex) / det, u = (qx * c.uz - qz * c.ux) / det;
         if (u < 0 || u > 1 || at < 0 || at > c.len) continue;
+        if (s.profile && heightOn(s.profile, c.ax + c.ux * at, c.az + c.uz * at) > APART) continue; // passes overhead
         if (s.inner || s.ring >= 0) return null;
         const along = L.s[i] + u * (L.s[i + 1] - L.s[i]);
         const beyond = [along - s.trims[0], L.len - along - s.trims[1]]; // m past the junctions at its ends
@@ -738,7 +824,7 @@ function* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide })
   for (const { p, g, signal, marked } of wanted.sort((a, b) => rank(a) - rank(b))) {
     if (++looked % 40 === 0) yield;
     const { s, end, x, z, dx, dz } = p;
-    if (s.crossing[end]) continue;
+    if (s.crossing[end] || heightOn(s.profile, x, z) > ON_GROUND) continue;
     const most = marked ? SPAN_MAX : SPAN_INFORMAL;
     const r = toKerb(x, z, -dz, dx, most), l = toKerb(x, z, dz, -dx, most - r);
     if (!(l + r <= most)) continue;
@@ -805,12 +891,14 @@ const buildRoadNetwork = (sidewalks, obstacles, source) => finish(layRoadNetwork
 
 /** The same in slices (js/slices.js). `source`: as GEO, with the `zones` it lies in */
 function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] }) {
-  const kerbs = indexKerbs(sidewalks);
+  const kerbs = indexKerbs(sidewalks), raised = source.roadGraph === GEO?.roadGraph && RAISED || createRaised(source);
   yield;
   const blocked = indexObstacles(obstacles);
-  const isRoadClear = (x, z, clear = 0.15) => !kerbs.at(x, z) && kerbs.distance(x, z, clear + 0.01) >= clear && onGround(x, z, clear);
+  // `h`: how high the road runs there
+  const isRoadClear = (x, z, clear = 0.15, h = 0) => (h > ON_GROUND ? raised.at(x, z) !== null && raised.room(x, z, clear + 0.01) >= clear
+    : !kerbs.at(x, z) && kerbs.distance(x, z, clear + 0.01) >= clear && onGround(x, z, clear) && (h > 0 || !raised.isSolid(x, z)));
   const onSidewalk = (x, z) => !!kerbs.at(x, z);
-  const walkable = (minX, maxX, minZ, maxZ) => !blocked(minX, maxX, minZ, maxZ) &&
+  const walkable = (minX, maxX, minZ, maxZ) => !blocked(minX, maxX, minZ, maxZ) && !raised.isSolid((minX + maxX) / 2, (minZ + maxZ) / 2) &&
     (onSidewalk((minX + maxX) / 2, (minZ + maxZ) / 2) || onGround((minX + maxX) / 2, (minZ + maxZ) / 2, Math.min(maxX - minX, maxZ - minZ) / 2));
 
   // 1. Streets and junctions
@@ -832,20 +920,20 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   // (a marked crossing between two junctions is a junction of its own: of the street with the people crossing it)
   const wide = links.filter((l) => l.lanes[0]);
   yield;
-  const streets = yield* joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n));
+  const streets = yield* joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n), raised);
   yield;
   yield* layLanes(streets, kerbs);
   yield;
   // (those too narrow for traffic take no part in what follows: people cross them, that is all)
   const onWide = new Map();
   for (const l of wide) for (const n of [l.a, l.b]) onWide.set(n, Math.max(onWide.get(n) || 0, l.w / 2));
-  const lanes = yield* joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n));
+  const lanes = yield* joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n), raised);
   yield;
   const junctions = yield* groupJunctions(streets, pos, signals);
   yield;
 
   // 2. Crossings and stop lines
-  const crossings = yield* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide });
+  const crossings = yield* layCrossings(streets, junctions, lanes, { kerbs, raised, pos, marks, onWide });
   yield;
   streets.forEach((s) => {
     if (s.inner) return;
@@ -891,17 +979,19 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
         crossIn: s.crossing[b], crossOut: s.crossing[a], priority: 0, signal: false, axisIndex: 0, outAxis: 0
       };
       e.speeds = speedsAlong(e);
+      e.h = heightsAlong(line, s.profile, raised);
       s.edges[back] = e;
       edges.push(e);
     }
     if (s.edges[1] && s.edges[0]) { s.edges[0].opposite = s.edges[1]; s.edges[1].opposite = s.edges[0]; }
   });
-  // (a road that runs through a wider one with no junction between them passes over it on a bridge, on the map. Here all
-  // is level, so nobody drives there)
+  // (a road that runs through a wider one with no junction between them passes over it on a bridge, on the map. Where it is
+  // not raised here, nobody drives there)
   yield;
   const all = edges, bridges = new Set();
   yield* inSlices(all, 50, (e) => {
-    if (!all.some((o) => o.lanes.length > e.lanes.length && o.street !== e.street && cutAcross(e.line, o.line))) return;
+    if (!all.some((o) => o.lanes.length > e.lanes.length && o.street !== e.street && cutAcross(e.line, o.line, (x, z) =>
+      Math.abs(heightOn(e.street.profile, x, z) - heightOn(o.street.profile, x, z)) < APART))) return;
     e.street.edges[e.back] = null;
     bridges.add(e);
   });
@@ -954,7 +1044,8 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   });
 
   // Curves from lane to lane are built on first use and kept with their move
-  const connect = (e, m, i, j) => (m.curves[i * 8 + j] ??= makeCurve(e, m, i, j, kerbs));
+  const grounds = { kerbs, raised };
+  const connect = (e, m, i, j) => (m.curves[i * 8 + j] ??= makeCurve(e, m, i, j, grounds));
   const connector = (e, i, f, j) => connect(e, e.moves.find((m) => m.to === f), i, j);
 
   // 5. The lane each lane leads to: straight on, lane i keeps to lane i + k ahead, k chosen to use as many lanes there
@@ -1117,7 +1208,7 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   }
   yield;
   yield* keepSides(edges);
-  yield* inSlices(edges, 40, (e) => { for (const m of e.moves) layAbreast(e, m, connect, kerbs); });
+  yield* inSlices(edges, 40, (e) => { for (const m of e.moves) layAbreast(e, m, connect, grounds); });
   edges.forEach((e, i) => (e.id = i));
   findLoops(edges);
   yield;
@@ -1150,8 +1241,8 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   }
   return {
     nodes, edges, paintEdges: [...streets.filter((s) => !s.inner), ...lanes], crossings, rings,
-    connector, conflicts, linePoint, curvePoint,
-    walkable, onSidewalk, isRoadClear, kerbDistance: kerbs.distance
+    connector, conflicts, linePoint, curvePoint, edgeHeight, curveHeight,
+    walkable, onSidewalk, isRoadClear, kerbDistance: kerbs.distance, raised
   };
 }
 
@@ -1266,8 +1357,9 @@ const point0 = { x: 0, z: 0, dx: 0, dz: 0 }, point3 = { x: 0, z: 0, dx: 0, dz: 0
 // along the links it follows. With its sharpest bend (curv, 1 / tightest radius) and the room to the kerbs (m).
 const SHAPES = [(e, m) => bezier(point0, point3, m, 1), (e, m, i, j) => alongLinks(e, m, i, j, 160),
   (e, m) => bezier(point0, point3, m, 0.7), (e, m, i, j) => alongLinks(e, m, i, j, 45), (e, m, i, j) => alongLinks(e, m, i, j, 12)];
-function makeCurve(e, m, i, j, kerbs, shapes = SHAPES) {
-  const f = m.to;
+function makeCurve(e, m, i, j, { kerbs, raised }, shapes = SHAPES) {
+  const f = m.to, h0 = edgeHeight(e, e.len), h1 = edgeHeight(f, 0), high = Math.max(h0, h1) > ON_GROUND;
+  const bounds = high ? boundsAt(kerbs, raised, () => (h0 + h1) / 2) : kerbs;
   linePoint(e.line, e.len, e.lanes[i], point0);
   linePoint(f.line, 0, f.lanes[j], point3);
   let points = null, least = Infinity, curv = 0, room = 0;
@@ -1278,7 +1370,7 @@ function makeCurve(e, m, i, j, kerbs, shapes = SHAPES) {
     let free = 2;
     for (let k = 1; k + 1 < pts.length && free > 0; k++) {
       const { x, z } = pts[k];
-      free = Math.min(free, kerbs.at(x, z) ? 0 : kerbs.distance(x, z, free));
+      free = Math.min(free, bounds.at(x, z) ? 0 : bounds.distance(x, z, free));
     }
     const cost = 10 * Math.max(0, 1 - free) + 2 * Math.max(0, 1.5 - free) + 20 * Math.max(0, bend - 0.16);
     if (cost < least - 0.05) { points = pts; least = cost; curv = bend; room = free; }
@@ -1294,18 +1386,25 @@ function makeCurve(e, m, i, j, kerbs, shapes = SHAPES) {
   best.move = m;
   best.out = j;
   best.meets = null;
+  best.h = null;
+  if (h0 > 0.005 || h1 > 0.005) {
+    best.h = Float32Array.from({ length: best.n }, (_, k) => {
+      const guess = h0 + (h1 - h0) * (best.s[k] / best.len), deck = raised.at(best.x[k], best.z[k]);
+      return deck !== null && Math.abs(deck - guess) < 1 ? deck : guess;
+    });
+  }
   return best;
 }
 
 // The ways of all lanes that make move m of edge e: where two of them lead side by side into different lanes, but would
 // come too close on the way (each took the shape that suits it best), they all take the shape that suits them all best
-function layAbreast(e, m, connect, kerbs) {
+function layAbreast(e, m, connect, grounds) {
   const lanes = m.out.flatMap((j, i) => (j < 0 ? [] : [[i, j]]));
   const score = (ways) => ways.reduce((sum, c, k) => sum + c.cost + (k && c.out !== ways[k - 1].out && near(c, ways[k - 1]) ? 5 : 0), 0);
   let best = lanes.map(([i, j]) => connect(e, m, i, j));
   if (best.every((c) => c.cost === 0) && score(best) === 0) return;
   for (const shape of [...SHAPES, ...(lanes.length > 1 ? best.map((c) => () => alongside(c, e, m)) : [])]) {
-    const ways = lanes.map(([i, j]) => makeCurve(e, m, i, j, kerbs, [shape]));
+    const ways = lanes.map(([i, j]) => makeCurve(e, m, i, j, grounds, [shape]));
     if (ways.every(Boolean) && score(ways) < score(best) - 0.05) best = ways;
   }
   for (const c of best) m.curves[c.lane * 8 + c.out] = c;
@@ -1332,14 +1431,15 @@ function near(a, b) {
   return false;
 }
 
-// Do two lines cross?
-function cutAcross(a, b) {
+// Do two lines cross, somewhere that `counts(x, z)`?
+function cutAcross(a, b, counts = null) {
   if (a.minX > b.maxX || a.maxX < b.minX || a.minZ > b.maxZ || a.maxZ < b.minZ) return false;
   const side = (x, z, L, k) => (L.x[k + 1] - L.x[k]) * (z - L.z[k]) - (L.z[k + 1] - L.z[k]) * (x - L.x[k]);
   for (let i = 0; i + 1 < a.n; i++) {
     for (let j = 0; j + 1 < b.n; j++) {
-      if (side(a.x[i], a.z[i], b, j) * side(a.x[i + 1], a.z[i + 1], b, j) < 0
-        && side(b.x[j], b.z[j], a, i) * side(b.x[j + 1], b.z[j + 1], a, i) < 0) return true;
+      if (side(a.x[i], a.z[i], b, j) * side(a.x[i + 1], a.z[i + 1], b, j) >= 0) continue;
+      const from = side(b.x[j], b.z[j], a, i), to = side(b.x[j + 1], b.z[j + 1], a, i), t = from / (from - to);
+      if (from * to < 0 && (!counts || counts(b.x[j] + (b.x[j + 1] - b.x[j]) * t, b.z[j] + (b.z[j + 1] - b.z[j]) * t))) return true;
     }
   }
   return false;
@@ -1523,4 +1623,4 @@ function largestComponent(list, next) {
   return new Set(list.filter((_, i) => comp[i] === best));
 }
 
-export { buildRoadNetwork, layRoadNetwork, CROSSWALK, SPEED_STEP, linePoint };
+export { buildRoadNetwork, layRoadNetwork, CROSSWALK, SPEED_STEP, curveHeight, edgeHeight, heightOn, linePoint };

@@ -401,13 +401,14 @@ const districtAt = (x, z) => districtOf(x, z).id;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Roads: named centrelines for labels and the maps (the drivable graph is GEO.roadGraph, see road-network.js).
-// rank: 0 motorway, 1 trunk, 2 primary, 3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street
+// rank: 0 motorway, 1 trunk, 2 primary, 3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street.
+// raised: on a flyover, a bridge or a ramp (flyovers.js); these come last
 // ---------------------------------------------------------------------------------------------------------------------
 let ROADS = [];
 const ROAD_CELL = 64;
 let roadGrid = new Map();
 perArea((geo) => {
-  const roads = geo.roads.map(([name, arabic, w, oneWay, rank, flat]) => ({ name, arabic, w, oneWay: !!oneWay, rank, highway: rank <= 1, pts: toPts(flat) }));
+  const roads = geo.roads.map(([name, arabic, w, oneWay, rank, flat, raised]) => ({ name, arabic, w, oneWay: !!oneWay, rank, highway: rank <= 1, pts: toPts(flat), raised: !!raised }));
   const grid = new Map();
   for (const r of roads) {
     if (!r.name) continue;
@@ -519,8 +520,8 @@ const FAR_LANDMARKS = AREAS.farLandmarks.map(([id, name, x, z]) => ({ id, name, 
 function roadsideArrival(x, z, { to = null, minRank = 5, minWidth = 7 } = {}) {
   const { nodes, links, names } = GEO.roadGraph;
   let best = null, bd = Infinity;
-  for (const [a, b, name, width, lanes, dir, inner] of links) {
-    if (width < minWidth || !lanes) continue;
+  for (const [a, b, name, width, lanes, dir, inner, heights] of links) {
+    if (width < minWidth || !lanes || heights) continue; // (nobody arrives on a flyover)
     const pts = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
     for (let i = 0; i + 3 < pts.length; i += 2) {
       const [ax, az, bx, bz] = pts.slice(i, i + 4);
@@ -547,8 +548,8 @@ function arriveAt(id) {
   const { nodes, links, names } = GEO.roadGraph;
   const ideal = Math.max(l.w, l.d) / 2 + Math.min(210, 35 + l.h * 0.8);
   let best = null, least = Infinity;
-  for (const [a, b, name, width, lanes, dir, inner] of links) {
-    if (width < 7 || !lanes) continue;
+  for (const [a, b, name, width, lanes, dir, inner, heights] of links) {
+    if (width < 7 || !lanes || heights) continue;
     const pts = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
     for (let i = 0; i + 3 < pts.length; i += 2) {
       const [ax, az, bx, bz] = pts.slice(i, i + 4);
@@ -661,7 +662,8 @@ function getLocationLabel(x, z) {
   const mark = LANDMARKS.find((l) => (l.h ? Math.hypot(x - l.x, z - l.z) < Math.max(60, Math.min(l.w, l.d) * 0.6) : beachAt(x, z, 18)?.name === l.name));
   if (zoneAt(x, z) !== AREA && !near.length) return mark ? mark.name : district; // of an area that isn't loaded there is no more to tell
   if (mark) return near.length ? `${mark.name} · ${near[0].road.name}` : mark.name;
-  if (groundDistance(x, z) < -6) return near.length ? `Offshore · near ${near[0].road.name}` : 'Arabian Gulf';
+  const onBridge = near[0]?.road.raised && near[0].dist < near[0].road.w / 2 + 1;
+  if (groundDistance(x, z) < -6 && !onBridge) return near.length ? `Offshore · near ${near[0].road.name}` : 'Arabian Gulf';
   if (!near.length) return district;
   const cross = near.find((r) => r.dist < 45 && r !== near[0] && Math.abs(r.dx * near[0].dx + r.dz * near[0].dz) < 0.8);
   return cross && near[0].dist < 45 ? `${near[0].road.name} & ${cross.road.name}` : `${near[0].road.name} · ${district}`;

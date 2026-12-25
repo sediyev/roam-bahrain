@@ -39,6 +39,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
+import bahrain_levels
 from bahrain_looks import known, look
 from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, decode, to_world, world_box, zone_boxes
 
@@ -273,7 +274,7 @@ def build_links(lines, R, keep, area):
                     ends.append(key)
                     pos.setdefault(key, (p[0], p[1]))
                 mid = (at[k] + at[k + 1]) / 2
-                links.append({'a': ends[0], 'b': ends[1], 'road': i, 'line': q, 'cls': R['class'][i], 'dir': R['dir'][i], 'name': label(R['name'][i]), 'arabic': R['arabic'][i],
+                links.append({'a': ends[0], 'b': ends[1], 'road': i, 'start': at[k] * line.length + piece.project(Point(c[0])), 'line': q, 'cls': R['class'][i], 'dir': R['dir'][i], 'name': label(R['name'][i]), 'arabic': R['arabic'][i],
                               'link': R['subclass'][i] == 'link', 'bridge': any(b0 <= mid <= b1 for b0, b1 in bridge)})
     return links, pos
 
@@ -287,9 +288,9 @@ def polylines(g):
     return [p for p in getattr(merged, 'geoms', [merged]) if p.geom_type == 'LineString']
 
 
-def meet_at_grade(links, pos):
-    """The ground is flat: where a flyover crosses a road without a junction, give them one. Returns the links and the new
-    crossings: {node: whether two main roads cross there}"""
+def meet_at_grade(links, pos, apart=lambda A, B, x: False):
+    """Where two roads cross without a junction, give them one, unless they are `apart` at that point, one above the other
+    (bahrain_levels.py). Returns the links and the new crossings: {node: whether two main roads cross there}"""
     tree = shapely.STRtree([l['line'] for l in links])
     cuts = collections.defaultdict(list)
     made = {}
@@ -314,7 +315,7 @@ def meet_at_grade(links, pos):
         if {A['a'], A['b']} & {B['a'], B['b']}:
             continue
         for x in getattr(A['line'].intersection(B['line']), 'geoms', [A['line'].intersection(B['line'])]):
-            if x.geom_type != 'Point':
+            if x.geom_type != 'Point' or apart(A, B, x):
                 continue
             node = next((k for l in (A, B) for k in (l['a'], l['b']) if math.hypot(pos[k][0] - x.x, pos[k][1] - x.y) < 8), None)
             if node is None:
@@ -331,7 +332,7 @@ def meet_at_grade(links, pos):
             if a != b and s1 - s0 > 0.5:
                 c = np.asarray(substring(l['line'], s0, s1).coords).copy()
                 c[0], c[-1] = pos[a], pos[b]
-                out.append({**l, 'a': a, 'b': b, 'line': LineString(c)})
+                out.append({**l, 'a': a, 'b': b, 'start': l['start'] + s0, 'line': LineString(c)})
     return out, made
 
 
@@ -430,9 +431,9 @@ class Snapshot:
             filled = [shapely.from_wkt(r['outline']) for r in csv.DictReader(line for line in f if not line.startswith('#'))]
         self.land_now = self.land.difference(unary_union(ponds)).union(unary_union(to_world(np.array(filled))))
         self.near_road, self.near_feature, self.near_building = (shapely.STRtree(g) for g in (self.lines, self.F, self.B))
-
         with open(os.path.join(DATA, 'sites.geojson')) as f:
             self.sites = [(q['properties'], to_world(np.array([shapely.geometry.shape(q['geometry'])]))[0]) for q in json.load(f)['features']]
+        self.levels = road_levels(self)
 
     first = {id_: box_ for id_, _, box_ in zone_boxes() if id_ in FIRST}
 
@@ -451,6 +452,20 @@ class Snapshot:
             links, _, _ = road_links(id_, self.first[id_], self)
             kept[id_] = {k: l['w'] for l in links for k in (l['a'], l['b']) if isinstance(k, tuple) and k[0] == 'cut'}
         return kept[id_]
+
+
+def road_levels(S):
+    """The heights of the roads in and around all areas (also of those that are not built this time: they share borders)"""
+    R = S.R
+    drivable = {i for i in range(len(S.lines)) if R['class'][i] in WIDTH and not R['tunnel'][i] and not R['building'][i]}
+    widths = np.array([min(WIDTH[c][0 if d else 1], 7.6 if sub == 'link' else 99) if c in WIDTH else 0 for c, d, sub in zip(R['class'], R['dir'], R['subclass'])], float)
+    # (bridges that hand-made models bring along: tools/data/bahrain/sites.geojson, where there is one)
+    leave = [g for q, g in getattr(S, 'sites', []) if q['kind'] in ('carried', 'raised')]
+    levels = bahrain_levels.Levels(S, [box_ for _, _, box_ in zone_boxes()], drivable, widths, unary_union(leave) if leave else None)
+    print(f'[build] {len(levels.groups)} places where a road passes over another one')
+    for text in levels.listed:
+        print('[build]   ' + text)
+    return levels
 
 
 HOLLOW = {'roof', 'carport', 'canopy', 'houseboat', 'bridge'}
@@ -474,7 +489,7 @@ def road_links(id_, zone, S):
     for _, line in S.sites_of(id_, 'raised'):
         drivable = [i for i in drivable if S.lines[i].intersection(line.buffer(3.5)).length < 0.9 * S.lines[i].length]
     links, pos = build_links(S.lines, S.R, drivable, zone)
-    links, crossings = meet_at_grade(links, pos)
+    links, crossings = meet_at_grade(links, pos, S.levels.apart)
     fit_widths(links, buildings_of(zone, S)[1])
     if id_ not in FIRST:
         for l in links:
@@ -543,10 +558,12 @@ def build_zone(id_, zone, S):
     links, pos, crossings = road_links(id_, zone, S)
     print(f'[build] {id_}: {len(links):,} road links, {len(crossings)} flyover crossings brought to grade')
 
-    strips = [l['line'].buffer(l['w'] / 2, quad_segs=4) for l in links]
+    # The raised roads have decks of their own; what follows is about the ground below
+    up = bahrain_levels.Raised(links, S.levels, zone, land, CORNER)
+    strips = [line.buffer(half, quad_segs=4) for line, half in up.ground]
     roadway = unary_union(strips).buffer(CORNER, quad_segs=4).buffer(-CORNER, quad_segs=4)
     # Bridges over water: a deck to drive on, a metre wider than the roadway on each side
-    over = unary_union([l['line'].buffer(l['w'] / 2 + 1.0, quad_segs=4) for l in links]).difference(land)
+    over = unary_union([line.buffer(half + 1.0, quad_segs=4) for line, half in up.ground]).difference(land).difference(up.deck)
     if not carried.is_empty:
         over = over.difference(carried.buffer(3))
     decks = [p for p in polygons(over.buffer(-1.5).buffer(1.5, quad_segs=4).intersection(zone)) if p.area > 60]
@@ -568,12 +585,14 @@ def build_zone(id_, zone, S):
              'cemetery': unary_union(shape(pick('land_use', 'cemetery', 'grave_yard'))), 'plaza': unary_union(shape(pick('land_use', 'pedestrian'))),
              'grass': green, 'sand': unary_union([*shape(pick('land', 'sand', 'beach')), *(g for _, g in resorts)])}
     sands = unary_union([g for _, g in resorts])
-    aloft = lambda i: id_ not in FIRST and R['bridge'][i] and R['bridge'][i][0] < 0.01 and R['bridge'][i][-1] > 0.99
-    service = unary_union([*[lines[i].buffer(2.4, quad_segs=2, cap_style='flat') for i in rtree.query(zone, predicate='intersects') if R['class'][i] == 'service' and not R['tunnel'][i] and not aloft(i)],
+    on_bridge = lambda i: id_ not in FIRST and R['bridge'][i] and R['bridge'][i][0] < 0.01 and R['bridge'][i][-1] > 0.99
+    service = unary_union([*[lines[i].buffer(2.4, quad_segs=2, cap_style='flat') for i in rtree.query(zone, predicate='intersects') if R['class'][i] == 'service' and not R['tunnel'][i] and not on_bridge(i)],
                            *[F[i].buffer(AIRFIELD[FT['class'][i]], cap_style='flat') for i in pick('infrastructure', *AIRFIELD) if F[i].geom_type != 'Point']])
     walls = [B[i] for i in inside]
     built = shapely.STRtree(walls)
-    free = land.difference(roadway) if clear.is_empty else land.difference(roadway).difference(clear)
+    free = land.difference(roadway).difference(up.solid)
+    if not clear.is_empty:
+        free = free.difference(clear)
     free = free.buffer(-0.6).buffer(0.6, quad_segs=2)
     blocks, grounds = [], []
 
@@ -618,8 +637,10 @@ def build_zone(id_, zone, S):
     houses, dropped = [], 0
     kept = {i for q, _ in S.sites_of(id_, 'bare') for lat, lon in q['keep'] for i in S.near_building.query(to_world(np.array([Point(lon, lat)]))[0], predicate='within')}
     bare = unary_union([g for _, g in S.sites_of(id_, 'bare')])
-    kerbs = roadway.buffer(WALL_GAP, quad_segs=2)
+    kerbs = roadway.union(up.deck).buffer(WALL_GAP, quad_segs=2)
     shapely.prepare(kerbs)
+    clear_of = up.deck.buffer(0.8)
+    shapely.prepare(clear_of)
     for i in inside:
         if i in towers['replaced']:
             continue
@@ -628,6 +649,11 @@ def build_zone(id_, zone, S):
             if i in kept or not bare.contains(g.centroid):
                 houses.append((g, BT['height'][i], look(g, BT['height'][i], BT['class'][i], id_)))
             continue
+        if clear_of.intersects(g): # nothing stands under the flyovers
+            g = unary_union([q for q in polygons(g.difference(clear_of)) if q.area > 6])
+            if g.area < 0.55 * B[i].area:
+                dropped += 1
+                continue
         under = btree.query(g, predicate='intersects')
         if BT['source'][i] == 3 and len(under): # kept off the kerbs instead
             g = unary_union([q for q in polygons(g.difference(kerbs).buffer(-0.6).buffer(0.6, join_style='mitre')) if q.area > 20])
@@ -662,10 +688,12 @@ def build_zone(id_, zone, S):
     for l in links:
         c = np.asarray(l['line'].simplify(0.4).coords)
         lanes = 0 if l['dir'] == 0 and l['w'] < PASS else max(1, int(l['w'] / 3.3)) # 0: too narrow for two cars to pass, no traffic
-        out.append([node(l['a']), node(l['b']), names.setdefault(l['name'], len(names)), round(l['w'], 1), lanes, l['dir'], flat(c[1:-1]) if len(c) > 2 else []])
+        out.append([node(l['a']), node(l['b']), names.setdefault(l['name'], len(names)), round(l['w'], 1), lanes, l['dir'], flat(c[1:-1]) if len(c) > 2 else [],
+                    *([np.rint(l['h'] * 100).astype(int).tolist()] if 'h' in l else [])])
     degree = collections.Counter(k for l in out for k in l[:2])
     P = np.array(nodes).reshape(-1, 2)
-    busy = np.array([i for i in range(len(P)) if degree[i] >= 3])
+    aloft = {number[k] for l in links if 'h' in l for k, h in ((l['a'], l['h'][0]), (l['b'], l['h'][-1])) if h > bahrain_levels.ON_GROUND}
+    busy = np.array([i for i in range(len(P)) if degree[i] >= 3 and i not in aloft])
     signals = {}
     for i in pick('infrastructure', 'traffic_signals'):
         d = np.hypot(*(P[busy] - [F[i].x, F[i].y]).T)
@@ -681,15 +709,15 @@ def build_zone(id_, zone, S):
 
     # Named roads for labels and the maps
     groups = collections.defaultdict(list)
-    for l in links:
-        groups[(l['name'], l['arabic'] if l['name'] else '', l['cls'], l['dir'] != 0, round(l['w']))].append(l['line'])
+    for l, s0, s1, high in up.pieces:
+        groups[(high, l['name'], l['arabic'] if l['name'] else '', l['cls'], l['dir'] != 0, round(l['w']))].append(l['line'] if s1 - s0 == l['line'].length else substring(l['line'], s0, s1))
     roads = []
-    for (name, arabic, cls, one, w), g in groups.items():
+    for (high, name, arabic, cls, one, w), g in sorted(groups.items(), key=lambda item: item[0][0]): # the raised ones last, on top
         for q in polylines(linemerge(g) if len(g) > 1 else g[0]):
-            roads.append([name, arabic, w, 1 if one else 0, RANK[cls], flat(q.simplify(0.5).coords)])
+            roads.append([name, arabic, w, 1 if one else 0, RANK[cls], flat(q.simplify(0.5).coords), *([1] if high else [])])
 
     trees = plant(links, P, busy, blocks, shapes, btree, [h[0] for h in houses], [F[i] for i in pick('land', 'tree') if F[i].geom_type == 'Point' and FT['name'][i] != 'Tree Of Life'], # (modelled by hand)
-                  [F[i] if 'Line' in F[i].geom_type else F[i].boundary for i in pick('land', 'tree_row')], unary_union([cover['pitch'], cover['cemetery'], service, cover['parking']]), green,
+                  [F[i] if 'Line' in F[i].geom_type else F[i].boundary for i in pick('land', 'tree_row')], unary_union([cover['pitch'], cover['cemetery'], service, cover['parking'], up.deck.buffer(1.2)]), green,
                   None if id_ in FIRST else land.buffer(-30).buffer(30), [] if id_ in FIRST else shape(pick('land', 'heath')))
 
     marks = find_landmarks(id_, zone, S, inside, beaches, [i for i in sorted(near) if FT['theme'][i] == 'land_use'])
@@ -701,11 +729,22 @@ def build_zone(id_, zone, S):
            'signals': [flat([P[i]]) for i in signals], 'crossings': outside('crossing'),
            'lamps': outside('street_lamp'),
            'parks': [[n, ring(max(polygons(g), key=lambda q: q.area).exterior)] for n, g in parks],
-           'beaches': [[n, *rings(g)] for n, g in beaches], 'landmarks': marks}
+           'beaches': [[n, *rings(g)] for n, g in beaches], 'landmarks': marks, 'flyovers': flyovers(up, id_)}
     if not carried.is_empty: # one can go there, but it is not for the city's ground to draw it
         geo['drawn'] = geo['ground']
         geo['ground'] = [rings(p) for p in polygons(solid.union(carried).buffer(0.2, join_style='mitre').buffer(-0.2, join_style='mitre').simplify(0.3)) if p.area > 20]
     return geo, houses, trees, tall
+
+
+def flyovers(up, id_):
+    """The raised roads as the game gets them (js/bahrain-geodata.js)"""
+    edges, piers = up.edges(), up.piers()
+    out = {'decks': [rings(p, 2) for p in polygons(up.deck.simplify(0.03)) if p.area > 20], 'solid': [rings(p, 2) for p in polygons(up.solid.simplify(0.03))],
+           'edges': [[kind, flat(q.coords, 2)] for kind, q in edges], 'piers': [[round(x, 1), round(z, 1), round(a, 2), round(half, 1)] for x, z, a, half in piers]}
+    print(f"[build] {id_}: {up.deck.area:,.0f} m² of raised road, {up.bridge.area:,.0f} of it on bridges; {len(edges)} edges, {len(piers)} piers; {len(json.dumps(out)) / 1e3:.0f} KB")
+    for p, area in up.squeezed:
+        print(f'[build]   a road on the ground takes {area:.0f} m² of the room below a ramp at ({p.x:.0f}, {p.y:.0f})')
+    return out
 
 
 def merge(zones, geos, every=True):

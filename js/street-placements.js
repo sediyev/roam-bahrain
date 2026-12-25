@@ -7,6 +7,7 @@ import { polygonArea, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
 import { finish, inSlices } from './slices.js';
 import { BUS_STOPS } from './street-geodata.js';
+import { ON_GROUND, PARAPET, RAISED } from './flyovers.js';
 
 // Where the street lamps, benches, skips, bus shelters and railings stand, worked out from the kerb outlines (BLOCKS), the roads and
 // the ground cover. Pure geometry: street-details.js builds the meshes, tree-placements.js uses the kerb lookups. What is
@@ -123,12 +124,12 @@ let kerbs = null;
 perArea(() => layKerbs(BLOCKS, blockAt), (made) => { kerbs = made; });
 
 let visitRoads = null;
-perArea(() => createSegmentIndex(ROADS.flatMap((road) => road.pts.slice(1).map((b, i) => {
+perArea(() => createSegmentIndex(ROADS.filter((road) => !road.raised).flatMap((road) => road.pts.slice(1).map((b, i) => {
   const a = road.pts[i], length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
   return { road, ax: a.x, az: a.z, bx: b.x, bz: b.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length };
 })), 32), (made) => { visitRoads = made; });
 
-/** The road whose edge is nearest to (x, z), its centreline within `radius`: { road, distance to its edge, dx, dz }, or null */
+/** The road on the ground whose edge is nearest to (x, z), its centreline within `radius`: { road, distance to its edge, dx, dz }, or null */
 function roadNear(x, z, radius = 24, accept = null) {
   let best = null, distance = Infinity;
   visitRoads(x - radius, x + radius, z - radius, z + radius, (s) => {
@@ -143,8 +144,9 @@ let junctions = null;
 let crossings = null;
 perArea((geo) => {
   const { nodes, links } = geo.roadGraph, roads = new Map(), junctions = createSpots(32), crossings = createSpots(32);
-  for (const [a, b, , width] of links) {
+  for (const [a, b, , width, , , , heights] of links) {
     for (const n of [a, b]) {
+      if (heights && heights[n === a ? 0 : heights.length - 1] > ON_GROUND * 100) continue; // (on a flyover)
       const at = roads.get(n) || { count: 0, half: 0 };
       roads.set(n, { count: at.count + 1, half: Math.max(at.half, width / 2) });
     }
@@ -201,6 +203,7 @@ function* layLamps(room) {
   // A pole 0.6 m inside the kerb with its arm square to it; `spare`: with this much room round it
   const besideKerb = (road, edge, kx, kz, apart, spare = 0) => {
     const x = kx + edge.nx * LAMP_INSET, z = kz + edge.nz * LAMP_INSET, kind = kindOn(road), { arm, height } = LAMPS[kind];
+    if ([-2, 0, arm, arm + 2].some((d) => RAISED?.at(x - edge.nx * d, z - edge.nz * d) != null)) return false; // under a flyover, or into it
     const kerb = kerbs.nearest(x, z, 2);
     if (!kerb || kerb.distance < LAMP_INSET - 0.05 || blockAt(x, z) !== edge.block) return false;
     if (spots.near(x, z, apart).length || !room(x, z, POLE_ROOM + spare, height)) return false;
@@ -234,6 +237,7 @@ function* layLamps(room) {
         if (width < MEDIAN_WIDTH[0]) return false;
         const t = kerb.t + width / 2, x = p.x + nx * t, z = p.z + nz * t, median = width > MEDIAN_WIDTH[1] ? 'quad' : 'twin';
         if (kerbs.nearest(x, z, width / 2 - 0.3)) return false; // at a pointed end
+        if ([-4, 0, 4].some((d) => RAISED?.at(x + nx * d, z + nz * d) != null)) return false;
         if (spots.near(x, z, apart).length || !room(x, z, POLE_ROOM, LAMPS[median].height)) return false;
         const [least, most] = LAMPS.twin.arms;
         const length = median === 'quad' ? LAMPS.quad.arm : Math.min(most, Math.max(least, width / 2 + 1.3));
@@ -249,7 +253,7 @@ function* layLamps(room) {
 
   yield* inSlices([...ROADS].sort((a, b) => a.rank - b.rank), 25, (road) => {
     const line = measure(road.pts), wide = road.w >= 9;
-    if (line.length < 14) return;
+    if (line.length < 14 || road.raised) return;
     const n = Math.max(1, Math.round(line.length / LAMPS[kindOn(road)].spacing)), gap = line.length / n;
     // Beside a wall when there is no better place: with a metre to spare first
     const place = (s, side) => [0.75, 0].some((spare) => SLIDES.some((slide) =>
@@ -262,7 +266,36 @@ function* layLamps(room) {
       } else if (!place((k + 0.5) * gap, side)) place((k + 0.5) * gap, -side);
     }
   });
+  if (RAISED?.any) yield* lightFlyovers(add);
   return lamps;
+}
+
+// Along the flyovers and ramps, on their parapets, now on this side and now on the other
+const RAISED_APART = 27; // m between two of these lamps, across the road as well
+function* lightFlyovers(add) {
+  const spots = createSpots(32), visit = createSegmentIndex(ROADS.filter((road) => road.raised).flatMap((road) =>
+    road.pts.slice(1).map((b, i) => ({ road, ax: road.pts[i].x, az: road.pts[i].z, bx: b.x, bz: b.z }))), 32);
+  const roadAt = (x, z) => {
+    let best = null, least = Infinity;
+    visit(x - 16, x + 16, z - 16, z + 16, (s) => {
+      const d = distToSegment(x, z, s.ax, s.az, s.bx, s.bz) - s.road.w / 2;
+      if (d < least) { least = d; best = s.road; }
+    });
+    return best;
+  };
+  yield* inSlices(RAISED.edges, 12, ([kind, flat]) => {
+    if (kind === 2) return;
+    const pts = Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2], z: flat[i * 2 + 1] })), line = measure(pts);
+    for (let s = 6; s < line.length - 4; s += 3) {
+      const p = line.at(s), nx = -p.dz, nz = p.dx; // (the deck is on the left)
+      const x = p.x + nx * (PARAPET.width / 2), z = p.z + nz * (PARAPET.width / 2), h = RAISED.probe(x, z)?.h ?? 0;
+      if (h < 1.2 || spots.near(x, z, RAISED_APART).length) continue;
+      const road = roadAt(x, z);
+      if (!road || RAISED.at(x + nx * 3, z + nz * 3) === null) continue;
+      add(road.rank <= MAIN_RANK ? 'main' : 'street', road, x, h, z, [{ dx: nx, dz: nz, length: LAMPS[road.rank <= MAIN_RANK ? 'main' : 'street'].arm }]);
+      spots.add(x, z);
+    }
+  });
 }
 
 // Half extents of the furniture's footprints: across (x) and deep (z), facing +z
@@ -429,7 +462,7 @@ function* placeShelters(add) {
 // Waste skips at the kerb of the residential streets
 function* placeSkips(add) {
   yield* inSlices(ROADS, 60, (road) => {
-    if (road.rank < 5 || road.w < 4.5) return;
+    if (road.rank < 5 || road.w < 4.5 || road.raised) return;
     const line = measure(road.pts);
     for (let s = 20 + 30 * hashPos(road.pts[0].x, 5, road.pts[0].z), k = 0; s < line.length - 8; s += 95, k++) {
       const p = line.at(s), first = hashPos(p.x, 6, p.z) < 0.5 ? 1 : -1;
@@ -456,7 +489,7 @@ function* layRailings(taken = []) {
   const panels = [], spots = createSpots(), things = createSpots();
   for (const t of taken) things.add(t.x, t.z, t.r);
   yield* inSlices(ROADS, 60, (road) => {
-    if (road.rank > 3 || road.w < 6) return;
+    if (road.rank > 3 || road.w < 6 || road.raised) return;
     const line = measure(road.pts);
     const laid = [];
     let last = null;

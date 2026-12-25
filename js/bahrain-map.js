@@ -47,6 +47,7 @@ const OVERSCAN = 0.25; // share of the screen drawn beyond its edges on touch sc
 const MAP = {
   water: '#0b1a27',
   streets: '#363f4b', // the roadway left between the blocks
+  deckEdge: '#12181f', // of the flyovers
   shore: '#4f5b6b',
   block: '#1c2128', // also the land outside the zones, whose blocks aren't mapped
   blockEdge: '#272e37',
@@ -227,10 +228,10 @@ class TiledLayer {
   }
 }
 
-// Files a road under its rank and width
-function addRoad(roads, rank, width, pts) {
-  const key = `${rank} ${width}`;
-  if (!roads.has(key)) roads.set(key, { rank, width, layer: new TiledLayer(4000) });
+// Files a road under its rank and width, those of the flyovers apart
+function addRoad(roads, rank, width, pts, raised = false) {
+  const key = `${rank} ${width} ${raised}`;
+  if (!roads.has(key)) roads.set(key, { rank, width, raised, layer: new TiledLayer(4000) });
   roads.get(key).layer.line(pts);
 }
 
@@ -303,10 +304,10 @@ function* layLayers() {
   L.grounds = Object.entries(GROUND_STYLES).map(([kind, [color, from]]) => ({ kind, color, from, layer: new TiledLayer() }));
   yield* inSlices(GROUNDS, 1000, (g) => L.grounds.find((l) => l.kind === g.kind)?.layer.ring(g.poly));
 
-  // Roads by rank and width, minor ones first so that the main roads run over them
+  // Roads by rank and width, minor ones first so that the main roads run over them, and the flyovers over all others
   const roads = new Map();
-  for (const r of ROADS) addRoad(roads, r.rank, r.w, r.pts);
-  L.roads = [...roads.values(), ...all.roads].sort((a, b) => b.rank - a.rank);
+  for (const r of ROADS) addRoad(roads, r.rank, r.w, r.pts, r.raised);
+  L.roads = [...roads.values(), ...all.roads].sort((a, b) => a.raised - b.raised || b.rank - a.rank);
 
   L.landmarks = new Path2D();
   for (const l of LANDMARKS) if (l.area === AREA?.id) addRing(L.landmarks, l.ring);
@@ -570,15 +571,19 @@ function roadGraph() {
   if (OWN.graph) return OWN.graph;
   const { nodes, links } = GEO.roadGraph;
   const xs = nodes.filter((_, i) => i % 2 === 0), zs = nodes.filter((_, i) => i % 2 === 1);
+  const ys = xs.map(() => 0); // m above the ground: a flyover and the road below it have nothing to do with each other
   const into = xs.map(() => []); // vertex -> flat [vertex one can come from, cost]
-  for (const [a, b, , , lanes, dir, inner] of links) {
+  for (const [a, b, , , lanes, dir, inner, heights] of links) {
     let prev = a;
+    if (heights) { ys[a] = heights[0] / 100; ys[b] = heights[heights.length - 1] / 100; }
     for (let i = 0; i <= inner.length; i += 2) {
       let v = b;
       if (i < inner.length) {
         v = xs.length;
         xs.push(inner[i]);
         zs.push(inner[i + 1]);
+        // (roughly: its points are about evenly spaced, or it is short)
+        ys.push(heights ? heights[Math.round(((i / 2 + 1) / (inner.length / 2 + 1)) * (heights.length - 1))] / 100 : 0);
         into.push([]);
       }
       const cost = Math.hypot(xs[v] - xs[prev], zs[v] - zs[prev]) * (lanes ? 1 : 1.6); // lanes too narrow to pass: last
@@ -587,15 +592,15 @@ function roadGraph() {
       prev = v;
     }
   }
-  return (OWN.graph = { xs, zs, into });
+  return (OWN.graph = { xs, ys, zs, into });
 }
 
 /** Shortest ways from every vertex of the graph to the one nearest (x, z): { cost, next } per vertex */
 function waysTo(x, z) {
-  const { xs, zs, into } = roadGraph();
+  const { xs, ys, zs, into } = roadGraph();
   let goal = 0, gd = Infinity;
   for (let i = 0; i < xs.length; i++) {
-    const d = (xs[i] - x) ** 2 + (zs[i] - z) ** 2;
+    const d = (xs[i] - x) ** 2 + (zs[i] - z) ** 2 + (ys[i] * 5) ** 2; // (rather the road below)
     if (d < gd) { gd = d; goal = i; }
   }
   const cost = new Float64Array(xs.length).fill(Infinity), next = new Int32Array(xs.length).fill(-1);
@@ -1350,10 +1355,10 @@ class BahrainMapSystem {
       r.fromZ = p.z;
       // Head for a vertex near the player, on the way: one behind would add to the distance, one across the block costs
       // three times the walk to it
-      const { xs, zs } = roadGraph();
+      const { xs, ys, zs } = roadGraph(), y = p.y > 1 ? p.y : 0; // (on a flyover, or not)
       let start = -1, best = Infinity;
       for (let i = 0; i < xs.length; i++) {
-        const c = r.cost[i] + Math.hypot(xs[i] - p.x, zs[i] - p.z) * 3;
+        const c = r.cost[i] + (Math.hypot(xs[i] - p.x, zs[i] - p.z) + (Math.abs(ys[i] - y) > 2.5 ? 5000 : 0)) * 3;
         if (c < best) { best = c; start = i; }
       }
       r.points = [p, wp];
@@ -1454,9 +1459,16 @@ class BahrainMapSystem {
     }
 
     // 5. Roads at their real width, or as thin lines where that is less
-    for (const { rank, width, layer } of L.roads) {
+    for (const { rank, width, raised, layer } of L.roads) {
       const style = ROAD_STYLES[rank];
       if (s < style.from) continue;
+      if (raised && s >= 0.3) { // the edges of a flyover, over what passes below it
+        ctx.strokeStyle = MAP.deckEdge;
+        ctx.lineWidth = Math.max(px(style.px), width) + px(Math.min(3, 2 + s));
+        ctx.lineCap = 'butt'; // (none across the foot of a ramp)
+        layer.each(v, (p) => ctx.stroke(p));
+        ctx.lineCap = 'round';
+      }
       ctx.strokeStyle = style.color;
       ctx.lineWidth = Math.max(px(style.px), width);
       layer.each(v, (p) => ctx.stroke(p));

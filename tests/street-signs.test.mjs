@@ -59,7 +59,7 @@ function abreast(e, x, z) {
 }
 
 inEveryArea('there are signs of every kind', (zone, manama) => {
-  const least = { panel: 50, flag: 60, names: 500, speed: 60, giveway: 200, stop: 30, noentry: 300, roundabout: 15, keepright: 10, crossing: 60 };
+  const least = { panel: 50, flag: 60, names: 500, speed: 60, giveway: 200, stop: 30, noentry: 300, roundabout: 15, keepright: 6, crossing: 60 };
   if (!manama) { // a few hundred metres of new streets without a traffic light
     assert.ok(count.panel && count.flag && count.names > 10 && count.giveway > 30 && count.noentry > 50 && count.roundabout, JSON.stringify(count));
     return;

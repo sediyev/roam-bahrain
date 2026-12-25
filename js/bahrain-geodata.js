@@ -29,12 +29,13 @@ import { finish } from './slices.js';
 //   grounds: [kind, ring]: what lies on the blocks behind the sidewalk: 'paved', 'dirt', 'sand', 'grass', 'parking',
 //   'service' (driveways), 'pitch', 'cemetery', 'plaza'. Never overlapping, without holes.
 //   roads: [name, Arabic name, width, one-way, rank, line] for labels and maps; rank 0 motorway, 1 trunk, 2 primary,
-//   3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street.
+//   3 secondary, 4 tertiary, 5 unclassified, 6 residential, 7 living street. A seventh item, 1: on a flyover or a ramp.
 //   roadGraph: nodes (flat x, z), links [from, to, name index, kerb-to-kerb width, lanes, direction, inner points],
 //   direction 1 along the link, -1 against it, 0 both ways; lanes 0: a two-way lane too narrow for traffic to pass.
 //   signals, crossings, lamps: [x, z], mapped traffic light junctions (at graph nodes), crossings and street lamps.
 //   parks: [name, ring]. beaches: [name, outer, ...holes], the beaches at the water, up to the edge of the land.
 //   landmarks: as in js/areas-geodata.js.
+//   flyovers, and the heights of the links on them: see js/flyovers.js. `decks` above are the low bridges only.
 // Once an area is built, only its roadGraph is still there (forgetPlans).
 
 let GEO = null; // the data of the area all bindings are turned to...

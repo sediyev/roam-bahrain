@@ -9,6 +9,8 @@ const { vehicleContact } = loadModule(readFileSync(join(__dirname, '../js/vehicl
 
 const source = ['traffic.js', 'pedestrian-system.js']
   .map((file) => readFileSync(join(__dirname, '../js', file), 'utf8')).join('\n');
+// No flyover: everybody on one level
+const LEVEL_ROADS = { together: () => true, rise() {}, edgeHeight: () => 0, curveHeight: () => 0 };
 function trafficFunction(name, context) {
   const match = source.match(new RegExp(`  function ${name}\\([^]*?\\n  \\}`));
   assert.ok(match, `${name} is present`);
@@ -165,6 +167,7 @@ test('where ways cross, whoever has the right of way goes first, then straight o
 
 function populationContext() {
   const context = {
+    ...LEVEL_ROADS,
     Math: Object.assign(Object.create(Math), { random: () => 0.5 }),
     clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)),
     hasView: true, camX: 0, camY: 10, camZ: 0, visible: () => true,
@@ -264,7 +267,7 @@ const avoidConsts = ['CAR_DRIVER', 'AVOID_NOTICE', 'AVOID_MARGIN', 'AVOID_HOLD',
 assert.ok(avoidConsts.every(Boolean), 'dodging constants are present');
 
 function dodgeHarness({ road = (x) => Math.abs(x) <= 6.65, others = [] } = {}) {
-  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, LOOKAHEAD: 70, connector() {}, curvePoint() {}, linePoint,
+  const context = { ...LEVEL_ROADS, clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), clock: 0, LOOKAHEAD: 70, connector() {}, curvePoint() {}, linePoint,
     network: { isRoadClear: (x, z) => road(x, z) } };
   vm.runInNewContext(avoidConsts.join('\n').replace(/^\s*const /gm, 'var '), context);
   for (const name of ['react', 'calm', 'predictPlayer', 'assess', 'spread', 'dodge', 'clearTo', 'steer', 'previewPoint',
@@ -510,7 +513,7 @@ function steeringHarness() {
   const consts = ['CAR_DRIVER', 'BUS_DRIVER', 'SPIN_FRICTION', 'LOOK'].map((name) => source.match(new RegExp(`^ *const ${name} = .*$`, 'm'))?.[0])
     .concat(['bendA', 'bendB', 'at', 'lanePoint'].map((name) => source.match(new RegExp(`^  const ${name} = .*$`, 'm'))?.[0]));
   assert.ok(consts.every(Boolean), 'steering constants are present');
-  const context = { clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {}, linePoint };
+  const context = { ...LEVEL_ROADS, clamp: (x, lo, hi) => Math.max(lo, Math.min(hi, x)), connector() {}, curvePoint() {}, linePoint };
   vm.runInNewContext(consts.join('\n').replace(/^\s*const /gm, 'var '), context);
   for (const name of ['steer', 'previewPoint', 'pathPoint', 'locate']) {
     context[name] = trafficFunction(name, context);
@@ -567,8 +570,8 @@ test('a standing car does not turn, however far it is off its line', () => {
 
 test('drivers stop short of someone lying in their way, not of someone off to the side', () => {
   const fallen = [];
-  const fallenGap = trafficFunction('fallenGap', { pedestrianSystem: { fallen }, LOOKAHEAD: 70, Math });
-  const car = { x: 0, z: 0, yaw: 0, half: 2.25, halfWidth: 0.9 };
+  const fallenGap = trafficFunction('fallenGap', { pedestrianSystem: { fallen }, LOOKAHEAD: 70, LEVEL: 2.5, Math });
+  const car = { x: 0, y: 0, z: 0, yaw: 0, half: 2.25, halfWidth: 0.9 };
   assert.equal(fallenGap(car), Infinity, 'nobody down');
   fallen.push({ x: 0.5, z: 20 });
   const gap = fallenGap(car);
@@ -576,5 +579,8 @@ test('drivers stop short of someone lying in their way, not of someone off to th
   fallen[0].x = 4; // lying on the sidewalk beside the lane
   assert.equal(fallenGap(car), Infinity);
   fallen[0].x = 0; fallen[0].z = -10; // behind it
+  assert.equal(fallenGap(car), Infinity);
+  fallen[0].z = 20;
+  car.y = 7.5; // passing over them on a flyover
   assert.equal(fallenGap(car), Infinity);
 });
