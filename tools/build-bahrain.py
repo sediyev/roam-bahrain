@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the runtime map data of Slop Bahrain from the snapshot in tools/data/bahrain/ (see fetch-bahrain.py).
+"""Builds the runtime map data of Roam Bahrain from the snapshot in tools/data/bahrain/ (see fetch-bahrain.py).
 
     pip install pyarrow shapely numpy
     python3 tools/build-bahrain.py [--only AREA ...] [--preview FILE.png] [--list-tall FILE.csv] [--out DIR]

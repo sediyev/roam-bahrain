@@ -7,6 +7,7 @@ const TEXTS = { cause: 300, where: 200, stage: 80, device: 20, gpu: 60, quality:
 const NUMBERS = ['seconds', 'level', 'memory'];
 const LONGEST = 2000; // letters of a note
 const A_MINUTE = 30; // notes that one instance of this function writes down
+const GAME = 'sediyev.github.io'; // where the game lives, besides this function's own site
 
 const plain = (text, most) => String(text).replace(/[\p{C}\p{Z}]+/gu, ' ').trim().slice(0, most);
 
@@ -44,7 +45,7 @@ export async function POST(request) {
   const { headers } = request, host = headers.get('x-forwarded-host') ?? headers.get('host');
   let from = null;
   try { from = new URL(headers.get('origin')).host; } catch { /* none */ }
-  if (!host || from !== host) return new Response(null, { status: 403 }); // only from the game's own page
+  if (!host || (from !== host && from !== GAME)) return new Response(null, { status: 403 }); // only from the game's own page
   if (Number(headers.get('content-length')) > LONGEST) return new Response(null, { status: 413 });
   const text = await request.text(), note = text.length <= LONGEST ? readNote(text) : null;
   if (!note) return new Response(null, { status: 400 });

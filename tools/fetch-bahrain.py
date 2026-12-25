@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads the open data behind Slop Bahrain and saves a trimmed snapshot in tools/data/bahrain/.
+"""Downloads the open data behind Roam Bahrain and saves a trimmed snapshot in tools/data/bahrain/.
 
     pip install pyarrow shapely numpy scipy scikit-learn fsspec aiohttp requests
     python3 tools/fetch-bahrain.py [--cache DIR] [--no-atlas] [--out DIR]
