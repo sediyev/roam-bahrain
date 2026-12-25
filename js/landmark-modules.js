@@ -15,7 +15,16 @@
 const LANDMARK_MODULES = [
   { id: 'landmarks', area: 'manama', load: () => import('./landmarks.js'), build: 'buildLandmarks' },
   { id: 'bay', area: 'manama', load: () => import('./landmarks-bay.js'), build: 'buildBayLandmarks' },
-  { id: 'marassi', area: 'marassi', load: () => import('./marassi.js'), build: 'buildMarassi' }
+  { id: 'marassi', area: 'marassi', load: () => import('./marassi.js'), build: 'buildMarassi' },
+  { id: 'fort', area: 'seef', load: () => import('./landmarks-fort.js'), build: 'buildFort' },
+  { id: 'fateh', area: 'adliya', load: () => import('./landmarks-fateh.js'), build: 'buildFateh' },
+  { id: 'isahouse', area: 'muharraq', load: () => import('./landmarks-muharraq.js'), build: 'buildIsaHouse' },
+  { id: 'aradfort', area: 'arad', load: () => import('./landmarks-muharraq.js'), build: 'buildArad' },
+  { id: 'airport', area: 'airport', load: () => import('./landmarks-airport.js'), build: 'buildAirport' },
+  { id: 'riffafort', area: 'riffa', load: () => import('./landmarks-riffa.js'), build: 'buildRiffa' },
+  { id: 'circuit', area: 'circuit', load: () => import('./landmarks-circuit.js'), build: 'buildCircuit' },
+  { id: 'treeoflife', area: 'treeoflife', load: () => import('./landmarks-tree.js'), build: 'buildTreeOfLife' },
+  { id: 'causeway', area: 'causeway', load: () => import('./landmarks-causeway.js'), build: 'buildCauseway' }
 ];
 
 /** Loads the modules of an area: [{ id, build: the function }]. One that cannot be loaded is missing, that is all */

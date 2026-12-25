@@ -45,6 +45,7 @@ const touching = (zone) => ZONES.flatMap((other) => {
 let LAND = [];
 let DECKS = [];
 let GROUND = [];
+let DRAWN = []; // GROUND without what an area's own models draw, like the bridges of the causeway
 
 // Where an area touches another one, its ground goes on there as far as anyone gets before the other one takes over
 // (js/travel.js): the outlines known of all areas from the start serve for that strip, and the common border is no edge.
@@ -95,9 +96,9 @@ perArea(function* (geo, area) {
   const d = signedDistance(inside, cols, rows, FIELD_CELL);
   yield;
   const lookups = [...ground, ...beyond].map(({ outer, holes }) => ({ ...polygonBounds(outer), outer: insideOf(outer), holes: holes.map(insideOf) }));
-  return { land, decks, ground, edges, cells, lookups, shared, field: { d, x0, z0, cols, rows } };
+  return { land, decks, ground, drawn: geo.drawn ? geo.drawn.map(toPolygon) : ground, edges, cells, lookups, shared, field: { d, x0, z0, cols, rows } };
 }, (made) => {
-  ({ land: LAND, decks: DECKS, ground: GROUND, edges: allEdges, cells: edgeCells, lookups: groundLookups, shared: borders, field } = made);
+  ({ land: LAND, decks: DECKS, ground: GROUND, drawn: DRAWN, edges: allEdges, cells: edgeCells, lookups: groundLookups, shared: borders, field } = made);
 });
 
 /** The edge from a to b as [ax, az, bx, bz], without what of it runs along a border in common with another area */
@@ -276,31 +277,121 @@ const beachAt = (x, z, reach = 0) => BEACHES.find(({ outer, bounds: b }) =>
     (reach > 0 && outer.some((p, i) => distToSegment(x, z, p.x, p.z, outer[(i + 1) % outer.length].x, outer[(i + 1) % outer.length].z) < reach)))) || null;
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Neighbourhoods, for labels, the maps and the buildings' character: the nearest of these centres
+// Neighbourhoods, for labels, the maps and the buildings' character: the nearest of these centres in the same area (`area`:
+// an id of ZONES). tools/bahrain_looks.py reads this list: one line each, in this order of the fields
 // ---------------------------------------------------------------------------------------------------------------------
 const DISTRICTS = [
-  { id: 'souq', name: 'Manama Souq', x: 60, z: 260, kind: 'old' },
-  { id: 'fareeq', name: 'Fareeq Al Makharqa', x: 520, z: 420, kind: 'old' },
-  { id: 'naim', name: 'Naim', x: -760, z: 330, kind: 'old' },
-  { id: 'harbour', name: 'Financial Harbour', x: -90, z: -560, kind: 'towers' },
-  { id: 'diplomatic', name: 'Diplomatic Area', x: 1290, z: -800, kind: 'towers' },
-  { id: 'avenues', name: 'The Avenues', x: 950, z: -1250, kind: 'waterfront' },
-  { id: 'bahrainbay', name: 'Bahrain Bay', x: 420, z: -1650, kind: 'towers' },
-  { id: 'reef', name: 'Reef Island', x: -1000, z: -950, kind: 'waterfront' },
-  { id: 'rasrumman', name: 'Ras Rumman', x: 1080, z: -230, kind: 'old' },
-  { id: 'hoora', name: 'Hoora', x: 1800, z: -20, kind: 'midrise' },
-  { id: 'corniche', name: 'Al Fatih Corniche', x: 2330, z: 250, kind: 'waterfront' },
-  { id: 'museum', name: 'National Museum', x: 2230, z: -760, kind: 'waterfront' },
-  { id: 'awadhiya', name: 'Awadhiya', x: 1230, z: 380, kind: 'midrise' },
-  { id: 'gudaibiya', name: 'Gudaibiya', x: 1530, z: 900, kind: 'midrise' },
-  { id: 'central', name: 'Central Manama', x: 200, z: 950, kind: 'midrise' },
-  { id: 'salmaniya', name: 'Salmaniya', x: -620, z: 1050, kind: 'midrise' },
-  { id: 'marassi', name: 'Marassi Al Bahrain', x: 7010, z: -8000, kind: 'waterfront' },
-  { id: 'diyar', name: 'Diyar Al Muharraq', x: 6060, z: -7700, kind: 'suburb' }
+  { id: 'souq', name: 'Manama Souq', x: 60, z: 260, kind: 'old', area: 'manama' },
+  { id: 'fareeq', name: 'Fareeq Al Makharqa', x: 520, z: 420, kind: 'old', area: 'manama' },
+  { id: 'naim', name: 'Naim', x: -760, z: 330, kind: 'old', area: 'manama' },
+  { id: 'harbour', name: 'Financial Harbour', x: -90, z: -560, kind: 'towers', area: 'manama' },
+  { id: 'diplomatic', name: 'Diplomatic Area', x: 1290, z: -800, kind: 'towers', area: 'manama' },
+  { id: 'avenues', name: 'The Avenues', x: 950, z: -1250, kind: 'waterfront', area: 'manama' },
+  { id: 'bahrainbay', name: 'Bahrain Bay', x: 420, z: -1650, kind: 'towers', area: 'manama' },
+  { id: 'reef', name: 'Reef Island', x: -1000, z: -950, kind: 'waterfront', area: 'manama' },
+  { id: 'rasrumman', name: 'Ras Rumman', x: 1080, z: -230, kind: 'old', area: 'manama' },
+  { id: 'hoora', name: 'Hoora', x: 1800, z: -20, kind: 'midrise', area: 'manama' },
+  { id: 'corniche', name: 'Al Fatih Corniche', x: 2330, z: 250, kind: 'waterfront', area: 'manama' },
+  { id: 'museum', name: 'National Museum', x: 2230, z: -760, kind: 'waterfront', area: 'manama' },
+  { id: 'awadhiya', name: 'Awadhiya', x: 1230, z: 380, kind: 'midrise', area: 'manama' },
+  { id: 'gudaibiya', name: 'Gudaibiya', x: 1530, z: 900, kind: 'midrise', area: 'manama' },
+  { id: 'central', name: 'Central Manama', x: 200, z: 950, kind: 'midrise', area: 'manama' },
+  { id: 'salmaniya', name: 'Salmaniya', x: -620, z: 1050, kind: 'midrise', area: 'manama' },
+  { id: 'marassi', name: 'Marassi Al Bahrain', x: 7010, z: -8000, kind: 'waterfront', area: 'marassi' },
+  { id: 'diyar', name: 'Diyar Al Muharraq', x: 6060, z: -7700, kind: 'suburb', area: 'marassi' },
+  { id: 'seefdistrict', name: 'Seef', arabic: 'السيف', x: -3500, z: -420, kind: 'towers', area: 'seef' },
+  { id: 'karbabad', name: 'Karbabad', arabic: 'كرباباد', x: -4700, z: 280, kind: 'suburb', area: 'seef' },
+  { id: 'qalah', name: 'Al Qalah', arabic: 'القلعة', x: -5650, z: 120, kind: 'suburb', area: 'seef' },
+  { id: 'hillat', name: 'Hillat Abdul Saleh', arabic: 'حلة عبد الصالح', x: -5809, z: 520, kind: 'suburb', area: 'seef' },
+  { id: 'maqsha', name: 'Al Maqsha', arabic: 'المقشع', x: -5950, z: 1230, kind: 'suburb', area: 'seef' },
+  { id: 'sanabis', name: 'Sanabis', arabic: 'السنابس', x: -3033, z: 900, kind: 'old', area: 'seef' },
+  { id: 'daih', name: 'Daih', arabic: 'الديه', x: -4001, z: 980, kind: 'old', area: 'seef' },
+  { id: 'suwayfiya', name: 'Suwayfiya', arabic: 'السويفية', x: -2050, z: 820, kind: 'midrise', area: 'seef' },
+  { id: 'jidhafstown', name: 'Jidhafs', arabic: 'جدحفص', x: -3485, z: 1956, kind: 'old', area: 'jidhafs' },
+  { id: 'burhama', name: 'Burhama', arabic: 'البرهامة', x: -2406, z: 1893, kind: 'suburb', area: 'jidhafs' },
+  { id: 'tashan', name: 'Tashan', arabic: 'طشان', x: -2913, z: 2520, kind: 'suburb', area: 'jidhafs' },
+  { id: 'musalla', name: 'Al Musalla', arabic: 'المصلى', x: -3742, z: 2700, kind: 'old', area: 'jidhafs' },
+  { id: 'jeblathebshi', name: 'Jeblat Hebshi', arabic: 'جبلة حبشي', x: -4777, z: 2300, kind: 'suburb', area: 'jidhafs' },
+  { id: 'qadam', name: 'Al Qadam', arabic: 'القدم', x: -5480, z: 2153, kind: 'suburb', area: 'jidhafs' },
+  { id: 'hajar', name: 'Al Hajar', arabic: 'الحجر', x: -6000, z: 2100, kind: 'suburb', area: 'jidhafs' },
+  { id: 'khamisvillage', name: 'Al Khamis', arabic: 'الخميس', x: -2700, z: 2960, kind: 'old', area: 'jidhafs' },
+  { id: 'abubaham', name: 'Abu Baham', arabic: 'أبو بهام', x: -3390, z: 3131, kind: 'suburb', area: 'jidhafs' },
+  { id: 'northsehla', name: 'North Sehla', arabic: 'السهلة الشمالية', x: -4600, z: 3428, kind: 'suburb', area: 'jidhafs' },
+  { id: 'southsehla', name: 'South Sehla', arabic: 'السهلة الجنوبية', x: -3937, z: 3500, kind: 'suburb', area: 'jidhafs' },
+  { id: 'adhari', name: 'Adhari', arabic: 'عذاري', x: -2689, z: 3683, kind: 'suburb', area: 'jidhafs' },
+  { id: 'abuquwah', name: 'Abu Quwah', arabic: 'أبو قوة', x: -5950, z: 4100, kind: 'suburb', area: 'jidhafs' },
+  { id: 'salmabad', name: 'Salmabad', arabic: 'سلماباد', x: -4100, z: 4700, kind: 'suburb', area: 'jidhafs' },
+  { id: 'southsalmaniya', name: 'Salmaniya', arabic: 'السلمانية', x: -312, z: 1583, kind: 'midrise', area: 'salmaniya' },
+  { id: 'qufool', name: 'Al Qufool', arabic: 'القفول', x: -890, z: 1400, kind: 'midrise', area: 'salmaniya' },
+  { id: 'suqayya', name: 'Suqayya', arabic: 'السقية', x: 234, z: 1912, kind: 'midrise', area: 'salmaniya' },
+  { id: 'salihiya', name: 'Salihiya', arabic: 'الصالحية', x: -1430, z: 1902, kind: 'suburb', area: 'salmaniya' },
+  { id: 'bilad', name: 'Bilad Al Qadeem', arabic: 'البلاد القديم', x: -1850, z: 2850, kind: 'old', area: 'salmaniya' },
+  { id: 'zinj', name: 'Zinj', arabic: 'الزنج', x: -1200, z: 2650, kind: 'suburb', area: 'salmaniya' },
+  { id: 'bughazal', name: 'Bu Ghazal', arabic: 'بوغزال', x: -422, z: 2950, kind: 'suburb', area: 'salmaniya' },
+  { id: 'buashira', name: 'Bu Ashira', arabic: 'بوعشيرة', x: 600, z: 2867, kind: 'suburb', area: 'salmaniya' },
+  { id: 'tubli', name: 'Tubli', arabic: 'توبلي', x: -1550, z: 4250, kind: 'suburb', area: 'salmaniya' },
+  { id: 'southgudaibiya', name: 'Gudaibiya', arabic: 'القضيبية', x: 1650, z: 1560, kind: 'midrise', area: 'adliya' },
+  { id: 'alfateh', name: 'Al Fateh', arabic: 'الفاتح', x: 2330, z: 1640, kind: 'midrise', area: 'adliya' },
+  { id: 'westjuffair', name: 'Juffair', arabic: 'الجفير', x: 2780, z: 1800, kind: 'towers', area: 'adliya' },
+  { id: 'adliya', name: 'Adliya', arabic: 'العدلية', x: 1250, z: 2350, kind: 'midrise', area: 'adliya' },
+  { id: 'mahooz', name: 'Mahooz', arabic: 'الماحوز', x: 1322, z: 3020, kind: 'suburb', area: 'adliya' },
+  { id: 'ghurayfah', name: 'Al Ghurayfah', arabic: 'الغريفة', x: 2750, z: 2800, kind: 'midrise', area: 'adliya' },
+  { id: 'ummalhassam', name: 'Umm Al Hassam', arabic: 'أم الحصم', x: 1950, z: 3350, kind: 'midrise', area: 'adliya' },
+  { id: 'westminasalman', name: 'Mina Salman', arabic: 'ميناء سلمان', x: 2550, z: 3800, kind: 'suburb', area: 'adliya' },
+  { id: 'juffair', name: 'Juffair', arabic: 'الجفير', x: 3300, z: 1650, kind: 'towers', area: 'juffair' },
+  { id: 'eastjuffair', name: 'Juffair', arabic: 'الجفير', x: 3950, z: 2150, kind: 'towers', area: 'juffair' },
+  { id: 'minasalman', name: 'Mina Salman', arabic: 'ميناء سلمان', x: 3400, z: 3350, kind: 'suburb', area: 'juffair' },
+  { id: 'busaiteentown', name: 'Busaiteen', arabic: 'بسيتين', x: 2650, z: -4250, kind: 'suburb', area: 'busaiteen' },
+  { id: 'hospitals', name: 'Busaiteen', arabic: 'بسيتين', x: 2300, z: -3150, kind: 'midrise', area: 'busaiteen' },
+  { id: 'sayaisland', name: 'Al Saya Island', arabic: 'جزيرة الساية', x: 1500, z: -3900, kind: 'suburb', area: 'busaiteen' },
+  { id: 'northshore', name: 'Busaiteen', arabic: 'بسيتين', x: 1000, z: -6000, kind: 'suburb', area: 'busaiteen' },
+  { id: 'northbay', name: 'Bahrain Bay', arabic: 'خليج البحرين', x: 350, z: -2600, kind: 'waterfront', area: 'busaiteen' },
+  { id: 'dairvillage', name: 'Dair', arabic: 'الدير', x: 4869, z: -5635, kind: 'old', area: 'dair' },
+  { id: 'samaheej', name: 'Samaheej', arabic: 'سماهيج', x: 6000, z: -5600, kind: 'old', area: 'galali' },
+  { id: 'northgalali', name: 'Galali', arabic: 'قلالي', x: 7400, z: -5300, kind: 'suburb', area: 'galali' },
+  { id: 'airportdistrict', name: 'Muharraq Airport', arabic: 'مطار البحرين', x: 5500, z: -4000, kind: 'suburb', area: 'airport' },
+  { id: 'eastbusaiteen', name: 'Busaiteen', arabic: 'بسيتين', x: 3250, z: -4250, kind: 'suburb', area: 'airport' },
+  { id: 'northmuharraq', name: 'Muharraq', arabic: 'المحرق', x: 4230, z: -3450, kind: 'old', area: 'airport' },
+  { id: 'southsamaheej', name: 'Samaheej', arabic: 'سماهيج', x: 6050, z: -4980, kind: 'suburb', area: 'airport' },
+  { id: 'galalivillage', name: 'Galali', arabic: 'قلالي', x: 7633, z: -4300, kind: 'suburb', area: 'airport' },
+  { id: 'oldmuharraq', name: 'Old Muharraq', arabic: 'المحرق القديمة', x: 3780, z: -2050, kind: 'old', area: 'muharraq' },
+  { id: 'westmuharraq', name: 'Muharraq', arabic: 'المحرق', x: 3060, z: -2650, kind: 'midrise', area: 'muharraq' },
+  { id: 'eastmuharraq', name: 'Muharraq', arabic: 'المحرق', x: 4350, z: -2750, kind: 'old', area: 'muharraq' },
+  { id: 'halatbumaher', name: 'Halat Bu Maher', arabic: 'حالة بوماهر', x: 3900, z: -1000, kind: 'old', area: 'muharraq' },
+  { id: 'aradvillage', name: 'Arad', arabic: 'عراد', x: 5650, z: -2000, kind: 'old', area: 'arad' },
+  { id: 'northarad', name: 'Arad', arabic: 'عراد', x: 6250, z: -2850, kind: 'suburb', area: 'arad' },
+  { id: 'halatsulta', name: 'Halat Al Sulta', arabic: 'حالة السلطة', x: 5978, z: -762, kind: 'old', area: 'arad' },
+  { id: 'hiddcauseway', name: 'Shaikh Khalifa Causeway', arabic: 'جسر الشيخ خليفة بن سلمان', x: 5800, z: 1050, kind: 'waterfront', area: 'arad' },
+  { id: 'hiddtown', name: 'Hidd', arabic: 'الحد', x: 7760, z: -1000, kind: 'old', area: 'hidd' },
+  { id: 'eastarad', name: 'Arad', arabic: 'عراد', x: 6950, z: -2050, kind: 'suburb', area: 'hidd' },
+  { id: 'westhidd', name: 'Hidd', arabic: 'الحد', x: 7100, z: 200, kind: 'midrise', area: 'hidd' },
+  { id: 'easthidd', name: 'East Hidd', arabic: 'شرق الحد', x: 9200, z: -450, kind: 'suburb', area: 'hidd' },
+  { id: 'hiddport', name: 'Hidd Industrial Area', arabic: 'منطقة الحد الصناعية', x: 8900, z: 850, kind: 'suburb', area: 'hidd' },
+  { id: 'reclaimed', name: 'East Hidd', arabic: 'شرق الحد', x: 9700, z: -2600, kind: 'suburb', area: 'hidd' },
+  { id: 'amwajislands', name: 'Amwaj Islands', arabic: 'جزر أمواج', x: 9000, z: -6200, kind: 'waterfront', area: 'amwaj' },
+  { id: 'tala', name: 'Tala Island', arabic: 'جزيرة تالا', x: 8790, z: -7200, kind: 'waterfront', area: 'amwaj' },
+  { id: 'najmah', name: 'Najmah', arabic: 'نجمة', x: 9481, z: -6890, kind: 'waterfront', area: 'amwaj' },
+  { id: 'dilmunia', name: 'Dilmunia', arabic: 'دلمونيا', x: 9760, z: -4229, kind: 'waterfront', area: 'amwaj' },
+  { id: 'newgalali', name: 'Galali', arabic: 'قلالي', x: 8330, z: -3950, kind: 'suburb', area: 'amwaj' },
+  { id: 'eastriffa', name: 'East Riffa', arabic: 'الرفاع الشرقي', x: -350, z: 12800, kind: 'midrise', area: 'riffa' },
+  { id: 'bukuwara', name: 'Bu Kuwarah', arabic: 'بوكوارة', x: -500, z: 11800, kind: 'suburb', area: 'riffa' },
+  { id: 'fortquarter', name: 'Riffa Fort', arabic: 'قلعة الرفاع', x: -1300, z: 12900, kind: 'suburb', area: 'riffa' },
+  { id: 'hunainiya', name: 'Hunainiyah Valley', arabic: 'وادي الحنينية', x: -1900, z: 13150, kind: 'suburb', area: 'riffa' },
+  { id: 'muaskar', name: 'Riffa', arabic: 'الرفاع', x: 1350, z: 12350, kind: 'suburb', area: 'riffa' },
+  { id: 'northriffa', name: 'Riffa', arabic: 'الرفاع', x: 600, z: 11700, kind: 'suburb', area: 'riffa' },
+  { id: 'sakhir', name: 'Sakhir', arabic: 'الصخير', x: -6500, z: 22400, kind: 'suburb', area: 'circuit' },
+  { id: 'treedesert', name: 'Tree of Life', arabic: 'شجرة الحياة', x: 750, z: 26580, kind: 'suburb', area: 'treeoflife' },
+  { id: 'passportisland', name: 'King Fahd Causeway', arabic: 'جسر الملك فهد', x: -24900, z: 5550, kind: 'suburb', area: 'causeway' },
+  { id: 'ummannasan', name: 'Umm an Nasan', arabic: 'أم النعسان', x: -16700, z: 7150, kind: 'suburb', area: 'causeway' },
+  { id: 'jasra', name: 'Al Jasra', arabic: 'الجسرة', x: -12000, z: 7250, kind: 'suburb', area: 'causeway' },
+  { id: 'janabiyah', name: 'Janabiyah', arabic: 'الجنبية', x: -10950, z: 5500, kind: 'suburb', area: 'causeway' }
 ];
+const AREA_DISTRICTS = new Map(ZONES.map(({ id }) => [id, DISTRICTS.filter((d) => d.area === id)]));
+/** The nearest of the neighbourhoods of the area (x, z) is in, or of the nearest area: those next door don't count */
 function districtOf(x, z) {
-  let best = DISTRICTS[0], bd = Infinity;
-  for (const d of DISTRICTS) {
+  const districts = AREA_DISTRICTS.get(nearestZone(x, z).id);
+  let best = districts[0], bd = Infinity;
+  for (const d of districts) {
     const q = (d.x - x) ** 2 + (d.z - z) ** 2;
     if (q < bd) { bd = q; best = d; }
   }
@@ -495,7 +586,63 @@ const TELEPORT_LOCATIONS = {
   reef: { area: 'manama', arrive: () => roadsideArrival(-800, -900) },
   corniche: { area: 'manama', arrive: () => roadsideArrival(2300, 300) },
   galleria: { area: 'marassi', arrive: () => arriveAt('galleria') },
-  marassibeach: { area: 'marassi', arrive: () => roadsideArrival(6768, -6995) } // on the coast road, the bay and the hotels ahead
+  marassibeach: { area: 'marassi', arrive: () => roadsideArrival(6768, -6995) }, // on the coast road, the bay and the hotels ahead
+  // seef
+  seef: { area: 'seef', arrive: () => arriveAt('seef') },
+  fort: { area: 'seef', arrive: () => ({ x: -5434, z: 99.5, heading: -2.46, name: 'Bahrain Fort' }) },
+  citycentre: { area: 'seef', arrive: () => arriveAt('citycentre') },
+  seefdistrict: { area: 'seef', arrive: () => roadsideArrival(-3840, -560) },
+  // jidhafs
+  khamis: { area: 'jidhafs', arrive: () => arriveAt('khamis') },
+  jidhafs: { area: 'jidhafs', arrive: () => roadsideArrival(-3300, 1500) },
+  // salmaniya
+  hospital: { area: 'salmaniya', arrive: () => arriveAt('hospital') },
+  zinj: { area: 'salmaniya', arrive: () => roadsideArrival(-700, 2380) },
+  // adliya
+  fateh: { area: 'adliya', arrive: () => roadsideArrival(2370, 1659, { to: LANDMARK_BY_ID.get('fateh') }) },
+  adliya: { area: 'adliya', arrive: () => roadsideArrival(1545, 2360) },
+  gudaibiyapalace: { area: 'adliya', arrive: () => arriveAt('gudaibiyapalace') },
+  // juffair
+  juffair: { area: 'juffair', arrive: () => roadsideArrival(3365, 1432) },
+  juffairmall: { area: 'juffair', arrive: () => roadsideArrival(3316, 1745, { to: LANDMARK_BY_ID.get('juffairmall') }) },
+  // busaiteen
+  busaiteen: { area: 'busaiteen', arrive: () => roadsideArrival(2790, -4000) },
+  kinghamad: { area: 'busaiteen', arrive: () => arriveAt('kinghamad') },
+  // dair
+  dair: { area: 'dair', arrive: () => roadsideArrival(4500, -5270) },
+  // galali
+  samaheej: { area: 'galali', arrive: () => roadsideArrival(6700, -5600) },
+  // airport
+  airport: { area: 'airport', arrive: () => ({ x: 5302.5, z: -3523.6, heading: 1.0056, name: 'Road 2403' }) },
+  galali: { area: 'airport', arrive: () => roadsideArrival(7600, -4600) },
+  // muharraq
+  muharraq: { area: 'muharraq', arrive: () => roadsideArrival(3870, -2820) },
+  isahouse: { area: 'muharraq', arrive: () => roadsideArrival(3689, -2172, { to: LANDMARK_BY_ID.get('isahouse') }) },
+  bumaher: { area: 'muharraq', arrive: () => arriveAt('bumaher') },
+  // arad
+  arad: { area: 'arad', arrive: () => roadsideArrival(5275, -2400, { to: LANDMARK_BY_ID.get('aradfort') }) },
+  aradfort: { area: 'arad', arrive: () => roadsideArrival(5195, -1988, { to: LANDMARK_BY_ID.get('aradfort') }) },
+  hiddcauseway: { area: 'arad', arrive: () => roadsideArrival(5700, 1130) },
+  // hidd
+  hidd: { area: 'hidd', arrive: () => roadsideArrival(7640, -900) },
+  easthidd: { area: 'hidd', arrive: () => roadsideArrival(8900, -300) },
+  // amwaj
+  amwaj: { area: 'amwaj', arrive: () => arriveAt('lagoon') },
+  dilmunia: { area: 'amwaj', arrive: () => arriveAt('dilmuniamall') },
+  // riffa
+  riffafort: { area: 'riffa', arrive: () => roadsideArrival(-1207, 12856, { to: LANDMARK_BY_ID.get('riffafort') }) },
+  riffa: { area: 'riffa', arrive: () => roadsideArrival(-300, 12400) },
+  // circuit
+  racetrack: { area: 'circuit', arrive: () => ({ x: -6501.6, z: 22338.2, heading: 3.1095, name: 'Bahrain International Circuit' }) },
+  bic: { area: 'circuit', arrive: () => roadsideArrival(-6748, 22300, { to: LANDMARK_BY_ID.get('bic') }) },
+  exhibition: { area: 'circuit', arrive: () => arriveAt('exhibition') },
+  // treeoflife
+  tree: { area: 'treeoflife', arrive: () => arriveAt('tree') },
+  treegate: { area: 'treeoflife', arrive: () => ({ x: 718.9, z: 26636.5, heading: 2.835, name: 'Tree of Life' }) },
+  // causeway
+  causeway: { area: 'causeway', arrive: () => arriveAt('causeway') },
+  bridge: { area: 'causeway', arrive: () => ({ x: -22600, z: 5771.2, heading: -1.571, name: 'King Fahad Causeway' }) },
+  jasra: { area: 'causeway', arrive: () => roadsideArrival(-11900, 7300) }
 };
 let SPAWN = null;
 perArea((_geo, { id, minX, maxX, minZ, maxZ }) => {
@@ -561,6 +708,7 @@ export {
   LAND,
   DECKS,
   GROUND,
+  DRAWN,
   BLOCKS,
   GROUNDS,
   BEACHES,

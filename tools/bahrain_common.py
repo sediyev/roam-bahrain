@@ -6,13 +6,56 @@ import shapely
 
 # World origin: the gate of Bab Al Bahrain. x = east, z = south, metres; -z is true north.
 ORIGIN_LAT, ORIGIN_LON = 26.2340, 50.5756
-# Full-detail areas: id, name, degrees (west, south, east, north). Their edges are where they cut the fewest roads badly
+# Full-detail areas: id, name, degrees (west, south, east, north). They are rectangles that share whole stretches of their
+# sides, down to the last digit, so that a road leaves one where it enters the next. Where a side was free to move, it is
+# where it cuts the fewest buildings and runs along no road, crosses the main ones away from their junctions, and does
+# not part a landmark, a bridge or an old town; what decided each is noted. The game loads one area at a time, and one
+# should not have many more than 8,000 buildings
 ZONES = [
     # Central Manama, Reef Island and Bahrain Bay (Reef Island's only road leaves to the west)
     ('manama', 'Central Manama', (50.5560, 26.2220, 50.6050, 26.2555)),
     # The mall, the hotels, the beaches and their breakwaters, and the part of Diyar Al Muharraq behind them: from the
     # causeway at the Grand Mosque to Al Naseem Road, just south of the canals dug since the map was drawn
-    ('marassi', 'Marassi Al Bahrain', (50.63445, 26.29357, 50.65186, 26.31334))
+    ('marassi', 'Marassi Al Bahrain', (50.63445, 26.29357, 50.65186, 26.31334)),
+
+    # The rest of Manama, round the centre. Seef: from the shore west of Bahrain Fort and its museum to the malls. Its
+    # southern side goes on from the centre's, north of the interchange of Budaiya Highway and the motorway
+    ('seef', 'Seef and Bahrain Fort', (50.51507, 26.2220, 50.5560, 26.25115)),
+    # Down to the whole cloverleaf of the two highways. East: between the ramps at Tubli and the lanes of Bilad Al Qadeem
+    ('jidhafs', 'Jidhafs and Bilad Al Qadeem', (50.51507, 26.19149, 50.55498, 26.2220)),
+    # South: past the end of the bridge to Sitra. East: leaves the hospital whole, and crosses no main road at a junction
+    ('salmaniya', 'Salmaniya and Zinj', (50.55498, 26.19257, 50.58395, 26.2220)),
+    ('adliya', 'Adliya and Al Fateh', (50.58395, 26.19257, 50.6050, 26.2220)),
+    # West: goes on from the centre's eastern side, or the towers north of 26.2220 would be left out. East: on the shore,
+    # where the causeway to Hidd has not yet begun to rise
+    ('juffair', 'Juffair', (50.6050, 26.19257, 50.62476, 26.22949)),
+
+    # Muharraq. Its western side is the centre's again: east of the junctions of Ghous Highway, west of the old town
+    ('busaiteen', 'Busaiteen', (50.5730, 26.2555, 50.6050, 26.30169)),
+    # The ring road in the fields west of Dair, and Dair itself. East: the gap between Dair and Samaheej
+    ('dair', 'Dair', (50.6050, 26.28077, 50.63141, 26.29565)),
+    # North: Marassi's southern side. South: the northern end of the runway
+    ('galali', 'Samaheej and Galali', (50.63141, 26.28077, 50.65655, 26.29357)),
+    # The runway but for the last 200 m of its safety strip. South: just north of Arad Highway, above the old town
+    ('airport', 'Bahrain International Airport', (50.6050, 26.26283, 50.65655, 26.28077)),
+    # East: across the water, past the interchange between the old town and Arad
+    ('muharraq', 'Old Muharraq', (50.6050, 26.23942, 50.62476, 26.26283)),
+    # Arad with its fort, Halat Al Sulta and the bridge of the southern causeway, whole. East: beyond Avenue 46, the only
+    # street that all of Arad's lead to
+    ('arad', 'Arad', (50.62476, 26.21685, 50.64126, 26.26283)),
+    ('hidd', 'Hidd', (50.64126, 26.22194, 50.68439, 26.26283)),
+    # Amwaj, Dilmunia and the new part of Galali with the interchange that leads to them
+    ('amwaj', 'Amwaj and Dilmunia', (50.65655, 26.26283, 50.68269, 26.30576)),
+
+    # On their own. East Riffa: the fort and its valley, up to the interchange of King Hamad Highway
+    ('riffa', 'Riffa', (50.55102, 26.10818, 50.5947, 26.13204)),
+    # The circuit and the exhibition centre, with the roads round both; west of the air base
+    ('circuit', 'Bahrain International Circuit', (50.49128, 26.02275, 50.52136, 26.04125)),
+    # The desert between the two roads that pass the tree
+    ('treeoflife', 'Tree of Life', (50.56649, 25.98227, 50.59422, 26.00628)),
+    # From the border island, at whose western end the world ends, over Umm an Nasan to the whole cloverleaf at Al Jasra: the
+    # first place to turn round and drive back over both bridges
+    ('causeway', 'King Fahd Causeway and Al Jasra', (50.30978, 26.16585, 50.47172, 26.19221))
 ]
 COUNTRY = (50.30, 25.55, 50.85, 26.36)
 

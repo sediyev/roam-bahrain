@@ -5,7 +5,7 @@
     python3 tools/fetch-bahrain.py [--cache DIR] [--no-atlas] [--out DIR]
 
 Sources
-  Overture Maps (roads, buildings, land, land use, infrastructure): OpenStreetMap, Microsoft ML Buildings and, for a few
+  Overture Maps (roads, buildings, land, water, land use, infrastructure): OpenStreetMap, Microsoft ML Buildings and, for a few
   hundred road segments, TomTom, ODbL
   GlobalBuildingAtlas LoD1 (TU Munich: building heights, and outlines Overture lacks), listed as CC BY-NC 4.0: non-commercial use only
 
@@ -39,7 +39,8 @@ RELEASE = '2026-12-16.0'
 OVERTURE = 'https://overturemaps-us-west-2.s3.amazonaws.com'
 ATLAS = 'https://s3.us-west-2.amazonaws.com/us-west-2.opendata.source.coop/tge-labs/globalbuildingatlas-lod1/e050_n30_e055_n25.parquet'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'bahrain')
-TYPES = ['transportation/segment', 'base/land', 'base/land_use', 'base/infrastructure', 'buildings/building', 'buildings/building_part']
+TYPES = ['transportation/segment', 'base/land', 'base/land_use', 'base/infrastructure', 'base/water', 'buildings/building', 'buildings/building_part']
+POND = 1500 # m²: lakes, lagoons and basins from this size on are cut out of the land
 STOREY = 3.5
 
 
@@ -279,11 +280,15 @@ def main():
     F = []
     clip = shapely.box(*COUNTRY)
     for theme, wanted in (('base/land', None), ('base/land_use', None),
-                          ('base/infrastructure', {'crossing', 'traffic_signals', 'street_lamp', 'parking', 'pier', 'breakwater', 'bus_stop', 'ferry_terminal', 'fountain', 'minaret'})):
+                          ('base/infrastructure', {'crossing', 'traffic_signals', 'street_lamp', 'parking', 'pier', 'breakwater', 'bus_stop', 'ferry_terminal', 'fountain', 'minaret',
+                                                   'runway', 'taxiway', 'apron', 'stopway'}),
+                          ('base/water', {'water', 'lake', 'lagoon', 'pond', 'reservoir', 'basin'})):
         for x in T[theme]:
             if wanted and x['class'] not in wanted:
                 continue
             g = shapely.from_wkb(x['geometry'])
+            if theme == 'base/water' and shapely.area(to_world(np.array([g])))[0] < POND:
+                continue
             if not clip.contains(g):
                 g = shapely.make_valid(g).intersection(clip) # the mainland, whole bays...
             if not g.is_empty and g.geom_type in ('Point', 'LineString', 'Polygon', 'MultiPolygon'):

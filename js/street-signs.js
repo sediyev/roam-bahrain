@@ -39,9 +39,16 @@ const PLACES = {
   airport: ['مطار البحرين الدولي', 5, 'Bahrain Airport'], causeway: ['جسر الملك فهد', 5, 'King Fahad Causeway'], seef: ['السيف', 4, 'Seef'],
   fort: ['قلعة البحرين', 2], fateh: ['جامع الفاتح', 3, 'Al Fateh Mosque'], bic: ['حلبة البحرين الدولية', 2, 'Int’l Circuit'],
   galleria: ['مراسي جاليريا', 3], marassibeach: ['شاطئ مراسي', 2], marassi: ['مراسي البحرين', 3, 'Marassi'], diyar: ['ديار المحرق', 2],
-  diyarmosque: ['جامع ديار المحرق', 1], manama: ['المنامة', 6]
+  diyarmosque: ['جامع ديار المحرق', 1], manama: ['المنامة', 6],
+  citycentre: ['سيتي سنتر البحرين', 3, 'City Centre'], almoayyed: ['برج المؤيد', 1, 'Almoayyed Tower'], sanabis: ['السنابس', 2], karbabad: ['كرباباد', 2],
+  jidhafstown: ['جدحفص', 3], khamis: ['مسجد الخميس', 2, 'Khamis Mosque'], salmabad: ['سلماباد', 2], hospital: ['مجمع السلمانية الطبي', 4, 'Salmaniya Hospital'], zinj: ['الزنج', 2],
+  adliya: ['العدلية', 3], ummalhassam: ['أم الحصم', 2], mahooz: ['الماحوز', 2], juffair: ['الجفير', 4], minasalman: ['ميناء سلمان', 2],
+  busaiteentown: ['بسيتين', 3], kinghamad: ['مستشفى الملك حمد الجامعي', 3, 'King Hamad Hospital'], dairvillage: ['الدير', 2], samaheej: ['سماهيج', 2], galalivillage: ['قلالي', 2],
+  oldmuharraq: ['المحرق', 5, 'Muharraq'], isahouse: ['بيت الشيخ عيسى بن علي', 2, 'Shaikh Isa House'], bumaher: ['قلعة بو ماهر', 1, 'Bu Maher Fort'],
+  aradvillage: ['عراد', 3], aradfort: ['قلعة عراد', 2, 'Arad Fort'], hiddtown: ['الحد', 4], easthidd: ['شرق الحد', 2], amwajislands: ['جزر أمواج', 4, 'Amwaj'], dilmunia: ['دلمونيا', 3],
+  riffafort: ['قلعة الرفاع', 3, 'Riffa Fort'], eastriffa: ['الرفاع الشرقي', 4, 'East Riffa'], exhibition: ['مركز البحرين العالمي للمعارض', 3, 'Exhibition World'], tree: ['شجرة الحياة', 3]
 };
-const ABROAD = new Set(['manama', 'marassi']); // the places in a zone that are signed from the other ones as well
+const ABROAD = new Set(['manama', 'marassi', 'seef', 'airport', 'oldmuharraq', 'juffair', 'amwajislands', 'causeway', 'eastriffa']); // the places in a zone that are signed from the other ones as well
 const FAR_AWAY = 1600; // m: what lies beyond a zone counts as if it were that far from its edge
 const NEARBY = 2600; // m: how far off places in the city are signed
 

@@ -19,7 +19,7 @@ import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { PhoneUI } from './phone-ui.js';
 import { GamepadControls } from './gamepad-controls.js';
-import { CameraSystem, CAMERA_PRESETS } from './cameras.js';
+import { CameraSystem, camerasIn } from './cameras.js';
 import { LightingSystem } from './lighting.js';
 import { BahrainMapSystem } from './bahrain-map.js';
 import { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads } from './scene-culling.js';
@@ -393,15 +393,17 @@ async function initApp() {
   document.documentElement.dataset.device = quality.device.kind;
   showChoice();
 
-  // The camera menu lists the presets of cameras.js; the first six have a key of their own
+  // The camera menu lists the presets of cameras.js that the present area has; the first six have a key of their own
   const CAMERA_KEYS = ['Digit5', 'Digit6', 'Digit7', 'Digit8', 'Digit9', 'Digit0'];
+  let cameraButtons = [];
   function buildCameraMenu() {
     const menu = document.getElementById('camera-popover');
-    if (!menu) return [];
+    if (!menu) return;
+    for (const old of menu.querySelectorAll('.cam-btn, .pop-title')) old.remove();
     const element = (tag, className, text) => Object.assign(document.createElement(tag), { className, textContent: text });
     const titles = { follow: 'Follow', scenic: 'Scenic' };
     let category = '';
-    return CAMERA_PRESETS.map((preset, i) => {
+    cameraButtons = camerasIn(AREA.id).map((preset, i) => {
       if (preset.category !== category) {
         category = preset.category;
         menu.append(element('div', 'pop-title', titles[category]));
@@ -411,6 +413,11 @@ async function initApp() {
       button.dataset.camera = preset.id;
       button.append(element('span', 'pop-name', preset.name));
       if (CAMERA_KEYS[i]) button.append(element('kbd', '', CAMERA_KEYS[i].slice(-1)));
+      button.classList.toggle('active', preset.id === cameraSystem.activePresetId);
+      button.addEventListener('click', () => {
+        selectCamera(preset.id, true);
+        closePopovers();
+      });
       menu.append(button);
       return button;
     });
@@ -418,7 +425,7 @@ async function initApp() {
 
   // 6. Wire UI Controls (Strictly using safe DOM APIs: textContent, classList, addEventListener)
   const modeButtons = document.querySelectorAll('[data-mode]');
-  const cameraButtons = buildCameraMenu();
+  buildCameraMenu();
   const timeButtons = document.querySelectorAll('[data-time]');
   const teleportButtons = document.querySelectorAll('[data-teleport]');
   const hudToggleBtn = document.getElementById('btn-toggle-hud');
@@ -524,11 +531,11 @@ async function initApp() {
     if (elCamera) elCamera.textContent = preset.name;
   }
 
-  // Steps through CAMERA_PRESETS (V / Shift+V, and the arrows either side of the camera name)
+  // Steps through the cameras (V / Shift+V, and the arrows either side of the camera name)
   function cycleCamera(step) {
-    const n = CAMERA_PRESETS.length;
-    const idx = CAMERA_PRESETS.findIndex((p) => p.id === cameraSystem.activePresetId);
-    selectCamera(CAMERA_PRESETS[(idx + step + n) % n].id, true);
+    const cameras = camerasIn(AREA.id), n = cameras.length;
+    const idx = cameras.findIndex((p) => p.id === cameraSystem.activePresetId);
+    selectCamera(cameras[(idx + step + n) % n].id, true);
   }
 
   // Changes of time of day blend over a couple of seconds (`instant` for the first one)
@@ -592,12 +599,6 @@ async function initApp() {
     });
   });
 
-  cameraButtons.forEach((btn) => {
-    btn.addEventListener('click', () => {
-      selectCamera(btn.getAttribute('data-camera'), true);
-      closePopovers();
-    });
-  });
 
   const camPrevBtn = document.getElementById('cam-prev');
   const camNextBtn = document.getElementById('cam-next');
@@ -766,7 +767,7 @@ async function initApp() {
         if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !mapSystem.isFullMapOpen) audioSystem.honk(controllerManager.getActiveEntity());
         break;
       default: {
-        const preset = CAMERA_PRESETS[CAMERA_KEYS.indexOf(e.code)];
+        const preset = camerasIn(AREA.id)[CAMERA_KEYS.indexOf(e.code)];
         if (preset) selectCamera(preset.id, true);
       }
     }
@@ -799,6 +800,9 @@ async function initApp() {
         trafficSystem.setNetwork(next.network);
         audioSystem.areaChanged(next.signals.colliders);
         mapSystem.areaChanged(next.allBlocks);
+        buildCameraMenu();
+        const { area } = cameraSystem.getActivePreset();
+        if (area && area !== next.id) selectCamera('chase', true); // its view stayed behind
         if (jumped) cameraSystem.resetForTeleport();
       },
       colliders(worlds) { controllerManager.setColliders(worlds.flatMap((w) => w.colliders)); },

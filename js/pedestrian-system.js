@@ -79,7 +79,10 @@ const CROWDS = {
 // By neighbourhood (DISTRICTS in city-config.js; the lanes where nothing is said), and at places within them
 const DISTRICT_CROWD = {
   souq: 'souq', harbour: 'offices', diplomatic: 'offices', bahrainbay: 'offices',
-  avenues: 'outings', reef: 'outings', corniche: 'outings', museum: 'outings', marassi: 'outings'
+  avenues: 'outings', reef: 'outings', corniche: 'outings', museum: 'outings', marassi: 'outings',
+  seefdistrict: 'outings', juffair: 'outings', eastjuffair: 'outings', westjuffair: 'outings', alfateh: 'outings', adliya: 'outings', northbay: 'outings',
+  amwajislands: 'outings', tala: 'outings', najmah: 'outings', dilmunia: 'outings', hiddcauseway: 'outings', sakhir: 'outings', treedesert: 'outings',
+  minasalman: 'offices', westminasalman: 'offices', airportdistrict: 'offices', passportisland: 'offices'
 };
 const CROWD_SPOTS = [ // [x, z, reach (m), crowd]
   [688, -562, 170, 'outings'], // Moda Mall
@@ -87,7 +90,8 @@ const CROWD_SPOTS = [ // [x, z, reach (m), crowd]
   [-252, 179, 200, 'souq'], // Gold City
   [813, 171, 110, 'mosque'], [1259, 1106, 110, 'mosque'], [771, 1303, 90, 'mosque'], [642, 960, 90, 'mosque'],
   [1046, -358, 90, 'mosque'], [210, 389, 70, 'mosque'], [165, 686, 60, 'mosque'], [1540, 641, 60, 'mosque'],
-  [6590, -6833, 130, 'mosque'], [6230, -7531, 80, 'mosque']
+  [6590, -6833, 130, 'mosque'], [6230, -7531, 80, 'mosque'],
+  [2272, 1663, 130, 'mosque'], [-2728, 2853, 90, 'mosque'], [-855, 11090, 90, 'mosque'], [5160, -5638, 90, 'mosque'], [7939, -2035, 90, 'mosque']
 ];
 function crowdOf(x, z) {
   for (const [sx, sz, reach, crowd] of CROWD_SPOTS) {

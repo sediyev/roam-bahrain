@@ -7,3 +7,59 @@ lat,lon,height,name
 26.241455,50.584134,54,Bank tower east of GIB
 26.236665,50.580395,65,Tower beside Zamil Tower
 26.238303,50.581801,67,Hotel tower on the World Trade Center podium
+# Amwaj and Dilmunia, where the atlas has no heights: from the length of the shadows in Sentinel-2 images of 14 and 21 November 2026.
+# Tried on 437 towers of 35 m and more on record it found 392, typically 18 m off, and rather too low (they shade each other).
+26.269448,50.676827,45,building in Dilmunia
+26.274431,50.672712,42,building in Dilmunia
+26.283644,50.667503,22,Meena 7 Towers
+26.284137,50.666909,67,tower in Amwaj
+26.285746,50.666126,27,Alia Mansion
+26.285931,50.665717,33,Gulf Residence Amwaj
+26.286149,50.665300,42,Gulf Residence Amwaj
+26.286396,50.665846,33,The Peak
+26.286585,50.666518,20,The Residence
+26.286857,50.665642,36,Gulf Residence Amwaj
+26.287245,50.660581,67,tower in Amwaj
+26.287365,50.664826,49,tower in Amwaj
+26.287940,50.667141,34,tower in Amwaj
+26.288139,50.667855,31,Rose Residence-II
+26.288231,50.665273,65,tower in Amwaj
+26.288278,50.667319,34,Grand Venice Luxury Apartments
+26.288290,50.660078,34,tower in Amwaj
+26.288610,50.661661,71,tower in Amwaj
+26.288612,50.660231,38,tower in Amwaj
+26.288690,50.665444,43,Burooj Residence
+26.289011,50.668244,38,Rose Residence II
+26.289379,50.667766,63,tower in Amwaj
+26.289782,50.667789,38,tower in Amwaj
+26.290077,50.669122,29,tower in Amwaj
+26.290370,50.662911,74,tower in Amwaj
+26.290468,50.665128,67,Zawia Tower 2
+26.290506,50.662554,65,tower in Amwaj
+26.290536,50.667505,42,tower in Amwaj
+26.290811,50.664253,63,Zawia Tower 1
+26.291199,50.667119,42,tower in Amwaj
+26.291490,50.662448,58,Solymar Hotel & Beach
+26.291703,50.664073,58,Horizon
+26.292389,50.665182,38,Knightsbridge Mansion
+26.292855,50.664008,34,Ramada
+26.293291,50.664448,40,Reem Residence
+26.293816,50.661172,31,Belle View Apartments
+26.295456,50.658619,31,Havana Apartment
+# Exhibition World Bahrain, open since 2022: the atlas has the empty ground. 18 m is what halls of that span usually have, not a measurement
+26.026927,50.499857,18,"Exhibition World Bahrain, hall"
+26.025143,50.499208,18,"Exhibition World Bahrain, hall"
+26.026609,50.501331,18,"Exhibition World Bahrain, hall"
+26.026153,50.500270,18,"Exhibition World Bahrain, hall"
+26.025099,50.500873,18,"Exhibition World Bahrain, hall"
+26.026755,50.497617,18,"Exhibition World Bahrain, hall"
+26.026724,50.498640,18,"Exhibition World Bahrain, hall"
+26.025964,50.498011,18,"Exhibition World Bahrain, hall"
+26.025278,50.496142,18,"Exhibition World Bahrain, hall"
+26.025202,50.497510,18,"Exhibition World Bahrain, hall"
+# Large buildings on the islands without any measurement: judged from what they are
+26.290075,50.659758,28,"Art Rotana Hotel"
+26.288196,50.662594,13,"The Lagoon, west"
+26.287953,50.664347,13,"The Lagoon, east"
+26.284469,50.664456,20,"Amwaj Gateway"
+26.270335,50.671546,16,"Mall of Dilmunia"

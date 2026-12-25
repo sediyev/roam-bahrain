@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Downloads the shops of the full-detail zones from the places of Overture Maps and saves the ones worth a sign, with cleaned
+"""Downloads the shops of the full-detail areas from the places of Overture Maps and saves the ones worth a sign, with cleaned
 names, in tools/data/bahrain/places.parquet.
 
     pip install pyarrow numpy shapely
@@ -92,6 +92,21 @@ ELSEWHERE = {'manama': r'marassi|muharraq|galleria|المحرق', 'marassi': r'g
 ELSEWHERE = {zone: re.compile(words + r'|moda mall|avenues|city cent|seef|marina mall|saar|riffa|hidd|isa town|sitra|juffair|adliya|world trade|dana mall|'
                               r'hamad town|budaiya|sanabis|jidhafs|tubli|الرفاع|السيف|الجفير|العدلية|سترة|مودا|مارينا|المركز التجاري العالمي', re.I)
              for zone, words in ELSEWHERE.items()}
+# For the other areas the same from the names of the places in Bahrain: whatever is not one of the area's own
+TOWNS = {'manama': 'manama|المنامة', 'hoora': 'hoora|الحورة', 'gudaibiya': '[gq]udaibi|القضيبية', 'seef': r'seef(?! mall)|السيف', 'sanabis': 'sanabis|السنابس', 'karbabad': 'karbabad|كرباباد',
+         'daih': r'\bdaih|الديه', 'burhama': 'burhama|البرهامة', 'jidhafs': 'jid ?haf|جد ?حفص', 'bilad': 'bilad|البلاد القديم', 'khamis': 'khamis|الخميس', 'salmabad': 'salmabad|سلماباد',
+         'salmaniya': 'salmani|السلمانية', 'zinj': 'zinj|الزنج', 'segaya': 'seq?aya|suqay|السقية', 'tubli': 'tubli|توبلي', 'adliya': 'adliya|العدلية', 'mahooz': 'maho+z|الماحوز',
+         'hassam': 'hassam|أم الحصم|ام الحصم', 'juffair': 'juffair|الجفير', 'ghuraifa': 'ghur[ae]i|الغريفة', 'salman': 'mina salman|ميناء سلمان', 'muharraq': 'muharraq|المحرق',
+         'busaiteen': 'busait|بسيتين', 'dair': r'al ?dair|الدير', 'samaheej': 'samahee?j|سماهيج', 'galali': 'galali|قلالي', 'arad': r'\barad|عراد', 'hidd': r'\bhidd|الحد\b', 'amwaj': 'amwaj|أمواج|امواج',
+         'dilmunia': 'dilmunia|دلمونيا', 'marassi': 'marassi|مراسي|diyar|ديار المحرق', 'riffa': 'riff?a|الرفاع', 'hajiyat': 'hajiyat|الحجيات', 'sakhir': 'sakhir|zallaq|الصخير|الزلاق',
+         'jasra': 'jasra|الجسرة|janabiya|الجنبية|hamala|الهملة', 'elsewhere': r"saar\b|سار\b|isa town|مدينة عيسى|sitra|سترة|hamad town|مدينة حمد|budaiya|البديع|a'?ali\b|عالي|barbar|باربار|sanad\b|سند|awali|عوالي|askar|عسكر|"
+                      r'durrat|درة البحرين|ma.?ameer|المعامير|malkiya|المالكية|saudi|khobar|الخبر|dammam|الدمام|qatar|kuwait city|dubai'}
+OWN = {'seef': 'seef sanabis karbabad daih burhama manama', 'jidhafs': 'jidhafs burhama daih sanabis bilad khamis salmabad manama', 'salmaniya': 'salmaniya zinj segaya bilad burhama tubli manama',
+       'adliya': 'adliya gudaibiya mahooz hassam juffair ghuraifa salman segaya manama', 'juffair': 'juffair salman manama', 'busaiteen': 'busaiteen muharraq', 'dair': 'dair samaheej muharraq',
+       'galali': 'samaheej galali dair muharraq', 'airport': 'muharraq busaiteen galali samaheej dair', 'muharraq': 'muharraq', 'arad': 'arad muharraq', 'hidd': 'hidd arad muharraq',
+       'amwaj': 'amwaj dilmunia galali muharraq', 'riffa': 'riffa hajiyat', 'circuit': 'sakhir', 'treeoflife': 'sakhir', 'causeway': 'jasra'}
+MALLS = r'|\bmall|مول\b|مجمع|city cent|avenues|galleria|gallería|world trade|المركز التجاري العالمي|souq al bara'
+ELSEWHERE |= {zone: re.compile('|'.join(words for town, words in TOWNS.items() if town not in own.split()) + MALLS, re.I) for zone, own in OWN.items()}
 # Read one by one: people, wrong places, jokes that do not travel, names that say nothing, brands that are only in malls
 # The people among them are listed by their record only
 PEOPLE = set('''
@@ -111,6 +126,23 @@ d9ea0977-3424-4b6b-8bd7-a07111188184
 e5224c6a-4cc3-49ea-8d88-4b84b78cfa9f
 6b4ac6e3-31bf-4065-b4f0-12f366fb33ba
 f01147dc-6039-4287-80ee-e4e349560991
+8b772c1e-4967-4dbf-b082-7cf6a31a7b4b
+db666d6d-dc28-49ac-aa6a-3e1042009816
+aeda2d75-5ab9-449a-a30b-055f78ff663c
+f148ac4c-c3c8-478a-9b7e-31579939d462
+a66ba172-ac30-4036-979d-38add5da39b2
+389a438a-ecd1-4f00-8b4c-36b90b1ac373
+20d78d04-1454-40a3-a5c0-97b27827e2aa
+c2dafe8f-f7ea-4287-8c09-1c91e387a543
+7bf9088f-832a-4a75-bce4-f598d12a66ab
+3c57a893-4aa4-45ea-9a8d-dde5a1a89b49
+0975b7b0-639d-40b8-a036-f0b6578a72bd
+55b25378-b943-4634-9af4-b8a98d166509
+a6919c95-5abd-4ab1-868a-9c7091535ff1
+645af3cb-58b5-4d32-973b-f0357a198e5c
+2ba1569c-4f2b-4f7c-ab24-3d6991466717
+581895b9-8d64-4c98-be1d-74c94983f6b7
+db847dc0-dbcc-4ae4-912f-c1800a7f0054
 '''.split())
 DOUBTFUL = dict(line.lower().split(': ') for line in '''
 HOORA: a place, not a shop
@@ -196,9 +228,209 @@ New Balance: mall
 Caribou Coffee: mall
 IHOP: mall
 '''.strip().split('\n'))
+# Likewise in the areas that came after the first two, for those only
+MORE_DOUBTFUL = dict(line.lower().split(': ') for line in '''
+AX Armani Exchange: mall
+Al Adliya: place
+Al Muharraq: place
+AlRiffa: place
+Galali: place
+Juffair: place
+Muharraq: place
+Seef: place
+Riffa: place
+Hidd: place
+Arad: place
+Amwaj: place
+Zinj: place
+Al Riffa: place
+Kalaam Headquarters: office
+C45 Artisan Brewery: taste
+CaféCAFÉ: says nothing
+Caf Cafe: misspelt
+Cine Cafe: mall
+Copper Chimny: misspelt
+K A S B A H: ornament
+Twist Seefmall: handle
+SunCity Ventures: office
+Take Away: says nothing
+Overlook Cafe The Ritz: hotel
+Portuguese Fort Seashore: place
+Pool Side: hotel pool
+Rooftop Pool Elite Tower: hotel pool
+Beach Rose Tower: building
+Elite Tower: building
+Hani Royal: building
+One & Only Resort: elsewhere
+Elie & Jean Hair Salon Ritz: hotel
+Bella Brazil Salon: twice
+Toni and Guy: twice
+Cake Boutique: wrong trade
+Columbia: mall
+Calvin Klein: mall
+Calvin Klein Underwear: mall
+Ferragamo: mall
+MAC Cosmetics: mall
+Krispy Kreme: mall
+Home Centre BCC: mall
+Zara Home: mall
+Bershka: mall
+Cole Haan: mall
+DKNY: mall
+GUESS: mall
+Intimissimi: mall
+Michael Kors: mall
+Montblanc: mall
+Next: mall
+Oysho: mall
+Ralph Lauren: mall
+Skechers: mall
+Stradivarius: mall
+TORY BURCH: mall
+Timberland: mall
+Diesel: mall
+Boss Menswear Store: mall
+Adidas: mall
+Stc Shamal: office
+Fitness4nutrition: handle
+Streat Food Truck: event
+ستي سنتر: place
+ساحل كرباباد: place
+Mono: says nothing
+المقشع: place
+Ashley Al Musalla 15: twice
+Souq Jidhafs: place
+Salmaniya Traffic Lights: place
+Zinj Traffic Light: place
+Bella Vesta Tower: building
+ZoomBH: handle
+Decorating Memories: event
+Nbb Salmania: misspelt
+Emannnoor Salon: misspelt
+Sunface Beauty Center At: cut off
+3lines: misspelt
+OOTB: says nothing
+Alhayki Factories: office
+11 Make A Wish: says nothing
+Escobar: taste
+EqualRomanov: handle
+Jofair: misspelt
+Level 5: says nothing
+The Music Hall: nightlife
+Trios: nightlife
+BOSSA NOVA: nightlife
+Upstairs Downstairs: nightlife
+California The Rabbit Hole: says nothing
+Koreans Strip: taste
+Soho Homes: office
+Matam alAdlya: misspelt
+Mataam Al Abraj: misspelt
+Florence & Dar Zowayed: event
+Heydox Communications: office
+Carpisa Middle East: office
+Pink Diamond Salon Adliya: wrong trade
+Pink Diamond Salon: wrong trade
+The Jewel Hotel: wrong trade
+Al Hamra: says nothing
+Burj Omran: building
+Design: says nothing
+Hotel: says nothing
+Moon Plaza: twice
+Serene Landmark: building
+Um Alhasam Flats: building
+Ritz Carlton: elsewhere
+Crowne Plaza: elsewhere
+Hotel Tropicana: twice
+OYO 118 Revira Hotel: misspelt
+حفلة محمد عبدة و انغام: event
+Al Manzil Suite 2: twice
+Salondio: says nothing
+Hair Salon: says nothing
+Vigor Submission Sport: sports
+Kottakkal Arya Vaidya Sala: medical
+Alpha Health Care: medical
+Bahrain Call Center: office
+Fancy Car Baharin: misspelt
+Navy Exchange: military
+Navy Gateway Inn & Suites: military
+The NEX NSA: military
+Freedom: says nothing
+American Alley: place
+Juffair Block: place
+21 Grains Food: twice
+Best At: cut off
+Al Misrea Tower: building
+Al-Sahab Tower: building
+Amber Tower: building
+Arwa Plaza: building
+Asian Tower: building
+Aspire Tower: building
+Classic Tower: building
+Eifel Towers: building
+Euro Plaza Juffair: building
+Euro Plaza: building
+Frsan Plaza: building
+Marina Tower Juffair: building
+Marina Tower: building
+Naseem Plaza: building
+Park Plaza: building
+Suha Plaza 2: building
+Swan Towers: building
+Symphony Tower: building
+Tangier Tower: building
+Sea Diamond Plaza: building
+President Heights: building
+President Waves: building
+Sky: building
+G.W Marriot Hotel: misspelt
+Msh3n Palace Hotel: handle
+Larosa Hotel: twice
+Hotel Elite Crystal: twice
+The K Hotel Pool: hotel pool
+Palmyard: twice
+Gold Label Burgers: wrong trade
+Cafè Barbera: wrong trade
+Zaks &Son'S Men'S Salon: misspelt
+Villa5 Cafe Juffir: misspelt
+Faith FanTack Beauty Salon: misspelt
+Juice.salad: handle
+Themainburger: handle
+Mudstonecafe: handle
+Cinecafe: handle
+مطعم ليالي فلسطين: politics
+Passport Control: place
+Kings Msabe7: handle
+Boots: mall
+Al Mearaj Plaza: building
+Garmin: elsewhere
+ShabahMobiles: handle
+House 4 Bizt: handle
+Raazji: says nothing
+Alasayel Kitchens: wrong trade
+Aradco Complex: building
+Green House Paniqui: elsewhere
+Hidd Power Plant: place
+Asry Beach Resort: place
+Copy CIty: misspelt
+Amwaj Lagoon Park: place
+Dilmunia Island: place
+Areesh Promotion: office
+Ya Hala Amwaj BAH: handle
+Hajiat: place
+GET: says nothing
+Travelling To: cut off
+الرفاع: place
+Red Hat Caf: cut off
+Riffa Lulu Market: twice
+BIC MERCHANDISE TENT: event
+NAC: says nothing
+Fees Gate: place
+Gulf Veterinary Centre: medical
+'''.strip().split('\n'))
 
 LEGAL = re.compile(r'[\s,.\-]*(?<!& )(?<!\band )\b(w\.?\s?l\.?\s?l\.?|wii|b\.?\s?s\.?\s?c\.?|s\.?\s?p\.?\s?c\.?|b\.?\s?p\.?\s?c\.?|ltd|llc|l\.l\.c|est\.?|co\.?|company|corporation|inc|group)(?=$|[\s,.\-()&])\.?', re.I)
 BRANCH = re.compile(r'[\s,\-–]+(kingdom of bahrain|bahrain|bh|manama|gudaibiya|gudaibia|qudaibiya|hoora|al hoora|souq|manama souq|main branch|branch|exhibition road|official|al ?seef|reef island)\s*$', re.I)
+TOWN = re.compile(r'(?<=\w\w\w)[\s,\-–]+(al[ -])?(adliya|juffair|muharraq|east riffa|riffa|hidd|galali|arad|amwaj|zinj|salmaniya|jidhafs|busaiteen|diyar al-muharraq)\s*$', re.I)
 BRANCH_ARABIC = re.compile(r'\s+(فرع\s.*|البحرين|المنامة|شارع المعارض)$')
 ARABIC, LATIN = 'ARABIC', 'LATIN'
 
@@ -280,6 +512,8 @@ def choose(rows, zone):
         if (r['taxonomy'] or {}).get('primary', '').endswith('restaurant') if r['taxonomy'] else False:
             kind = 'food'
         arabic, english = tidy(common.get('ar') or name, ARABIC), tidy(common.get('en') or name, LATIN)
+        if zone in OWN and TOWN.sub('', english).lower() not in ('new', 'al', 'the', 'best western'):
+            english = TOWN.sub('', english)
         trade = next((k for k, words in TRADES if words.search(name)), None)
         reason = (
             'licence' if any(s['license'] not in LICENCES for s in r['sources']) else
@@ -289,7 +523,7 @@ def choose(rows, zone):
             'unfit' if UNFIT.search(name) else
             'mall or elsewhere' if ELSEWHERE[zone].search(name + ' ' + address) else
             'person' if r['id'] in PEOPLE else
-            'doubtful' if (english or arabic).lower() in DOUBTFUL else None)
+            'doubtful' if (english or arabic).lower() in (DOUBTFUL | MORE_DOUBTFUL if zone in OWN else DOUBTFUL) else None)
         if not reason:
             arabic = arabic if looks_like_a_name(arabic, False) else ''
             english = english if looks_like_a_name(english, True) else ''

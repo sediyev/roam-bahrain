@@ -243,19 +243,61 @@
   <!-- Teleport Destinations (native popover: light-dismiss & Esc) -->
   <div id="teleport-popover" class="popover" popover data-side="below" data-anchor="hud-toolbar" aria-label="Teleport the active player">
     <div class="sheet-head touch-only"><h2>Teleport to</h2><button class="sheet-close" type="button" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></div>
-    <div class="pop-title">Teleport to</div>
+    <div class="pop-title">Sights</div>
     <button id="tp-bab" class="pop-item tp-btn" data-teleport="bab" type="button"><span class="pop-name">Bab Al Bahrain</span><span class="pop-sub">Government Avenue · Manama Souq</span></button>
     <button id="tp-bwtc" class="pop-item tp-btn" data-teleport="bwtc" type="button"><span class="pop-name">World Trade Center</span><span class="pop-sub">Isa Al Kabeer Avenue</span></button>
     <button id="tp-harbour" class="pop-item tp-btn" data-teleport="harbour" type="button"><span class="pop-name">Financial Harbour</span><span class="pop-sub">King Faisal Highway</span></button>
     <button id="tp-bahrainbay" class="pop-item tp-btn" data-teleport="bahrainbay" type="button"><span class="pop-name">Bahrain Bay</span><span class="pop-sub">Road 4611</span></button>
-    <button id="tp-avenues" class="pop-item tp-btn" data-teleport="avenues" type="button"><span class="pop-name">The Avenues</span><span class="pop-sub">King Faisal Highway</span></button>
     <button id="tp-museum" class="pop-item tp-btn" data-teleport="museum" type="button"><span class="pop-name">National Museum</span><span class="pop-sub">Al Fatih Highway</span></button>
+    <button id="tp-fateh" class="pop-item tp-btn" data-teleport="fateh" type="button"><span class="pop-name">Al Fateh Mosque</span><span class="pop-sub">Al Fatih Highway</span></button>
+    <button id="tp-fort" class="pop-item tp-btn" data-teleport="fort" type="button"><span class="pop-name">Bahrain Fort</span><span class="pop-sub">Karbabad</span></button>
+    <button id="tp-isahouse" class="pop-item tp-btn" data-teleport="isahouse" type="button"><span class="pop-name">Shaikh Isa House</span><span class="pop-sub">Old Muharraq</span></button>
+    <button id="tp-aradfort" class="pop-item tp-btn" data-teleport="aradfort" type="button"><span class="pop-name">Arad Fort</span><span class="pop-sub">Road 4213</span></button>
+    <button id="tp-riffafort" class="pop-item tp-btn" data-teleport="riffafort" type="button"><span class="pop-name">Riffa Fort</span><span class="pop-sub">Hunainiyah Valley</span></button>
+    <button id="tp-racetrack" class="pop-item tp-btn" data-teleport="racetrack" type="button"><span class="pop-name">The race track</span><span class="pop-sub">pole position</span></button>
+    <button id="tp-tree" class="pop-item tp-btn" data-teleport="tree" type="button"><span class="pop-name">Tree of Life</span><span class="pop-sub">the desert</span></button>
+    <button id="tp-bridge" class="pop-item tp-btn" data-teleport="bridge" type="button"><span class="pop-name">Causeway bridge</span><span class="pop-sub">King Fahad Causeway</span></button>
+    <button id="tp-galleria" class="pop-item tp-btn" data-teleport="galleria" type="button"><span class="pop-name">Marassi Galleria</span><span class="pop-sub">Diyar Al Muharraq</span></button>
+    <button id="tp-marassibeach" class="pop-item tp-btn" data-teleport="marassibeach" type="button"><span class="pop-name">Marassi Beach</span><span class="pop-sub">Diyar Al Muharraq</span></button>
+    <div class="pop-title">Manama</div>
+    <button id="tp-avenues" class="pop-item tp-btn" data-teleport="avenues" type="button"><span class="pop-name">The Avenues</span><span class="pop-sub">King Faisal Highway</span></button>
     <button id="tp-souq" class="pop-item tp-btn" data-teleport="souq" type="button"><span class="pop-name">Gold Souq</span><span class="pop-sub">Gold City · Manama Souq</span></button>
     <button id="tp-diplomatic" class="pop-item tp-btn" data-teleport="diplomatic" type="button"><span class="pop-name">Diplomatic Area</span><span class="pop-sub">Road 1706</span></button>
     <button id="tp-reef" class="pop-item tp-btn" data-teleport="reef" type="button"><span class="pop-name">Reef Island</span><span class="pop-sub">Road 4652</span></button>
     <button id="tp-corniche" class="pop-item tp-btn" data-teleport="corniche" type="button"><span class="pop-name">Corniche</span><span class="pop-sub">Al Fatih Highway</span></button>
-    <button id="tp-galleria" class="pop-item tp-btn" data-teleport="galleria" type="button"><span class="pop-name">Marassi Galleria</span><span class="pop-sub">Diyar Al Muharraq</span></button>
-    <button id="tp-marassibeach" class="pop-item tp-btn" data-teleport="marassibeach" type="button"><span class="pop-name">Marassi Beach</span><span class="pop-sub">Diyar Al Muharraq</span></button>
+    <button id="tp-seef" class="pop-item tp-btn" data-teleport="seef" type="button"><span class="pop-name">Seef Mall</span><span class="pop-sub">King Mohammed VI Avenue</span></button>
+    <button id="tp-citycentre" class="pop-item tp-btn" data-teleport="citycentre" type="button"><span class="pop-name">City Centre</span><span class="pop-sub">Seef</span></button>
+    <button id="tp-seefdistrict" class="pop-item tp-btn" data-teleport="seefdistrict" type="button"><span class="pop-name">Seef towers</span><span class="pop-sub">King Mohammed VI Avenue</span></button>
+    <button id="tp-khamis" class="pop-item tp-btn" data-teleport="khamis" type="button"><span class="pop-name">Khamis Mosque</span><span class="pop-sub">Shaikh Salman Highway</span></button>
+    <button id="tp-jidhafs" class="pop-item tp-btn" data-teleport="jidhafs" type="button"><span class="pop-name">Jidhafs</span><span class="pop-sub">Budaiya Highway</span></button>
+    <button id="tp-hospital" class="pop-item tp-btn" data-teleport="hospital" type="button"><span class="pop-name">Salmaniya Hospital</span><span class="pop-sub">Road 2913</span></button>
+    <button id="tp-zinj" class="pop-item tp-btn" data-teleport="zinj" type="button"><span class="pop-name">Zinj</span><span class="pop-sub">Oman Avenue</span></button>
+    <button id="tp-adliya" class="pop-item tp-btn" data-teleport="adliya" type="button"><span class="pop-name">Adliya</span><span class="pop-sub">Shaikh Isa Avenue</span></button>
+    <button id="tp-gudaibiyapalace" class="pop-item tp-btn" data-teleport="gudaibiyapalace" type="button"><span class="pop-name">Gudaibiya Palace</span><span class="pop-sub">Bani Otbah Avenue</span></button>
+    <button id="tp-juffair" class="pop-item tp-btn" data-teleport="juffair" type="button"><span class="pop-name">Juffair</span><span class="pop-sub">Avenue 22</span></button>
+    <button id="tp-juffairmall" class="pop-item tp-btn" data-teleport="juffairmall" type="button"><span class="pop-name">Juffair Mall</span><span class="pop-sub">Road 2421</span></button>
+    <div class="pop-title">Muharraq and its islands</div>
+    <button id="tp-muharraq" class="pop-item tp-btn" data-teleport="muharraq" type="button"><span class="pop-name">Old Muharraq</span><span class="pop-sub">Shaikh Isa Avenue</span></button>
+    <button id="tp-airport" class="pop-item tp-btn" data-teleport="airport" type="button"><span class="pop-name">Airport</span><span class="pop-sub">Road 2403</span></button>
+    <button id="tp-bumaher" class="pop-item tp-btn" data-teleport="bumaher" type="button"><span class="pop-name">Bu Maher Fort</span><span class="pop-sub">Halat Bu Maher</span></button>
+    <button id="tp-busaiteen" class="pop-item tp-btn" data-teleport="busaiteen" type="button"><span class="pop-name">Busaiteen</span><span class="pop-sub">Ghous Highway</span></button>
+    <button id="tp-kinghamad" class="pop-item tp-btn" data-teleport="kinghamad" type="button"><span class="pop-name">King Hamad Hospital</span><span class="pop-sub">Shaikh Isa Bin Salman Causeway</span></button>
+    <button id="tp-dair" class="pop-item tp-btn" data-teleport="dair" type="button"><span class="pop-name">Dair</span><span class="pop-sub">Rayya Highway</span></button>
+    <button id="tp-samaheej" class="pop-item tp-btn" data-teleport="samaheej" type="button"><span class="pop-name">Samaheej</span><span class="pop-sub">Road 3662</span></button>
+    <button id="tp-galali" class="pop-item tp-btn" data-teleport="galali" type="button"><span class="pop-name">Galali</span><span class="pop-sub">Avenue 58</span></button>
+    <button id="tp-arad" class="pop-item tp-btn" data-teleport="arad" type="button"><span class="pop-name">Arad</span><span class="pop-sub">Shaikh Ebrahim Bin Mohammed Avenue</span></button>
+    <button id="tp-hidd" class="pop-item tp-btn" data-teleport="hidd" type="button"><span class="pop-name">Hidd</span><span class="pop-sub">Ibn Almukarab Avenue</span></button>
+    <button id="tp-easthidd" class="pop-item tp-btn" data-teleport="easthidd" type="button"><span class="pop-name">East Hidd</span><span class="pop-sub">new town</span></button>
+    <button id="tp-hiddcauseway" class="pop-item tp-btn" data-teleport="hiddcauseway" type="button"><span class="pop-name">Hidd Causeway</span><span class="pop-sub">Shaikh Khalifa Bin Salman Causeway</span></button>
+    <button id="tp-amwaj" class="pop-item tp-btn" data-teleport="amwaj" type="button"><span class="pop-name">Amwaj Islands</span><span class="pop-sub">The Lagoon</span></button>
+    <button id="tp-dilmunia" class="pop-item tp-btn" data-teleport="dilmunia" type="button"><span class="pop-name">Dilmunia</span><span class="pop-sub">Mall of Dilmunia</span></button>
+    <div class="pop-title">South and west</div>
+    <button id="tp-riffa" class="pop-item tp-btn" data-teleport="riffa" type="button"><span class="pop-name">East Riffa</span><span class="pop-sub">Riffa Avenue</span></button>
+    <button id="tp-bic" class="pop-item tp-btn" data-teleport="bic" type="button"><span class="pop-name">Int’l Circuit</span><span class="pop-sub">Sakhir</span></button>
+    <button id="tp-exhibition" class="pop-item tp-btn" data-teleport="exhibition" type="button"><span class="pop-name">Exhibition World</span><span class="pop-sub">Sakhir</span></button>
+    <button id="tp-treegate" class="pop-item tp-btn" data-teleport="treegate" type="button"><span class="pop-name">Tree of Life, on foot</span><span class="pop-sub">inside the gate</span></button>
+    <button id="tp-causeway" class="pop-item tp-btn" data-teleport="causeway" type="button"><span class="pop-name">King Fahd Causeway</span><span class="pop-sub">the border island</span></button>
+    <button id="tp-jasra" class="pop-item tp-btn" data-teleport="jasra" type="button"><span class="pop-name">Al Jasra</span><span class="pop-sub">the coast at the causeway</span></button>
   </div>
 
   <!-- Bottom-Left: Street-Name Signs & Live GPS Radar Minimap -->

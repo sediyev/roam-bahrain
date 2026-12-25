@@ -167,7 +167,7 @@ function smallCity() {
   const GROUND = [{ outer, holes: [lagoon, rect(149, 150.5, 105, 106)] }]; // the second hole: a slip in the roadway
   return {
     SIDEWALK_HEIGHT: 0.22, WATER_LEVEL: -2.2, nearestZone: zones.nearest, onZoneBorder: zones.onBorder, beachAt: () => null,
-    LAND: [{ outer: west, holes: [lagoon] }, { outer: island, holes: [] }], DECKS: [{ outer: deck, holes: [] }], GROUND, BLOCKS, GROUNDS,
+    LAND: [{ outer: west, holes: [lagoon] }, { outer: island, holes: [] }], DECKS: [{ outer: deck, holes: [] }], GROUND, DRAWN: GROUND, BLOCKS, GROUNDS,
     onGround: (x, z, margin = 0) => pointInPolygon(outer, x, z) && !pointInPolygon(lagoon, x, z) ||
       margin < 0 && outer.some((p, i) => distToSegment(x, z, p.x, p.z, outer[(i + 1) % outer.length].x, outer[(i + 1) % outer.length].z) <= -margin),
     blockAt: (x, z) => BLOCKS.find((b) => pointInPolygon(b.poly, x, z)) ?? null,

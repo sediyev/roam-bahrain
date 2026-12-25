@@ -2,34 +2,60 @@ import * as THREE from 'three/webgpu';
 
 // Chase, action, cockpit, fixed-location and aerial cameras, with mouse/touch orbit and zoom.
 
-// The camera menu lists these in this order, and the first six have the keys 5 to 0 (js/main.js). The scenic views stand
-// at `from` and look at `look`, drifting `sway` metres (x, z) either way at `pace` radians a second.
+// The camera menu lists these in this order, the scenic views only in their `area`, and the first six there have the keys 5
+// to 0 (js/main.js). The scenic views stand at `from` and look at `look`, drifting `sway` metres (x, z) either way at
+// `pace` radians a second.
 const CAMERA_PRESETS = [
   { id: 'chase',      name: '3rd-Person Chase',       category: 'follow', fov: 56 },
   { id: 'action',     name: 'Low-Angle Action',       category: 'follow', fov: 60 },
   { id: 'pov',        name: 'First-Person / Cockpit', category: 'follow', fov: 68 },
   // On the green in front of the gate
-  { id: 'bab',        name: 'Bab Al Bahrain',         category: 'scenic', fov: 50,
+  { id: 'bab',        name: 'Bab Al Bahrain',         category: 'scenic', area: 'manama', fov: 50,
     from: [-24, 3.2, -52], look: [4, 5.5, -2], sway: [1.5, 0], pace: 0.25 },
   // From the north-west, across the King Faisal Highway
-  { id: 'worldTrade', name: 'World Trade Center',     category: 'scenic', fov: 58,
+  { id: 'worldTrade', name: 'World Trade Center',     category: 'scenic', area: 'manama', fov: 58,
     from: [380, 14, -840], look: [580, 108, -627], sway: [2.5, 2.5], pace: 0.22 },
   // Over the creek, towards the Four Seasons on its island
-  { id: 'bahrainBay', name: 'Bahrain Bay',            category: 'scenic', fov: 50,
+  { id: 'bahrainBay', name: 'Bahrain Bay',            category: 'scenic', area: 'manama', fov: 50,
     from: [330, 18, -1130], look: [618, 112, -1459], sway: [6, 5], pace: 0.18 },
   // From the shore opposite: the hotel's gate over its island
-  { id: 'fourSeasons', name: 'Four Seasons',          category: 'scenic', fov: 54,
+  { id: 'fourSeasons', name: 'Four Seasons',          category: 'scenic', area: 'manama', fov: 54,
     from: [735, 6, -1185], look: [620, 88, -1459], sway: [5, 3], pace: 0.18 },
   // Low over the lagoon: the shell above the thin roof, the museum's blocks on the left
-  { id: 'theatre',    name: 'National Theatre',       category: 'scenic', fov: 34,
+  { id: 'theatre',    name: 'National Theatre',       category: 'scenic', area: 'manama', fov: 34,
     from: [2560, 10, -1000], look: [2310, 12, -930], sway: [6, -2], pace: 0.18 },
-  { id: 'museum',     name: 'National Museum',        category: 'scenic', fov: 42,
+  { id: 'museum',     name: 'National Museum',        category: 'scenic', area: 'manama', fov: 42,
     from: [2432, 7, -868], look: [2290, 5, -782], sway: [4, 8], pace: 0.18 },
   // Over the sea by Reef Island: the Financial Harbour on the right, the World Trade Center ahead, the bay on the left
-  { id: 'skyline',    name: 'Skyline from the Sea',   category: 'scenic', fov: 46,
+  { id: 'skyline',    name: 'Skyline from the Sea',   category: 'scenic', area: 'manama', fov: 46,
     from: [-620, 14, -1180], look: [100, 100, -740], sway: [18, -29], pace: 0.12 },
+  { id: 'fort', name: 'Bahrain Fort', category: 'scenic', area: 'seef', fov: 50,
+    from: [-5420, 20, 138], look: [-5525, 8, 70], sway: [3, -4], pace: 0.16 },
+  { id: 'fateh', name: 'Al Fateh Grand Mosque', category: 'scenic', area: 'adliya', fov: 52,
+    from: [2392, 8, 1592], look: [2272, 25, 1664], sway: [2.5, 1.5], pace: 0.2 },
+  { id: 'isaHouse', name: 'Shaikh Isa House', category: 'scenic', area: 'muharraq', fov: 55,
+    from: [3752, 3.2, -2168], look: [3722, 7, -2197], sway: [1.2, 0.4], pace: 0.2 },
+  { id: 'aradFort', name: 'Arad Fort', category: 'scenic', area: 'arad', fov: 55,
+    from: [5108, 4, -1998], look: [5152, 4, -2042], sway: [1, 1], pace: 0.2 },
+  { id: 'airport', name: 'Airport', category: 'scenic', area: 'airport', fov: 54,
+    from: [5503, 24, -3306], look: [5449, 14, -3464], sway: [4, 3], pace: 0.16 },
+  { id: 'riffaFort', name: 'Riffa Fort', category: 'scenic', area: 'riffa', fov: 52,
+    from: [-1198, 3.4, 12906], look: [-1262, 5, 12880], sway: [1, 2], pace: 0.2 },
+  { id: 'circuit', name: 'Circuit from above', category: 'scenic', area: 'circuit', fov: 58,
+    from: [-6760, 230, 22700], look: [-6330, 0, 22250], sway: [14, 10], pace: 0.12 },
+  { id: 'sakhirTower', name: 'Sakhir Tower', category: 'scenic', area: 'circuit', fov: 56,
+    from: [-6366, 9, 22088], look: [-6401, 20, 21996], sway: [2, 1], pace: 0.2 },
+  { id: 'treeOfLife', name: 'Tree of Life', category: 'scenic', area: 'treeoflife', fov: 60,
+    from: [722, 5.4, 26593], look: [738, 7.6, 26577], sway: [1.2, 1], pace: 0.2 },
+  { id: 'causeway', name: 'Causeway', category: 'scenic', area: 'causeway', fov: 60,
+    from: [-22450, 3, 5850], look: [-22560, 2, 5790], sway: [3, 1], pace: 0.18 },
+  { id: 'island', name: 'Border island', category: 'scenic', area: 'causeway', fov: 58,
+    from: [-24250, 60, 5850], look: [-24700, 18, 5540], sway: [10, 6], pace: 0.14 },
   { id: 'drone',      name: 'Auto-Director Aerial',   category: 'scenic', fov: 50 }
 ];
+
+/** The cameras there are in an area (its id) */
+const camerasIn = (area) => CAMERA_PRESETS.filter((preset) => !preset.area || preset.area === area);
 
 // Degrees the chase & action cameras widen their field of view by per m/s, and at most (reached at 40 m/s, a little
 // over the taxi's top speed)
@@ -377,4 +403,4 @@ class CameraSystem {
   }
 }
 
-export { CAMERA_PRESETS, CameraSystem };
+export { CAMERA_PRESETS, CameraSystem, camerasIn };

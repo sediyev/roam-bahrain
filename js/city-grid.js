@@ -9,7 +9,7 @@ import {
   WATER_LEVEL,
   LAND,
   DECKS,
-  GROUND,
+  DRAWN,
   BLOCKS,
   GROUNDS,
   beachAt,
@@ -260,7 +260,7 @@ let decks = [];
 let piers = [];
 perArea(() => ({
   // Holes of a square metre or two are slips between the outlines of a bridge and the land, in the middle of the road
-  ground: GROUND.map((p) => ({ outer: p.outer, holes: p.holes.filter((h) => Math.abs(polygonArea(h)) > 5) })),
+  ground: DRAWN.map((p) => ({ outer: p.outer, holes: p.holes.filter((h) => Math.abs(polygonArea(h)) > 5) })),
   lands: LAND.map(withBounds),
   decks: DECKS.map(withBounds),
   // A pier too small to be part of GROUND would hang in the air (nobody can get to it either)
