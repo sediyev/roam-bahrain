@@ -4,7 +4,7 @@
 const middle = (list, share = 0.5) => (list.length ? [...list].sort((a, b) => a - b)[Math.min(list.length - 1, Math.floor(list.length * share))] : NaN);
 const ms = (v) => (Number.isFinite(v) ? v.toFixed(1) : '-');
 
-function createReadout({ quality, renderer, renderPath, brokeDown, adapter, scene }) {
+function createReadout({ quality, renderer, renderPath, brokeDown, adapter, scene, thrift, initTimings }) {
   const box = document.createElement('pre');
   box.id = 'debug-readout';
   document.body.append(box);
@@ -17,6 +17,11 @@ function createReadout({ quality, renderer, renderPath, brokeDown, adapter, scen
     } catch { getSelection()?.selectAllChildren(box); } // to be copied by hand
   });
   const startedAt = performance.now();
+  // The parts of the start that took longest, and all of it
+  const longest = () => {
+    const parts = initTimings.map((part) => part.split(' ')).map(([name, time]) => [name, parseInt(time, 10) / 1000]);
+    return `${parts.reduce((sum, [, s]) => sum + s, 0).toFixed(1)} s, ${parts.sort((a, b) => b[1] - a[1]).slice(0, 4).map(([name, s]) => `${name} ${s.toFixed(1)}`).join(', ')}`;
+  };
   window.slop = { quality, renderer, renderPath, scene }; // for the console
 
   function show(now) {
@@ -34,7 +39,8 @@ function createReadout({ quality, renderer, renderPath, brokeDown, adapter, scen
       `${device.kind}${device.weak ? ' (weak)' : ''}, ${chip.vendor || '?'} ${chip.architecture || ''}, ${navigator.hardwareConcurrency || '?'} cores`
         + `${navigator.deviceMemory ? `, ${navigator.deviceMemory} GB` : ''}`,
       `after ${Math.round((now - startedAt) / 1000)} s: ${stats.verdict}${quality.why ? ` (${quality.why})` : ''}, waits ${Math.round(upWait / 1000)} s`
-        + `${brokeDown ? `; last visit broke off while ${brokeDown}` : ''}`
+        + `${brokeDown ? `; last visit broke off while ${brokeDown}` : ''}`,
+      `start (thrift ${thrift.level}): ${longest()}`
     ].join('\n');
     box.textContent = text;
     intervals = [];

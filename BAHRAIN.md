@@ -116,8 +116,10 @@ the area.
 ## Phones and picture quality
 
 - **Quality** (`js/quality.js`): resolution and detail follow the measured frame time. The menu offers Auto, Fast and Sharp.
-- **Loading** (`js/thrift.js`): phones get simpler shaders, a few at a time. A phone that gives up starts again by itself, up to
-  twice, each time with less.
+- **Loading** (`js/thrift.js`): phones and tablets get simpler shaders, one at a time, and no shadows. With shadows an iPhone 17
+  gave up twice; without them it runs at 60 frames a second. They start with little detail and get more while the game runs
+  well. A phone that gives up all the same starts again by itself, twice at most. `?thrift=1` in the address tries it with
+  shadows.
 - **Problems** (`js/recovery.js`): if the graphics stop or WebGPU is missing, the game says so and offers a way on.
 - **Measuring:** add `?debug` to the address to see frame rate, memory and the chosen level. A tap copies them.
 
@@ -146,7 +148,8 @@ link for each. They are the best place to start.
 - **Traffic and people** are only in the area the player is in, and cars turn back at its border. Many lanes of Old Muharraq
   are too narrow for traffic; one can walk there.
 - **Marassi:** satellite images of October 2026 show the northern lagoon closed by a bank. The map has it open.
-- **Speed:** 119 frames a second on a Mac with an Apple chip and a 120 Hz screen. It has not been measured on real phones.
+- **Speed:** 119 frames a second on a Mac with an Apple chip and a 120 Hz screen, 60 on an iPhone 17. No other phone has been
+  measured.
 - **Use:** the heights of GlobalBuildingAtlas are listed as CC BY-NC 4.0, so this build of the map is for non-commercial use.
   `fetch-bahrain.py --no-atlas` does without them, less accurately.
 

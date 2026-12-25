@@ -1,14 +1,16 @@
 // What a device is spared while the city is built. main.js sets the level once, before anything is made, and it holds
 // until the page is loaded again; what changes while the game runs is quality.js's business.
 //
-// The first start is the hardest moment for a phone: its graphics driver has to translate every shader, and long ones
-// take it seconds and much memory. So from level 1 on, shaders leave out what a small screen hardly shows.
+// The start is the hardest moment for a phone: its graphics driver has to translate every shader, and long ones take it
+// seconds and much memory. So shaders leave out there what a small screen hardly shows, and phones and tablets do without
+// the sun's shadows: with them an iPhone 17 gave up twice, first at the first frame, then while playing; without them it
+// ran at 60 frames a second. The levels in between are there to be tried on a device: ?thrift=1 in the address.
 
 const LEVELS = {
   none: 0, // computers
-  light: 1, // phones and tablets: dark glass instead of seats and goods behind it, half-size shop lettering
-  simple: 2, // weak ones, or after a breakdown: besides, no smoothed edges and nothing small on roofs, walls and pavements
-  bare: 3 // after two: besides, no shadows
+  light: 1, // dark glass instead of seats and goods behind it, half-size shop lettering
+  simple: 2, // besides, no smoothed edges and nothing small on roofs, walls and pavements
+  bare: 3 // phones and tablets: besides, no shadows, neither the sun's nor those in corners (ambient occlusion)
 };
 
 const thrift = {
@@ -17,14 +19,15 @@ const thrift = {
   get smoothEdges() { return this.level < LEVELS.simple; },
   get smallThings() { return this.level < LEVELS.simple; },
   get shadows() { return this.level < LEVELS.bare; },
+  get occlusion() { return this.level < LEVELS.bare; },
   // Shader compilations under way at a time
   get compileAtOnce() { return [16, 4, 2, 1][this.level]; }
 };
 
-/** The level for a device (describeDevice() in quality.js) on which the city broke down `times` times of late. */
-function thriftFor(device, times = 0) {
-  if (device.kind === 'desktop') return LEVELS.none;
-  return Math.min(LEVELS.bare, LEVELS.light + (device.weak ? 1 : 0) + times);
+/** The level for a device (describeDevice() in quality.js), or the one `asked` for in the address */
+function thriftFor(device, asked = null) {
+  if (/^[0-3]$/.test(asked ?? '')) return Number(asked);
+  return device.kind === 'desktop' ? LEVELS.none : LEVELS.bare;
 }
 
 // The small things, by the names of their meshes: each has a shader of its own

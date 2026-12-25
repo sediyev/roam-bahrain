@@ -3,7 +3,7 @@
 // Anybody can send anything here, so all that gets into the log is what is known, short and on one line.
 
 const KINDS = ['stopped', 'restarted', 'vanished', 'unloaded'];
-const TEXTS = { cause: 300, where: 200, stage: 80, device: 20, gpu: 60, quality: 20, area: 30 };
+const TEXTS = { cause: 300, where: 200, start: 300, stage: 80, device: 20, gpu: 60, quality: 20, area: 30 };
 const NUMBERS = ['seconds', 'level', 'memory'];
 const LONGEST = 2000; // letters of a note
 const A_MINUTE = 30; // notes that one instance of this function writes down
