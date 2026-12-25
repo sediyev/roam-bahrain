@@ -167,7 +167,8 @@ function placeSignals(network) {
   for (const e of approaches) {
     const n = e.lanes.length;
     let at = null, side = 1; // (where the pole stands: 1 on the right)
-    for (const [where, most] of [[1, KERB_REACH], [-1, KERB_REACH], [1, 9], [-1, 9]]) {
+    // (at the widest junctions, without any island, the kerb is a long way off)
+    for (const [where, most] of [[1, KERB_REACH], [-1, KERB_REACH], [1, 9], [-1, 9], [1, 15], [-1, 15]]) {
       at ||= beside(e, e.len, e.lanes[(side = where) > 0 ? n - 1 : 0], side, most);
       if (at) break;
     }

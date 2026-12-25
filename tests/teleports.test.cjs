@@ -15,7 +15,9 @@ async function goTo(area) {
   ({ GEO } = data);
 }
 test.before(async () => {
-  for (const area of ['marassi', 'manama']) {
+  await goTo('manama');
+  const { ZONES } = await import('../js/city-config.js');
+  for (const area of ZONES.map((zone) => zone.id).reverse()) { // (Manama last: it is the one that is loaded then)
     await goTo(area);
     for (const [name, place] of Object.entries(TELEPORT_LOCATIONS)) if (place.area === area) arrivals[name] = place.arrive();
   }
@@ -37,10 +39,13 @@ function carriagewayAt(x, z) {
   return best;
 }
 
+// These lead to the sight itself, not to a street: the wall of Bahrain Fort, the race track, the gate of the Tree of Life
+const AT_THE_SIGHT = { fort: 'fort', racetrack: 'bic', treegate: 'tree' };
+
 test('every teleport button has a destination on a real roadway, heading along its traffic', async () => {
   const buttons = [...read('index.html').matchAll(/data-teleport="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(TELEPORT_LOCATIONS).sort(), buttons.sort());
-  assert.deepEqual(Object.keys(arrivals).sort(), buttons);
+  assert.deepEqual(Object.keys(arrivals).sort(), buttons, 'each is in one of the areas');
   let area = null;
   for (const [name, { x, z, heading }] of Object.entries(arrivals)) {
     if (area !== TELEPORT_LOCATIONS[name].area) await goTo(area = TELEPORT_LOCATIONS[name].area);
@@ -48,6 +53,11 @@ test('every teleport button has a destination on a real roadway, heading along i
     assert.equal(zoneAt(x, z).id, area, `${name} is inside its area`);
     assert.ok(onGround(x, z), `${name} stays out of the water`);
     assert.equal(blockAt(x, z), null, `${name} lands off the kerb islands`);
+    if (name in AT_THE_SIGHT) {
+      const { x: sx, z: sz, w, d } = LANDMARKS.find((l) => l.id === AT_THE_SIGHT[name]);
+      assert.ok(Math.hypot(sx - x, sz - z) < Math.max(w, d) / 2 + 300, `${name} is by its sight`);
+      continue;
+    }
     const road = carriagewayAt(x, z);
     assert.ok(road.dist < road.width / 2, `${name} lands within the carriageway`);
     const along = Math.sin(heading) * road.dx + Math.cos(heading) * road.dz;
@@ -76,6 +86,7 @@ test('the arrival at Marassi Beach is on the coast road, the beach ahead', () =>
 });
 
 test('preset and map teleports share arrival resets and mark the resolved landing point', async () => {
+  await goTo('manama');
   const main = read('js/main.js');
   const start = main.indexOf('  function headingAlongStreet(');
   const end = main.indexOf('  const openMapBtn', start);

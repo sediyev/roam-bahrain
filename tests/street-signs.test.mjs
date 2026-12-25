@@ -60,12 +60,27 @@ function abreast(e, x, z) {
 
 inEveryArea('there are signs of every kind', (zone, manama) => {
   const least = { panel: 50, flag: 60, names: 500, speed: 60, giveway: 200, stop: 30, noentry: 300, roundabout: 15, keepright: 6, crossing: 60 };
-  if (!manama) { // a few hundred metres of new streets without a traffic light
-    assert.ok(count.panel && count.flag && count.names > 10 && count.giveway > 30 && count.noentry > 50 && count.roundabout, JSON.stringify(count));
+  if (manama) {
+    assert.deepEqual(Object.keys(count).sort(), Object.keys(least).sort());
+    for (const kind in least) assert.ok(count[kind] > least[kind] && count[kind] < 1500, JSON.stringify(count));
     return;
   }
-  assert.deepEqual(Object.keys(count).sort(), Object.keys(least).sort());
-  for (const kind in least) assert.ok(count[kind] > least[kind] && count[kind] < 1500, JSON.stringify(count));
+  if (zone.id === 'marassi') { // a few hundred metres of new streets without a traffic light
+    assert.ok(count.panel && count.flag && count.names > 10 && count.giveway > 30 && count.noentry > 50 && count.roundabout, JSON.stringify(count));
+  }
+  // Every area has what its streets call for
+  const { edges, crossings } = network, streets = edges.filter((e) => e.ring < 0 && !e.slip && !e.exit);
+  const kilometres = edges.reduce((sum, e) => sum + e.len, 0) / 1000;
+  assert.ok(count.panel >= 2 && count.noentry > 5 && count.giveway > kilometres / 5, JSON.stringify(count));
+  const plates = new Set(streets.filter((e) => e.rank < 7 && labelOf(e.name)?.en).map((e) => e.name));
+  if (plates.size > 5) assert.ok(count.names > plates.size / 4, `${plates.size} named streets: ${JSON.stringify(count)}`);
+  const called = {
+    roundabout: streets.some((e) => e.to.ring >= 0 && e.len > 100 && e.rank <= 5),
+    speed: streets.filter((e) => e.rank <= 3 && e.len > 200).length > 3,
+    crossing: crossings.filter((c) => c.marked && !c.signal && c.lanes.some((l) => l.into && l.edge.rank <= 4)).length > 3,
+    stop: streets.filter((e) => paint.yieldRule(e) === 'stop').length > 3
+  };
+  for (const kind in called) if (called[kind]) assert.ok(count[kind], `no ${kind}: ${JSON.stringify(count)}`);
 });
 
 inEveryArea('every sign faces the drivers it is for', () => {
@@ -130,7 +145,7 @@ inEveryArea('the way on turns towards where the roads lead, not as the crow flie
   assert.equal(wayOn(e, findRoutes({ edges }, [far]).get(far)).turn, 'L');
 });
 
-inEveryArea('the direction signs lead there: who follows the arrow arrives', (_zone, manama) => {
+inEveryArea('the direction signs lead there: who follows the arrow arrives', (zone, manama) => {
   const places = signedPlaces(), byName = new Map(places.map((p) => [p.en, p])), routes = new Map(findRoutes(network, places));
   const offRoad = (e, place) => Math.min(...Array.from({ length: 21 }, (_, i) => {
     const p = linePoint(e.line, (e.len * i) / 20, 0, { x: 0, z: 0, dx: 0, dz: 0 });
@@ -152,34 +167,43 @@ inEveryArea('the direction signs lead there: who follows the arrow arrives', (_z
       }
       const cost = routes.get(place), way = wayOn(s.edge, cost);
       assert.equal(way.turn, turn, `${en} at ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`);
-      let f = way.onto;
+      let f = way.onto, metres = f.len;
       for (let k = 0; k < 400 && f.moves.length; k++) {
         const next = f.moves.reduce((best, m) => (cost[m.to.id] < cost[best.id] ? m.to : best), f);
         if (next === f) break;
         f = next;
+        metres += f.len;
       }
       const away = place.far || place.zone !== city.zoneAt(s.x, s.z);
       if (away) assert.ok(f.exit, `${en}: over the edge of the zone`);
       else assert.ok(offRoad(f, place) < nearest(place) + 40, `${en} from ${s.x.toFixed(0)}, ${s.z.toFixed(0)}`);
       followed++;
       if (turn === 'S' || away) continue;
+      // (to what lies ahead or behind, or a long way round, one may turn either way)
+      const { x, z, dx, dz } = s.edge.end, across = (place.x - x) * -dz + (place.z - z) * dx, straight = Math.hypot(place.x - x, place.z - z);
+      if (Math.abs(across) < 0.34 * straight || metres > 1.7 * straight) continue;
       sided++;
-      const { x, z, dx, dz } = s.edge.end, across = (place.x - x) * -dz + (place.z - z) * dx;
       if ((turn === 'R') === across > 0) sideways++;
     }
   }
-  assert.ok(followed > (manama ? 150 : 5), `${followed}`);
-  assert.ok(sideways >= sided * 0.75, `${sideways} of ${sided} turns lead to the side the place lies on`);
+  assert.ok(followed > (manama ? 150 : zone.id === 'marassi' ? 5 : 2), `${followed}`);
+  assert.ok(sideways >= sided * 0.8, `${sideways} of ${sided} turns lead to the side the place lies on`);
 });
 
-inEveryArea('each zone has signs to its own places, and one to the city from Marassi', (zone, manama) => {
-  assert.ok(signs.every((s) => city.zoneAt(s.x, s.z) === zone));
+inEveryArea('each zone has signs to its own places, and to the important ones beyond it', (zone, manama) => {
+  for (const { x, z } of signs) assert.ok(x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ, `a sign at ${x}, ${z}, beyond the border`);
   const here = new Set(signs.flatMap((s) => (s.rows || (s.kind === 'flag' ? [s] : [])).map(({ en }) => en)));
+  const places = signedPlaces(), signed = (list) => list.filter(({ en }) => here.has(en)), own = places.filter((p) => p.zone === zone);
+  assert.ok(own.length, 'it has places to sign');
+  // (Samaheej lies straight on from the junctions of the ring road, which only sign what one turns off for)
+  if (zone.id !== 'galali') assert.ok(signed(own).length, `${[...here].join(', ')}: none of its own`);
+  assert.ok(signed(places.filter((p) => p.zone !== zone)).length, `${[...here].join(', ')}: none beyond`);
   if (manama) {
     assert.ok(here.has('Financial Harbour') && !here.has('Manama') && !here.has('Marassi Galleria'));
     return;
   }
-  assert.ok(here.has('Marassi') && (here.has('Manama') || here.has('Bahrain Airport')), [...here].join(', '));
+  assert.ok(here.has('Manama') || here.has('Bahrain Airport'), [...here].join(', '));
+  if (zone.id === 'marassi') assert.ok(here.has('Marassi'));
   for (const en of ['Financial Harbour', 'Bab Al Bahrain', 'National Museum', 'Reef Island']) assert.ok(!here.has(en), en);
 });
 
@@ -199,7 +223,7 @@ inEveryArea('the street plates name the streets that meet there and run along th
   if (!manama) return;
   assert.deepEqual({ ...labelOf('Road 1704') }, { en: 'Road 1704', ar: 'طريق ١٧٠٤' });
   assert.equal(labelOf('Shaik Isa Bin Salman Causeway').ar, 'جسر الشيخ عيسى بن سلمان');
-  assert.ok(FAR_LANDMARKS.length && signedPlaces().some((p) => p.far));
+  assert.ok(FAR_LANDMARKS.every(({ x, z }) => !city.inZone(x, z)), 'far places are those in no area');
 });
 
 inEveryArea('speed limits are what the traffic keeps to, stop and give way where it does', () => {

@@ -39,6 +39,7 @@ from shapely import affinity
 from shapely.geometry import LineString, MultiPolygon, Point, Polygon, box
 from shapely.ops import linemerge, substring, unary_union
 
+from bahrain_bends import easy_turns, round_bends, tidy_roundabouts
 import bahrain_levels
 from bahrain_looks import known, look
 from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, decode, to_world, world_box, zone_boxes
@@ -288,9 +289,10 @@ def polylines(g):
     return [p for p in getattr(merged, 'geoms', [merged]) if p.geom_type == 'LineString']
 
 
-def meet_at_grade(links, pos, apart=lambda A, B, x: False):
+def meet_at_grade(links, pos, apart=lambda A, B, x: False, loops=False):
     """Where two roads cross without a junction, give them one, unless they are `apart` at that point, one above the other
-    (bahrain_levels.py). Returns the links and the new crossings: {node: whether two main roads cross there}"""
+    (bahrain_levels.py). Returns the links and the new crossings: {node: whether two main roads cross there}. `loops`: also
+    where two links that meet at one end cross elsewhere, as a loop ramp does that ends beside the road it has crossed"""
     tree = shapely.STRtree([l['line'] for l in links])
     cuts = collections.defaultdict(list)
     made = {}
@@ -312,10 +314,11 @@ def meet_at_grade(links, pos, apart=lambda A, B, x: False):
         if p >= q:
             continue
         A, B = links[p], links[q]
-        if {A['a'], A['b']} & {B['a'], B['b']}:
+        met = [Point(pos[k]) for k in {A['a'], A['b']} & {B['a'], B['b']}]
+        if met and not loops:
             continue
         for x in getattr(A['line'].intersection(B['line']), 'geoms', [A['line'].intersection(B['line'])]):
-            if x.geom_type != 'Point' or apart(A, B, x):
+            if x.geom_type != 'Point' or any(x.distance(m) < 8 for m in met) or apart(A, B, x):
                 continue
             node = next((k for l in (A, B) for k in (l['a'], l['b']) if math.hypot(pos[k][0] - x.x, pos[k][1] - x.y) < 8), None)
             if node is None:
@@ -394,7 +397,32 @@ def open_up(links):
     return len(chosen)
 
 
-def border_width(p, line, l, walls, tree):
+def even_out(links):
+    """A few metres of a road between two junctions, narrower than the road before and after it because one corner of a
+    building stands close: it gets the width of the narrower side, and the building loses the corner. Returns how many"""
+    ends = collections.defaultdict(list)
+    for l in links:
+        ends[l['a']].append((l, 1))
+        ends[l['b']].append((l, -1))
+
+    def heading(l, end):
+        """Away from that end of l (1: its start)"""
+        p, q = l['line'].coords[0 if end > 0 else -1], l['line'].coords[1 if end > 0 else -2]
+        return math.atan2(q[1] - p[1], q[0] - p[0])
+
+    def goes_on(l, end):
+        """The width of the road where it goes on beyond that end of l, or 0"""
+        on = [m['w'] for m, other in ends[l['a'] if end > 0 else l['b']]
+              if m is not l and m['cls'] == l['cls'] and m['dir'] * other == -l['dir'] * end and math.cos(heading(m, other) - heading(l, end)) < -0.85]
+        return max(on, default=0)
+    wide = [(l, min(goes_on(l, 1), goes_on(l, -1))) for l in links if l['line'].length < 25]
+    pinched = [(l, w) for l, w in wide if w > l['w'] + 0.9]
+    for l, w in pinched:
+        l['w'] = w
+    return len(pinched)
+
+
+def border_width(p, line, l, tree):
     """Kerb to kerb width of a road where it crosses a border at p, the same seen from both sides: from the 30 m each way"""
     s = line.project(p)
     pts = [line.interpolate(d) for d in np.linspace(max(0, s - 30), min(line.length, s + 30), 13)]
@@ -407,12 +435,11 @@ def fit_borders(id_, zone, links, pos, S):
     """The links cut at the zone's border get the width their road has there on the other side as well: what the first two
     areas have always given it, or what both sides measure alike."""
     given = {k: w for other, box_ in S.first.items() if box_.touches(zone) for k, w in S.first_widths(other).items()}
-    around = [S.B[i] for i in S.near_building.query(zone.buffer(60), predicate='intersects') if standing(i, S.BT) and S.BT['source'][i] != 3]
-    tree = shapely.STRtree(around)
+    tree = S.walls_near(zone)
     for l in links:
         for k in (l['a'], l['b']):
             if isinstance(k, tuple) and k[0] == 'cut':
-                l['w'] = given.get(k) or border_width(Point(pos[k]), S.lines[l['road']], l, around, tree)
+                l['w'] = given.get(k) or border_width(Point(pos[k]), S.lines[l['road']], l, tree)
 
 
 # ---- The zones --------------------------------------------------------------------------------------------------------
@@ -444,6 +471,10 @@ class Snapshot:
         `carried`: a bridge that the model draws and that carries the road: ground, but no deck of the zone's own;
         `raised`: the line of a road that the model builds on another level: the mapped one is left out"""
         return [(q, g) for q, g in self.sites if q['area'] == id_ and q['kind'] in kinds]
+
+    def walls_near(self, zone):
+        """The buildings in and around a zone that roads make way for, as a tree"""
+        return shapely.STRtree([self.B[i] for i in self.near_building.query(zone.buffer(60), predicate='intersects') if standing(i, self.BT) and self.BT['source'][i] != 3])
 
     def first_widths(self, id_):
         """{node at the border: width of the road there} of one of the first two areas"""
@@ -489,14 +520,34 @@ def road_links(id_, zone, S):
     for _, line in S.sites_of(id_, 'raised'):
         drivable = [i for i in drivable if S.lines[i].intersection(line.buffer(3.5)).length < 0.9 * S.lines[i].length]
     links, pos = build_links(S.lines, S.R, drivable, zone)
-    links, crossings = meet_at_grade(links, pos, S.levels.apart)
+    links, crossings = meet_at_grade(links, pos, S.levels.apart, loops=id_ not in FIRST)
     fit_widths(links, buildings_of(zone, S)[1])
     if id_ not in FIRST:
         for l in links:
             l['name'] = MORE_NAMES.get(l['name'], l['name'])
         fit_borders(id_, zone, links, pos, S)
+        print(f'[build] {id_}: {even_out(links)} pinched places evened out')
+        avenues = [l for l in links if not l['dir'] and l['w'] < PASS and RANK[l['cls']] <= RANK['tertiary'] and not any(isinstance(k, tuple) and k[0] == 'cut' for k in (l['a'], l['b']))]
+        for l in avenues: # traffic does pass on these, whatever the outlines of the houses say
+            l['w'] = PASS
+        print(f"[build] {id_}: {sum(l['line'].length for l in avenues):,.0f} m of avenues too narrow for two cars widened")
         print(f'[build] {id_}: {open_up(links)} narrow streets opened up to join parts of the network')
+        links = as_driven(id_, zone, links, pos, S)
     return links, pos, crossings
+
+
+def as_driven(id_, zone, links, pos, S):
+    """The links along the lines that cars follow (bahrain_bends.py). What meets the neighbours, carries lights or a crossing
+    people use, or belongs to a bridge stays where the map has it"""
+    marks = shapely.STRtree([S.F[i] for i in S.near_feature.query(zone, predicate='intersects') if S.FT['class'][i] in ('crossing', 'traffic_signals')])
+    names = list(pos)
+    n_marked = marks.query(shapely.points([pos[k] for k in names]), predicate='dwithin', distance=0.6)[0]
+    still = lambda l: l['bridge'] or S.levels.height(l['road'], l['start'] + np.linspace(0, l['line'].length, 2 + int(l['line'].length / 8))).max() > 0
+    stays = {k for k in names if isinstance(k, tuple)} | {names[n] for n in n_marked} | {k for l in links if still(l) for k in (l['a'], l['b'])}
+    links, stubs = tidy_roundabouts(links, pos, stays)
+    links, bends, points = round_bends(links, pos, S.walls_near(zone), stays, lambda l: l['dir'] or l['w'] >= PASS, still)
+    print(f'[build] {id_}: {bends:,} bends rounded, {stubs} stubs of roundabouts joined, {points} points of dual carriageways where nobody turns')
+    return links
 
 
 def find_landmarks(id_, zone, S, inside, beaches, uses):
@@ -561,6 +612,8 @@ def build_zone(id_, zone, S):
     # The raised roads have decks of their own; what follows is about the ground below
     up = bahrain_levels.Raised(links, S.levels, zone, land, CORNER)
     strips = [line.buffer(half, quad_segs=4) for line, half in up.ground]
+    if id_ not in FIRST:
+        strips += [line.buffer(half, quad_segs=4, cap_style='flat') for line, half in easy_turns(links, pos, S.walls_near(zone), lambda l: 'h' not in l and (l['dir'] or l['w'] >= PASS))]
     roadway = unary_union(strips).buffer(CORNER, quad_segs=4).buffer(-CORNER, quad_segs=4)
     # Bridges over water: a deck to drive on, a metre wider than the roadway on each side
     over = unary_union([line.buffer(half + 1.0, quad_segs=4) for line, half in up.ground]).difference(land).difference(up.deck)
@@ -686,7 +739,7 @@ def build_zone(id_, zone, S):
             nodes.extend(flat([pos[k]]))
         return number[k]
     for l in links:
-        c = np.asarray(l['line'].simplify(0.4).coords)
+        c = np.asarray(l['line'].simplify(0.4 if id_ in FIRST else 0.12).coords)
         lanes = 0 if l['dir'] == 0 and l['w'] < PASS else max(1, int(l['w'] / 3.3)) # 0: too narrow for two cars to pass, no traffic
         out.append([node(l['a']), node(l['b']), names.setdefault(l['name'], len(names)), round(l['w'], 1), lanes, l['dir'], flat(c[1:-1]) if len(c) > 2 else [],
                     *([np.rint(l['h'] * 100).astype(int).tolist()] if 'h' in l else [])])
@@ -714,7 +767,7 @@ def build_zone(id_, zone, S):
     roads = []
     for (high, name, arabic, cls, one, w), g in sorted(groups.items(), key=lambda item: item[0][0]): # the raised ones last, on top
         for q in polylines(linemerge(g) if len(g) > 1 else g[0]):
-            roads.append([name, arabic, w, 1 if one else 0, RANK[cls], flat(q.simplify(0.5).coords), *([1] if high else [])])
+            roads.append([name, arabic, w, 1 if one else 0, RANK[cls], flat(q.simplify(0.5 if id_ in FIRST else 0.2).coords), *([1] if high else [])])
 
     trees = plant(links, P, busy, blocks, shapes, btree, [h[0] for h in houses], [F[i] for i in pick('land', 'tree') if F[i].geom_type == 'Point' and FT['name'][i] != 'Tree Of Life'], # (modelled by hand)
                   [F[i] if 'Line' in F[i].geom_type else F[i].boundary for i in pick('land', 'tree_row')], unary_union([cover['pitch'], cover['cemetery'], service, cover['parking'], up.deck.buffer(1.2)]), green,
@@ -919,6 +972,8 @@ def build_country(S, zone, out):
     # the box shrunk to the footprint's area, so an L-shaped house does not turn into a bigger one
     k = np.sqrt(np.clip(area[ids] / np.maximum(w * d, 1), 0.3, 1))
     mid = (q[:, 0] + q[:, 2]) / 2
+    into = shapely.contains_xy(zone, mid[:, 0], mid[:, 1]) # (the middle of an L is not in it)
+    mid[into] = c[ids][into]
     w, d = w * k, d * k
     turn = np.mod(angle, math.pi / 2)
     odd = np.mod(np.floor(angle / (math.pi / 2)).astype(int), 2) == 1
@@ -944,9 +999,10 @@ def build_country(S, zone, out):
     bounds = world_box(COUNTRY)
     around = zone.buffer(1300)
     outer = S.land.intersection(bounds).difference(zone.buffer(-1.5))
-    fine = outer.intersection(zone.buffer(1500)).simplify(1.5)
-    coarse = outer.difference(zone.buffer(1500)).simplify(9)
-    land = [p for g in (fine, coarse) for p in polygons(shapely.make_valid(g)) if p.area > 900]
+    near = zone.buffer(1500) # (simplified first, cut then: the two would overlap along the cut else)
+    fine = shapely.make_valid(outer.simplify(1.5)).intersection(near)
+    coarse = shapely.make_valid(outer.simplify(9)).difference(near)
+    land = [p for g in (fine, coarse) for p in polygons(g) if p.area > 900]
     major, minor = collections.defaultdict(list), collections.defaultdict(list)
     for i, line in enumerate(lines):
         cls = R['class'][i]

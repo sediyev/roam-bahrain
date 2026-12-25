@@ -70,7 +70,8 @@ perArea(function* (geo, area) {
   for (const [polygons, own] of [[ground, true], [beyond, false]]) {
     for (const ring of polygons.flatMap((p) => [p.outer, ...p.holes])) {
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-        if (own || near(ring[j], ring[i])) edges.push(...withoutBorders(ring[j], ring[i], shared));
+        // (of the neighbours' only what lies in the strip: the field knows nothing of places further out)
+        for (const [a, b] of own ? [[ring[j], ring[i]]] : inPieces(ring[j], ring[i], 50)) if (own || near(a, b)) edges.push(...withoutBorders(a, b, shared));
       }
     }
   }
@@ -100,6 +101,12 @@ perArea(function* (geo, area) {
 }, (made) => {
   ({ land: LAND, decks: DECKS, ground: GROUND, drawn: DRAWN, edges: allEdges, cells: edgeCells, lookups: groundLookups, shared: borders, field } = made);
 });
+
+/** The line from a to b as pieces [from, to] of at most `most` metres */
+function inPieces(a, b, most) {
+  const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / most) || 1, at = (k) => ({ x: a.x + ((b.x - a.x) * k) / n, z: a.z + ((b.z - a.z) * k) / n });
+  return Array.from({ length: n }, (_, k) => [at(k), at(k + 1)]);
+}
 
 /** The edge from a to b as [ax, az, bx, bz], without what of it runs along a border in common with another area */
 function withoutBorders(a, b, shared) {
@@ -612,9 +619,9 @@ const TELEPORT_LOCATIONS = {
   // dair
   dair: { area: 'dair', arrive: () => roadsideArrival(4500, -5270) },
   // galali
-  samaheej: { area: 'galali', arrive: () => roadsideArrival(6700, -5600) },
+  samaheej: { area: 'galali', arrive: () => roadsideArrival(6668, -5541) },
   // airport
-  airport: { area: 'airport', arrive: () => ({ x: 5302.5, z: -3523.6, heading: 1.0056, name: 'Road 2403' }) },
+  airport: { area: 'airport', arrive: () => roadsideArrival(5247, -3519) },
   galali: { area: 'airport', arrive: () => roadsideArrival(7600, -4600) },
   // muharraq
   muharraq: { area: 'muharraq', arrive: () => roadsideArrival(3870, -2820) },
@@ -622,16 +629,16 @@ const TELEPORT_LOCATIONS = {
   bumaher: { area: 'muharraq', arrive: () => arriveAt('bumaher') },
   // arad
   arad: { area: 'arad', arrive: () => roadsideArrival(5275, -2400, { to: LANDMARK_BY_ID.get('aradfort') }) },
-  aradfort: { area: 'arad', arrive: () => roadsideArrival(5195, -1988, { to: LANDMARK_BY_ID.get('aradfort') }) },
+  aradfort: { area: 'arad', arrive: () => roadsideArrival(5212, -1953, { to: LANDMARK_BY_ID.get('aradfort') }) },
   hiddcauseway: { area: 'arad', arrive: () => roadsideArrival(5700, 1130) },
   // hidd
-  hidd: { area: 'hidd', arrive: () => roadsideArrival(7640, -900) },
+  hidd: { area: 'hidd', arrive: () => roadsideArrival(7603, -893) },
   easthidd: { area: 'hidd', arrive: () => roadsideArrival(8900, -300) },
   // amwaj
   amwaj: { area: 'amwaj', arrive: () => arriveAt('lagoon') },
   dilmunia: { area: 'amwaj', arrive: () => arriveAt('dilmuniamall') },
   // riffa
-  riffafort: { area: 'riffa', arrive: () => roadsideArrival(-1207, 12856, { to: LANDMARK_BY_ID.get('riffafort') }) },
+  riffafort: { area: 'riffa', arrive: () => roadsideArrival(-1203, 12922, { to: LANDMARK_BY_ID.get('riffafort') }) },
   riffa: { area: 'riffa', arrive: () => roadsideArrival(-300, 12400) },
   // circuit
   racetrack: { area: 'circuit', arrive: () => ({ x: -6501.6, z: 22338.2, heading: 3.1095, name: 'Bahrain International Circuit' }) },

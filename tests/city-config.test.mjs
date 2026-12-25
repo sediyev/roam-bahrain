@@ -124,10 +124,17 @@ inEveryArea('the distance to the shore is signed, continuous and clamps anybody 
     assert.ok(city.groundDistance(0, 0) > 100, 'Bab Al Bahrain is well inland');
     assert.ok(city.groundDistance(-550, -1250) < -20, 'the bay east of Reef Island is water');
   }
-  let seed = 1;
+  let seed = 1, beyond = 0;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const neighbours = city.touching(zone).map((side) => side.zone);
   for (let i = 0; i < 3000; i++) {
-    assert.ok(city.groundDistance(zone.maxX + 50, zone.maxZ - i / 10) < 0, 'nothing to stand on beyond the zone');
+    // Nothing to stand on beyond the area, but where another one goes on from its border
+    const t = i / 3000, [bx, bz] = [[zone.maxX + 50, zone.maxZ + (zone.minZ - zone.maxZ) * t], [zone.minX - 50, zone.minZ + (zone.maxZ - zone.minZ) * t],
+      [zone.minX + (zone.maxX - zone.minX) * t, zone.minZ - 50], [zone.maxX + (zone.minX - zone.maxX) * t, zone.maxZ + 50]][i % 4];
+    if (!neighbours.includes(city.zoneAt(bx, bz))) {
+      beyond++;
+      assert.ok(city.groundDistance(bx, bz) < 0, `ground at ${bx}, ${bz}, beyond the zone`);
+    }
     const x = zone.minX - 60 + random() * (zone.maxX - zone.minX + 120);
     const z = zone.minZ - 60 + random() * (zone.maxZ - zone.minZ + 120);
     const d = city.groundDistance(x, z);
@@ -138,24 +145,31 @@ inEveryArea('the distance to the shore is signed, continuous and clamps anybody 
     const p = city.clampToGround(x, z, 1.5);
     assert.ok(city.groundDistance(p.x, p.z) > 0, `${x}, ${z} is clamped to ${p.x}, ${p.z}, off the ground`);
     if (!p.moved) assert.ok(p.x === x && p.z === z);
-    else assert.equal(city.zoneAt(p.x, p.z), zone, 'nobody ends up in the other zone');
+    else assert.ok([zone, ...neighbours].includes(city.zoneAt(p.x, p.z)), `${p.x}, ${p.z}: nobody ends up in a zone one can't walk to`);
   }
+  assert.ok(beyond > 0 || neighbours.length > 3, `${beyond} places beyond the zone`);
 });
 
-test('central Manama and Marassi are zones of their own, with nothing to stand on in between', () => {
-  const [manama, marassi] = city.ZONES;
-  assert.deepEqual(city.ZONES.map((zone) => zone.id), ['manama', 'marassi']);
+test('the areas are zones of their own, none in another, with nothing to stand on in between', () => {
+  const [manama, marassi] = city.ZONES, ids = city.ZONES.map((zone) => zone.id);
+  assert.deepEqual(ids.slice(0, 2), ['manama', 'marassi']);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.ok(city.ZONES.length >= 19 && new Set(city.ZONES.map((zone) => zone.name)).size === ids.length);
+  for (const [i, a] of city.ZONES.entries()) {
+    for (const b of city.ZONES.slice(i + 1)) assert.ok(Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX) < 1e-6 || Math.min(a.maxZ, b.maxZ) - Math.max(a.minZ, b.minZ) < 1e-6, `${a.name} and ${b.name}`);
+  }
   assert.equal(city.zoneAt(0, 0), manama);
   assert.equal(city.zoneAt(6770, -7730), marassi);
-  for (const [x, z] of [[4500, -4500], [3700, -2570], [0, -8000]]) {
+  // in the sea off Manama, over Marassi, and in the towns between Manama and Riffa
+  for (const [x, z] of [[-3000, -4000], [6500, -10500], [0, 8000], [-14000, 14000]]) {
     assert.equal(city.zoneAt(x, z), null);
     assert.equal(city.inZone(x, z), false);
     assert.ok(city.groundDistance(x, z) < 0);
   }
   assert.equal(city.zoneDistance(0, 0), 0);
   assert.ok(Math.abs(city.zoneDistance(marassi.maxX + 30, marassi.minZ - 40) - 50) < 1e-9);
-  assert.equal(city.nearestZone(5000, -6000), marassi);
-  assert.equal(city.nearestZone(3000, -2600), manama);
+  assert.equal(city.nearestZone(6500, -9500), marassi);
+  assert.equal(city.nearestZone(-1000, -3000), manama);
   // on the same side of a zone, not of the line it lies on
   const onSide = { x: manama.maxX, z: 0 };
   assert.ok(city.onZoneBorder(onSide, { x: manama.maxX, z: -500 }));
@@ -164,11 +178,8 @@ test('central Manama and Marassi are zones of their own, with nothing to stand o
 });
 
 inEveryArea('every block, building plot and road lies in its area', (zone) => {
-  for (const { minX, maxX, minZ, maxZ } of [...city.BLOCKS, ...city.GROUNDS]) {
-    assert.equal(city.zoneAt(minX, minZ), zone);
-    assert.equal(city.zoneAt(maxX, maxZ), zone);
-  }
-  const outside = (p) => Math.max(zone.minX - p.x, p.x - zone.maxX, zone.minZ - p.z, p.z - zone.maxZ);
+  const outside = ({ x, z }) => Math.max(zone.minX - x, x - zone.maxX, zone.minZ - z, z - zone.maxZ);
+  for (const { poly } of [...city.BLOCKS, ...city.GROUNDS]) assert.ok(poly.every((p) => outside(p) < 0.01), `${poly[0].x}, ${poly[0].z}`);
   for (const { pts } of city.ROADS) assert.ok(pts.every((p) => outside(p) < 0.1));
 });
 

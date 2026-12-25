@@ -91,7 +91,7 @@ const findRoutes = (network, places) => finish(layRoutes(network, places));
 function* layRoutes({ edges }, places) {
   const before = edges.map(() => []);
   for (const e of edges) for (const m of e.moves) before[m.to.id].push(e);
-  const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [], zones = edges.map((e) => zoneAt(e.start.x, e.start.z));
+  const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [];
   for (const e of edges) for (let s = 0; s <= e.len; s += Math.max(15, e.len / 40)) {
     if (edgeHeight(e, s) > 2) continue; // (passing over a place doesn't get one there)
     linePoint(e.line, s, 0, at);
@@ -123,10 +123,11 @@ function* layRoutes({ edges }, places) {
       }
       return top;
     };
+    const away = place.far || (place.zone && place.zone !== AREA);
     for (const e of edges) {
-      if (e.exit && (place.far || zones[e.id] !== place.zone)) push(travelTime(e) + Math.hypot(e.end.x - place.x, e.end.z - place.z) / 20, e.id);
+      if (e.exit && away) push(travelTime(e) + Math.hypot(e.end.x - place.x, e.end.z - place.z) / 20, e.id);
     }
-    if (!place.far) {
+    if (!away) {
       let nearest = Infinity;
       for (let i = 0; i < off.length; i++) nearest = Math.min(nearest, (off[i] = Math.hypot(xz[i * 2] - place.x, xz[i * 2 + 1] - place.z)));
       samples.forEach(({ e, s }, i) => { if (off[i] < nearest + 15) push(s / e.limit, e.id); });

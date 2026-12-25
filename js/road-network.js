@@ -25,6 +25,7 @@ const CROSSWALK = 2.5; // depth of the crossing between a junction and its stop 
 const CAR_ROOM = 7; // m: a street with less room to queue on than this is part of the junction around it
 const LANE_WIDTH = 3.65; // at most
 const LANE_APART = 2.9; // m between lane centres for two vehicles side by side
+const LANE_PASS = 2.5; // ... of the two directions, where it is narrow
 const STORAGE = 30; // m: vehicles queue on a street within a junction only if it has room for several
 const MERGE_REACH = 45; // m: how far out two roads merging or forking are kept apart
 const JUNCTION_SPAN = 42; // m: the largest unsignalled junction, and with signals (larger, the lights change before the
@@ -168,9 +169,9 @@ function indexObstacles(obstacles) {
 // Lines
 // =====================================================================================================================
 // A polyline with its corners rounded, up to `room` metres off the corner, and further (a car needs a radius of over 4 m)
-// where `clear(x, z)` says the kerbs leave room for it
+// where `clear(x, z)` says the kerbs leave room for it. `ease`: smooth what is too sharp to drive even then
 const WIDE_ROOM = 5; // m off a corner, at most
-function roundCorners(pts, room, clear) {
+function roundCorners(pts, room, clear, ease = true) {
   const P = pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.05);
   const out = [P[0]];
   for (let i = 1; i + 1 < P.length; i++) {
@@ -201,7 +202,8 @@ function roundCorners(pts, room, clear) {
     }
   }
   if (P.length > 1) out.push(P[P.length - 1]);
-  return easeBends(out.filter((p, i) => i === 0 || Math.hypot(p.x - out[i - 1].x, p.z - out[i - 1].z) > 0.02), room, clear);
+  const line = out.filter((p, i) => i === 0 || Math.hypot(p.x - out[i - 1].x, p.z - out[i - 1].z) > 0.02);
+  return ease ? easeBends(line, room, clear) : line;
 }
 
 // Corners mapped as several little ones a few metres apart are still too sharp to drive then: these stretches get
@@ -413,7 +415,7 @@ function* layLanes(streets, kerbs) {
     };
     const left = s.oneWay ? reach(-1) : s.half, right = reach(1);
     if (!s.oneWay) {
-      const across = Math.min(left, right);
+      const across = Math.max(LANE_PASS, Math.min(left, right)); // (oncoming cars have to pass, whatever runs beside it)
       s.offsets = s.lanes.map((n) => laneOffsets(n, 0, across));
       keepOff(s, samples[index]);
       return;
@@ -569,7 +571,8 @@ function* joinLinks(links, nodeCount, kerbs, stays, raised) {
     // (round a corner, a single lane may run anywhere between the kerbs, several only in the middle)
     const need = l0.lanes[0] + l0.lanes[1] === 1 ? 1.25 : w / 2 - 0.6;
     const clear = (x, z) => !bounds.at(x, z) && bounds.distance(x, z, need) >= need;
-    const line = makeLine(roundCorners(pts, Math.max(0.4, Math.min(1.8, w / 2 - 1.2)), clear));
+    // (a roundabout is as round as it can be: its ends held fast, easing it would only flatten it)
+    const line = makeLine(roundCorners(pts, Math.max(0.4, Math.min(1.8, w / 2 - 1.2)), clear, l0.ring < 0));
     streets.push({
       a, b, line, w, half: w / 2, lanes: l0.lanes, oneWay: l0.oneWay, slip: l0.slip, ring: l0.ring, profile, bounds,
       rank: main.rank, name: main.name, stops: [1, 1], crossing: [null, null]
@@ -1196,7 +1199,8 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   for (let zone = 0; zone < Math.max(1, zones.length); zone++) {
     const own = edges.filter((e) => zoneOf(e.from) === zone);
     const outside = { moves: own.filter((e) => e.from.outside).map((e) => ({ to: e })) };
-    const next = (e) => (e.to?.outside ? [...e.moves.map((m) => m.to), outside] : e.moves.map((m) => m.to));
+    // (who can go on at the edge of the map does: e.exit below)
+    const next = (e) => (e.to?.outside && !e.moves.length ? [outside] : e.moves.map((m) => m.to));
     for (const e of largestComponent([...own, outside], next)) kept.add(e);
   }
   edges = edges.filter((e) => kept.has(e));
@@ -1372,7 +1376,7 @@ function makeCurve(e, m, i, j, { kerbs, raised }, shapes = SHAPES) {
       const { x, z } = pts[k];
       free = Math.min(free, bounds.at(x, z) ? 0 : bounds.distance(x, z, free));
     }
-    const cost = 10 * Math.max(0, 1 - free) + 2 * Math.max(0, 1.5 - free) + 20 * Math.max(0, bend - 0.16);
+    const cost = 10 * Math.max(0, 1 - free) + 2 * Math.max(0, 1.5 - free) + 20 * Math.max(0, bend - 0.16) + (free ? 0 : 20); // (never over a kerb)
     if (cost < least - 0.05) { points = pts; least = cost; curv = bend; room = free; }
     if (cost === 0) break;
   }

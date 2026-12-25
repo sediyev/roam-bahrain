@@ -91,12 +91,13 @@ inEveryArea('their light falls on the road, on that either side of the medians',
     }
     if (!onMedian) continue;
     assert.ok(arms[0].dx === -arms[1].dx && arms[0].dz === -arms[1].dz);
-    assert.ok(kerbs.nearest(x, z, kind === 'quad' ? 3.9 : 0.75) === null, 'in the middle of a median wide enough for it');
+    // (masts on medians of 8 m and more, whose kerbs may come 0.3 m nearer than half of that where they bend)
+    assert.ok(kerbs.nearest(x, z, kind === 'quad' ? 3.69 : 0.75) === null, 'in the middle of a median wide enough for it');
   }
   if (manama) assert.ok(kinds.main > 2000 && kinds.street > 2000 && kinds.twin > 80 && kinds.quad > 80, JSON.stringify(kinds));
 });
 
-inEveryArea('white lamps and older orange ones, one kind to a street', () => {
+inEveryArea('white lamps and older orange ones, one kind to a street', (manama) => {
   const colors = {};
   for (const { color } of lamps) colors[color] = (colors[color] || 0) + 1;
   const [older, newer] = Object.values(colors).sort((a, b) => a - b);
@@ -116,7 +117,8 @@ inEveryArea('white lamps and older orange ones, one kind to a street', () => {
     all += counts.reduce((a, b) => a + b);
     odd += counts.reduce((a, b) => a + b) - Math.max(...counts);
   }
-  assert.ok(odd < all * 0.06, `${odd} of ${all}`);
+  assert.ok(odd <= all * 0.06, `${odd} of ${all}`); // (the desert's main roads have no names)
+  if (manama) assert.ok(all > 1000, `${all} on named main roads`);
 });
 
 inEveryArea('lamps are spread along every road', () => {
@@ -170,7 +172,8 @@ inEveryArea('bollards line the plazas, skips the residential streets, shelters t
   for (const { kind, x, z, yaw } of furniture) {
     const ahead = (d) => [x + Math.sin(yaw) * d, z + Math.cos(yaw) * d];
     if (kind === 'bollard') assert.equal(groundKindAt(...ahead(3.4 - 0.45)), 'plaza');
-    if (kind === 'skip') assert.ok(roadNear(x, z).road.rank >= 5);
+    // (where a slip road joins a residential street, that may be nearer: the street is no more than 3 m further)
+    if (kind === 'skip') assert.ok(roadNear(x, z, 24, (s) => s.road.rank >= 5)?.distance < 4, `no residential street by the skip at ${x}, ${z}`);
     if (kind === 'shelter') assert.ok(BUS_STOPS.some(([sx, sz]) => Math.hypot(sx - x, sz - z) < 24));
     if (kind === 'shelter' || kind === 'skip') assert.equal(blockAt(...ahead(2.4)), null, `the ${kind} at ${x}, ${z}`);
   }

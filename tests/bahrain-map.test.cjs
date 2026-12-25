@@ -462,30 +462,33 @@ test('streets of the other areas are found too, as a point to go to; of equal na
 });
 
 test('map clicks land the helicopter anywhere and everyone else on the ground inside the nearest zone', async () => {
-  const { ZONES: [manama, marassi], zoneAt, onGround } = REAL['./city-config.js'];
-  const gulf = { x: -600, z: -800 }, riffa = { x: -1700, z: 11900 }, abroad = { x: 1e5, z: 1e5 }, amwaj = { x: 8820, z: -6020 };
+  const { ZONES, zoneAt, nearestZone, onGround } = REAL['./city-config.js'], byId = (id) => ZONES.find((zone) => zone.id === id);
+  const [manama, marassi] = ZONES;
+  const gulf = { x: -600, z: -800 }, isaTown = { x: -2780, z: 6690 }, abroad = { x: 1e5, z: 1e5 }, amwaj = { x: 8820, z: -6020 };
   assert.equal(onGround(gulf.x, gulf.z), false);
   for (const activeMode of ['person', 'car', 'cyclist']) {
     // (in an area that isn't loaded, where the ground is shows only on arrival: js/main.js, teleportTo)
     for (const loaded of [marassi, manama]) {
       await goTo(loaded.id);
       const { map } = mapHarness({ imports: REAL, activeMode });
-      for (const [point, zone] of [[gulf, manama], [riffa, manama], [abroad, manama], [amwaj, marassi], [{ x: 7300, z: -7300 }, marassi]]) {
+      for (const [point, zone] of [[gulf, manama], [isaTown, byId('jidhafs')], [abroad, byId('treeoflife')], [amwaj, byId('amwaj')], [{ x: 7300, z: -7300 }, marassi]]) {
         const { x, z } = map.landingPoint(point);
         assert.equal(zoneAt(x, z), zone, `${activeMode} lands in ${zone.name}`);
+        assert.equal(nearestZone(point.x, point.z), zone);
         assert.equal(onGround(x, z), zone === loaded, `${activeMode} lands on the ground`);
       }
     }
     const { map } = mapHarness({ imports: REAL, activeMode });
-    assert.match(map.describe(riffa), /Only the helicopter goes there$/);
+    assert.match(map.describe(isaTown), /Only the helicopter goes there$/);
+    assert.match(map.describe(amwaj), /Click to teleport here$/);
   }
   const { map } = mapHarness({ imports: REAL, activeMode: 'helicopter' });
-  for (const point of [gulf, riffa]) {
+  for (const point of [gulf, isaTown]) {
     const { x, z } = map.landingPoint(point);
     assert.deepEqual({ x, z }, point);
   }
   assert.ok(map.landingPoint(abroad).x <= 25000, 'the helicopter stays over the country');
-  assert.match(map.describe(riffa), /^Riffa .*Click to teleport here$/);
+  assert.match(map.describe(isaTown), /^Isa Town .*Click to teleport here$/);
 });
 
 test('the GPS route follows the streets to the waypoint, the helicopter flies straight', () => {
@@ -517,17 +520,20 @@ test('no route leads from one zone to the other: the line to the waypoint is str
   assert.equal(from(marassibeach).length, 2);
 });
 
-test('the view-all button shows the zone the player is in, the next one, all of the country, and round again', () => {
-  const { ZONES } = REAL['./city-config.js'], [manama, marassi] = ZONES;
+test('the view-all button shows the zone the player is in, the next ones, all of the country, and round again', () => {
+  const { ZONES } = REAL['./city-config.js'], ids = ZONES.map((zone) => zone.id);
   const shown = ({ map }) => ZONES.find((b) => Math.abs(map.viewCenterX - (b.minX + b.maxX) / 2) < 1 && Math.abs(map.viewCenterZ - (b.minZ + b.maxZ) / 2) < 1)?.id ?? 'country';
-  for (const [position, order] of [[{ x: 0, z: 0 }, ['manama', 'marassi', 'country', 'manama']], [{ x: 6500, z: -7500 }, ['marassi', 'country', 'manama', 'marassi']]]) {
+  for (const [position, first] of [[{ x: 0, z: 0 }, 'manama'], [{ x: 6500, z: -7500 }, 'marassi'], [{ x: 5700, z: -2000 }, 'arad']]) {
     const h = mapHarness({ imports: REAL, position }), seen = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < ids.length + 2; i++) {
       h.viewAll.dispatch('click');
       seen.push(shown(h));
-      const zone = { manama, marassi }[seen[i]];
+      const zone = ZONES.find((b) => b.id === seen[i]);
       if (zone) assert.ok(200 / h.map.viewZoom >= Math.max(zone.maxX - zone.minX, zone.maxZ - zone.minZ), 'all of it');
     }
-    assert.deepEqual(seen, order);
+    assert.equal(seen[0], first);
+    assert.equal(seen.at(-1), first, 'and round again');
+    assert.deepEqual(seen.slice(0, -1).sort(), [...ids, 'country'].sort(), 'everything once');
+    assert.equal(seen[ids.length - ids.indexOf(first)], 'country', 'after the last of the zones');
   }
 });

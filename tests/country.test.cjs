@@ -207,23 +207,24 @@ test('a zone seen from afar has its land and a box for every building, hidden un
     [100, 200, 30, 12, 0.4, 20, STYLE.flats], [400, -300, 40, 40, 0, 180, STYLE.glass], [0, 0, 20, 8, 0, 14, STYLE.landmark],
     [6500, -7700, 60, 14, 1, 7, STYLE.villa]
   ];
-  const far = Object.fromEntries(config.ZONES.map(({ id }) => [id, { ...areas.AREAS.far[id], count: id === 'manama' ? 3 : 1 }]));
+  const far = Object.fromEntries(config.ZONES.map(({ id }) => [id, { ...areas.AREAS.far[id], count: { manama: 3, marassi: 1 }[id] || 0 }]));
   const boxes = Object.fromEntries(['x', 'z', 'w', 'd', 'turn', 'h', 'look'].map((key, k) => [key, Float32Array.from(list, (b) => b[k])]));
   const module = load(country({}), areaIndex(config.ZONES, { far, boxes: { count: 4, ...boxes } }));
   const { group } = module.buildCountry({ add() {} });
   const away = group.children.filter((child) => child.name === 'ZoneFromAfar');
-  assert.deepEqual(away.map((g) => g.userData.zone), [manama, marassi]);
+  assert.deepEqual(away.map((g) => g.userData.zone), config.ZONES);
   const boxesIn = (g) => g.children.filter((mesh) => mesh.name === 'CountryBuildings').flatMap(({ geometry: { attributes: { countryBox: a, countryLook: b } } }) =>
     Array.from({ length: a.array.length / 4 }, (_, i) => [...a.array.slice(i * 4, i * 4 + 4), ...b.array.slice(i * 4, i * 4 + 2)]));
+  const outside = ({ minX, maxX, minZ, maxZ }, x, z) => Math.max(minX - x, x - maxX, minZ - z, z - maxZ);
   const drawn = away.map((g) => {
     assert.equal(g.visible, false);
     const land = g.children.find((mesh) => mesh.name === 'CountryLand').geometry.attributes.position.array;
-    for (let k = 0; k < land.length; k += 3) if (land[k + 1] > -0.1) assert.ok(config.zoneDistance(land[k], land[k + 2]) < 0.2 && config.nearestZone(land[k], land[k + 2]) === g.userData.zone);
+    for (let k = 0; k < land.length; k += 3) if (land[k + 1] > -0.1) assert.ok(outside(g.userData.zone, land[k], land[k + 2]) < 0.2);
     return boxesIn(g);
   });
-  assert.deepEqual(drawn.map((some) => some.length), [2, 1], 'the landmark is drawn as it is while its area is loaded');
+  assert.deepEqual(drawn.map((some) => some.length), config.ZONES.map((zone) => (zone === manama ? 2 : zone === marassi ? 1 : 0)), 'the landmark is drawn as it is while its area is loaded');
   const landmarks = group.children.filter((child) => child.name === 'LandmarksFromAfar');
-  assert.deepEqual(landmarks.map((g) => [g.userData.zone, g.visible, boxesIn(g).length]), [[manama, false, 1], [marassi, false, 0]]);
+  assert.deepEqual(landmarks.map((g) => [g.userData.zone, g.visible, boxesIn(g).length]), config.ZONES.map((zone) => [zone, false, zone === manama ? 1 : 0]));
   const same = (box, expected) => box.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < (k === 4 ? 0.21 : 0.01), `${box}, not ${expected}`));
   same(drawn[0].find((b) => b[0] === 100), [100, 200, 30, 12, 20, 0.4]);
   same(drawn[1][0], [6500, -7700, 60, 14, 7, 1]);

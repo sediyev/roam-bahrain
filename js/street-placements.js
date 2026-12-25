@@ -501,7 +501,8 @@ function* layRailings(taken = []) {
         const apart = ({ item }) => (item.nx * at.nx + item.nz * at.nz < 0 ? 12 : 1.5);
         const free = !spots.near(x, z, 12).some((q) => Math.hypot(q.x - x, q.z - z) < apart(q))
           && !things.near(x, z, 2.4).some((t) => Math.hypot(t.x - x, t.z - z) < t.item + 1);
-        if (length > 1.5 && length < 2.5 && free) {
+        // (nor from the tip of one median to that of the next)
+        if (length > 1.5 && length < 2.5 && free && at.block === last.block && blockAt(x, z) === at.block) {
           panels.push({ x, z, dx: (at.x - last.x) / length, dz: (at.z - last.z) / length, length });
           laid.push([x, z, at]);
         }
@@ -525,7 +526,7 @@ function* layRailings(taken = []) {
     const t = kerb.t + Math.min(0.6, width / 2), x = p.x + nx * t, z = p.z + nz * t;
     // (a crossing is mapped in the middle of a road, whose way over leads across this median too)
     const crossed = crossings.near(x, z, 18).some((c) => Math.abs((c.x - x) * p.dx + (c.z - z) * p.dz) < 4.5);
-    return crossed || kerbs.nearest(x, z, 0.35) ? null : { x, z, nx, nz };
+    return crossed || kerbs.nearest(x, z, 0.35) ? null : { x, z, nx, nz, block: kerb.edge.block };
   }
 }
 
