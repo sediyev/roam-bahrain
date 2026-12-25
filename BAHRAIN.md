@@ -207,7 +207,7 @@ them are low detail.
   floors, Vista's eleven and the furniture are judgement. Which hotel is the Address and which the Vida is not known.
 - **Doubtful:** satellite images of October 2026 show the northern lagoon closed by a bank, the map has it open.
 
-### Phones (done, but not tried on a real one)
+### Phones (done; how fast it runs on real ones is still to be measured)
 
 - **Controls** (`js/touch-controls.js`, `js/phone-ui.js`): steering under the left thumb, gas, brake and horn under the right;
   sticks for walking and flying; everything else in a menu sheet. The map has pinch, inertia and "Go here".

@@ -1,7 +1,7 @@
 {
   "name": "Slop Bahrain",
   "short_name": "Bahrain",
-  "description": "Walk, drive, cycle and fly through central Manama at 1:1 scale.",
+  "description": "Walk, drive, cycle and fly through central Manama and Marassi at 1:1 scale.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
