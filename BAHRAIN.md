@@ -257,7 +257,15 @@ teleport or helicopter. What stands there by hand:
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,335 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,341 pass.
+- **The game itself:** `tests/browser/play.cjs` starts it in a real browser with the very version of three.js that
+  `index.html` names, travels and fails at the first error. Nothing else notices when a shader cannot be made.
+- **On GitHub:** `.github/workflows/tests.yml` runs both for every pull request and every change to `main`, the game as a
+  computer and as an iPhone. A fork has to allow workflows once, under Actions.
+- **From players:** when the game stops, `js/crash-report.js` sends a short note to `api/report.mjs`, which writes it into
+  the runtime errors of the Vercel project. The same trouble is counted as one; Vercel shows the last seven days. A note holds
+  the error with its places in the code, the stage, the kind of device, its graphics chip, the picture level, the area of the
+  map and the browser, and nothing about the player. On other hosts nobody answers, and nothing else happens.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to
@@ -269,7 +277,8 @@ teleport or helicopter. What stands there by hand:
   guessed. [`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the tallest estimates.
 - **Traffic and people** exist in the present area only: cars turn back at its border.
 - **Narrow lanes:** 42 km of Old Muharraq's are too narrow for traffic; one can walk there.
-- **Frame rate on real phones** has not been measured. `?debug` shows the numbers.
+- **Frame rate:** 119 frames a second on a Mac with an Apple chip (10 cores, 120 Hz screen, Chrome 158), after half an hour and
+  a dozen areas. On real phones it has not been measured. `?debug` shows the numbers.
 - **Tunnels and underpasses** are at street level.
 - **Hills** are smoothed and up to 7.5 m too low: the Jebel is 116 m high here, 134 in reality. In Riffa 28 houses stand on
   slopes steep enough to see that they lean with the ground.

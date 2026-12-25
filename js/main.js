@@ -27,6 +27,9 @@ import { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads 
 import { CityAudioSystem } from './audio-system.js';
 import { createQuality } from './quality.js';
 import { VisitGuard, showNote, showNoWebGPU, showStop, troubles } from './recovery.js';
+import { sendReport } from './crash-report.js';
+
+const TOLD = 'The details below were sent to us, so that we can repair it. They say nothing about you.';
 
 // Application setup, shader warm-up and frame loop.
 
@@ -112,9 +115,15 @@ async function initApp() {
   thrift.level = thriftFor(quality.device, quality.memory.heavy);
   if (thrift.level) console.info(`[thrift] level ${thrift.level}`);
   let stopped = false, playing = false, renderer = null;
+  // What is told of a breakdown (js/crash-report.js)
+  const tell = (kind, cause, more) => sendReport({
+    kind, cause, device: `${quality.device.kind}${quality.device.weak ? ', weak' : ''}`, gpu: `${adapter.info?.vendor || '?'} ${adapter.info?.architecture || ''}`,
+    level: thrift.level, quality: quality.level.id, ...more
+  });
+  if (brokeDown) tell('vanished', `The last visit ended without a word while ${brokeDown}`);
   // The city cannot go on: say so, over whatever is shown, and offer a fresh start. A phone that gives up while loading
   // gets it unasked, as long as there is something simpler to try. `cause`: what the browser says, for whoever is to help
-  function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics', cause = '' } = {}) {
+  function stopWith(title, lead, { careful = true, label = 'Start again with simpler graphics', cause = '', error = null } = {}) {
     if (stopped) return;
     stopped = true;
     const early = visit.phase !== null; // loading, or in the first minute
@@ -128,12 +137,16 @@ async function initApp() {
     const report = troubles(attempt(() => sessionStorage), [cause || title,
       `${playing ? 'playing' : `at "${loadingStatus?.textContent || 'start'}"`}, after ${seconds} s, level ${thrift.level}/${quality.level.id}`,
       `${info?.vendor || '?'} ${info?.architecture || ''}, graphics memory ${Math.round((renderer?.info?.memory?.total || 0) / 1e6)} MB`].join('; '));
-    if (careful && !playing && touchDevice && thrift.level < 3 && !document.hidden) {
+    const unasked = careful && !playing && touchDevice && thrift.level < 3 && !document.hidden;
+    const told = tell(unasked ? 'restarted' : 'stopped', cause || title, {
+      error, stage: playing ? 'playing' : loadingStatus?.textContent || 'start', seconds, area: AREA.id, memory: (renderer?.info?.memory?.total || 0) / 1e6
+    });
+    if (unasked) {
       if (loadingStatus) loadingStatus.textContent = 'That was too much for this device. Starting again with simpler graphics...';
       setTimeout(again, 2500);
       return;
     }
-    showStop({ title, lead, report, actions: [[careful && thrift.level >= 3 ? 'Try again' : label, again]] });
+    showStop({ title, lead, lines: told ? [TOLD] : [], report, actions: [[careful && thrift.level >= 3 ? 'Try again' : label, again]] });
   }
   let savePlace = () => {}; // (once there is a player)
   const gpuIdle = () => Promise.resolve(renderer.backend.device?.queue.onSubmittedWorkDone()).catch(() => {});
@@ -820,7 +833,7 @@ async function initApp() {
         if (mapSystem.isFullMapOpen) mapSystem.toggleFullMap(false);
       },
       failed(area, stay, error) {
-        if (!stay) return stopWith('Something broke', 'The way to another part of Bahrain ended in an error. Your place is saved.', { cause: String(error?.message || error) });
+        if (!stay) return stopWith('Something broke', 'The way to another part of Bahrain ended in an error. Your place is saved.', { cause: String(error?.message || error), error });
         showNote(`${area.name} could not be loaded. Is there a connection?`);
         const ent = controllerManager.getActiveEntity(), { minX, maxX, minZ, maxZ } = travel.here.area, inset = 15;
         if (areaAt(ent.position.x, ent.position.z) || controllerManager.activeMode === 'helicopter') return;
@@ -1175,15 +1188,16 @@ async function initApp() {
     } catch (error) {
       console.error(error);
       // One frame may fail and the next be right again
-      if (++failures > 2 || !warmedUp) stopWith('Something broke', 'The city stopped because of an error in the program. Your place is saved.', { cause: String(error?.message || error) });
+      if (++failures > 2 || !warmedUp) stopWith('Something broke', 'The city stopped because of an error in the program. Your place is saved.', { cause: String(error?.message || error), error });
     }
   });
 }
 
 initApp().catch((error) => {
   console.error(error);
+  const told = sendReport({ kind: 'unloaded', cause: String(error?.message || error), error, stage: document.getElementById('loading-status')?.textContent });
   showStop({
-    title: 'The city did not load', lead: 'Something went wrong while it was being built. Check the connection and try again.',
+    title: 'The city did not load', lead: 'Something went wrong while it was being built. Check the connection and try again.', lines: told ? [TOLD.replace('details below', 'technical details')] : [],
     actions: [['Try again', () => location.reload()]]
   });
 });

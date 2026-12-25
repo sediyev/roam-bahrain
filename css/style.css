@@ -1870,6 +1870,7 @@ body.touch-enabled .pop-sub { font-size: 13px; }
 .choice-btn.active { background: var(--text); color: #121314; }
 .menu-rows { border-top: 1px solid var(--divider); padding: 8px 0 8px; }
 .menu-rows h3 { padding: 8px 12px 4px; }
+.menu-note { margin: 0; padding: 8px 12px 10px; font-size: 12.5px; line-height: 1.45; color: var(--text-3); }
 
 .menu-row {
   width: 100%;

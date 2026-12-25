@@ -12,7 +12,7 @@ There is no build step. Serve the folder and open it in a browser with WebGPU (a
 python3 -m http.server 8000
 ```
 
-Tests: `node --test tests/*.test.* tests/tools/*.test.*`
+Tests: `node --test tests/*.test.* tests/tools/*.test.*`, and the game in a browser: `node tests/browser/play.cjs` (see its first lines). GitHub runs both for every change.
 
 ## Make it your own
 
