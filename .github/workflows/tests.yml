@@ -1,4 +1,4 @@
-# Checks every change: the logic and the data (tests/*.test.*), and the game itself in a browser (tests/browser/play.cjs)
+# Checks every change: the logic and the data (tests/*.test.*), and the game itself in a browser (tests/browser/*.cjs)
 name: Tests
 
 on:
@@ -52,3 +52,5 @@ jobs:
       - run: npm install --no-save --no-package-lock --no-audit --no-fund playwright@1.63.0
       - run: npx playwright install --with-deps chromium
       - run: node tests/browser/play.cjs "${{ matrix.device }}" "${{ matrix.places }}"
+      - run: node tests/browser/outage.cjs
+        if: matrix.device == 'Desktop Chrome'

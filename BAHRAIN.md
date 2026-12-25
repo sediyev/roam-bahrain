@@ -260,6 +260,9 @@ teleport or helicopter. What stands there by hand:
 - **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,341 pass.
 - **The game itself:** `tests/browser/play.cjs` starts it in a real browser with the very version of three.js that
   `index.html` names, travels and fails at the first error. Nothing else notices when a shader cannot be made.
+- **Files that do not arrive:** a watch in `index.html` loads the page again by itself, twice at most, and then gives a message
+  instead of waiting forever. That also answers Vercel's protection against attacks, which now and then wants to check a
+  browser first and until then refuses files. `tests/browser/outage.cjs` tries it.
 - **On GitHub:** `.github/workflows/tests.yml` runs both for every pull request and every change to `main`, the game as a
   computer and as an iPhone. A fork has to allow workflows once, under Actions.
 - **From players:** when the game stops, `js/crash-report.js` sends a short note to `api/report.mjs`, which writes it into

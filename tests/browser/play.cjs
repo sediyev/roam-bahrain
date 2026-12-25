@@ -7,30 +7,12 @@
 //
 // `device`: a name Playwright knows, 'Desktop Chrome' or 'iPhone 15'. `places`: ids of the teleport menu, with commas.
 // `address`: a published game, instead of the files here. It draws on the processor: a start takes half a minute or more.
-const { createServer } = require('node:http');
-const { readFile } = require('node:fs/promises');
-const { extname, join, normalize } = require('node:path');
 const { chromium, devices } = require('playwright');
+const { serve } = require('./serve.cjs');
 
 const [device = 'Desktop Chrome', places = 'riffa,racetrack', published = ''] = process.argv.slice(2);
 const START = 240000, TRAVEL = 120000; // ms at most
-const ROOT = join(__dirname, '../..');
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** The files here, as a web server */
-function serve() {
-  const server = createServer(async (request, response) => {
-    const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
-    try {
-      const body = await readFile(join(ROOT, path === '/' ? 'index.html' : path));
-      response.writeHead(200, { 'content-type': TYPES[extname(path) || '.html'] ?? 'application/octet-stream' }).end(body);
-    } catch {
-      response.writeHead(404).end();
-    }
-  });
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
-}
 
 // In the page, before anything else: canvases hand out ordinary textures; the next frame waits for the last one, for which a
 // screen takes care otherwise; as many cores as a usual device has

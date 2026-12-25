@@ -27,6 +27,55 @@
   <meta name="twitter:card" content="summary_large_image" />
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
   <!-- three.js r188, the release (npm, served by jsDelivr). Test the game with the very version named here: a development build of r188 can't make the shaders of js/terrain.js -->
+  <script id="arrival">
+    // When a file of the game does not arrive, nothing of it runs and nobody would say so. Then the page loads again by
+    // itself, twice at most (that also answers a server that wants to check the browser first), and then it gives a message.
+    // js/main.js ends this watch once all is there
+    {
+      const AGAIN = 'bahrain-again', WAITS = [1500, 6000], missing = [];
+      let over = false;
+      const say = (text) => { const status = document.getElementById('loading-status'); if (status) status.textContent = text; };
+      const make = (tag, props, ...children) => { const el = Object.assign(document.createElement(tag), props); el.append(...children); return el; };
+      const giveUp = (cause) => {
+        const again = make('button', { type: 'button', className: 'stop-action stop-first', textContent: 'Try again', onclick: () => location.reload() });
+        const message = make('div', { id: 'stop-message' }, make('div', { className: 'stop-box' }, make('h2', { id: 'stop-title', textContent: 'The city did not load' }),
+          make('p', { textContent: 'Some of its files did not arrive. Check the connection and try again.' }),
+          make('pre', { className: 'stop-report', textContent: cause }), make('div', { className: 'stop-actions' }, again)));
+        message.setAttribute('role', 'alertdialog');
+        message.setAttribute('aria-labelledby', 'stop-title');
+        document.body.append(message);
+        again.focus({ preventScroll: true });
+        import('./js/crash-report.js').then(({ sendReport }) => {
+          if (sendReport({ kind: 'unloaded', cause, stage: 'files' })) message.querySelector('p').append(' These details were sent to us; they say nothing about you.');
+        }).catch(() => {});
+      };
+      const failed = (why) => {
+        if (over) return;
+        over = true;
+        let times = WAITS.length; // (without storage nobody could count: no second try then)
+        try {
+          times = Number(sessionStorage.getItem(AGAIN)) || 0;
+          if (times < WAITS.length) sessionStorage.setItem(AGAIN, times + 1);
+          else sessionStorage.removeItem(AGAIN);
+        } catch { times = WAITS.length; }
+        if (times < WAITS.length) {
+          say('Some files did not arrive. Trying again...');
+          setTimeout(() => location.reload(), WAITS[times]);
+        } else giveUp(missing.length ? `not loaded: ${missing.slice(0, 5).join(', ')}` : why);
+      };
+      const own = (text) => /\/js\/|Map data|three/.test(text || ''); // (not what an extension of the browser does wrong)
+      addEventListener('error', ({ target, message, filename }) => {
+        if (target?.localName === 'link') missing.push(target.href.split('/').pop());
+        else if (target?.localName === 'script' && target.type === 'module') setTimeout(failed, 300, 'not loaded: a module that others need'); // (the others' names are on their way)
+        else if (message && own(filename)) failed(message);
+      }, true);
+      addEventListener('unhandledrejection', ({ reason }) => { if (own(`${reason?.message} ${reason?.stack}`)) failed(String(reason?.message || reason)); });
+      window.gameArrived = () => {
+        over = true;
+        try { sessionStorage.removeItem(AGAIN); } catch { /* as above */ }
+      };
+    }
+  </script>
   <script type="importmap">
     {
       "imports": {

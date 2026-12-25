@@ -33,6 +33,8 @@ const TOLD = 'The details below were sent to us, so that we can repair it. They 
 
 // Application setup, shader warm-up and frame loop.
 
+window.gameArrived?.(); // every file is here (index.html watched over that)
+
 async function initApp() {
   const container = document.getElementById('canvas-container');
   const loadingOverlay = document.getElementById('loading-overlay');
