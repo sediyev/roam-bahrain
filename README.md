@@ -12,7 +12,7 @@ There is no build step. Serve the folder and open it in a browser with WebGPU (a
 python3 -m http.server 8000
 ```
 
-Tests: `node --test tests/*.test.cjs tests/*.test.mjs`
+Tests: `node --test tests/*.test.* tests/tools/*.test.*`
 
 ## Make it your own
 

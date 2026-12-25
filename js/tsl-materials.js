@@ -977,11 +977,15 @@ function createRoadSurfaceMaterial() {
   const pixelSize = length(footprint); // the long axis of the pixel's footprint
   const street = streetFrame(xz);
   const here = texture(roadMaps.node, mapUV(roadMaps.place, xz));
-  const lot = step(0.1, positionWorld.y); // parking lots and drives lie on the blocks, above the streets
-  const newness = here.z.mul(float(1.0).sub(lot));
-  const lane = fromByte(here.x, LANES);
-  const tracks = here.y.mul(float(1.0).sub(lot));
   const kerb = fromByte(here.w, KERB);
+  // Parking lots and drives lie on the blocks, a kerb above the streets. What is higher is a raised road: like the others
+  // up its ramp; from where another road may pass below it, whose lanes the map may hold, that of a highway without tracks
+  const above = positionWorld.y;
+  const lot = step(0.2, above).mul(step(above, 0.26)).mul(step(kerb, 0.0));
+  const deck = smoothstep(3.0, 4.5, above);
+  const newness = mix(here.z.mul(float(1.0).sub(lot)), float(0.8), deck);
+  const lane = fromByte(here.x, LANES);
+  const tracks = here.y.mul(float(1.0).sub(lot)).mul(float(1.0).sub(deck));
   // Slow changes over tens of metres (the paving of another year, dust), and over a stride or so
   const broad = tableNoise(xz.mul(0.041).add(71.0));
   const mottle = tableNoise(xz.mul(0.62).add(41.0));
@@ -1051,7 +1055,7 @@ function createRoadSurfaceMaterial() {
   // over everything there
   const reach = mix(float(1.15), float(0.5), tracks).mul(broad.y.add(0.1));
   const ragged = mottle.x.sub(0.5).mul(0.7).add(tableNoise(xz.mul(3.7)).w.sub(0.5).mul(0.5));
-  const drift = smoothstep(reach, reach.mul(0.15), kerb.add(ragged)).mul(step(-1.9, kerb)).mul(float(1.0).sub(lot));
+  const drift = smoothstep(reach, reach.mul(0.15), kerb.add(ragged)).mul(step(-1.9, kerb)).mul(step(above, 0.1)); // (none on the lots, nor on a deck from the kerbs below it)
   const film = smoothstep(0.35, 0.8, broad.z.mul(0.7).add(mottle.y.mul(0.3))).mul(mix(float(0.3), float(0.1), max(tracks, newness)));
   const dust = max(drift.mul(float(0.62).sub(tracks.mul(0.2))), film);
 

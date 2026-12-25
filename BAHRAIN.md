@@ -87,7 +87,7 @@ will be estimates.
 corrected by a model trained on the 1,760 heights and floor counts on record. Tested on recorded buildings it had not
 seen, the estimate is within 30% for 67% of them, with a typical error of 2.5 m. The atlas on its own manages 42% and
 4.4 m. Towers without a record remain the weak spot: above 60 m the estimate is typically 23 m too low.
-[`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the 124 tallest estimates with a map link each, and
+[`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the 309 tallest estimates with a map link each, and
 `tools/data/bahrain/height-overrides.csv` takes corrections. Six are there already, measured in photographs whose camera
 positions could be worked out: the NBB tower for one is 118 m, not 101. The atlas lists its heights as CC BY-NC 4.0, so this map is
 for non-commercial use as long as it relies on them.
@@ -257,7 +257,7 @@ teleport or helicopter. What stands there by hand:
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 459 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,335 pass.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to
