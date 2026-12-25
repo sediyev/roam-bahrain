@@ -1086,16 +1086,19 @@ function treeShape(t) {
 const createTreeField = (scene, sites, colliders, start) => finish(layTreeField(scene, sites, colliders, start));
 
 let _foliage = null; // { atlas, material }: all areas share them
+function foliage() {
+  if (!_foliage) {
+    const atlas = createLeafAtlas();
+    _foliage = { atlas, material: createTreeMaterial(atlas.texture) };
+  }
+  return _foliage;
+}
 
 /** The same in slices (js/slices.js) */
 function* layTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
   const group = new THREE.Group();
   group.name = 'Trees';
-  if (!_foliage) {
-    const atlas = createLeafAtlas();
-    _foliage = { atlas, material: createTreeMaterial(atlas.texture) };
-  }
-  const { atlas, material } = _foliage;
+  const { atlas, material } = foliage();
 
   // Geometries: [species][variant][lod]
   const geos = [];
@@ -1480,4 +1483,4 @@ function* layTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
   return { group, material, atlas, update, setReach, meshes: instanced, stats, sites: plantedSites };
 }
 
-export { createTreeField, layTreeField, createClearance, createLeafAtlas, buildTreeGeometries, treeShape, SPECIES as TREE_SPECIES };
+export { createTreeField, foliage, layTreeField, createClearance, createLeafAtlas, buildTreeGeometries, treeShape, SPECIES as TREE_SPECIES };
