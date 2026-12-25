@@ -14,6 +14,7 @@
 // away with the area. The buildings a model replaces get the style `landmark` in tools/data/bahrain/building-looks.csv.
 const LANDMARK_MODULES = [
   { id: 'landmarks', area: 'manama', load: () => import('./landmarks.js'), build: 'buildLandmarks' },
+  { id: 'bay', area: 'manama', load: () => import('./landmarks-bay.js'), build: 'buildBayLandmarks' },
   { id: 'marassi', area: 'marassi', load: () => import('./marassi.js'), build: 'buildMarassi' }
 ];
 

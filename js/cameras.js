@@ -17,6 +17,14 @@ const CAMERA_PRESETS = [
   // Over the creek, towards the Four Seasons on its island
   { id: 'bahrainBay', name: 'Bahrain Bay',            category: 'scenic', fov: 50,
     from: [330, 18, -1130], look: [618, 112, -1459], sway: [6, 5], pace: 0.18 },
+  // From the shore opposite: the hotel's gate over its island
+  { id: 'fourSeasons', name: 'Four Seasons',          category: 'scenic', fov: 54,
+    from: [735, 6, -1185], look: [620, 88, -1459], sway: [5, 3], pace: 0.18 },
+  // Low over the lagoon: the shell above the thin roof, the museum's blocks on the left
+  { id: 'theatre',    name: 'National Theatre',       category: 'scenic', fov: 34,
+    from: [2560, 10, -1000], look: [2310, 12, -930], sway: [6, -2], pace: 0.18 },
+  { id: 'museum',     name: 'National Museum',        category: 'scenic', fov: 42,
+    from: [2432, 7, -868], look: [2290, 5, -782], sway: [4, 8], pace: 0.18 },
   // Over the sea by Reef Island: the Financial Harbour on the right, the World Trade Center ahead, the bay on the left
   { id: 'skyline',    name: 'Skyline from the Sea',   category: 'scenic', fov: 46,
     from: [-620, 14, -1180], look: [100, 100, -740], sway: [18, -29], pace: 0.12 },
