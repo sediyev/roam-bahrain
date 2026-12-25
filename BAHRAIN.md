@@ -249,6 +249,10 @@ teleport or helicopter. What stands there by hand:
   kerbs, run-offs, pits, the main grandstand and the Sakhir Tower. `js/lap-timer.js` times the laps.
 - **Tree of Life** (`js/landmarks-tree.js`), **King Fahd Causeway** with the border island and its towers
   (`js/landmarks-causeway.js`), **Bahrain International Airport** (`js/landmarks-airport.js`) with terminal, tower and runway.
+- **Terrain** (`tools/build-terrain.py`, `js/relief.js`, `js/terrain.js`): heights every 40 m from the Copernicus elevation
+  model. They lift what is drawn, in the vertex shaders, while streets, traffic and colliders go on in flat sums. Manama,
+  Muharraq and the coast stay at 0, the ridge of Riffa, Jebel Ad Dukhan and the slopes of Sakhir rise. The low-detail desert
+  has its colours from Sentinel-2.
 - Where such a place brings its own ground, `tools/data/bahrain/sites.geojson` keeps streets, trees and houses off it.
 
 ## 5. Checking the work
@@ -267,12 +271,15 @@ teleport or helicopter. What stands there by hand:
 - **Narrow lanes:** 42 km of Old Muharraq's are too narrow for traffic; one can walk there.
 - **Frame rate on real phones** has not been measured. `?debug` shows the numbers.
 - **Tunnels and underpasses** are at street level.
+- **Hills** are smoothed and up to 7.5 m too low: the Jebel is 116 m high here, 134 in reality. In Riffa 28 houses stand on
+  slopes steep enough to see that they lean with the ground.
 
 ## 7. Credits to carry
 
 Map data © OpenStreetMap contributors, Microsoft building footprints and TomTom (291 of 113,197 road segments), all under
 the ODbL, via Overture Maps. Building heights are estimates based on GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0, but for
 the 1,760 on record. Shop names from Overture's places (CDLA-Permissive-2.0,
-Apache-2.0 and CC0-1.0 records). The shores of the new areas were
-compared with satellite images: contains modified Copernicus Sentinel data 2026. The course of the race track is from
+Apache-2.0 and CC0-1.0 records). The shores of the new areas and the colour of
+the land: contains modified Copernicus Sentinel data 2026. Hills: Copernicus WorldDEM-30, whose full notice stands in the
+README. The course of the race track is from
 [bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT). The MIT licence of this project stays.
