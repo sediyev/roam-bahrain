@@ -3,12 +3,12 @@
 How this repository is being turned into an explorable 1:1 Bahrain. The plan is based on reading the generators and the
 runtime of Slop New York, and on measuring the real Bahrain data (Overture Maps release 2026-12-16.0).
 
-**Status:** Phases 1 and 2 are done on this branch: central Manama can be driven, walked, cycled and flown, and it looks
-like Bahrain. Of Phase 3, the World Trade Center, Bab Al Bahrain and the Financial Harbour towers are done. Marassi is a
-second detailed area, and the game has an interface and a picture quality for phones. What each phase turned out to be is
-in [section 4](#4-phases).
+**Status:** All five phases are done. Nineteen areas are there in full detail: all of Manama, Muharraq and its islands, and
+Riffa, the circuit at Sakhir, the Tree of Life and the King Fahd Causeway as places of their own. The rest of the country is
+around them in low detail. What each phase turned out to be is in [section 4](#4-phases), what is weak in
+[section 6](#6-known-limits).
 
-![Proposed zones](docs/bahrain-zones.png)
+![The areas in full detail: yellow the first two, blue the later ones](docs/bahrain-areas.png)
 
 ## 1. How New York is made
 
@@ -102,7 +102,7 @@ them. They were compared with Sentinel-2 images of autumn 2026. Shades over park
 | Origin | Bab Al Bahrain (26.2340, 50.5756) | Historic centre, near the first zone |
 | Bearing | 0, true north | No dominant grid |
 | Data source | Overture Maps | Most complete, and downloadable from this environment |
-| Full-detail area | Grows zone by zone | Keeps load time and frame rate under control |
+| Full-detail area | Nineteen areas, one loaded at a time | Keeps memory, load time and frame rate under control |
 | Rest of the country | Low detail from the start | Same trick as the boroughs today, so the helicopter always sees all of Bahrain |
 | Repository | Replace New York on a branch | `main` keeps the original. Supporting both cities at once would mean abstracting code we are about to delete |
 
@@ -124,8 +124,9 @@ How it is made:
 
 1. `tools/fetch-bahrain.py` downloads the open data, estimates the heights and saves a trimmed snapshot (16 MB) in
    `tools/data/bahrain/`. It only has to run again to update the data.
-2. `tools/build-bahrain.py` turns the snapshot into `js/bahrain-geodata.js` (land, blocks, road graph, landmarks) and the
-   packed buildings, trees and country. It takes half a minute. Kerbs are exact outlines, not a 1 m grid.
+2. `tools/build-bahrain.py` turns the snapshot into one set of files per area in `js/areas/` (land, blocks, road graph,
+   landmarks, buildings, trees), an index of all areas and the country. It takes two to three minutes for everything, some
+   seconds with `--only AREA`. Kerbs are exact outlines, not a 1 m grid. `tools/build-bahrain-shops.py` runs after it.
 3. `js/city-config.js` answers what is ground, block or water anywhere, from outlines and a distance grid. There is no
    list of shores any more.
 4. The road network, signals, paint and walks are built from the road graph when the page loads.
@@ -146,9 +147,7 @@ How it is made:
 **Decided along the way:**
 
 - The western edge moved 400 m out, to 50.5560° E, because the only road to Reef Island leaves just outside it.
-- The ground is flat, so flyovers cross other roads at grade, with a junction where they meet. The one that carries the
-  road to Reef Island over the motorway got traffic lights, or nobody would ever get across. Three of those are
-  crossings of three roads that two signal phases cannot part: (-18, -297), (1709, -1061) and (1436, -1383).
+- The ground was flat at first, and flyovers crossed other roads at grade. They have their height now, see phase 4.
 - The generators of New York, its data and `js/nyc-geodata.js` are still in the repository, for reference and for their
   test. The game loads none of it.
 
@@ -182,22 +181,25 @@ then `tools/build-bahrain-shops.py`.
 **Left out:** garden walls round the villas (only 115 of 1,985 have the room on the map), tarpaulins across the lanes of
 the souq, overhead gantries for the direction signs.
 
-### Phase 3: Landmarks (three of nine done)
+### Phase 3: Landmarks (done)
 
-Done, modelled by hand from photographs in `js/landmarks.js`:
+Modelled by hand, each with detail near by, a simple form far off, colliders and lights at night. `js/landmark-modules.js`
+lists them by area; their code is fetched with the area.
 
-- **Bahrain World Trade Center:** both sail towers, the three bridges at 60, 98 and 136 m, and the 29 m rotors, which turn.
-- **Bab Al Bahrain:** the arch is open to walk and drive through.
-- **Bahrain Financial Harbour:** the twin towers.
+| Landmark | Module | Rests on |
+|---|---|---|
+| World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs; the rotors turn, the arch is open |
+| Four Seasons, United Tower | `js/landmarks-bay.js` | The architects' 201.5 m for the hotel (the map says 269.7), the published twist of 180°, a photograph |
+| National Museum, National Theatre | `js/landmarks-lagoon.js` | A photograph of each, matched from the same viewpoint; the sides facing the city are judgement |
+| Al Fateh Grand Mosque | `js/landmarks-fateh.js` | One photograph; sides, back and court partly judgement |
+| Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js` | A site plan and photographs; one can walk over the bridge, through the gate and on the walls |
+| Riffa Fort, Arad Fort, Shaikh Isa bin Ali House | `js/landmarks-riffa.js`, `js/landmarks-muharraq.js` | Riffa a photograph; the others only their mapped outlines |
 
-Still to come: Four Seasons, United Tower, National Museum, National Theatre, Al Fateh Grand Mosque, Bahrain Fort.
-
-### Marassi (done)
+### Marassi (done, the first area after the centre)
 
 Marassi Al Bahrain at Diyar Al Muharraq, 10 km northeast of Bab Al Bahrain, is a second rectangle of full detail, 1.7 × 2.2
-km (`ZONES` in `tools/bahrain_common.py` and `js/city-config.js`). Both areas are always loaded; what is far from the
-player is neither drawn nor simulated. They are connected by teleport and helicopter only, since the 12 km of road between
-them are low detail.
+km (`ZONES` in `tools/bahrain_common.py` and `js/city-config.js`). It was made before the areas
+round it and is joined to them by road now.
 
 - **From the map:** 307 buildings, streets, shore, beaches, breakwaters, crossings, trees.
 - **Modelled by hand** (`js/marassi*.js`): Marassi Galleria, the two beach hotels, Marassi Residences, Shores, Vista, Bay and
@@ -221,16 +223,33 @@ them are low detail.
   where WebGPU is missing (iPhones need iOS 26).
 - **Numbers from a device:** add `?debug` to the address; a tap copies them.
 
-### Phase 4: All of Manama, then Muharraq
+### Phase 4: All of Manama and Muharraq (done)
 
-Extend to Zone 2, stretched about 1 km west to take in Bahrain Fort, then Zone 3 with the airport and old Muharraq. Raised
-flyovers belong here (78 segments in Zone 3 are bridges), because the engine's ground is flat. Zone 3 is roughly 1.5 times
-Manhattan's buildings, so this is where performance needs measuring.
+**Areas on demand.** All of it at once would not fit into any phone. So only the area the player is in is held in full
+detail (`js/world.js` builds, shows and drops it; `js/travel.js` decides when), everywhere else is the low-detail country.
+A computer builds the next area while the player drives towards it, and the border goes by unnoticed; a phone does it behind
+a curtain of 2 to 6 seconds. Shaders are kept, so nothing is compiled twice.
 
-### Phase 5: The whole country
+**The areas.** Why each border runs where it does is noted in `ZONES` in `tools/bahrain_common.py`. Buildings, trees and
+kilobytes of the largest: Jidhafs 7,884 / 2,797 / 820 kB. 438 roads cross from one area into another.
 
-Bahrain International Circuit, Tree of Life, Riffa and the King Fahd Causeway as separate full-detail pockets. This needs
-data loaded in tiles around the player, and terrain, since the centre of the island is not flat.
+**Flyovers** (`tools/bahrain_levels.py`, `js/flyovers.js`) have height: 65 places where a road passes over another one, with
+decks 7.5 m high, ramps of 5.5%, piers and parapets. `js/ground.js` answers how high the ground is from the height one comes
+from. Five crossings stay at grade, because the map leaves no length for a ramp.
+
+**Land as it is today:** the shores were compared with Sentinel-2 images of October and November 2026. Four fills were added
+by hand (`tools/data/bahrain/land-changes.csv`), lakes and lagoons are cut out.
+
+### Phase 5: The whole country (done)
+
+Riffa with its fort, the circuit, the Tree of Life and the causeway up to the border island are areas of their own, reached by
+teleport or helicopter. What stands there by hand:
+
+- **Bahrain International Circuit** (`js/landmarks-circuit.js`): the Grand Prix course of 5.4 km and 15 corners, drivable, with
+  kerbs, run-offs, pits, the main grandstand and the Sakhir Tower. `js/lap-timer.js` times the laps.
+- **Tree of Life** (`js/landmarks-tree.js`), **King Fahd Causeway** with the border island and its towers
+  (`js/landmarks-causeway.js`), **Bahrain International Airport** (`js/landmarks-airport.js`) with terminal, tower and runway.
+- Where such a place brings its own ground, `tools/data/bahrain/sites.geojson` keeps streets, trees and houses off it.
 
 ## 5. Checking the work
 
@@ -240,10 +259,20 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to
   be judged in a real browser with WebGPU.
 
-## 6. Credits to carry
+## 6. Known limits
+
+- **Heights:** about 1% are on record. Weakest in Amwaj and Hidd, whose towers are judged by the length of their shadows or
+  guessed. [`docs/heights-to-check.csv`](docs/heights-to-check.csv) lists the tallest estimates.
+- **Traffic and people** exist in the present area only: cars turn back at its border.
+- **Narrow lanes:** 42 km of Old Muharraq's are too narrow for traffic; one can walk there.
+- **Frame rate on real phones** has not been measured. `?debug` shows the numbers.
+- **Tunnels and underpasses** are at street level.
+
+## 7. Credits to carry
 
 Map data © OpenStreetMap contributors, Microsoft building footprints and TomTom (291 of 113,197 road segments), all under
 the ODbL, via Overture Maps. Building heights are estimates based on GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0, but for
 the 1,760 on record. Shop names from Overture's places (CDLA-Permissive-2.0,
-Apache-2.0 and CC0-1.0 records). If the canopy raster is used, credit Meta and WRI after confirming its licence. The MIT
-licence of this project stays.
+Apache-2.0 and CC0-1.0 records). The shores of the new areas were
+compared with satellite images: contains modified Copernicus Sentinel data 2026. The course of the race track is from
+[bacinger/f1-circuits](https://github.com/bacinger/f1-circuits) (MIT). The MIT licence of this project stays.

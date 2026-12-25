@@ -1,6 +1,6 @@
 # Slop Bahrain
 
-Central Manama and Marassi at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. The streets, kerbs, coastline and 6,957 buildings come from open map data, and the rest of Bahrain is there in low detail, so from the air you can see the whole country.
+Bahrain at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. All of Manama, Muharraq and its islands, Riffa, the race track at Sakhir, the Tree of Life and the King Fahd Causeway are there in full detail: streets, kerbs, coastline and about 70,000 buildings from open map data, with the landmarks modelled by hand. The rest of the country is around them in low detail, so from the air you can see all of it.
 
 This is a port of [Slop New York](https://github.com/mrdoob/slop-newyork) ([play the original](https://mrdoob.github.io/slop-newyork/)). [BAHRAIN.md](BAHRAIN.md) describes the port: what is done, what comes next, and how the map is made.
 
@@ -32,4 +32,6 @@ The project code is available under the [MIT License](LICENSE). The map data has
 
 - Streets, coastline, land use and buildings: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Microsoft ML Buildings and, for a few roads, TomTom, all under the [ODbL](https://opendatacommons.org/licenses/odbl/), via [Overture Maps](https://overturemaps.org/).
 - Building heights, and the outlines of buildings the map above lacks (about one in seven in the detailed area): estimated with the help of [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) (Technical University of Munich), whose heights are listed as **CC BY-NC 4.0**: this build of the map is for non-commercial use. Without those heights, `tools/fetch-bahrain.py` can estimate them from the other data alone, less accurately.
+- Shores of the areas round the centre were checked against satellite images: contains modified Copernicus Sentinel data 2026.
+- The course of the race track: [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT), checked against the published length.
 - Shop names: places of the [Overture Maps Foundation](https://overturemaps.org/), from Meta, Microsoft and others (CDLA-Permissive-2.0), Foursquare (Apache-2.0) and AllThePlaces (CC0-1.0), chosen and shortened. Signs on the other shops are made up.
