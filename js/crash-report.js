@@ -1,9 +1,10 @@
 // Tells whoever looks after the game that it stopped for somebody, which nobody would learn otherwise: a short technical
-// note to the function api/report.mjs of the site the game was loaded from. Only when something broke, and with nothing
+// note to the function api/report.mjs of the site the game was loaded from. GitHub Pages, where the game lives, has no
+// functions: its Vercel project takes the notes from there. Only when something broke, and with nothing
 // about the player: no name, no location (`area` is the part of the game's map), no number to know them again by, no
 // cookies. Who tells their browser that they don't want to be tracked (Global Privacy Control, Do Not Track) sends none.
 
-const ADDRESS = '/api/report';
+const ADDRESS = '/api/report', HOME = 'sediyev.github.io', LENT = 'https://slop-bahrain.vercel.app/api/report';
 const MOST = 3; // notes from one page
 const TEXTS = { cause: 300, where: 200, stage: 80, device: 20, gpu: 60, quality: 20, area: 30 }; // letters at most
 const NUMBERS = ['seconds', 'level', 'memory'];
@@ -26,8 +27,11 @@ function noteOf(what) {
   return note;
 }
 
-/** Whether this page may and can send: not from a developer's computer or GitHub Pages, where no function answers */
-const answered = ({ protocol, hostname }) => /^https?:$/.test(protocol) && !/^(localhost|127\..*|\[::1\]|)$|\.github\.io$/.test(hostname);
+/** Where a page sends its notes, or null: nobody answers on a developer's computer or on somebody else's GitHub Pages */
+function addressFor({ protocol, hostname }) {
+  if (hostname === HOME) return LENT;
+  return /^https?:$/.test(protocol) && !/^(localhost|127\..*|\[::1\]|)$|\.github\.io$/.test(hostname) ? ADDRESS : null;
+}
 const refused = ({ globalPrivacyControl, doNotTrack }) => globalPrivacyControl === true || doNotTrack === '1';
 
 let sent = 0;
@@ -35,9 +39,11 @@ let sent = 0;
 /** Sends the note, also from a page that is about to go. Returns whether it is on its way; never throws. */
 function sendReport(what, { page = location, browser = navigator } = {}) {
   try {
-    if (sent >= MOST || !answered(page) || refused(browser)) return false;
-    const note = new Blob([JSON.stringify(noteOf(what))], { type: 'application/json' });
-    if (!browser.sendBeacon?.(ADDRESS, note)) return false;
+    const address = addressFor(page);
+    if (sent >= MOST || !address || refused(browser)) return false;
+    // (as plain text a browser takes it to another site without asking there first)
+    const note = new Blob([JSON.stringify(noteOf(what))], { type: 'text/plain' });
+    if (!browser.sendBeacon?.(address, note)) return false;
     sent++;
     return true;
   } catch {
@@ -45,4 +51,4 @@ function sendReport(what, { page = location, browser = navigator } = {}) {
   }
 }
 
-export { sendReport, noteOf, placesIn, answered, refused, KINDS, TEXTS, NUMBERS };
+export { sendReport, noteOf, placesIn, addressFor, refused, KINDS, TEXTS, NUMBERS };

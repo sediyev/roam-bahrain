@@ -110,7 +110,7 @@ function browserAdvice({ userAgent = '', touchPoints = 0, hasAPI = false } = {})
   if (apple || android) {
     lines.push(`Did you open the link inside another app, such as Instagram or WhatsApp? Copy it and paste it into ${apple ? 'Safari' : 'Chrome'} itself.`);
   }
-  return { title: 'This browser cannot show Slop Bahrain', lead: 'The city is drawn with WebGPU, which is missing here.', lines, copy: apple || android };
+  return { title: 'This browser cannot show Roam Bahrain', lead: 'The city is drawn with WebGPU, which is missing here.', lines, copy: apple || android };
 }
 
 const element = (tag, props = {}, ...children) => {

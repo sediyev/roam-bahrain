@@ -1,4 +1,4 @@
-# Slop Bahrain: plan and status
+# Roam Bahrain: plan and status
 
 How this repository is being turned into an explorable 1:1 Bahrain. The plan is based on reading the generators and the
 runtime of Slop New York, and on measuring the real Bahrain data (Overture Maps release 2026-12-16.0).
@@ -257,7 +257,7 @@ teleport or helicopter. What stands there by hand:
 
 ## 5. Checking the work
 
-- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,341 pass.
+- **Tests:** `node --test tests/*.test.* tests/tools/*.test.*`. All 1,342 pass.
 - **The game itself:** `tests/browser/play.cjs` starts it in a real browser with the very version of three.js that
   `index.html` names, travels and fails at the first error. Nothing else notices when a shader cannot be made.
 - **Files that do not arrive:** a watch in `index.html` loads the page again by itself, twice at most, and then gives a message
@@ -268,7 +268,8 @@ teleport or helicopter. What stands there by hand:
 - **From players:** when the game stops, `js/crash-report.js` sends a short note to `api/report.mjs`, which writes it into
   the runtime errors of the Vercel project. The same trouble is counted as one; Vercel shows the last seven days. A note holds
   the error with its places in the code, the stage, the kind of device, its graphics chip, the picture level, the area of the
-  map and the browser, and nothing about the player. On other hosts nobody answers, and nothing else happens.
+  map and the browser, and nothing about the player. The game lives on GitHub Pages, which has no functions, so from there
+  the notes go to the Vercel project (`slop-bahrain.vercel.app`, the same game). Copies on other GitHub Pages send none.
 - **In the cloud session:** the game logic runs headless, the page loads to the end, and single pictures can be rendered
   off screen on the software GPU, at a few minutes each. That GPU gives up on the page itself, with the original New York
   as well; with a stand-in for the GPU the whole page runs, on emulated phones too. Frame rate, handling and sound have to

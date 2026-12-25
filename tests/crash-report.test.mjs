@@ -47,8 +47,22 @@ test('it is sent from the site only, three times a page at most, and not for who
   assert.equal(sent.length, 0);
   assert.deepEqual([1, 2, 3, 4].map(() => game.sendReport(crash, { page, browser })), [true, true, true, false]);
   assert.equal(sent[0][0], '/api/report');
-  assert.equal(sent[0][1].type, 'application/json');
+  assert.equal(sent[0][1].type, 'text/plain');
   assert.deepEqual(JSON.parse(await sent[0][1].text()), game.noteOf(crash));
+});
+
+test('GitHub Pages has no functions: the game there sends its notes to the Vercel project, a copy of somebody else nowhere', async () => {
+  const address = game.addressFor({ protocol: 'https:', hostname: 'sediyev.github.io' });
+  assert.equal(address, 'https://slop-bahrain.vercel.app/api/report');
+  assert.equal(game.addressFor({ protocol: 'https:', hostname: 'somebody.github.io' }), null);
+  const lines = await logged(async () => {
+    assert.equal((await POST(request(JSON.stringify(game.noteOf(crash)), { origin: 'https://sediyev.github.io' }))).status, 204);
+    assert.equal((await POST(request(JSON.stringify(game.noteOf(crash)), { origin: 'https://sediyev.github.io.example' }))).status, 403);
+  });
+  assert.equal(lines.length, 2);
+  // The page's own address stands in it for the preview of a shared link
+  const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), page = 'https://sediyev.github.io/roam-bahrain/';
+  assert.ok(html.includes(`property="og:url" content="${page}"`) && html.includes(`property="og:image" content="${page}icons/share.jpg"`));
 });
 
 test('both ends know the same note', () => {

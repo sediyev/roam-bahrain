@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the heights and the colour of the land for Slop Bahrain, js/terrain-geodata.js and .bin.gz, from open satellite data.
+"""Builds the heights and the colour of the land for Roam Bahrain, js/terrain-geodata.js and .bin.gz, from open satellite data.
 
     pip install pyarrow shapely numpy scipy rasterio
     python3 tools/build-terrain.py [--dem DIR] [--out DIR] [--preview FILE.png]
@@ -400,7 +400,7 @@ def preview(h, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--dem', metavar='DIR', default=os.path.join(tempfile.gettempdir(), 'slop-bahrain-satellites'), help='where the satellite data is, or goes')
+    ap.add_argument('--dem', metavar='DIR', default=os.path.join(tempfile.gettempdir(), 'roam-bahrain-satellites'), help='where the satellite data is, or goes')
     ap.add_argument('--out', metavar='DIR', default=os.path.join(ROOT, 'js'), help='write the module here instead of js/')
     ap.add_argument('--preview', metavar='FILE.png', help='draw the hills')
     args = ap.parse_args()

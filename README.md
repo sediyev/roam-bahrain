@@ -1,4 +1,6 @@
-# Slop Bahrain
+# Roam Bahrain
+
+**[Play it in your browser](https://sediyev.github.io/roam-bahrain/)**
 
 Bahrain at 1:1, built with [three.js](https://threejs.org/), WebGPURenderer, and TSL. Explore it on foot, by car, by bicycle, or by helicopter. All of Manama, Muharraq and its islands, Riffa, the race track at Sakhir, the Tree of Life and the King Fahd Causeway are there in full detail: streets, kerbs, coastline and about 70,000 buildings from open map data, with the landmarks modelled by hand. The rest of the country is around them in low detail, so from the air you can see all of it.
 
