@@ -59,10 +59,11 @@ let edgeCells = new Map(); // cell -> edges [ax, az, bx, bz] reaching into it
 let allEdges = [];
 let groundLookups = [];
 let field = null;
-let borders = []; // touching(AREA)
+let borders = []; // touching(AREA), and where those touch each other: a road may cross all three near the corner
 perArea(function* (geo, area) {
   const land = geo.land.map(toPolygon), decks = geo.decks.map(toPolygon), ground = geo.ground.map(toPolygon), shared = touching(area);
-  const beyond = [...new Set(shared.map((s) => s.zone))].flatMap(({ id }) => [...AREAS.far[id].land, ...AREAS.far[id].decks].map(toPolygon));
+  const others = [...new Set(shared.map((s) => s.zone))], beyond = others.flatMap(({ id }) => [...AREAS.far[id].land, ...AREAS.far[id].decks].map(toPolygon));
+  const seams = [...shared, ...others.flatMap((other) => touching(other).filter((s) => others.includes(s.zone)))];
   yield;
   const edges = [], cells = new Map();
   const near = (p, q) => Math.max(p.x, q.x) > area.minX - STRIP && Math.min(p.x, q.x) < area.maxX + STRIP
@@ -71,7 +72,7 @@ perArea(function* (geo, area) {
     for (const ring of polygons.flatMap((p) => [p.outer, ...p.holes])) {
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         // (of the neighbours' only what lies in the strip: the field knows nothing of places further out)
-        for (const [a, b] of own ? [[ring[j], ring[i]]] : inPieces(ring[j], ring[i], 50)) if (own || near(a, b)) edges.push(...withoutBorders(a, b, shared));
+        for (const [a, b] of own ? [[ring[j], ring[i]]] : inPieces(ring[j], ring[i], 50)) if (own || near(a, b)) edges.push(...withoutBorders(a, b, own ? shared : seams));
       }
     }
   }
@@ -97,9 +98,9 @@ perArea(function* (geo, area) {
   const d = signedDistance(inside, cols, rows, FIELD_CELL);
   yield;
   const lookups = [...ground, ...beyond].map(({ outer, holes }) => ({ ...polygonBounds(outer), outer: insideOf(outer), holes: holes.map(insideOf) }));
-  return { land, decks, ground, drawn: geo.drawn ? geo.drawn.map(toPolygon) : ground, edges, cells, lookups, shared, field: { d, x0, z0, cols, rows } };
+  return { land, decks, ground, drawn: geo.drawn ? geo.drawn.map(toPolygon) : ground, edges, cells, lookups, seams, field: { d, x0, z0, cols, rows } };
 }, (made) => {
-  ({ land: LAND, decks: DECKS, ground: GROUND, drawn: DRAWN, edges: allEdges, cells: edgeCells, lookups: groundLookups, shared: borders, field } = made);
+  ({ land: LAND, decks: DECKS, ground: GROUND, drawn: DRAWN, edges: allEdges, cells: edgeCells, lookups: groundLookups, seams: borders, field } = made);
 });
 
 /** The line from a to b as pieces [from, to] of at most `most` metres */

@@ -185,9 +185,9 @@ function lightOf({ name, rank, pts }) {
 
 /**
  * Street lamps, first where they are mapped, then along the kerbs of every road, main roads first: both sides of wide
- * roads, alternate sides of narrow ones, twin-armed or with four heads on the medians. `room(x, z, r, height)`: is a
- * square of half width r free of buildings up to that height? Returns [{ kind, x, y, z, height, color, arms: [{ dx, dz,
- * length, aim }] }], (dx, dz) pointing over the road, `length` metres to the lamp and `aim` to the middle of its light.
+ * roads, alternate sides of narrow ones, twin-armed or with four heads on the medians. `room(x, z, r, height, from)`: is a
+ * square of half width r free of buildings up to that height, `from` the ground or higher? Returns [{ kind, x, y, z,
+ * height, color, arms: [{ dx, dz, length, aim }] }], (dx, dz) pointing over the road, `length` metres to the lamp and `aim` to the middle of its light.
  */
 const placeLamps = (room) => finish(layLamps(room));
 function* layLamps(room) {
@@ -224,7 +224,7 @@ function* layLamps(room) {
       // A bridge has no kerbs: on the edge of its deck, a metre wider than the roadway
       const out = road.w / 2 + 0.55, x = p.x + nx * out, z = p.z + nz * out;
       if (blockAt(x, z) || !onGround(x, z, 0.2) || onGround(x, z, 1.6) || spots.near(x, z, apart).length) return false;
-      if (roadNear(x, z)?.distance < 0.25) return false;
+      if (roadNear(x, z)?.distance < 0.25 || !room(x, z, POLE_ROOM, LAMPS[kind].height, 1.1)) return false; // (above its parapet)
       return add(kind, road, x, 0, z, [{ dx: -nx, dz: -nz, length: LAMPS[kind].arm }]);
     }
     const { edge } = kerb;
@@ -266,13 +266,13 @@ function* layLamps(room) {
       } else if (!place((k + 0.5) * gap, side)) place((k + 0.5) * gap, -side);
     }
   });
-  if (RAISED?.any) yield* lightFlyovers(add);
+  if (RAISED?.any) yield* lightFlyovers(add, room);
   return lamps;
 }
 
 // Along the flyovers and ramps, on their parapets, now on this side and now on the other
 const RAISED_APART = 27; // m between two of these lamps, across the road as well
-function* lightFlyovers(add) {
+function* lightFlyovers(add, room) {
   const spots = createSpots(32), visit = createSegmentIndex(ROADS.filter((road) => road.raised).flatMap((road) =>
     road.pts.slice(1).map((b, i) => ({ road, ax: road.pts[i].x, az: road.pts[i].z, bx: b.x, bz: b.z }))), 32);
   const roadAt = (x, z) => {
@@ -292,7 +292,9 @@ function* lightFlyovers(add) {
       if (h < 1.2 || spots.near(x, z, RAISED_APART).length) continue;
       const road = roadAt(x, z);
       if (!road || RAISED.at(x + nx * 3, z + nz * 3) === null) continue;
-      add(road.rank <= MAIN_RANK ? 'main' : 'street', road, x, h, z, [{ dx: nx, dz: nz, length: LAMPS[road.rank <= MAIN_RANK ? 'main' : 'street'].arm }]);
+      const kind = road.rank <= MAIN_RANK ? 'main' : 'street', { arm, height } = LAMPS[kind];
+      if (!room(x, z, POLE_ROOM, h + height, h + PARAPET.height + 0.2)) continue; // (its own parapet is no obstacle)
+      add(kind, road, x, h, z, [{ dx: nx, dz: nz, length: arm }]);
       spots.add(x, z);
     }
   });

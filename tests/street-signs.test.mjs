@@ -118,7 +118,8 @@ inEveryArea('nothing built up, no lamp and no tree is run into', () => {
   const [{ x, z }] = signs.filter((s) => s.kind === 'panel');
   const near = (px, pz) => Math.hypot(px - x, pz - z) < 60;
   const walled = { ...network, walkable: (minX, maxX, minZ, maxZ) => !near(minX, minZ) && network.walkable(minX, maxX, minZ, maxZ) };
-  assert.ok(placeSigns(walled, { poles }).every((s) => !near(s.x, s.z)));
+  const inside = placeSigns(walled, { poles }).filter((s) => Math.hypot(s.x - x, s.z - z) < 59); // (a flag's two posts stand up to a metre from its middle)
+  assert.equal(inside.length, 0, inside.map((s) => `${s.kind} ${(60 - Math.hypot(s.x - x, s.z - z)).toFixed(2)} m inside`).join());
   for (const s of placeSigns(network, { poles, trees: [{ x, z }] })) assert.ok(Math.hypot(s.x - x, s.z - z) >= 0.8);
 });
 

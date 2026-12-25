@@ -161,7 +161,7 @@ inEveryArea('from everywhere traffic can get everywhere else in its zone, and no
   }
 });
 
-inEveryArea('lanes keep the cars between the kerbs, on streets and through junctions', ({ atLeast }) => {
+inEveryArea('lanes keep the cars between the kerbs, on streets and through junctions', ({ zone, atLeast }) => {
   let n = 0, tight = 0;
   for (const e of edges) {
     for (let i = 0; i < e.lanes.length; i++) {
@@ -169,6 +169,8 @@ inEveryArea('lanes keep the cars between the kerbs, on streets and through junct
         lanePoint(e, i, s);
         n++;
         const h = edgeHeight(e, s);
+        // (a road that meets the border at an angle ends there with one side before it and the other beyond, on the deck next door)
+        if (h > ON_GROUND && (point.x < zone.minX || point.x > zone.maxX || point.z < zone.minZ || point.z > zone.maxZ)) continue;
         if (h > ON_GROUND) { // between the parapets of its own deck
           const deck = network.raised.at(point.x, point.z);
           assert.ok(deck !== null && Math.abs(deck - h) < 0.7, `${e.name || 'a street'} is ${h.toFixed(1)} m high at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}, its deck ${deck}`);
@@ -193,7 +195,8 @@ inEveryArea('lanes keep the cars between the kerbs, on streets and through junct
         for (let s = 0; s <= c.len; s += 1) {
           curvePoint(c, s, point);
           if (curveHeight(c, s) > ON_GROUND) {
-            assert.notEqual(network.raised.at(point.x, point.z), null, `the way over the deck at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}`);
+            const deck = network.raised.at(point.x, point.z);
+            assert.ok(deck !== null && Math.abs(deck - curveHeight(c, s)) < 0.7, `the way over the deck at ${point.x.toFixed(0)}, ${point.z.toFixed(0)}: ${curveHeight(c, s).toFixed(1)} m high, the deck ${deck}`);
             room = Math.min(room, network.raised.room(point.x, point.z, 1));
             continue;
           }

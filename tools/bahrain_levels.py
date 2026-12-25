@@ -244,7 +244,7 @@ class Levels:
         if not ids:
             return []
         tree = shapely.STRtree(self.points[ids])
-        a, b = tree.query(self.points[ids], predicate='dwithin', distance=12)
+        a, b = tree.query(self.points[ids], predicate='dwithin', distance=14)
         top = list(range(len(ids)))
 
         def find(k):
@@ -399,6 +399,22 @@ SLIT = 0.3       # m between the two
 PIER = 1.3       # m of ground a pier takes round its middle
 
 
+def way(line, s):
+    """The direction of a line s metres along it, as (x, z) of length 1"""
+    a, b = line.interpolate(max(0, s - 1)), line.interpolate(min(line.length, s + 1))
+    l = math.hypot(b.x - a.x, b.y - a.y) or 1
+    return (b.x - a.x) / l, (b.y - a.y) / l
+
+
+def tiles(g, size):
+    """The pieces of a polygon in the squares of a grid"""
+    x0, z0, x1, z1 = g.bounds
+    if max(x1 - x0, z1 - z0) <= size:
+        return [g]
+    xs, zs = (np.arange(math.floor(a / size), math.ceil(b / size)) * size for a, b in ((x0, x1), (z0, z1)))
+    return [q for x in xs for z in zs for q in polygons(g.intersection(shapely.box(x, z, x + size, z + size))) if q.area > 1e-4]
+
+
 def polylines(g):
     return [q for p in getattr(g, 'geoms', [g]) for q in (polylines(p) if hasattr(p, 'geoms') else [p]) if q.geom_type == 'LineString' and q.length > 0]
 
@@ -418,21 +434,23 @@ class Raised:
     spaced along it.
 
     ground: [(line, half width)], the stretches of the roads on the ground. deck: the raised roads with their parapets,
-    from above. solid: what of that stands on earth between walls, `bridge`: the rest, which one can go below."""
+    from above. solid: what of that stands on earth between walls, `bridge`: the rest, which one can go below.
+    beyond: how the roads go on over the area's border, as links too: up to there the deck is as wide as next door."""
 
-    def __init__(self, links, levels, zone, land, corner):
+    def __init__(self, links, levels, zone, land, corner, beyond=()):
         self.links, self.zone, self.land = links, zone, land
         self.ground, strips, spans = [], [], []
         self.pieces = [] # [(link, from, to, raised)]: for the labels and the map
-        points, heights, halves, cells = [], [], [], [] # cells: (piece of a raised road a few metres long, its height, its link)
-        for l in links:
+        points, heights, halves, owner, cells = [], [], [], [], [] # cells: (piece of a raised road a few metres long, its height, its link, its middle, the way it runs)
+        for l in [*links, *beyond]:
             line, half = l['line'], l['w'] / 2
             n = max(1, math.ceil(line.length / STATION))
             s = np.linspace(0, line.length, n + 1)
             h = levels.height(l['road'], l['start'] + s)
             if h.max() < FLAT:
                 self.ground.append((line, half))
-                self.pieces.append((l, 0, line.length, False))
+                if 'beyond' not in l:
+                    self.pieces.append((l, 0, line.length, False))
                 continue
             l['h'] = h
             fine = np.linspace(0, line.length, max(2, math.ceil(line.length)) + 1)
@@ -446,10 +464,12 @@ class Raised:
                     # (round where the next stretch goes on from it, but not at the foot of a ramp)
                     strips += [line.interpolate(v).buffer(half + PARAPET, quad_segs=4) for v in (a, b) if np.interp(v, s, h) > ON_GROUND]
                     for v0, v1 in zip(np.arange(a, b, 5), np.append(np.arange(a + 5, b, 5), b)):
-                        cells.append((substring(line, v0, v1).buffer(half + PARAPET, cap_style='flat'), float(np.interp((v0 + v1) / 2, s, h)), l))
+                        cells.append((substring(line, v0, v1).buffer(half + PARAPET, cap_style='flat'), float(np.interp((v0 + v1) / 2, s, h)), l,
+                                      line.interpolate((v0 + v1) / 2), way(line, (v0 + v1) / 2)))
                 else:
                     self.ground.append((part, half))
-            self.pieces += [(l, a, b, up) for up, a, b in runs(fine, hf >= ON_GROUND)]
+            if 'beyond' not in l:
+                self.pieces += [(l, a, b, up) for up, a, b in runs(fine, hf >= ON_GROUND)]
             open_ = np.array([levels.open_at(l['road'], l['start'] + (a + b) / 2) for a, b in zip(fine, fine[1:])])
             for up, a, b in runs(fine, np.append(open_, open_[-1])):
                 if up and b - a > 0.5:
@@ -459,7 +479,8 @@ class Raised:
             points += [line.interpolate(v) for v in fine[near]]
             heights += hf[near].tolist()
             halves += [half] * int(near.sum())
-        self.heights, self.halves, self.points = np.array(heights), np.array(halves), np.array(points)
+            owner += [id(l)] * int(near.sum())
+        self.heights, self.halves, self.points, self.owner = np.array(heights), np.array(halves), np.array(points), np.array(owner)
         self.near = shapely.STRtree(points) if points else None
         roads = unary_union([p.buffer(half, quad_segs=4) for p, half in self.ground])
         closed = lambda g, r: g.buffer(r, quad_segs=4).buffer(-r, quad_segs=4)
@@ -481,22 +502,42 @@ class Raised:
     def apart(self, strips, closed, cells):
         """The decks with their corners `closed`, but parted between roads that run side by side at different heights: the
         higher one keeps its width"""
-        # Corners are only rounded where all around is on one level
-        corners = [q for q in polygons(closed.difference(strips)) if q.area > 0.01 and np.ptp(self.heights_at(np.asarray(q.exterior.coords))) < LEVEL]
-        deck = unary_union([strips, *corners])
+        # Corners are only rounded, and gaps closed, where the roads beside them are on one level there
+        corners = []
+        for q in polygons(closed.difference(strips)):
+            if q.area > 0.01:
+                bits = tiles(q, 4)
+                level = [t for t in bits if self.differ(t.representative_point()) < LEVEL]
+                corners += level if q.length > 50 or len(level) == len(bits) else [] # (all of a corner or nothing; a long gap as far as it goes)
+        deck = unary_union([strips, *(q.buffer(0.01) for q in corners)])
         shapes, h = np.array([c[0] for c in cells]), np.array([c[1] for c in cells])
+        # How far cell b is on along the road of cell a: by so much of the slope their heights may differ anyway
+        along = lambda a, b: abs((cells[b][3].x - cells[a][3].x) * cells[a][4][0] + (cells[b][3].y - cells[a][3].y) * cells[a][4][1])
         tree = shapely.STRtree(shapes)
         i, j = tree.query(shapes, predicate='dwithin', distance=SLIT)
         slits = []
-        level = collections.defaultdict(list)
+        near = collections.defaultdict(list)
         for a, b in zip(i, j):
             if abs(h[a] - h[b]) <= LEVEL:
-                level[a].append(shapes[b])
+                near[a].append(shapes[b])
         for a, b in zip(i, j):
-            if h[a] - h[b] > LEVEL and cells[a][2] is not cells[b][2]:
-                own = unary_union([shapes[a], *level[a]]).buffer(0.05)
+            if h[a] - h[b] > LEVEL + 0.07 * along(a, b) and cells[a][2] is not cells[b][2]:
+                own = unary_union([shapes[a], *near[a]]).buffer(0.05)
                 slits.append(shapes[a].buffer(SLIT, cap_style='flat', join_style='mitre').intersection(shapes[b].buffer(SLIT)).difference(own))
-        return deck.difference(unary_union(slits).buffer(0.01)) if slits else deck
+        if slits:
+            deck = deck.difference(unary_union(slits).buffer(0.01))
+        # What is left of a gap that closes now and then would stand in the road as a few splinters of parapet
+        holes = [Polygon(r) for p in polygons(deck) for r in p.interiors]
+        return unary_union([deck, *(q.buffer(0.01) for q in holes if q.area < 20 and self.differ(q.representative_point()) < 2 * LEVEL)])
+
+    def differ(self, p):
+        """By how much the heights differ of the raised roads that run beside p"""
+        near = {}
+        for k in self.near.query(p, predicate='dwithin', distance=14):
+            d = p.distance(self.points[k])
+            if d - self.halves[k] < 7 and d < near.get(self.owner[k], (99,))[0]:
+                near[self.owner[k]] = (d, self.heights[k])
+        return np.ptp([h for _, h in near.values()]) if near else 0
 
     def heights_at(self, xy):
         """Of the raised roads at these places: of the highest one they are on, or else the one whose edge is nearest"""
@@ -515,7 +556,7 @@ class Raised:
         """The edges of the decks: [(kind, line)]. Kind 0: of a bridge, 1: the wall beside a ramp, 2: the wall under the deck
         where the earth ends"""
         out = []
-        if self.near is None:
+        if self.near is None or self.deck.is_empty:
             return out
         border = self.zone.boundary.buffer(0.05)
         solid = self.solid.buffer(0.05)
@@ -555,7 +596,7 @@ class Raised:
         out, taken = [], []
         roads = self.roads.buffer(PIER + 0.5)
         shapely.prepare(roads)
-        solid = self.solid.buffer(5)
+        solid = self.solid.buffer(5).union(self.zone.boundary.buffer(3)) # (nor on the border, where the area next door has its own)
         shapely.prepare(solid)
         for line, half, l in sorted(self.spans, key=lambda s: -s[1]):
             n = max(1, round(line.length / SPACING))
@@ -566,7 +607,7 @@ class Raised:
                     if not 0 <= s <= line.length:
                         continue
                     p = line.interpolate(s)
-                    if roads.contains(p) or solid.contains(p) or self.height(p) < 2 or any(p.distance(q) < min(half, 5) + 4 for q in taken):
+                    if not self.zone.contains(p) or roads.contains(p) or solid.contains(p) or self.height(p) < 2 or any(p.distance(q) < min(half, 5) + 4 for q in taken):
                         continue
                     if self.deck.boundary.distance(p) < 1.5:
                         continue

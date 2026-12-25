@@ -119,6 +119,20 @@ inEveryArea('blocks are simple outlines on the ground with their paving inside',
   }
 });
 
+inEveryArea('where three areas meet nothing stands in the way between the other two', (zone) => {
+  const sides = city.touching(zone), inland = (x, z) => [1, 6].every((r) => [[-r, -r], [r, -r], [-r, r], [r, r]].every(([dx, dz]) => city.groundDistance(x + dx, z + dz) > 0)); // (no creek along it)
+  for (const a of sides) for (const b of sides) {
+    const seam = a.zone !== b.zone && city.touching(a.zone).find((s) => s.zone === b.zone);
+    if (!seam) continue;
+    // From their common corner into them, along the border they have with each other
+    const out = seam.axis === 'x' ? 'Z' : 'X', from = Math.abs(seam.from - zone[`max${out}`]) < 1 ? 1 : -1, corner = from > 0 ? seam.from : seam.to;
+    for (let m = 0; m < 60; m += 0.5) {
+      const [x, z] = seam.axis === 'x' ? [seam.at, corner + from * m] : [corner + from * m, seam.at];
+      if (inland(x, z)) assert.ok(!city.clampToGround(x, z, 1.5).moved, `an edge between ${a.zone.name} and ${b.zone.name} at ${x}, ${z}`);
+    }
+  }
+});
+
 inEveryArea('the distance to the shore is signed, continuous and clamps anybody back onto the ground', (zone) => {
   if (zone.id === 'manama') {
     assert.ok(city.groundDistance(0, 0) > 100, 'Bab Al Bahrain is well inland');

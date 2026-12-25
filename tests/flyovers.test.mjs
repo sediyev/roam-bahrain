@@ -164,6 +164,11 @@ for (const zone of city.ZONES) {
       }
     }
     assert.ok(raised >= atLeast(zone, 60, 2), `${raised} links`);
+    // Between two roads there is a gap or there is none, but no splinters of parapet in the middle of the way
+    for (const [, ...holes] of geodata.GEO.flyovers.decks) for (const flat of holes) {
+      const ring = Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2], z: flat[i * 2 + 1] })), size = Math.abs(polygon.polygonArea(ring));
+      assert.ok(size > 10, `a hole of ${size.toFixed(1)} m² at ${ring[0].x}, ${ring[0].z}`);
+    }
     assert.ok(steepest < 0.09, `${(steepest * 100).toFixed(1)}%`);
     // Over every road that passes below a deck
     let passes = 0;
@@ -214,6 +219,38 @@ for (const zone of city.ZONES) {
     assert.ok(looked >= atLeast(zone, 1000, 100), `${looked}`);
   });
 }
+
+test('a deck goes on over the border between two areas, over its whole width and at the same height', async () => {
+  const within = ({ minX, maxX, minZ, maxZ }, x, z) => x >= minX && x <= maxX && z >= minZ && z <= maxZ;
+  // Across the end of every raised road that is cut there: { x, z, h }, on either side of the border
+  const places = new Map();
+  for (const zone of city.ZONES) {
+    await geodata.loadArea(zone.id);
+    const { nodes, links } = geodata.GEO.roadGraph, own = [];
+    for (const link of links) {
+      if (!link[7] || !link[4]) continue;
+      const pts = linkPoints(link);
+      for (const [n, a, b] of [[link[0], pts[0], pts[1]], [link[1], pts.at(-1), pts.at(-2)]]) {
+        const x = nodes[n * 2], z = nodes[n * 2 + 1], l = Math.hypot(b.x - a.x, b.z - a.z), next = city.touching(zone).find((t) => Math.abs((t.axis === 'x' ? x : z) - t.at) < 0.3 && within(t.zone, x, z));
+        if (!next || a.h < 1) continue;
+        for (let side = 0.5 - link[3] / 2; side < link[3] / 2; side += 0.5) own.push({ x: x - ((b.z - a.z) / l) * side, z: z + ((b.x - a.x) / l) * side, h: a.h });
+      }
+    }
+    places.set(zone.id, own);
+  }
+  let looked = 0;
+  for (const zone of city.ZONES) {
+    if (![zone, ...city.touching(zone).map((t) => t.zone)].some(({ id }) => places.get(id).length)) continue;
+    await geodata.loadArea(zone.id);
+    for (const { x, z, h } of [zone, ...city.touching(zone).map((t) => t.zone)].flatMap(({ id }) => places.get(id))) {
+      if (!within(zone, x, z)) continue;
+      const deck = flyovers.RAISED.at(x, z);
+      looked++;
+      assert.ok(deck !== null && Math.abs(deck - h) < 0.5, `${deck} instead of ${h.toFixed(1)} m at ${x.toFixed(1)}, ${z.toFixed(1)} (${zone.name})`);
+    }
+  }
+  assert.ok(looked > 50, `${looked}`);
+});
 
 test('the parapets follow the road closely, with no more points than that takes', async () => {
   await geodata.loadArea('manama');

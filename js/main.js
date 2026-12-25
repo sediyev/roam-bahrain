@@ -1167,8 +1167,8 @@ async function initApp() {
         }
         lastDrawn = now;
         frameDrawn();
-        const { position, speed } = controllerManager.getActiveEntity();
-        travel.step(position, controllerManager.activeMode === 'helicopter', Math.abs(speed));
+        const { position, speed, heading } = controllerManager.getActiveEntity();
+        travel.step(position, controllerManager.activeMode === 'helicopter', Math.abs(speed), { x: Math.sin(heading) * speed, z: Math.cos(heading) * speed });
         if (travel.busy) quality.governor.wait();
       }
       failures = 0;

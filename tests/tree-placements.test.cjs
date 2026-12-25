@@ -30,7 +30,7 @@ test('nearly every mapped tree is planted, on its block and off the kerb', async
       assert.equal(kerbs.nearest(x, z, 0.5), null);
     }
   }
-  assert.equal(mapped, 9652);
+  assert.equal(mapped, 9650);
 });
 
 test('palms are the commonest trees, above all along the main roads', async () => {

@@ -4,12 +4,12 @@ const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
-// js/travel.js among three made-up areas: north and south touch at z = 1000, the island lies in the sea
+// js/travel.js among four made-up areas: north and south touch at z = 1000, north and east at the corner beyond which both lie, the island lies in the sea
 const source = readFileSync(join(__dirname, '../js/travel.js'), 'utf8');
 const zone = (id, minX, minZ) => ({ id, name: id.toUpperCase(), minX, maxX: minX + 1000, minZ, maxZ: minZ + 1000 });
-const north = zone('north', 0, 0), south = zone('south', 0, 1000), island = zone('island', 6000, 0), ZONES = [north, south, island];
+const north = zone('north', 0, 0), south = zone('south', 0, 1000), east = zone('east', 1000, 900), island = zone('island', 6000, 0), ZONES = [north, south, east, island];
 const zoneAt = (x, z) => ZONES.find((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) ?? null;
-const touching = (area) => (area === north ? [{ zone: south, axis: 'z', at: 1000, from: 0, to: 1000 }]
+const touching = (area) => (area === north ? [{ zone: south, axis: 'z', at: 1000, from: 0, to: 1000 }, { zone: east, axis: 'x', at: 1000, from: 900, to: 1000 }]
   : area === south ? [{ zone: north, axis: 'z', at: 1000, from: 0, to: 1000 }] : []);
 
 /** The game round a Travel: what happens is noted in `log`, `now` is the clock, `turned` the area the bindings are turned to */
@@ -62,10 +62,10 @@ function game({ alone = false, slices = 6 } = {}) {
   });
   const tick = () => new Promise((resolve) => setImmediate(resolve));
   /** Some frames of the game with the player at (x, z) */
-  g.frames = async (n, x, z, { y = 0, flying = false, speed = 10 } = {}) => {
+  g.frames = async (n, x, z, { y = 0, flying = false, speed = 10, going = null } = {}) => {
     for (let i = 0; i < n; i++) {
       g.now += 16;
-      g.travel.step({ x, y, z }, flying, speed);
+      g.travel.step({ x, y, z }, flying, speed, going);
       await tick();
     }
     while (g.travel.way) await g.travel.way;
@@ -105,6 +105,52 @@ test('the area next door is built in slices while the game goes on, and takes ov
   assert.deepEqual([[...g.open], g.colliders], [['south'], ['house in south']]);
 });
 
+test('where several areas meet, the one the road leads to is built, however near another one is', async () => {
+  const g = game(), eastwards = { going: { x: 25, z: 0 }, speed: 25 };
+  await g.frames(20, 700, 950);
+  assert.deepEqual(g.said(), ['fetch south', 'built south', 'prepare south', 'show south'], 'the nearest one');
+  await g.frames(20, 790, 950, eastwards);
+  assert.deepEqual(g.said(), [], 'the border is more than eight seconds away');
+  await g.frames(20, 850, 950, eastwards);
+  assert.deepEqual(g.said(), [], 'for a moment that may be a bend');
+  await g.frames(40, 860, 950, eastwards);
+  assert.deepEqual(g.said(), ['keep shaders', 'fetch east', 'drop south', 'built east', 'prepare east', 'show east']);
+  await g.frames(40, 995, 950);
+  assert.deepEqual(g.said(), [], 'nor does it change back when one stops there');
+  await g.frames(2, 1012, 950, eastwards);
+  assert.deepEqual(g.said(), ['arrive east false'], 'without a curtain');
+});
+
+test('who only cuts across the corner of an area does not change into it', async () => {
+  const g = game({ alone: true }), going = { x: 20, z: 15 };
+  await g.frames(1, 981, 1015, { going });
+  await g.frames(1, 994, 1026, { going });
+  assert.deepEqual(g.said(), [], 'in the south, but not for a second');
+  await g.frames(1, 1006, 1035, { going });
+  assert.equal(g.travel.here.id, 'east');
+  assert.ok(!g.said().some((s) => /south/i.test(s)));
+  // Out of the area and back into it, too; but not on and on along the border
+  const h = game({ alone: true });
+  await h.frames(1, 500, 1030, { going: { x: 20, z: -15 } });
+  assert.deepEqual(h.said(), []);
+  await h.frames(1, 500, 1030, { going: { x: 20, z: 0 } });
+  assert.equal(h.travel.here.id, 'south');
+});
+
+test('back by teleport to the area one has just driven out of, which still stands', async () => {
+  const g = game();
+  await g.frames(20, 500, 900);
+  await g.frames(2, 500, 1011);
+  assert.equal(g.travel.here.id, 'south');
+  g.said();
+  assert.equal(await g.travel.go('north', () => g.log.push('there')), true);
+  assert.equal(g.travel.here.id, 'north');
+  const said = g.said();
+  assert.ok(said.includes('there') && said.includes('arrive north true') && !said.some((s) => /^(fetch|built|failed)/.test(s)), said.join(', '));
+  assert.deepEqual(g.colliders, ['house in north']);
+  assert.deepEqual([...g.open], ['north'], 'the one left is let go');
+});
+
 test('who is faster than that gets a curtain for the rest of it, and goes on where they were', async () => {
   const g = game({ slices: 40 });
   await g.frames(4, 500, 950);
@@ -127,6 +173,16 @@ test('a phone never holds two areas', async () => {
   assert.equal(g.most, 1);
   assert.ok(g.said().indexOf('placed') > 0);
   assert.deepEqual([...g.open], ['island']);
+});
+
+test('on a bridge over the border a phone does not wait: over there nothing is under it yet', async () => {
+  const g = game({ alone: true });
+  await g.frames(1, 500, 1015);
+  assert.equal(g.travel.here.id, 'north');
+  await g.frames(1, 500, 999, { y: 7.4 });
+  assert.equal(g.travel.here.id, 'north');
+  await g.frames(1, 500, 1002, { y: 7.4 });
+  assert.equal(g.travel.here.id, 'south');
 });
 
 test('in the helicopter nothing is loaded until it comes down over an area', async () => {

@@ -536,6 +536,38 @@ def road_links(id_, zone, S):
     return links, pos, crossings
 
 
+def over_the_border(links, S, most=25):
+    """How the roads that are cut off at the area's border go on, for so many metres, as links: [{ road, start, line, w,
+    beyond }]. A road that meets the border slantwise lies in the area farther than its middle line does."""
+    if not hasattr(S, 'roads_at'):
+        S.roads_at = collections.defaultdict(list)
+        for i in range(len(S.lines)):
+            if S.R['class'][i] in WIDTH and not S.R['tunnel'][i] and not S.R['building'][i]:
+                for n, at in zip(S.R['nodes'][i], S.R['at'][i]):
+                    S.roads_at[n].append((i, at * S.lines[i].length))
+    out = []
+
+    def follow(i, s, way, left, w):
+        line = S.lines[i]
+        t = min(left, s if way < 0 else line.length - s)
+        a, b = (s - t, s) if way < 0 else (s, s + t)
+        if t > 0.05:
+            out.append({'road': i, 'start': a, 'line': substring(line, a, b), 'w': w, 'beyond': True})
+        if left - t < 0.5 or len(out) > 500:
+            return
+        for j, s2 in S.roads_at[S.R['nodes'][i][0 if way < 0 else -1]]:
+            if j != i:
+                full = min(WIDTH[S.R['class'][j]][0 if S.R['dir'][j] else 1], 7.6 if S.R['subclass'][j] == 'link' else 99)
+                for on in (-1, 1):
+                    if (s2 if on < 0 else S.lines[j].length - s2) > 0.5:
+                        follow(j, s2, on, left - t, min(w, full))
+    for l in links:
+        for k, s, way in ((l['a'], l['start'], -1), (l['b'], l['start'] + l['line'].length, 1)):
+            if isinstance(k, tuple) and k[0] == 'cut':
+                follow(l['road'], s, way, most, l['w'])
+    return out
+
+
 def as_driven(id_, zone, links, pos, S):
     """The links along the lines that cars follow (bahrain_bends.py). What meets the neighbours, carries lights or a crossing
     people use, or belongs to a bridge stays where the map has it"""
@@ -610,7 +642,7 @@ def build_zone(id_, zone, S):
     print(f'[build] {id_}: {len(links):,} road links, {len(crossings)} flyover crossings brought to grade')
 
     # The raised roads have decks of their own; what follows is about the ground below
-    up = bahrain_levels.Raised(links, S.levels, zone, land, CORNER)
+    up = bahrain_levels.Raised(links, S.levels, zone, land, CORNER, over_the_border(links, S))
     strips = [line.buffer(half, quad_segs=4) for line, half in up.ground]
     if id_ not in FIRST:
         strips += [line.buffer(half, quad_segs=4, cap_style='flat') for line, half in easy_turns(links, pos, S.walls_near(zone), lambda l: 'h' not in l and (l['dir'] or l['w'] >= PASS))]

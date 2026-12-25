@@ -32,7 +32,7 @@ test('mapped tree locations are unique, quantized and on the kerb islands of the
     assert.ok(REAL_TREES.length > 40, `${REAL_TREES.length / 2} trees in ${zone.name}`);
     check(zone);
   }
-  assert.equal(total, 9652);
+  assert.equal(total, 9650);
   function onBorder({ minX, maxX, minZ, maxZ }, x, z) {
     return x >= minX && x <= maxX && z >= minZ && z <= maxZ;
   }

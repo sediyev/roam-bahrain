@@ -51,8 +51,8 @@ function* layStreetDetails(scene, colliders, { trees = [], streetLights }) {
   group.name = 'StreetDetails';
 
   const clear = createClearance(colliders);
-  // Is the square of half width r round (x, z) free of buildings up to `height`?
-  const room = (x, z, r, height) => clear({ min: { x: x - r, y: 0.3, z: z - r }, max: { x: x + r, y: height, z: z + r } });
+  // Is the square of half width r round (x, z) free of buildings up to `height`, `from` just above the ground or higher?
+  const room = (x, z, r, height, from = 0.3) => clear({ min: { x: x - r, y: from, z: z - r }, max: { x: x + r, y: height, z: z + r } });
 
   // Everything here stands on the kerb islands or beside the roadway: only pedestrians have to go round it
   const footprints = [];

@@ -15,16 +15,20 @@ import { Slicer, finish } from './slices.js';
 //
 //   OVER A BORDER that two areas have in common: 10 m beyond it the other one takes over. The way back is as long, so that
 //   whoever drives along a border does not change areas all the time. The player keeps place, heading and speed. A phone
-//   gets the curtain, as it must never hold two areas, and gets it later: 25 m beyond. A computer has built the area next door by then: it begins when
-//   the player is less than AHEAD from it, in slices of a few milliseconds a frame, and shows it as soon as it is done, so
-//   that there is nothing to see at the border but the traffic going home. If the player was faster, a short curtain falls
-//   for the rest. The area left behind stays until it is KEEP metres away: turning round costs nothing.
+//   gets the curtain, as it must never hold two areas, and gets it later: 25 m beyond, but on a bridge at once. A computer
+//   has built the area next door by then: it begins when the player is less than AHEAD from it, in slices of a few
+//   milliseconds a frame, and shows it as soon as it is done, so that there is nothing to see at the border but the
+//   traffic going home. If the player was faster, a short curtain falls for the rest. The area left behind stays until it
+//   is KEEP metres away: turning round costs nothing. Where several areas meet, the one the road leads to is built, and
+//   who only cuts across a corner of another one does not change into that.
 //
 //   IN THE HELICOPTER nothing is loaded over the country, whose stand-ins it flies over and lands on, until it is over an
 //   area and lower than LOW: then as above. Computers begin when it is lower than DESCENDING and less than AHEAD away,
 //   and never need the curtain: until the area is there, its stand-in is.
 const CROSS = 10; // m beyond the border of the present area
-const CROSS_ALONE = 25; // the same where every change means a curtain
+const CROSS_ALONE = 25; // the same where every change means a curtain...
+const CROSS_HIGH = 1; // ...and up on a bridge, which ends in the air there until the other area has come
+const HIGH = 1.5; // m
 const LOW = 120; // m
 const DESCENDING = 300; // m
 const AHEAD = 1000; // m
@@ -32,6 +36,9 @@ const KEEP = 1500; // m
 const SLICE = 7; // ms a frame for the area next door...
 const HASTE = 22; // ...and when the player is about to get there
 const SOON = 8; // s
+const CORNER = 40; // m beyond its border an area still does for who only cuts across a corner of another one...
+const CUT = 4; // s ...and is out of that again so soon
+const STEADY = 500; // ms on the way to one area until it counts as where one is going
 const PATIENCE = 30000; // ms until an area that could not be fetched is tried again
 
 const outside = (b, x, z) => Math.hypot(Math.max(b.minX - x, 0, x - b.maxX), Math.max(b.minZ - z, 0, z - b.maxZ));
@@ -54,6 +61,24 @@ function nextDoor(here, { x, y, z }, flying) {
   return doors.reduce((best, door) => (door.metres < (best?.metres ?? AHEAD) ? door : best), null);
 }
 
+/**
+ * The area where somebody who goes on like this, at `going` { x, z } m/s, will be within so many seconds, with the metres to
+ * it, or null: the present one. One of which they only cut across a corner does not count.
+ */
+function headedFor(here, { x, z }, going, seconds = SOON) {
+  let way = null;
+  for (let s = 0.25; s <= seconds; s += 0.25) {
+    const px = x + going.x * s, pz = z + going.z * s, zone = zoneAt(px, pz);
+    if (!zone) break;
+    if (zone === here) way = null;
+    else {
+      if (zone !== way?.zone) way = { zone, metres: Math.hypot(going.x, going.z) * s };
+      if (outside(here, px, pz) > CORNER) break;
+    }
+  }
+  return way;
+}
+
 // Between two areas, behind the curtain
 const NOWHERE = { id: '', area: null, update() {}, setDetail() {} };
 
@@ -74,6 +99,7 @@ class Travel {
     this.frozen = false; // behind the curtain: time stands still
     this.way = null; // the promise of go() while it is under way
     this.refused = new Map(); // id -> when it could not be fetched
+    this.bound = undefined; // the area the player is on the way to, `boundSince` when
     this.detail = null;
   }
 
@@ -96,24 +122,30 @@ class Travel {
     for (const world of this.worlds) world.update(elapsed, eye, camera, world === this.here);
   }
 
-  /** Every frame: what has to be fetched, built, changed or let go for a player at `position`. `speed`: m/s */
-  step(position, flying, speed = 0) {
+  /** Every frame: what has to be fetched, built, changed or let go for a player at `position`. `speed`: m/s, `going`: the same as { x, z } */
+  step(position, flying, speed = 0, going = null) {
     if (this.way) return;
     if (this.leaving.length) {
       if (this.leaving[0].next().done) this.leaving.shift();
       return;
     }
-    const next = takesOver(this.here.area, position, flying, this.alone ? CROSS_ALONE : CROSS);
+    let next = takesOver(this.here.area, position, flying, !this.alone ? CROSS : position.y > HIGH && !flying ? CROSS_HIGH : CROSS_ALONE);
+    if (next && this.other?.id === next.id && this.other.ready) return this.swap();
+    const driving = !flying && going && Math.hypot(going.x, going.z) > 5, { area } = this.here;
+    if (next && driving && outside(area, position.x, position.z) < CORNER && headedFor(area, position, going, CUT)?.zone !== next) next = null;
     if (next && !this.isRefused(next.id)) {
-      if (this.other?.id === next.id && this.other.ready) return this.swap();
       if (this.alone || !flying) return void this.go(next.id);
     }
     if (this.alone || this.other?.preparing) return;
-    const door = next ? { zone: next, metres: 0 } : nextDoor(this.here.area, position, flying);
+    // Where several areas meet, the nearest one need not be the one the road leads to
+    const ahead = !next && driving ? headedFor(area, position, going) : null;
+    if (ahead?.zone !== this.bound) Object.assign(this, { bound: ahead?.zone, boundSince: performance.now() });
+    const bound = ahead && performance.now() - this.boundSince > STEADY ? ahead : null;
+    const door = next ? { zone: next, metres: 0 } : bound ?? nextDoor(area, position, flying);
     const { other } = this;
     if (other) other.metres = outside(areaById(other.id), position.x, position.z);
     const wanted = door && !this.isRefused(door.zone.id) && door.zone.id !== other?.id;
-    if (wanted && (!other || next || other.metres > door.metres + 300)) this.buildAhead(door.zone.id);
+    if (wanted && (!other || next || bound || other.metres > door.metres + 300)) this.buildAhead(door.zone.id);
     else if (other && other.metres > KEEP) this.letGoOther();
     else if (other?.slicer && !other.slicer.done) this.buildOn(door && door.metres / Math.max(speed, 1) < SOON ? HASTE : SLICE);
   }
@@ -243,16 +275,16 @@ class Travel {
       this.leaving.length = 0;
       await this.breathe(this.alone ? 250 : 0);
 
-      // Then build, with a few frames a second for the bar
-      const slicer = other?.slicer ?? this.slice(id, files, modules);
+      // Then build, with a few frames a second for the bar. (Next door may be built already: always if one has come from there)
+      const slicer = other?.world ? null : other?.slicer ?? this.slice(id, files, modules);
       files = modules = null;
       const names = Object.keys(STAGES);
-      while (!slicer.step(90)) {
+      while (slicer && !slicer.step(90)) {
         const at = names.indexOf(slicer.said), before = names.slice(0, at).reduce((sum, name) => sum + STAGES[name].share, 0);
         this.curtain.progress(PACKED + (BUILT - PACKED) * before, STAGES[slicer.said]?.says);
         await this.breathe();
       }
-      const world = slicer.value;
+      const world = other?.world ?? slicer.value;
       enterArea(id);
       this.here = world;
       if (this.detail) world.setDetail(this.detail);
@@ -295,4 +327,4 @@ class Travel {
   }
 }
 
-export { Travel, takesOver, nextDoor, CROSS, CROSS_ALONE, LOW, DESCENDING, AHEAD, KEEP };
+export { Travel, takesOver, nextDoor, headedFor, CROSS, CROSS_ALONE, LOW, DESCENDING, AHEAD, KEEP };

@@ -33,6 +33,7 @@ const SIGNAL_SPAN = 60; // last ones are across, and the queues grow)
 const SPAN_MAX = 28; // m: the widest roadway people cross in one go
 const SPAN_INFORMAL = 12.5; // ... where no crossing is marked
 const EDGE_OF_MAP = 1.5; // m
+const BETWEEN_LIGHTS = 25; // m between two lines with lights that are crossed in one go
 const APART = 2.5; // m of height between two roads that have nothing to do with each other
 // Speed limits by the map's road rank (0 motorway ... 7 living street), m/s: 80 km/h on the highways, 50 in the
 // streets, and what one actually drives in the lanes of the old town
@@ -122,11 +123,11 @@ function indexKerbs(sidewalks) {
 }
 
 // What bounds a street, asked as the kerbs are: these, and where it is raised the parapets. `heightAt(x, z)`: of the street
-function boundsAt(kerbs, raised, heightAt) {
-  const beyond = {}; // (what one is on off the deck)
+function boundsAt({ kerbs, raised, inside }, heightAt) {
+  const beyond = {}; // (what one is on off the deck; but over the border the deck of the area next door goes on)
   const up = (x, z) => heightAt(x, z) > ON_GROUND;
   return {
-    at: (x, z) => (up(x, z) ? (raised.at(x, z) === null ? beyond : null) : kerbs.at(x, z)),
+    at: (x, z) => (up(x, z) ? (raised.at(x, z) === null && inside(x, z) ? beyond : null) : kerbs.at(x, z)),
     distance: (x, z, reach) => (up(x, z) ? Math.min(reach, Math.max(0, raised.room(x, z, Math.min(reach, 3)))) : kerbs.distance(x, z, reach))
   };
 }
@@ -530,7 +531,8 @@ function findRings(links, nodeCount) {
 
 // Join links end to end where nothing else meets them. `stays(node)`: keep a node there anyway. Streets: { a, b, line, w,
 // half, lanes, oneWay, rank, name, slip, ring }
-function* joinLinks(links, nodeCount, kerbs, stays, raised) {
+function* joinLinks(links, nodeCount, grounds, stays) {
+  const { kerbs } = grounds;
   const ends = Array.from({ length: nodeCount }, () => []);
   for (const l of links) { ends[l.a].push({ l, end: 0 }); ends[l.b].push({ l, end: 1 }); }
   const through = (n) => {
@@ -566,7 +568,7 @@ function* joinLinks(links, nodeCount, kerbs, stays, raised) {
     let a = start, b = n;
     if (l0.oneWay && parts[0].back) { [a, b] = [b, a]; pts = pts.reverse(); high = high?.reverse(); }
     const profile = high && { line: makeLine(high), h: high.map((p) => p.h) };
-    const bounds = profile ? boundsAt(kerbs, raised, (x, z) => heightOn(profile, x, z)) : kerbs;
+    const bounds = profile ? boundsAt(grounds, (x, z) => heightOn(profile, x, z)) : kerbs;
     const w = Math.min(...parts.map((p) => p.l.w)), main = parts.reduce((p, q) => (q.l.len > p.l.len ? q : p)).l;
     // (round a corner, a single lane may run anywhere between the kerbs, several only in the middle)
     const need = l0.lanes[0] + l0.lanes[1] === 1 ? 1.25 : w / 2 - 0.6;
@@ -917,20 +919,21 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   const rings = findRings(links, pos.length); // their lengths
   // Every zone of the map has a network of its own: no road leads from one to the other
   const zones = source.zones || [];
+  const grounds = { kerbs, raised, inside: (x, z) => !zones.length || zones.some((b) => x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) };
   const zoneOf = ({ x, z }) => Math.max(0, zones.findIndex((b) => x > b.minX - 1 && x < b.maxX + 1 && z > b.minZ - 1 && z < b.maxZ + 1));
   const atEdge = (n) => zones.some((b) =>
     Math.abs(Math.min(pos[n].x - b.minX, b.maxX - pos[n].x, pos[n].z - b.minZ, b.maxZ - pos[n].z)) < EDGE_OF_MAP);
   // (a marked crossing between two junctions is a junction of its own: of the street with the people crossing it)
   const wide = links.filter((l) => l.lanes[0]);
   yield;
-  const streets = yield* joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n), raised);
+  const streets = yield* joinLinks(wide, pos.length, grounds, (n) => signals.has(n) || marks.has(n) || atEdge(n));
   yield;
   yield* layLanes(streets, kerbs);
   yield;
   // (those too narrow for traffic take no part in what follows: people cross them, that is all)
   const onWide = new Map();
   for (const l of wide) for (const n of [l.a, l.b]) onWide.set(n, Math.max(onWide.get(n) || 0, l.w / 2));
-  const lanes = yield* joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n), raised);
+  const lanes = yield* joinLinks(links.filter((l) => !l.lanes[0]), pos.length, grounds, (n) => onWide.has(n));
   yield;
   const junctions = yield* groupJunctions(streets, pos, signals);
   yield;
@@ -1047,7 +1050,6 @@ function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] 
   });
 
   // Curves from lane to lane are built on first use and kept with their move
-  const grounds = { kerbs, raised };
   const connect = (e, m, i, j) => (m.curves[i * 8 + j] ??= makeCurve(e, m, i, j, grounds));
   const connector = (e, i, f, j) => connect(e, e.moves.find((m) => m.to === f), i, j);
 
@@ -1348,6 +1350,13 @@ function coordinate(nodes) {
     large.push(...small);
     for (const n of small) group.set(n, large);
   }
+  // Out of one junction right into the next, where no car fits between the two lines: all ways on have the green of the
+  // road that leads there, or the way across would end in the middle
+  for (const e of links) {
+    if (e.len > BETWEEN_LIGHTS) continue;
+    const before = new Set(e.from.in.filter((f) => f.signal && f.moves.some((m) => m.to === e && m.turn === 'S')).map((f) => f.axisIndex));
+    if (before.size === 1) [e.axisIndex] = before;
+  }
 }
 
 // =====================================================================================================================
@@ -1361,9 +1370,10 @@ const point0 = { x: 0, z: 0, dx: 0, dz: 0 }, point3 = { x: 0, z: 0, dx: 0, dz: 0
 // along the links it follows. With its sharpest bend (curv, 1 / tightest radius) and the room to the kerbs (m).
 const SHAPES = [(e, m) => bezier(point0, point3, m, 1), (e, m, i, j) => alongLinks(e, m, i, j, 160),
   (e, m) => bezier(point0, point3, m, 0.7), (e, m, i, j) => alongLinks(e, m, i, j, 45), (e, m, i, j) => alongLinks(e, m, i, j, 12)];
-function makeCurve(e, m, i, j, { kerbs, raised }, shapes = SHAPES) {
+function makeCurve(e, m, i, j, grounds, shapes = SHAPES) {
+  const { kerbs, raised } = grounds;
   const f = m.to, h0 = edgeHeight(e, e.len), h1 = edgeHeight(f, 0), high = Math.max(h0, h1) > ON_GROUND;
-  const bounds = high ? boundsAt(kerbs, raised, () => (h0 + h1) / 2) : kerbs;
+  const bounds = high ? boundsAt(grounds, () => (h0 + h1) / 2) : kerbs;
   linePoint(e.line, e.len, e.lanes[i], point0);
   linePoint(f.line, 0, f.lanes[j], point3);
   let points = null, least = Infinity, curv = 0, room = 0;
@@ -1392,9 +1402,10 @@ function makeCurve(e, m, i, j, { kerbs, raised }, shapes = SHAPES) {
   best.meets = null;
   best.h = null;
   if (h0 > 0.005 || h1 > 0.005) {
+    let last = h0; // (a long one need not rise evenly: what goes on from the point before is the same deck)
     best.h = Float32Array.from({ length: best.n }, (_, k) => {
       const guess = h0 + (h1 - h0) * (best.s[k] / best.len), deck = raised.at(best.x[k], best.z[k]);
-      return deck !== null && Math.abs(deck - guess) < 1 ? deck : guess;
+      return (last = deck !== null && Math.min(Math.abs(deck - guess), Math.abs(deck - last)) < 1 ? deck : guess);
     });
   }
   return best;
