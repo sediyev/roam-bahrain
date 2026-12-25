@@ -22,6 +22,12 @@ test('city module preloads start after the import map and before stylesheets', (
   assert.match(html, /<link rel="preconnect" href="https:\/\/cdn\.jsdelivr\.net" crossorigin\s*\/>/);
   const { imports } = JSON.parse(importMap[1]);
   assert.equal(imports.three, imports['three/webgpu'], 'Three.js aliases share one module instance');
+  // (a development build of r188 stopped at the first frame: it can't write a vertex shader whose only variables are values
+  // that no pixel asks for, as js/terrain.js needs them)
+  const versions = new Set(Object.values(imports).map((url) => /^https:\/\/cdn\.jsdelivr\.net\/npm\/three@(\d+\.\d+\.\d+)\//.exec(url)?.[1]));
+  assert.equal(versions.size, 1, 'all of three.js comes from one version');
+  const [major, minor] = [...versions][0]?.split('.').map(Number) ?? [];
+  assert.ok(major > 0 || minor >= 188, `a release from r188 on, not ${[...versions][0]}`);
 });
 
 test('native module entry and imports share canonical preloaded URLs on GitHub Pages', () => {
