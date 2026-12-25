@@ -520,20 +520,17 @@ test('no route leads from one zone to the other: the line to the waypoint is str
   assert.equal(from(marassibeach).length, 2);
 });
 
-test('the view-all button shows the zone the player is in, the next ones, all of the country, and round again', () => {
-  const { ZONES } = REAL['./city-config.js'], ids = ZONES.map((zone) => zone.id);
+test('the view-all button shows the area the player is in, all of the country, and round again', () => {
+  const { ZONES } = REAL['./city-config.js'];
   const shown = ({ map }) => ZONES.find((b) => Math.abs(map.viewCenterX - (b.minX + b.maxX) / 2) < 1 && Math.abs(map.viewCenterZ - (b.minZ + b.maxZ) / 2) < 1)?.id ?? 'country';
   for (const [position, first] of [[{ x: 0, z: 0 }, 'manama'], [{ x: 6500, z: -7500 }, 'marassi'], [{ x: 5700, z: -2000 }, 'arad']]) {
     const h = mapHarness({ imports: REAL, position }), seen = [];
-    for (let i = 0; i < ids.length + 2; i++) {
+    for (let i = 0; i < 3; i++) {
       h.viewAll.dispatch('click');
       seen.push(shown(h));
       const zone = ZONES.find((b) => b.id === seen[i]);
       if (zone) assert.ok(200 / h.map.viewZoom >= Math.max(zone.maxX - zone.minX, zone.maxZ - zone.minZ), 'all of it');
     }
-    assert.equal(seen[0], first);
-    assert.equal(seen.at(-1), first, 'and round again');
-    assert.deepEqual(seen.slice(0, -1).sort(), [...ids, 'country'].sort(), 'everything once');
-    assert.equal(seen[ids.length - ids.indexOf(first)], 'country', 'after the last of the zones');
+    assert.deepEqual(seen, [first, 'country', first]);
   }
 });

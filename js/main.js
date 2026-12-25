@@ -959,6 +959,17 @@ async function initApp() {
     for (let i = waiting.length - 1; i >= 0; i--) if (--waiting[i].n <= 0) waiting.splice(i, 1)[0].resolve();
   }
 
+  // The race track at Sakhir times whoever drives on it (js/lap-timer.js, fetched the first time)
+  let lapTimer = null;
+  function timeLaps(dt) {
+    const mode = controllerManager.activeMode, driving = AREA.id === 'circuit' && (mode === 'car' || mode === 'cyclist');
+    if (driving && !lapTimer) {
+      lapTimer = { update() {} };
+      import('./lap-timer.js').then((m) => { lapTimer = m.createLapTimer(); }).catch(() => {});
+    }
+    lapTimer?.update(driving ? controllerManager.getActiveEntity().position : null, dt);
+  }
+
   let warmedUp = false; // see the first frame below
   await precompileShaders();
   markInit('compile');
@@ -1027,6 +1038,7 @@ async function initApp() {
       for (const o of culled) o.frustumCulled = true;
       markInit('warmup');
     }
+    timeLaps(dt);
     renderPath.render(dt);
     uploads.flush();
     if (!warmedUp) {

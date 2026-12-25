@@ -835,15 +835,12 @@ class BahrainMapSystem {
       const { x, z } = this.controllerManager.getActiveEntity().position;
       this.setView(x, z, STREET_ZOOM);
     });
-    // One full-detail zone after the other, first the one the player is in or nearest to, and then all of the country
+    // All of the area the player is in or nearest to, then all of the country, and round again
     on('map-view-all', () => {
-      const views = [...ZONES.map((zone) => [zone, 1.08]), [countryLayers().bounds, 1.06]];
-      const shown = views.findIndex((view) => {
-        const { x, z, zoom } = this.framing(...view);
-        return x === this.viewCenterX && z === this.viewCenterZ && zoom === this.viewZoom;
-      });
       const { position } = this.controllerManager.getActiveEntity();
-      this.showBounds(...views[shown < 0 ? ZONES.indexOf(nearestZone(position.x, position.z)) : (shown + 1) % views.length]);
+      const here = [nearestZone(position.x, position.z), 1.08], { x, z, zoom } = this.framing(...here);
+      const shown = x === this.viewCenterX && z === this.viewCenterZ && zoom === this.viewZoom;
+      this.showBounds(...(shown ? [countryLayers().bounds, 1.06] : here));
     });
 
     if (this.elSearchInput) {

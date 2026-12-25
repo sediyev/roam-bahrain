@@ -1741,6 +1741,26 @@ body[data-mode='person'] .touch-action { border-radius: 50%; }
 .touch-hint.is-shown { opacity: 1; }
 body.hud-minimized .touch-hint { opacity: 0; }
 
+/* Lap times on the race track, see js/lap-timer.js */
+#lap-timer {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  translate: -50% 0;
+  z-index: 5;
+  padding: 8px 14px;
+  border-radius: 12px;
+  background: rgba(16, 17, 20, 0.72);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  pointer-events: none;
+}
+#lap-timer[hidden] { display: none; }
+body.touch-enabled #lap-timer { top: calc(var(--pad-t) + var(--hud-h) + 6px); font-size: 13px; }
+
 /* Popovers become sheets at the bottom of the screen */
 body.touch-enabled .popover {
   inset: auto 0 0;
