@@ -41,7 +41,7 @@ from bahrain_common import COUNTRY, KX, KZ, ORIGIN_LAT, ORIGIN_LON, decode, to_w
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, 'tools', 'data', 'bahrain')
 JS = os.path.join(ROOT, 'js')
-CREDIT = '© OpenStreetMap contributors and Microsoft (ODbL) via Overture Maps; heights: GlobalBuildingAtlas, TU Munich (CC BY-NC 4.0)'
+CREDIT = '© OpenStreetMap contributors, Microsoft and TomTom (ODbL) via Overture Maps; heights based on GlobalBuildingAtlas, TU Munich (CC BY-NC 4.0)'
 
 # Kerb-to-kerb width of one line on the map, metres: (one-way, two-way). Main roads are mapped as two one-way lines
 WIDTH = {'motorway': (11.2, 15), 'trunk': (11.2, 15), 'primary': (10.6, 15), 'secondary': (9.2, 13), 'tertiary': (8, 9.4),

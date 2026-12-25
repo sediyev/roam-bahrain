@@ -1303,6 +1303,7 @@ body[data-mode='helicopter'] .gauge-alt {
   bottom: max(16px, env(safe-area-inset-bottom));
   font-size: 11px;
   line-height: 1.5;
+  text-wrap: balance;
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -1683,6 +1684,17 @@ body[data-mode='person'] .touch-action { border-radius: 50%; }
 .touch-action[data-touch-action='down'] { grid-area: down; }
 .touch-action[data-touch-action='horn'] { grid-area: horn; flex-direction: row; gap: 5px; border-radius: 16px; }
 .touch-action .icon { width: 26px; height: 26px; stroke-width: 2; }
+/* The brake pedal says both things it does; the one it would do now is lit, with its icon */
+.touch-action[data-touch-action='backward'] { gap: 0; line-height: 1.2; }
+.touch-action[data-touch-action='backward'] .icon { width: 22px; height: 22px; margin-bottom: 1px; }
+@media (max-height: 640px) {
+  .touch-action[data-touch-action='backward'] { font-size: 12px; }
+  .touch-action[data-touch-action='backward'] .icon { width: 18px; height: 18px; margin-bottom: 0; }
+}
+.touch-action[data-does='brake'] .icon.if-reverse,
+.touch-action[data-does='reverse'] .icon.if-brake { display: none; }
+.touch-action[data-does='brake'] span.if-reverse,
+.touch-action[data-does='reverse'] span.if-brake { opacity: 0.55; }
 .touch-action[data-touch-action='horn'] .icon { width: 20px; height: 20px; }
 
 .touch-action.is-pressed {

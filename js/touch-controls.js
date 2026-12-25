@@ -6,8 +6,8 @@
 // What each mode offers to the right thumb, and what it says there: [label, name for screen readers]
 const MODES = {
   person: { stick: 'walk', up: ['Jump', 'Jump'] },
-  car: { stick: 'steer', forward: ['Gas', 'Gas'], backward: ['Brake', 'Brake, then reverse'], horn: ['Horn', 'Horn'] },
-  cyclist: { stick: 'steer', forward: ['Pedal', 'Pedal'], backward: ['Brake', 'Brake, then back up'] },
+  car: { stick: 'steer', forward: ['Gas', 'Gas'], backward: ['Brake', 'Brake, or reverse when stopped'], horn: ['Horn', 'Horn'] },
+  cyclist: { stick: 'steer', forward: ['Pedal', 'Pedal'], backward: ['Brake', 'Brake, or back up when stopped'] },
   helicopter: { stick: 'fly', up: ['Up', 'Climb'], down: ['Down', 'Descend'] }
 };
 const STICK_NAMES = {
@@ -19,6 +19,7 @@ const STICK_ACTIONS = ['forward', 'backward', 'left', 'right'];
 
 const DEAD_ZONE = 0.15; // of the flight stick's radius
 const STEER_DEAD = 0.05;
+const ROLLING = 0.5; // m/s: from here on the brake pedal brakes, below it takes the car backwards
 const STEER_CURVE = 1.6; // above 1: a small movement of the thumb corrects the course, only a wide one turns
 const WALK_DEAD = 0.12;
 const RUN_FROM = 0.72; // up to here the stick walks, further out it runs
@@ -196,6 +197,14 @@ class TouchControls {
       const label = this.root.querySelector(`[data-touch-label="${action}"]`);
       if (label) label.textContent = names[0];
     }
+  }
+
+  /** Lights up the word on the brake pedal that says what it does at this speed (m/s, negative backwards) */
+  showBrake(speed) {
+    const does = speed > ROLLING ? 'brake' : 'reverse';
+    if (does === this.brakeDoes || !this.root) return;
+    this.brakeDoes = does;
+    this.buttons.find((b) => b.getAttribute('data-touch-action') === 'backward')?.setAttribute('data-does', does);
   }
 
   /** Puts the stick under the thumb. The drawing stays inside its zone, the input counts from where the thumb landed */

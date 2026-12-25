@@ -5,7 +5,8 @@
     python3 tools/fetch-bahrain.py [--cache DIR] [--no-atlas] [--out DIR]
 
 Sources
-  Overture Maps (roads, buildings, land, land use, infrastructure): OpenStreetMap and Microsoft ML Buildings, ODbL
+  Overture Maps (roads, buildings, land, land use, infrastructure): OpenStreetMap, Microsoft ML Buildings and, for a few
+  hundred road segments, TomTom, ODbL
   GlobalBuildingAtlas LoD1 (TU Munich: building heights, and outlines Overture lacks), listed as CC BY-NC 4.0: non-commercial use only
 
 Both are parquet on public S3, read by HTTP range requests using the row groups' bounding boxes. Overture deletes old

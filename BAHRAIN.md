@@ -242,7 +242,8 @@ data loaded in tiles around the player, and terrain, since the centre of the isl
 
 ## 6. Credits to carry
 
-Map data © OpenStreetMap contributors and Microsoft building footprints, both under the ODbL, via Overture Maps. Building
-heights from GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0. Shop names from Overture's places (CDLA-Permissive-2.0,
+Map data © OpenStreetMap contributors, Microsoft building footprints and TomTom (291 of 113,197 road segments), all under
+the ODbL, via Overture Maps. Building heights are estimates based on GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0, but for
+the 1,760 on record. Shop names from Overture's places (CDLA-Permissive-2.0,
 Apache-2.0 and CC0-1.0 records). If the canopy raster is used, credit Meta and WRI after confirming its licence. The MIT
 licence of this project stays.

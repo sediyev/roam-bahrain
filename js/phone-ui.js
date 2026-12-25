@@ -3,7 +3,7 @@
 
 // Shown until the control is used for the first time, once per phone
 const HINTS = {
-  car: 'Left thumb steers, right thumb drives.\nDrag the picture to look around.',
+  car: 'Left thumb steers, right thumb drives.\nHold the brake to go backwards.\nDrag the picture to look around.',
   cyclist: 'Left thumb steers, right thumb pedals.\nDrag the picture to look around.',
   person: 'Push the left thumb a little to walk, far to run.\nDrag the picture to look around.',
   helicopter: 'Left thumb flies forward and turns,\nright thumb goes up and down.',

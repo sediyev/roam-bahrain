@@ -144,6 +144,7 @@
       <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.3"/><path d="m20 20-4.6-4.6"/></symbol>
       <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
       <symbol id="i-gas" viewBox="0 0 24 24"><path d="m6 12.5 6-6 6 6M6 18.5l6-6 6 6"/></symbol>
+      <symbol id="i-reverse" viewBox="0 0 24 24"><path d="M12 4v15M5.5 12.5 12 19l6.5-6.5"/></symbol>
       <symbol id="i-brake" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.2"/><path d="M4.6 6a9.6 9.6 0 0 0 0 12M19.4 6a9.6 9.6 0 0 1 0 12M12 9.4v3.2M12 14.8v.1"/></symbol>
       <symbol id="i-horn" viewBox="0 0 24 24"><path d="M3 10v4h3.5L17 18.5v-13L6.5 10H3zM7.5 14.3V18h3v-2.4M20 9.5v5"/></symbol>
       <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5.5M6 11.5l6-6 6 6"/></symbol>
@@ -166,7 +167,7 @@
       <p class="loader-note">The first visit downloads about 4 MB. Then your phone builds the whole city, which takes a while.</p>
       <p class="loader-note loader-slow">Still on it. Keep this page open and the screen on.</p>
     </div>
-    <p class="map-credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a> and Microsoft, ODbL, via <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0.</p>
+    <p class="map-credits">Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>, Microsoft and TomTom (ODbL), and shop names from Meta, Foursquare and others, via <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Most building heights are estimates based on <a href="https://github.com/zhu-xlab/GlobalBuildingAtlas" target="_blank" rel="noopener noreferrer">GlobalBuildingAtlas</a>, TU Munich (CC BY-NC 4.0). Landmarks modelled by hand. Built on <a href="https://github.com/mrdoob/slop-newyork" target="_blank" rel="noopener noreferrer">Slop New York</a> by mrdoob.</p>
   </div>
 
   <!-- 3D WebGPU Viewport Container -->
@@ -179,7 +180,7 @@
       <div class="brand-titles">
         <div class="brand-heading">
           <h1>Slop Bahrain</h1>
-          <a class="repo-link" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer" aria-label="Slop New York on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
+          <a class="repo-link" href="https://github.com/sediyev/slop-newyork" target="_blank" rel="noopener noreferrer" aria-label="Slop Bahrain on GitHub (opens in a new tab)">GitHub <span aria-hidden="true">↗</span></a>
         </div>
         <div class="brand-subtitle">three.js · WebGPU · TSL · <span id="hud-fps" class="fps-ok">60</span> fps</div>
       </div>
@@ -310,8 +311,9 @@
       <button class="touch-action" data-touch-action="horn" type="button" aria-label="Horn" aria-pressed="false" hidden>
         <svg class="icon" aria-hidden="true"><use href="#i-horn"/></svg><span data-touch-label="horn">Horn</span>
       </button>
-      <button class="touch-action" data-touch-action="backward" type="button" aria-label="Brake, then reverse" aria-pressed="false" hidden>
-        <svg class="icon" aria-hidden="true"><use href="#i-brake"/></svg><span data-touch-label="backward">Brake</span>
+      <button class="touch-action" data-touch-action="backward" type="button" data-does="reverse" aria-label="Brake, or reverse when stopped" aria-pressed="false" hidden>
+        <svg class="icon if-brake" aria-hidden="true"><use href="#i-brake"/></svg><svg class="icon if-reverse" aria-hidden="true"><use href="#i-reverse"/></svg>
+        <span class="if-brake" data-touch-label="backward">Brake</span><span class="if-reverse">Reverse</span>
       </button>
       <button class="touch-action" data-touch-action="forward" type="button" aria-label="Gas" aria-pressed="false" hidden>
         <svg class="icon" aria-hidden="true"><use href="#i-gas"/></svg><span data-touch-label="forward">Gas</span>
@@ -359,9 +361,11 @@
     </div>
     <div class="menu-group menu-rows">
       <h3>About</h3>
-      <a class="menu-row" href="https://github.com/mrdoob/slop-newyork/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop New York<small>The original on GitHub that this city is built on</small></span></a>
-      <a class="menu-row" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Map data © OpenStreetMap contributors<small>and Microsoft, ODbL</small></span></a>
-      <a class="menu-row" href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>via Overture Maps<small>Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0</small></span></a>
+      <a class="menu-row" href="https://github.com/sediyev/slop-newyork" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop Bahrain on GitHub<small>The code, and how the map is made</small></span></a>
+      <a class="menu-row" href="https://github.com/mrdoob/slop-newyork" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Slop New York<small>The original by mrdoob that this city is built on</small></span></a>
+      <a class="menu-row" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>Map data © OpenStreetMap contributors<small>with Microsoft and TomTom, ODbL</small></span></a>
+      <a class="menu-row" href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>via Overture Maps<small>Shop names, too: from Meta, Microsoft, Foursquare and others</small></span></a>
+      <a class="menu-row" href="https://github.com/zhu-xlab/GlobalBuildingAtlas" target="_blank" rel="noopener noreferrer"><svg class="icon" aria-hidden="true"><use href="#i-link"/></svg><span>GlobalBuildingAtlas, TU Munich<small>Most building heights are estimates based on it. CC BY-NC 4.0</small></span></a>
     </div>
   </div>
   <!-- Takes the tap that closes a sheet, so that it doesn't press a pedal as well -->
@@ -430,7 +434,7 @@
       <span class="legend-item"><span class="legend-swatch highway-swatch"></span>Highway</span>
       <span id="fullmap-counts" class="legend-counts"></span>
     </div>
-    <p class="map-credits"><span class="credits-more">Map data </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a><span class="credits-more"> and Microsoft, ODbL, via <a href="https://overturemaps.org/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights: GlobalBuildingAtlas, TU Munich, CC BY-NC 4.0.</span></p>
+    <p class="map-credits"><span class="credits-more">Map data </span>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a><span class="credits-more">, Microsoft and TomTom (ODbL), via <a href="https://docs.overturemaps.org/attribution/" target="_blank" rel="noopener noreferrer">Overture Maps</a>. Building heights based on GlobalBuildingAtlas, TU Munich (CC BY-NC 4.0).</span></p>
   </section>
 
 </body>

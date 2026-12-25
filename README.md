@@ -30,6 +30,6 @@ Most building heights in Bahrain are estimates. To correct one, add a row to [`t
 
 The project code is available under the [MIT License](LICENSE). The map data has its own licenses:
 
-- Streets, coastline, land use and buildings: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and Microsoft ML Buildings, both under the [ODbL](https://opendatacommons.org/licenses/odbl/), via [Overture Maps](https://overturemaps.org/).
+- Streets, coastline, land use and buildings: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright), Microsoft ML Buildings and, for a few roads, TomTom, all under the [ODbL](https://opendatacommons.org/licenses/odbl/), via [Overture Maps](https://overturemaps.org/).
 - Building heights, and the outlines of buildings the map above lacks (about one in seven in the detailed area): estimated with the help of [GlobalBuildingAtlas](https://github.com/zhu-xlab/GlobalBuildingAtlas) (Technical University of Munich), whose heights are listed as **CC BY-NC 4.0**: this build of the map is for non-commercial use. Without those heights, `tools/fetch-bahrain.py` can estimate them from the other data alone, less accurately.
 - Shop names: places of the [Overture Maps Foundation](https://overturemaps.org/), from Meta, Microsoft and others (CDLA-Permissive-2.0), Foursquare (Apache-2.0) and AllThePlaces (CC0-1.0), chosen and shortened. Signs on the other shops are made up.
