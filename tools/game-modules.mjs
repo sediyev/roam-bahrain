@@ -13,7 +13,7 @@ globalThis.fetch = async (url, options) => String(url).startsWith('file:') ? new
 export const load = (name) => import(new URL(name, js).href);
 export const { WALL_KINDS } = await import(`data:text/javascript,export const WALL_KINDS = ${kinds}`);
 
-/** The real buildings with what streetWalls has to know, and every shop front of them for `pick(b)` (see streetWalls):
+/** The buildings of the area that is loaded with what streetWalls has to know, and every shop front of them for `pick(b)` (see streetWalls):
  *  { buildings, buildingAt(x, z), fronts(pick): Map of shopKey: { x, z, b, area } } */
 export async function shopFronts() {
   const { REAL_BUILDINGS } = await load('building-geodata.js');

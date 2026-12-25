@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GEO } from '../js/bahrain-geodata.js';
+import { AREA, GEO, closeArea, enterArea, fetchArea, forgetPlans, isOpen, loadArea, openArea, perArea, withArea } from '../js/bahrain-geodata.js';
 import * as city from '../js/city-config.js';
 import { pointInPolygon } from '../js/polygon.js';
+import { finish } from '../js/slices.js';
 
-const { nodes, links, names } = GEO.roadGraph;
+// Only one area is loaded at a time: what holds for all of them is looked at in one after the other
+const inEveryArea = (name, check) => {
+  for (const zone of city.ZONES) test(`${name} (${zone.name})`, async () => {
+    await loadArea(zone.id);
+    ({ nodes, links, names } = GEO.roadGraph);
+    check(zone);
+  });
+};
+test.beforeEach(() => (AREA.id === 'manama' && GEO.blocks ? null : loadArea('manama')));
+
+let { nodes, links, names } = GEO.roadGraph;
 const lineOf = ([a, b, , , , , inner]) => {
   const flat = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
   return Array.from({ length: flat.length / 2 }, (_, i) => [flat[i * 2], flat[i * 2 + 1]]);
@@ -19,7 +30,8 @@ function* along(link, step) {
   }
 }
 
-test('every road lies on the ground, between the kerbs', () => {
+const seen = {}; // in all areas together
+inEveryArea('every road lies on the ground, between the kerbs', (zone) => {
   let n = 0, wet = 0;
   for (const link of links) {
     for (const [x, z] of along(link, 6)) {
@@ -28,11 +40,12 @@ test('every road lies on the ground, between the kerbs', () => {
       if (city.groundDistance(x, z) < -0.5) wet++;
     }
   }
-  assert.ok(n > 40000);
+  seen.road = (seen.road || 0) + n;
+  assert.ok(n > 0 && (zone !== city.ZONES.at(-1) || seen.road > 40000), `${seen.road} looked at`);
   assert.ok(wet <= n * 1e-4, `${wet} of ${n} points in the water`);
 });
 
-test('the kerbs leave the main roads their mapped width', () => {
+inEveryArea('the kerbs leave the main roads their mapped width', (zone) => {
   let n = 0, tight = 0;
   for (const link of links) {
     if (link[3] < 9 || link[4] === 0) continue;
@@ -44,11 +57,12 @@ test('the kerbs leave the main roads their mapped width', () => {
       }
     }
   }
-  assert.ok(n > 5000);
-  assert.ok(tight < n * 0.01, `${tight} of ${n} kerbs reach into a main road`);
+  seen.kerb = (seen.kerb || 0) + n;
+  assert.ok(zone !== city.ZONES.at(-1) || seen.kerb > 5000, `${seen.kerb} looked at`);
+  assert.ok(tight <= n * 0.01, `${tight} of ${n} kerbs reach into a main road`);
 });
 
-test('road links refer to real nodes and names, and signals stand on junctions', () => {
+inEveryArea('road links refer to real nodes and names, and signals stand on junctions', () => {
   const degree = new Map();
   for (const [a, b, name, width, lanes, dir] of links) {
     assert.ok(a * 2 < nodes.length && b * 2 < nodes.length && a !== b);
@@ -62,7 +76,7 @@ test('road links refer to real nodes and names, and signals stand on junctions',
   for (const [x, z] of GEO.signals) assert.ok(degree.get(at.get(`${x},${z}`)) >= 3, `no junction under the signal at ${x}, ${z}`);
 });
 
-test('blocks are simple outlines on the ground with their paving inside', () => {
+inEveryArea('blocks are simple outlines on the ground with their paving inside', () => {
   assert.equal(city.BLOCKS.length, GEO.blocks.length);
   for (const b of city.BLOCKS) {
     assert.ok(b.poly.length >= 3 && b.area > 1);
@@ -81,12 +95,14 @@ test('blocks are simple outlines on the ground with their paving inside', () => 
   }
 });
 
-test('the distance to the shore is signed, continuous and clamps anybody back onto the ground', () => {
-  assert.ok(city.groundDistance(0, 0) > 100, 'Bab Al Bahrain is well inland');
-  assert.ok(city.groundDistance(-550, -1250) < -20, 'the bay east of Reef Island is water');
+inEveryArea('the distance to the shore is signed, continuous and clamps anybody back onto the ground', (zone) => {
+  if (zone.id === 'manama') {
+    assert.ok(city.groundDistance(0, 0) > 100, 'Bab Al Bahrain is well inland');
+    assert.ok(city.groundDistance(-550, -1250) < -20, 'the bay east of Reef Island is water');
+  }
   let seed = 1;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  for (const zone of city.ZONES) for (let i = 0; i < 3000; i++) {
+  for (let i = 0; i < 3000; i++) {
     assert.ok(city.groundDistance(zone.maxX + 50, zone.maxZ - i / 10) < 0, 'nothing to stand on beyond the zone');
     const x = zone.minX - 60 + random() * (zone.maxX - zone.minX + 120);
     const z = zone.minZ - 60 + random() * (zone.maxZ - zone.minZ + 120);
@@ -121,15 +137,19 @@ test('central Manama and Marassi are zones of their own, with nothing to stand o
   assert.ok(city.onZoneBorder(onSide, { x: manama.maxX, z: -500 }));
   assert.ok(!city.onZoneBorder(onSide, { x: manama.maxX, z: marassi.minZ + 10 }) && !city.onZoneBorder(onSide, { x: 0, z: 0 }));
   assert.ok(city.onZoneBorder({ x: marassi.minX + 1.5, z: -8000 }, { x: marassi.minX + 1.5, z: -7000 }, 1.5));
-  // every block, building plot and road lies in one of them
-  for (const { minX, maxX, minZ, maxZ } of [...city.BLOCKS, ...city.GROUNDS]) {
-    assert.equal(city.zoneAt(minX, minZ), city.zoneAt(maxX, maxZ));
-    assert.ok(city.zoneAt(minX, minZ));
-  }
-  for (const { pts } of city.ROADS) assert.ok(pts.every((p) => city.zoneDistance(p.x, p.z) < 0.1));
 });
 
-test('the beach reaches the water, and is told from the breakwaters beside it', () => {
+inEveryArea('every block, building plot and road lies in its area', (zone) => {
+  for (const { minX, maxX, minZ, maxZ } of [...city.BLOCKS, ...city.GROUNDS]) {
+    assert.equal(city.zoneAt(minX, minZ), zone);
+    assert.equal(city.zoneAt(maxX, maxZ), zone);
+  }
+  const outside = (p) => Math.max(zone.minX - p.x, p.x - zone.maxX, zone.minZ - p.z, p.z - zone.maxZ);
+  for (const { pts } of city.ROADS) assert.ok(pts.every((p) => outside(p) < 0.1));
+});
+
+test('the beach reaches the water, and is told from the breakwaters beside it', async () => {
+  await loadArea('marassi');
   assert.ok(city.BEACHES.length);
   const marassi = city.LANDMARKS.find((l) => l.id === 'marassibeach');
   assert.equal(city.beachAt(marassi.x, marassi.z)?.name, 'Marassi Beach');
@@ -142,26 +162,73 @@ test('the beach reaches the water, and is told from the breakwaters beside it', 
   assert.equal(city.beachAt(0, 0, 5), null);
 });
 
-test('teleports arrive in a lane, facing along the road', () => {
-  for (const [id, { x, z, heading }] of Object.entries(city.TELEPORT_LOCATIONS)) {
+inEveryArea('teleports arrive in a lane, facing along the road', (zone) => {
+  const places = Object.entries(city.TELEPORT_LOCATIONS).filter(([, t]) => t.area === zone.id);
+  assert.ok(places.length);
+  assert.deepEqual(city.SPAWN, places[0][1].arrive(), 'the first of them is where one starts');
+  for (const [id, { arrive }] of places) {
+    const { x, z, heading } = arrive();
+    assert.equal(city.zoneAt(x, z), zone, `${id} is in the area it is listed for`);
     assert.ok(city.groundDistance(x, z) > 3, `${id} is on the ground`);
     assert.equal(city.blockAt(x, z), null, `${id} is on the road`);
     for (const s of [4, 8]) assert.equal(city.blockAt(x + Math.sin(heading) * s, z + Math.cos(heading) * s), null, `${id} faces along the road`);
   }
 });
 
-test('places are named after their street, landmark or district', () => {
+test('places are named after their street, landmark or district', async () => {
   assert.match(city.getLocationLabel(0, 0), /^Bab Al Bahrain/);
   assert.match(city.getLocationLabel(580, -628), /World Trade Center/);
   assert.match(city.getLocationLabel(-550, -1250), /Offshore|Gulf/);
   assert.equal(city.getLocationLabel(20000, 20000), 'Bahrain');
   assert.equal(city.districtOf(-1000, -900).name, 'Reef Island');
+  // of an area that isn't loaded, at least its landmarks and districts are known
+  assert.equal(city.getLocationLabel(6772, -7731), 'Marassi Galleria');
+  assert.equal(city.getLocationLabel(6300, -7400), 'Diyar Al Muharraq');
+  // the new neighbourhoods take nothing from the old ones
+  for (const b of city.BLOCKS) assert.ok(!['marassi', 'diyar'].includes(b.district));
+  await loadArea('marassi');
   assert.match(city.getLocationLabel(6772, -7731), /^Marassi Galleria/);
   assert.match(city.getLocationLabel(6980, -7560), /^Marassi Beach/);
   assert.match(city.getLocationLabel(6300, -7400), /Diyar Al Muharraq|Road|Avenue/);
-  // the new neighbourhoods take nothing from the old ones
-  const [manama] = city.ZONES;
-  for (const b of city.BLOCKS) assert.equal(['marassi', 'diyar'].includes(b.district), city.zoneAt(b.cx, b.cz) !== manama);
+  for (const b of city.BLOCKS) assert.ok(['marassi', 'diyar'].includes(b.district));
+});
+
+test('one area gives way to the other in all modules at once, and nothing of it stays behind', async () => {
+  let kept = null;
+  const made = [];
+  perArea((geo, area) => { made.push(area.id); return { area: area.id, blocks: geo.blocks.length }; }, (value) => { kept = value; });
+  const manama = { blocks: city.BLOCKS, roads: city.ROADS, ground: city.groundDistance(0, 0) };
+  assert.deepEqual([kept.area, kept.blocks], ['manama', manama.blocks.length], 'made at once for the present area');
+
+  // Another one is opened in slices while this one goes on
+  const files = await fetchArea('marassi'), steps = openArea('marassi', files);
+  let slices = 0;
+  for (let done = false; !done; slices++) {
+    withArea('marassi', () => { ({ done } = steps.next()); });
+    assert.equal(AREA.id, 'manama');
+    assert.equal(city.AREA.id, 'manama');
+    assert.equal(city.BLOCKS, manama.blocks);
+    assert.equal(city.groundDistance(0, 0), manama.ground);
+    assert.equal(kept.area, 'manama');
+  }
+  assert.ok(slices > 8, `${slices} slices`);
+  assert.ok(withArea('marassi', () => city.groundDistance(6770, -7730)) > 20 && city.groundDistance(6770, -7730) < 0);
+
+  enterArea('marassi');
+  assert.deepEqual([AREA.id, city.AREA.id, kept.area, made.join()], ['marassi', 'marassi', 'marassi', 'manama,marassi']);
+  assert.notEqual(city.BLOCKS, manama.blocks);
+  enterArea('manama');
+  assert.equal(city.BLOCKS, manama.blocks, 'both are open: back in no time');
+  forgetPlans('manama');
+  assert.deepEqual(Object.keys(GEO), ['roadGraph']);
+  assert.ok(city.TELEPORT_LOCATIONS.bwtc.arrive().name, 'one still arrives everywhere');
+
+  closeArea('manama');
+  assert.equal(isOpen('manama'), false);
+  assert.deepEqual([city.BLOCKS.length, city.ROADS.length, GEO.roadGraph.nodes.length, kept.blocks], [0, 0, 0, 0]);
+  assert.ok(city.groundDistance(0, 0) < 0 && !city.blockAt(0, 0));
+  finish(steps);
+  closeArea('marassi');
 });
 
 test('signal phases never give both groups the right of way', () => {

@@ -5,7 +5,7 @@ const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
 
 const nothing = class {};
-const { setupSceneCulling, updateSceneCulling } = loadModule(readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8'), {
+const { setupSceneCulling, layCulling, startCulling, dropCulling, updateSceneCulling } = loadModule(readFileSync(join(__dirname, '../js/scene-culling.js'), 'utf8'), {
   imports: { 'three/webgpu': { Matrix4: nothing, Vector3: nothing } }
 });
 
@@ -33,4 +33,32 @@ test('a zone far from the camera gives way to its stand-in, and comes back', () 
   assert.deepEqual(seen(7500), [false, true, true, false], 'from the second');
   assert.deepEqual(seen(-20000), [false, false, true, true]);
   assert.deepEqual(seen(900), [true, false, false, true]);
+});
+
+test('an area that is not loaded shows its stand-in and its landmarks from close by, until it is shown again', () => {
+  const here = zone(20000, 0), scene = { updateMatrixWorld() {} };
+  const standIn = object({ name: 'ZoneFromAfar', visible: false, userData: { zone: here } });
+  const landmarks = object({ name: 'LandmarksFromAfar', visible: false, userData: { zone: here } });
+  setupSceneCulling(scene, [object({ children: [standIn, landmarks] })]);
+  const seen = (more = []) => {
+    updateSceneCulling({ x: 20500, y: 3, z: 500 });
+    return [standIn, landmarks, ...more].map((o) => o.visible);
+  };
+  assert.deepEqual(seen(), [true, true], 'not loaded');
+  for (let round = 0; round < 2; round++) {
+    const ground = object({ userData: { zone: here } }), villa = chunk(20500, 100);
+    ground.children.push(villa);
+    const steps = layCulling(scene, [object({ children: [ground] })]);
+    let set = null;
+    while (!set) set = steps.next().value;
+    assert.deepEqual(seen(), [true, true], 'while it is being built');
+    startCulling(set);
+    assert.deepEqual(seen([ground]), [false, false, true]);
+    updateSceneCulling({ x: -50000, y: 3, z: 500 });
+    assert.deepEqual([standIn, landmarks, ground, villa].map((o) => o.visible), [true, false, false, false], 'from far away its landmarks are its own');
+    dropCulling(set);
+    villa.visible = 'as it was';
+    assert.deepEqual(seen(), [true, true]);
+    assert.equal(villa.visible, 'as it was', 'nobody looks after it any more');
+  }
 });

@@ -3,7 +3,7 @@ import {
   Fn, float, vec2, vec3, vec4, color, uv, attribute, positionLocal, normalLocal, abs, floor, fract, step, smoothstep, mix, max, length,
   fwidth, mod
 } from 'three/tsl';
-import { cityUniforms, signAtlas, signInk, boardColor, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
+import { cityUniforms, signInk, boardColor, SHOP_NIGHT, shopNightFactor } from './tsl-materials.js';
 import { AWNING_PROJECTION } from './building-details.js';
 import { GOODS, SHOP_FRONT, SIGN_CELL } from './shop-signs.js';
 
@@ -64,6 +64,10 @@ function canopyGeometry() {
   geometry.normalizeNormals();
   return geometry;
 }
+
+// (both made once: all areas share them)
+let _canopyMaterial = null;
+let _bladeMaterial = null;
 
 // Corrugated steel, weathered, or plain cloth with a soft edge; the goods under it are cut out of their quads
 function canopyMaterial() {
@@ -157,7 +161,11 @@ function wallAnchor(a) {
   return anchor;
 }
 
-export function createStorefrontDetails(group, scene, maxAwnings) {
+/**
+ * The pools of what sticks out from the shop fronts, for `maxAwnings` shops at a time. `spans`: how wide the letters of each
+ * sign are (tsl-materials.js: makeAreaTextures). `spots`: the lights under the canopies, createStoreLights().
+ */
+export function createStorefrontDetails(group, { maxAwnings, spans, spots }) {
   const pool = (name, geometry, material, attributes) => {
     const buffers = Object.entries(attributes).map(([key, size]) => {
       // (static usage: see roof-details.js)
@@ -174,23 +182,11 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
     return { mesh, buffers };
   };
   const { mesh: canopies, buffers: [colors, styles] } =
-    pool('ShopCanopies', canopyGeometry(), canopyMaterial(), { canopyColor: 3, canopyStyle: 4 });
+    pool('ShopCanopies', canopyGeometry(), _canopyMaterial ??= canopyMaterial(), { canopyColor: 3, canopyStyle: 4 });
   canopies.castShadow = true;
   // Too small for their shadows to show
   const { mesh: blades, buffers: [bladeSigns, bladeHours] } =
-    pool('ShopBladeSigns', new THREE.BoxGeometry(1, 1, 1), bladeMaterial(), { bladeSign: 4, bladeCloses: 1 });
-  const { spans } = signAtlas();
-
-  const lights = new THREE.Group();
-  lights.name = 'StoreClusteredLights';
-  scene.add(lights);
-  const spots = Array.from({ length: SPOT_POOL }, () => {
-    const spot = new THREE.SpotLight(0xffd896, 0, 12.0, 0.84, 0.80, 1.30);
-    spot.position.set(0, -1000, 0);
-    spot.target.position.set(0, -1001, 0);
-    lights.add(spot, spot.target);
-    return spot;
-  });
+    pool('ShopBladeSigns', new THREE.BoxGeometry(1, 1, 1), _bladeMaterial ??= bladeMaterial(), { bladeSign: 4, bladeCloses: 1 });
   const lightable = [], candidates = [];
   let lit = SPOT_POOL; // how many of them may shine
 
@@ -280,4 +276,18 @@ export function createStorefrontDetails(group, scene, maxAwnings) {
       });
     }
   };
+}
+
+/** The lights under the nearest canopies, there for good: a light more or less would change the shader of everything it could fall on */
+export function createStoreLights(scene) {
+  const lights = new THREE.Group();
+  lights.name = 'StoreClusteredLights';
+  scene.add(lights);
+  return Array.from({ length: SPOT_POOL }, () => {
+    const spot = new THREE.SpotLight(0xffd896, 0, 12.0, 0.84, 0.80, 1.30);
+    spot.position.set(0, -1000, 0);
+    spot.target.position.set(0, -1001, 0);
+    lights.add(spot, spot.target);
+    return spot;
+  });
 }

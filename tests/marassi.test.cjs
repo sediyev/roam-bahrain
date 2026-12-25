@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { finish } = require('./helpers/areas.cjs');
 
 // Just enough of three.js to build the district's geometry
 const node = new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : node), apply: () => node, set: () => true });
@@ -90,7 +91,7 @@ const { pointInPolygon, polygonArea } = loaded['./polygon.js'];
 const { polygonContact } = loaded['./building-collision.js'];
 
 let added = null;
-const marassi = loaded['./marassi.js'].buildMarassi({ add(o) { added = o; } });
+const marassi = finish(loaded['./marassi.js'].buildMarassi({ add(o) { added = o; } }));
 const triangles = (m) => (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3 * m.count;
 const see = (x, y, z) => {
   marassi.update(0, { position: new Vector3(x, y, z) });

@@ -62,14 +62,19 @@ const shadowOf = (boxes) => merged(boxes.map(([width, height, depth, x, y, z]) =
   return geometry;
 }));
 
+// (these are made once: all areas share them)
+let _streetMaterial = null;
+let _railingMaterial = null;
+
 /** What the props are made of: their vertex colours, dull, or galvanised where the alpha says metal */
 function createStreetMaterial() {
+  if (_streetMaterial) return _streetMaterial;
   const material = new THREE.MeshStandardNodeMaterial();
   const paint = attribute('color', 'vec4');
   material.colorNode = paint.rgb;
   material.metalnessNode = paint.a.mul(0.45);
   material.roughnessNode = mix(0.7, 0.5, paint.a);
-  return material;
+  return (_streetMaterial = material);
 }
 
 /**
@@ -131,8 +136,8 @@ function createPropChunks(name, material, { cell = 320, cullDistance = 400, cast
       parts.push({ geometry, x, y, z, yaw });
       if (shadow) shadows.push({ geometry: shadow, x, y, z, yaw });
     },
-    /** Adds the meshes to `parent` */
-    build(parent) {
+    /** Adds the meshes to `parent`, in slices (js/slices.js) */
+    * build(parent) {
       let first = null;
       for (const { parts, shadows } of cells.values()) {
         const mesh = new THREE.Mesh(gather(parts, Object.keys(parts[0].geometry.attributes)), material);
@@ -147,6 +152,7 @@ function createPropChunks(name, material, { cell = 320, cullDistance = 400, cast
         if (first) mesh.userData.sharesPipelineWith = first;
         else first = mesh;
         parent.add(mesh);
+        yield;
       }
       cells.clear();
     }
@@ -169,6 +175,7 @@ function createRailingPanel() {
  * so that they turn into a veil with distance rather than shimmer.
  */
 function createRailingMaterial() {
+  if (_railingMaterial) return _railingMaterial;
   const material = new THREE.MeshStandardNodeMaterial({
     metalness: 0, roughness: 0.6, side: THREE.DoubleSide, transparent: true, depthWrite: false
   });
@@ -191,7 +198,7 @@ function createRailingMaterial() {
   const posts = wires(0.5, RAILING.length, 0.08); // (half of one at either end)
   material.colorNode = color(0x37503f);
   material.opacityNode = max(max(max(lower, upper), max(band, rails)), posts);
-  return material;
+  return (_railingMaterial = material);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

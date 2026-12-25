@@ -2,15 +2,15 @@ import * as THREE from 'three/webgpu';
 import { attribute, color, smoothstep, mix } from 'three/tsl';
 import { SIDEWALK_HEIGHT, SPAWN } from './city-config.js';
 import { cityUniforms, createTreePitMaterial } from './tsl-materials.js';
-import { createTreeField, createClearance } from './trees.js';
+import { layTreeField, createClearance } from './trees.js';
 import { REAL_TREES } from './tree-geodata.js';
 import { placeTrees, PIT } from './tree-placements.js';
-import { marassiPalms } from './marassi-map.js';
-import { FURNITURE, createSpots, placeLamps, placeFurniture, placeRailings } from './street-placements.js';
+import { FURNITURE, createSpots, layLamps, layFurniture, layRailings } from './street-placements.js';
 import {
   createFurnitureParts, createGlobeLamp, createLampModels, createPropChunks, createRailingMaterial, createRailingPanel, createStreetMaterial
 } from './street-props.js';
 import { hashPos } from './random.js';
+import { inSlices } from './slices.js';
 
 // Street lamps with their pools of light, the furniture of the streets, parks, plazas and the waterfront, and the trees,
 // where street-placements.js and tree-placements.js put them. (Traffic signals: traffic-signals.js, signs: street-signs.js)
@@ -28,11 +28,25 @@ const SPOT_DIST = 115;
 const POINT_DIST = 110;
 const LIGHT_CELL = 128;
 
+// Lens and globe of the lamps: pale diffusers by day, alight after dusk. All areas share them, and the soil of the tree pits
+const glow = (day, night) => {
+  const lit = new THREE.MeshBasicNodeMaterial();
+  lit.colorNode = mix(color(day), night, smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
+  return lit;
+};
+let _materials = null;
+const sharedMaterials = () => (_materials ??= {
+  lens: glow(0xa9aaa4, attribute('tint', 'vec3').mul(2.6)), globe: glow(0xd4d2c8, color(0xffe4b0).mul(1.95)), pit: createTreePitMaterial()
+});
+
 /**
- * Builds the street furniture and the trees clear of `colliders` (the buildings and what else stands on the ground).
- * Returns { group, footprints, treeField, update(camera) }; `footprints`: ground rectangles pedestrians keep clear of.
+ * Builds the street furniture and the trees of the present area clear of `colliders` (the buildings and what else stands on
+ * the ground), in slices (js/slices.js). `trees`: sites the area's own models add to the mapped ones, as for
+ * createTreeField(). `streetLights`: from createStreetLights().
+ * Returns { group, footprints, treeField, update(camera, lit) }; `footprints`: ground rectangles pedestrians keep clear of;
+ * `lit`: whether this area has the use of the lights.
  */
-function buildStreetDetails(scene, colliders = []) {
+function* layStreetDetails(scene, colliders, { trees = [], streetLights }) {
   const group = new THREE.Group();
   group.name = 'StreetDetails';
 
@@ -46,7 +60,8 @@ function buildStreetDetails(scene, colliders = []) {
     footprints.push({ minX: x - hx, maxX: x + hx, minZ: z - hz, maxZ: z + hz, pedestrianOnly: true });
   };
 
-  const lamps = placeLamps(room);
+  const lamps = yield* layLamps(room);
+  yield;
   const posts = createSpots();
   for (const { x, z } of lamps) {
     posts.add(x, z);
@@ -54,12 +69,14 @@ function buildStreetDetails(scene, colliders = []) {
   }
 
   // Mapped trees, thinned out where a lamp has their place
-  const treeSites = [...placeTrees(REAL_TREES, (x, z) => posts.near(x, z, TREE_CLEARANCE).length === 0), ...marassiPalms()];
-  const treeField = createTreeField(scene, treeSites, colliders, SPAWN);
+  const treeSites = [...placeTrees(REAL_TREES, (x, z) => posts.near(x, z, TREE_CLEARANCE).length === 0), ...trees];
+  yield;
+  const treeField = yield* layTreeField(scene, treeSites, colliders, SPAWN);
   group.add(treeField.group);
   buildTreePits(group, treeSites.filter((t) => t.pitRot !== undefined && treeField.sites.has(t)));
 
-  const furniture = placeFurniture(room, [
+  yield;
+  const furniture = yield* layFurniture(room, [
     ...lamps.map(({ x, z }) => ({ x, z, r: 0.4 })),
     ...[...treeField.sites].map(({ x, z }) => ({ x, z, r: 0.8 }))
   ]);
@@ -72,25 +89,26 @@ function buildStreetDetails(scene, colliders = []) {
       addFootprint(x + u * cs, z - u * sn, (ax * hx) / n + az * hz, (az * hx) / n + ax * hz);
     }
   }
-  const railings = placeRailings([
+  yield;
+  const railings = yield* layRailings([
     ...lamps.map(({ x, z }) => ({ x, z, r: 0.2 })),
     ...[...treeField.sites].map(({ x, z }) => ({ x, z, r: 0.3 }))
   ]);
   for (const { x, z, dx, dz, length } of railings) addFootprint(x, z, (Math.abs(dx) * length) / 2 + 0.05, (Math.abs(dz) * length) / 2 + 0.05);
 
-  const { spotSites, pointSites } = buildFurniture(group, lamps, furniture);
-  buildRailings(group, railings);
-  const updateLights = createLightPools(scene, spotSites, pointSites);
+  const { spotSites, pointSites } = yield* buildFurniture(group, lamps, furniture);
+  yield* buildRailings(group, railings);
+  const updateLights = createLightPools(streetLights, spotSites, pointSites);
   console.info(`[streetDetails] ${lamps.length} street lamps, ${furniture.length} pieces of furniture, ` +
     `${treeField.stats.trees} trees`);
 
   scene.add(group);
   return {
     group, footprints, treeField,
-    update(camera) {
+    update(camera, lit = true) {
       if (!camera) return;
       treeField.update(camera.position);
-      updateLights(camera);
+      if (lit) updateLights(camera);
     },
     // Shares of the distances at which the trees change their level of detail and of the number of lamps that light up
     setDetail({ trees, lights }) {
@@ -102,14 +120,8 @@ function buildStreetDetails(scene, colliders = []) {
 
 // The lamps, an instanced mesh per kind of column and one for all their lenses (scene-culling.js cuts them into chunks),
 // and the furniture, merged by place. Returns where the lights hang.
-function buildFurniture(group, lamps, furniture) {
-  const material = createStreetMaterial();
-  // Lens and globe: pale diffusers by day, alight after dusk
-  const glow = (day, night) => {
-    const lit = new THREE.MeshBasicNodeMaterial();
-    lit.colorNode = mix(color(day), night, smoothstep(0.4, 1.1, cityUniforms.uInteriorGlow));
-    return lit;
-  };
+function* buildFurniture(group, lamps, furniture) {
+  const material = createStreetMaterial(), { lens, globe } = sharedMaterials();
 
   const dummy = new THREE.Object3D();
   const matrix = (x, y, z, yaw = 0, sx = 1, sy = 1, sz = 1) => {
@@ -133,7 +145,7 @@ function buildFurniture(group, lamps, furniture) {
   const models = createLampModels();
   const columns = { single: [], twin: [], quad: [] }, lenses = [], tints = [], spotSites = [], pointSites = [];
   const reach = (model) => model.heads[0].x, tint = new THREE.Color();
-  for (const { kind, x, y, z, height, color: hex, arms } of lamps) {
+  yield* inSlices(lamps, 400, ({ kind, x, y, z, height, color: hex, arms }) => {
     // The model's arms run along +x; all of a street lamp is smaller, a twin's arms are as long as the median asks for
     const shape = columns[kind] ? kind : 'single', model = models[shape], [{ dx, dz, length }] = arms, yaw = Math.atan2(-dz, dx);
     const size = shape === 'single' ? length / reach(model) : 1, sx = shape === 'twin' ? length / reach(model) : size;
@@ -150,12 +162,13 @@ function buildFurniture(group, lamps, furniture) {
         tx: x + arm.dx * arm.aim, tz: z + arm.dz * arm.aim, power: SPOT_POWER[kind], color: hex
       });
     }
-  }
+  });
   addInstances('LampColumns', models.single.body, material, columns.single, 900, models.single.shadow);
   addInstances('LampTwins', models.twin.body, material, columns.twin, 1200, models.twin.shadow);
   addInstances('LampMasts', models.quad.body, material, columns.quad, 1200, models.quad.shadow);
   models.lens.setAttribute('tint', new THREE.InstancedBufferAttribute(new Float32Array(tints), 3));
-  addInstances('LampLenses', models.lens, glow(0xa9aaa4, attribute('tint', 'vec3').mul(2.6)), lenses, 1900);
+  addInstances('LampLenses', models.lens, lens, lenses, 1900);
+  yield;
 
   const parts = createFurnitureParts(), chunks = createPropChunks('Furniture', material), globes = [];
   for (const { kind, x, y, z, yaw } of furniture) {
@@ -166,21 +179,21 @@ function buildFurniture(group, lamps, furniture) {
     globes.push(matrix(x, y, z));
     pointSites.push({ ...GLOBE, x, y: y + GLOBE.y - 0.2, z });
   }
-  chunks.build(group);
-  addInstances('GlobeLamps', createGlobeLamp().globe, glow(0xd4d2c8, color(0xffe4b0).mul(1.95)), globes, 1200);
+  yield* chunks.build(group);
+  addInstances('GlobeLamps', createGlobeLamp().globe, globe, globes, 1200);
   return { spotSites, pointSites };
 }
 
-function buildRailings(group, railings) {
+function* buildRailings(group, railings) {
   const chunks = createPropChunks('Railings', createRailingMaterial(), { cullDistance: 350, castShadow: false }), panel = createRailingPanel();
   for (const { x, z, dx, dz } of railings) chunks.add(panel, x, SIDEWALK_HEIGHT, z, Math.atan2(-dz, dx));
-  chunks.build(group);
+  yield* chunks.build(group);
 }
 
 // Beds of dry soil round the trees that stand in paving, edged with a low kerb: square and turned along the road, or
 // round in the plazas
 function buildTreePits(group, trees) {
-  const material = createTreePitMaterial(), dummy = new THREE.Object3D();
+  const { pit: material } = sharedMaterials(), dummy = new THREE.Object3D();
   for (const [sides, sites] of [[4, trees.filter((t) => !t.pitRound)], [14, trees.filter((t) => t.pitRound)]]) {
     if (!sites.length) continue;
     const mesh = new THREE.InstancedMesh(createPitGeometry(sides), material, sites.length);
@@ -233,8 +246,8 @@ function createPitGeometry(sides) {
   return geometry;
 }
 
-/** Pools of real lights for the lamps round the camera after dusk. Returns the per-frame update(camera). */
-function createLightPools(scene, spotSites, pointSites) {
+/** The real lights the lamps share, there for good: a light more or less would change the shader of everything it could fall on */
+function createStreetLights(scene) {
   const lights = new THREE.Group();
   lights.name = 'StreetClusteredLights';
   scene.add(lights);
@@ -250,13 +263,17 @@ function createLightPools(scene, spotSites, pointSites) {
     lights.add(point);
     return point;
   });
-  const rest = (light) => {
-    light.intensity = 0;
-    light.position.set(0, -1000, 0);
-  };
   spots.forEach(rest);
   points.forEach(rest);
+  return { spots, points };
+}
+const rest = (light) => {
+  light.intensity = 0;
+  light.position.set(0, -1000, 0);
+};
 
+/** Hands those lights to the lamps round the camera after dusk. Returns the per-frame update(camera). */
+function createLightPools({ spots, points }, spotSites, pointSites) {
   // Source positions are static. Query nearby cells instead of scanning the whole city every frame.
   const indexLights = (sites) => {
     const cells = new Map();
@@ -332,4 +349,4 @@ function createLightPools(scene, spotSites, pointSites) {
   return updateLights;
 }
 
-export { buildStreetDetails };
+export { createStreetLights, layStreetDetails };

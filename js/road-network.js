@@ -1,7 +1,8 @@
 import { GEO } from './bahrain-geodata.js';
-import { onGround } from './city-config.js';
+import { AREA, onGround } from './city-config.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { pointInPolygon, distToSegment } from './polygon.js';
+import { finish, inSlices } from './slices.js';
 
 // Drivable road network, from the mapped centrelines (GEO.roadGraph) and the kerbs of the raised blocks.
 //
@@ -303,10 +304,11 @@ function laneOffsets(count, left, right) {
 
 // Lane offsets of every street, both ways: s.offsets = [along it, against it (to the right of someone driving that
 // way)]. Where no median parts two carriageways, they overlap on the map: each keeps to its side of the middle.
-function layLanes(streets, kerbs) {
+function* layLanes(streets, kerbs) {
   const at = { x: 0, z: 0, dx: 0, dz: 0 };
   const cells = new Map();
-  const samples = streets.map((s) => {
+  const samples = [];
+  yield* inSlices(streets, 300, (s) => {
     const list = [];
     for (let i = 0, n = Math.max(1, Math.round(s.line.len / 5)); i < n; i++) {
       linePoint(s.line, ((i + 0.5) / n) * s.line.len, 0, at);
@@ -316,9 +318,9 @@ function layLanes(streets, kerbs) {
       if (cells.has(k)) cells.get(k).push(p);
       else cells.set(k, [p]);
     }
-    return list;
+    samples.push(list);
   });
-  streets.forEach((s, index) => {
+  yield* inSlices(streets, 60, (s, index) => {
     const reach = (side) => {
       const gaps = samples[index].map((p) => {
         let gap = s.half;
@@ -372,7 +374,7 @@ function layLanes(streets, kerbs) {
 
 // The map's links as { a, b (nodes), pts, w, lanes: [along, against], rank, name, slip, ring, len }, one-way ones
 // along their direction of travel. Their road's rank is the one of the named line of GEO.roads they were cut from.
-function readLinks({ roadGraph, roads = [] }) {
+function* readLinks({ roadGraph, roads = [] }) {
   const { nodes, links, names } = roadGraph;
   const cells = new Map();
   for (const [, , , , rank, flat] of roads) {
@@ -395,7 +397,9 @@ function readLinks({ roadGraph, roads = [] }) {
     }
     return rank;
   };
-  return links.map(([a, b, name, w, lanes, dir, inner]) => {
+  yield;
+  const out = [];
+  yield* inSlices(links, 500, ([a, b, name, w, lanes, dir, inner]) => {
     let pts = [{ x: nodes[a * 2], z: nodes[a * 2 + 1] }];
     for (let i = 0; i < inner.length; i += 2) pts.push({ x: inner[i], z: inner[i + 1] });
     pts.push({ x: nodes[b * 2], z: nodes[b * 2 + 1] });
@@ -407,11 +411,12 @@ function readLinks({ roadGraph, roads = [] }) {
       if (l > Math.hypot(pts[mid + 1].x - pts[mid].x, pts[mid + 1].z - pts[mid].z)) mid = i - 1;
     }
     const rank = rankAt((pts[mid].x + pts[mid + 1].x) / 2, (pts[mid].z + pts[mid + 1].z) / 2, w);
-    return {
+    out.push({
       a, b, pts, w, len, rank, name: names[name], ring: -1,
       lanes: laneCounts({ w, lanes, dir }), oneWay: dir !== 0, slip: w === LINK_WIDTH && dir !== 0
-    };
+    });
   });
+  return out;
 }
 
 // Roundabouts: rounds of one-way links turning left all the way (counterclockwise from above, traffic keeping right),
@@ -449,7 +454,7 @@ function findRings(links, nodeCount) {
 
 // Join links end to end where nothing else meets them. `stays(node)`: keep a node there anyway. Streets: { a, b, line, w,
 // half, lanes, oneWay, rank, name, slip, ring }
-function joinLinks(links, nodeCount, kerbs, stays) {
+function* joinLinks(links, nodeCount, kerbs, stays) {
   const ends = Array.from({ length: nodeCount }, () => []);
   for (const l of links) { ends[l.a].push({ l, end: 0 }); ends[l.b].push({ l, end: 1 }); }
   const through = (n) => {
@@ -486,7 +491,10 @@ function joinLinks(links, nodeCount, kerbs, stays) {
       rank: main.rank, name: main.name, stops: [1, 1], crossing: [null, null]
     });
   };
-  for (let n = 0; n < nodeCount; n++) if (!through(n)) for (const { l } of ends[n]) if (!done.has(l)) chain(n, l);
+  for (let n = 0; n < nodeCount; n++) {
+    if (!through(n)) for (const { l } of ends[n]) if (!done.has(l)) chain(n, l);
+    if (n % 150 === 149) yield;
+  }
   for (const l of links) if (!done.has(l)) chain(l.a, l); // a round without any junction
   return streets;
 }
@@ -525,7 +533,7 @@ function fromEnd(s, end, t, o, out) {
 // Groups the ends of the streets into junctions { nodes, ends: [{ street, end }], signal, ring }, sets every street's
 // `junctions` (at its ends), `trims` (m from its ends to where it is clear of the roads crossing or joining it there)
 // and `inner` (too short to queue on: part of a junction)
-function groupJunctions(streets, pos, signals) {
+function* groupJunctions(streets, pos, signals) {
   const parent = pos.map((_, i) => i);
   const root = (i) => (parent[i] === i ? i : (parent[i] = root(parent[i])));
   const groups = new Map(); // root -> junction
@@ -598,24 +606,25 @@ function groupJunctions(streets, pos, signals) {
   const ringEnd = (s) => ringNodes.has(s.a) || ringNodes.has(s.b);
   const free = streets.filter((s) => s.ring < 0 && !ringEnd(s)).sort((p, q) => p.line.len - q.line.len);
   for (const s of free) if (s.line.len < (signals.has(s.a) && signals.has(s.b) ? 36 : 12)) unite(s.a, s.b);
-  const settle = (taken) => {
+  yield;
+  function* settle(taken) {
     for (let round = 0, changed = true; changed && round < 10; round++) {
       changed = false;
       const stale = [...groups.values()].filter((g) => g.stale);
-      for (const g of stale) {
+      yield* inSlices(stale, 40, (g) => {
         g.stale = false;
         for (const { street, end } of g.ends) street.trims[end] = trim(street, end);
-      }
+      });
       // (where that takes a larger junction than most, only once no car at all fits)
       for (const s of free) {
         const left = s.line.len - s.trims[0] - s.trims[1] - taken(s);
         if (left < CAR_ROOM && unite(s.a, s.b, round > 1 && left < 4 ? 1.6 : 1)) changed = true;
       }
     }
-  };
-  settle(() => 0);
+  }
+  yield* settle(() => 0);
   // then, between two carriageways at the lights, those a crossing leaves no room on
-  settle((s) => (s.oneWay && (junctionOf(s, 0).signal || junctionOf(s, 1).signal) ? CROSSWALK + 2 : 0));
+  yield* settle((s) => (s.oneWay && (junctionOf(s, 0).signal || junctionOf(s, 1).signal) ? CROSSWALK + 2 : 0));
   for (const s of streets) {
     s.junctions = [junctionOf(s, 0), junctionOf(s, 1)];
     s.inner = s.junctions[0] === s.junctions[1] && s.ring < 0 && s.line.len - s.trims[0] - s.trims[1] < STORAGE;
@@ -632,7 +641,7 @@ function groupJunctions(streets, pos, signals) {
 // that end), at (m along the crossing), side (+1: the street's right, looking away from that end, is its way) }.
 const LANE_CORNER = 4; // m along such a lane, from the kerb of the street it leaves
 const LANE_CROSSED = 45; // m between the crossings of one
-function layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) {
+function* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) {
   const crossings = [];
   // From (x, z) on the roadway towards (nx, nz) to the kerb there: metres, or Infinity beyond `most`
   const toKerb = (x, z, nx, nz, most) => {
@@ -686,6 +695,8 @@ function layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) 
     return hits;
   }
 
+  yield;
+
   // Those with signals first, then the marked ones, so that others make room for them
   const wanted = [];
   for (const g of junctions) {
@@ -721,8 +732,11 @@ function layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide }) 
       wanted.push({ p, g: null, signal: false, marked: false });
     }
   }
+  yield;
   const rank = (w) => (w.signal ? 0 : w.marked ? 1 : 2);
+  let looked = 0;
   for (const { p, g, signal, marked } of wanted.sort((a, b) => rank(a) - rank(b))) {
+    if (++looked % 40 === 0) yield;
     const { s, end, x, z, dx, dz } = p;
     if (s.crossing[end]) continue;
     const most = marked ? SPAN_MAX : SPAN_INFORMAL;
@@ -786,8 +800,13 @@ function speedsAlong(e) {
 // =====================================================================================================================
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 
-function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
+/** The road network of the present area, or of `source`, all at once */
+const buildRoadNetwork = (sidewalks, obstacles, source) => finish(layRoadNetwork(sidewalks, obstacles, source));
+
+/** The same in slices (js/slices.js). `source`: as GEO, with the `zones` it lies in */
+function* layRoadNetwork(sidewalks, obstacles, source = { ...GEO, zones: [AREA] }) {
   const kerbs = indexKerbs(sidewalks);
+  yield;
   const blocked = indexObstacles(obstacles);
   const isRoadClear = (x, z, clear = 0.15) => !kerbs.at(x, z) && kerbs.distance(x, z, clear + 0.01) >= clear && onGround(x, z, clear);
   const onSidewalk = (x, z) => !!kerbs.at(x, z);
@@ -795,7 +814,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
     (onSidewalk((minX + maxX) / 2, (minZ + maxZ) / 2) || onGround((minX + maxX) / 2, (minZ + maxZ) / 2, Math.min(maxX - minX, maxZ - minZ) / 2));
 
   // 1. Streets and junctions
-  const links = readLinks(source);
+  const links = yield* readLinks(source);
   const flat = source.roadGraph.nodes;
   const pos = Array.from({ length: flat.length / 2 }, (_, i) => ({ x: flat[i * 2], z: flat[i * 2 + 1] }));
   const nodeAt = new Map(pos.map((p, i) => [`${p.x},${p.z}`, i]));
@@ -812,16 +831,22 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
     Math.abs(Math.min(pos[n].x - b.minX, b.maxX - pos[n].x, pos[n].z - b.minZ, b.maxZ - pos[n].z)) < EDGE_OF_MAP);
   // (a marked crossing between two junctions is a junction of its own: of the street with the people crossing it)
   const wide = links.filter((l) => l.lanes[0]);
-  const streets = joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n));
-  layLanes(streets, kerbs);
+  yield;
+  const streets = yield* joinLinks(wide, pos.length, kerbs, (n) => signals.has(n) || marks.has(n) || atEdge(n));
+  yield;
+  yield* layLanes(streets, kerbs);
+  yield;
   // (those too narrow for traffic take no part in what follows: people cross them, that is all)
   const onWide = new Map();
   for (const l of wide) for (const n of [l.a, l.b]) onWide.set(n, Math.max(onWide.get(n) || 0, l.w / 2));
-  const lanes = joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n));
-  const junctions = groupJunctions(streets, pos, signals);
+  const lanes = yield* joinLinks(links.filter((l) => !l.lanes[0]), pos.length, kerbs, (n) => onWide.has(n));
+  yield;
+  const junctions = yield* groupJunctions(streets, pos, signals);
+  yield;
 
   // 2. Crossings and stop lines
-  const crossings = layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide });
+  const crossings = yield* layCrossings(streets, junctions, lanes, { kerbs, pos, marks, onWide });
+  yield;
   streets.forEach((s) => {
     if (s.inner) return;
     for (const end of [0, 1]) s.stops[end] = Math.max(s.trims[end] + 0.5, s.crossing[end] ? s.crossing[end].t + CROSSWALK / 2 + 1 : 0);
@@ -849,9 +874,10 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
   });
   let edges = [];
   const at = { x: 0, z: 0, dx: 0, dz: 0 };
-  for (const s of streets) {
+  yield;
+  yield* inSlices(streets, 200, (s) => {
     s.edges = [null, null];
-    if (s.inner) continue;
+    if (s.inner) return;
     for (const back of [0, 1]) {
       if (!s.offsets[back].length) continue;
       const a = back ? 1 : 0, b = 1 - a;
@@ -869,14 +895,17 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
       edges.push(e);
     }
     if (s.edges[1] && s.edges[0]) { s.edges[0].opposite = s.edges[1]; s.edges[1].opposite = s.edges[0]; }
-  }
+  });
   // (a road that runs through a wider one with no junction between them passes over it on a bridge, on the map. Here all
   // is level, so nobody drives there)
-  edges = edges.filter((e) => {
-    const over = edges.some((o) => o.lanes.length > e.lanes.length && o.street !== e.street && cutAcross(e.line, o.line));
-    if (over) e.street.edges[e.back] = null;
-    return !over;
+  yield;
+  const all = edges, bridges = new Set();
+  yield* inSlices(all, 50, (e) => {
+    if (!all.some((o) => o.lanes.length > e.lanes.length && o.street !== e.street && cutAcross(e.line, o.line))) return;
+    e.street.edges[e.back] = null;
+    bridges.add(e);
   });
+  edges = all.filter((e) => !bridges.has(e));
 
   // 4. Ways across the junctions: from the map node an edge arrives at, along the links inside the junction, to every
   //    edge leaving it
@@ -888,7 +917,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
     if (s.lanes[0]) add(within, s.a, { street: s, back: 0, to: s.b });
     if (s.lanes[1]) add(within, s.b, { street: s, back: 1, to: s.a });
   }
-  for (const e of edges) {
+  yield* inSlices(edges, 100, (e) => {
     const reached = new Map([[e.endNode, { len: 0, path: [] }]]);
     const open = [e.endNode];
     while (open.length) {
@@ -922,7 +951,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
         if (turn) e.moves.push({ to: f, turn, bend, path, out: new Array(e.lanes.length).fill(-1) });
       }
     }
-  }
+  });
 
   // Curves from lane to lane are built on first use and kept with their move
   const connect = (e, m, i, j) => (m.curves[i * 8 + j] ??= makeCurve(e, m, i, j, kerbs));
@@ -1005,7 +1034,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
     const on = e.moves.filter((m) => !m.to.moves.length || m.to.moves.some((q) => q.to !== e));
     if (on.length) e.moves = on;
   }
-  for (const e of edges) assignLanes(e);
+  yield* inSlices(edges, 40, assignLanes);
 
   // Roads arriving at a junction side by side (a slip road next to the main one, the lanes for turning behind an
   // island) keep to their sides across it: into the same road they merge in the order they lie, and of two moves
@@ -1019,13 +1048,13 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
   const crosses = (a, k, b, m) => k.out.some((q, i) => q >= 0 && m.out.some((j, l) => j >= 0 && !(k.to === m.to && q === j) &&
     cutAcross(connect(a, k, i, q), connect(b, m, l, j))));
   const lanesOf = (m) => m.out.filter((j) => j >= 0).length;
-  function keepSides(edges) {
+  function* keepSides(edges) {
     const into = new Map(), arriving = new Map();
     for (const e of edges) {
       add(arriving, e.to, e);
       for (const m of e.moves) into.set(m.to, (into.get(m.to) || 0) + 1);
     }
-    for (const list of arriving.values()) {
+    yield* inSlices(arriving.values(), 60, (list) => {
       for (const a of list) for (const b of list) {
         if (!beside(a, b)) continue;
         for (const k of a.moves) {
@@ -1050,7 +1079,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
           first ? drop(list, a, k) || drop(list, b, m) : drop(list, b, m) || drop(list, a, k);
         }
       }
-    }
+    });
     // Lanes leading to edge f for each it has
     function crowding(f) {
       let n = 0;
@@ -1068,7 +1097,7 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
       return true;
     }
   }
-  keepSides(edges);
+  yield* keepSides(edges);
 
   // 6. Keep the largest strongly connected set of edges of every zone, so no vehicle can ever reach a dead end. What
   //    leaves over the edge of the map comes back somewhere along it.
@@ -1086,18 +1115,22 @@ function buildRoadNetwork(sidewalks, obstacles, source = GEO) {
     e.exit = !e.moves.length; // over the edge of the map
     e.entry = e.from.outside;
   }
-  keepSides(edges);
-  for (const e of edges) for (const m of e.moves) layAbreast(e, m, connect, kerbs);
+  yield;
+  yield* keepSides(edges);
+  yield* inSlices(edges, 40, (e) => { for (const m of e.moves) layAbreast(e, m, connect, kerbs); });
   edges.forEach((e, i) => (e.id = i));
   findLoops(edges);
+  yield;
   for (const e of edges) { e.from.out.push(e); e.to.in.push(e); }
   nodes = nodes.filter((n) => n.in.length || n.out.length);
   nodes.forEach((n, i) => (n.id = i));
   for (const e of edges) if (e.opposite && !kept.has(e.opposite)) e.opposite = null;
   const ringMain = rings.map((_, r) => edges.filter((e) => e.to.ring === r && e.ring < 0)
     .reduce((p, q) => (p && weight(p) <= weight(q) ? p : q), null));
-  for (const n of nodes) rightOfWay(n, signals, ringMain[n.ring]);
+  yield;
+  yield* inSlices(nodes, 100, (n) => rightOfWay(n, signals, ringMain[n.ring]));
   coordinate(nodes);
+  yield;
   // Where the lanes meet the crossings, in metres along them: e.inAt / e.outAt per lane, and for people about to step
   // off a crossing's lanes: [{ edge, at, into (arriving at the junction) }]
   for (const e of edges) {
@@ -1490,4 +1523,4 @@ function largestComponent(list, next) {
   return new Set(list.filter((_, i) => comp[i] === best));
 }
 
-export { buildRoadNetwork, CROSSWALK, SPEED_STEP, linePoint };
+export { buildRoadNetwork, layRoadNetwork, CROSSWALK, SPEED_STEP, linePoint };

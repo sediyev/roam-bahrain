@@ -52,6 +52,12 @@ class VisitGuard {
     return broke;
   }
 
+  /** The game puts the city together once more, for another area: as dangerous a moment as the start. */
+  building() {
+    this.phase = 'loading';
+    this.note();
+  }
+
   /** The first picture is there. */
   playing() {
     if (!this.phase) return;

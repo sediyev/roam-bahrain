@@ -2,26 +2,24 @@ const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
-const { Script } = require('node:vm');
 const { gunzipSync, gzipSync } = require('node:zlib');
 const { loadModule } = require('./helpers/module.cjs');
 
-const compressed = readFileSync(join(__dirname, '../js/building-geodata.bin.gz'));
-const source = readFileSync(join(__dirname, '../js/building-geodata.js'), 'utf8')
-  .replace('import.meta.url', JSON.stringify('https://example.test/city/js/building-geodata.js'))
-  .replace('export const REAL_BUILDINGS', 'const REAL_BUILDINGS');
-const script = new Script(`(async () => { ${source}\nreturn REAL_BUILDINGS; })()`);
+const packed = (area) => readFileSync(join(__dirname, `../js/areas/${area}-buildings.bin.gz`)), compressed = packed('manama');
+const { fetchData, unpackBuildings } = loadModule(readFileSync(join(__dirname, '../js/packed-data.js'), 'utf8').replace("await import('node:fs/promises')", 'null'), {
+  globals: { Response, DecompressionStream, fetch: (url) => serve(url) }
+});
 
-function loadBuildings(bytes = compressed, status = 200) {
-  return script.runInNewContext({ URL, Response, DecompressionStream,
-    fetch: async url => {
-      assert.equal(url.href, 'https://example.test/city/js/building-geodata.bin.gz');
-      return new Response(bytes, { status });
-    }
-  });
+let serve = null;
+async function loadBuildings(bytes = compressed, status = 200) {
+  serve = async (url) => {
+    assert.equal(url.href, 'https://example.test/city/js/areas/manama-buildings.bin.gz');
+    return new Response(bytes, { status });
+  };
+  return unpackBuildings(await fetchData(new URL('https://example.test/city/js/areas/manama-buildings.bin.gz')));
 }
 const { STYLES, WALL_TINTS } = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
-const buildings = loadBuildings();
+const buildings = loadBuildings().then((manama) => [...manama, ...unpackBuildings(gunzipSync(packed('marassi')))]);
 
 function area(ring) {
   let sum = 0;
@@ -81,7 +79,7 @@ test('known towers stand where the map has them, at their real height', async ()
 });
 
 test('building data reports HTTP and gzip failures', async () => {
-  await assert.rejects(loadBuildings(compressed, 404), /Building data request failed: 404/);
+  await assert.rejects(loadBuildings(compressed, 404), /Map data request failed: 404 for manama-buildings/);
   await assert.rejects(loadBuildings(Buffer.from('not gzip')));
 });
 

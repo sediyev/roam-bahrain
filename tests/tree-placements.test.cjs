@@ -3,24 +3,12 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { gunzipSync } = require('node:zlib');
+const { loadModule } = require('./helpers/module.cjs');
 
-// On the real blocks and roads; the mapped trees are read from their file, which Node's fetch cannot do
-function mappedTrees() {
-  const data = gunzipSync(readFileSync(join(__dirname, '../js/tree-geodata.bin.gz')));
-  const points = new Float32Array(data.readUInt32LE(4) * 2);
-  let at = 12;
-  for (const axis of [0, 1]) {
-    let value = 0;
-    for (let i = axis; i < points.length; i += 2) {
-      let n = 0, shift = 0, byte;
-      do { byte = data[at++]; n |= (byte & 127) << shift; shift += 7; } while (byte > 127);
-      value += (n >>> 1) ^ -(n & 1);
-      points[i] = value / 2;
-    }
-  }
-  return points;
-}
-const points = mappedTrees();
+// On the real blocks and roads, with the mapped trees of both areas; most of it looks at Manama's
+const { unpackTrees } = loadModule(readFileSync(join(__dirname, '../js/packed-data.js'), 'utf8').replace("await import('node:fs/promises')", 'null'));
+const treesOf = (area) => unpackTrees(gunzipSync(readFileSync(join(__dirname, `../js/areas/${area}-trees.bin.gz`))));
+const points = treesOf('manama');
 const load = async () => ({
   ...await import('../js/city-config.js'), ...await import('../js/street-placements.js'), ...await import('../js/tree-placements.js')
 });
@@ -28,15 +16,21 @@ const clear = () => true;
 const DATE_PALM = 0, FAN_PALM = 1, GHAF = 4; // TREE_SPECIES in trees.js
 
 test('nearly every mapped tree is planted, on its block and off the kerb', async () => {
-  const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load();
-  assert.equal(points.length, 9676 * 2);
-  const sites = placeTrees(points, clear);
-  assert.ok(sites.length > 0.97 * points.length / 2, `${sites.length} trees`);
-  for (const { x, y, z } of sites) {
-    assert.ok(blockAt(x, z));
-    assert.equal(y, SIDEWALK_HEIGHT);
-    assert.equal(kerbs.nearest(x, z, 0.5), null);
+  const { loadArea } = await import('../js/bahrain-geodata.js');
+  let mapped = 0;
+  for (const area of ['marassi', 'manama']) {
+    await loadArea(area);
+    const { placeTrees, blockAt, kerbs, SIDEWALK_HEIGHT } = await load(), points = treesOf(area);
+    mapped += points.length / 2;
+    const sites = placeTrees(points, clear);
+    assert.ok(sites.length > 0.97 * points.length / 2, `${sites.length} trees`);
+    for (const { x, y, z } of sites) {
+      assert.ok(blockAt(x, z));
+      assert.equal(y, SIDEWALK_HEIGHT);
+      assert.equal(kerbs.nearest(x, z, 0.5), null);
+    }
   }
+  assert.equal(mapped, 9676);
 });
 
 test('palms are the commonest trees, above all along the main roads', async () => {

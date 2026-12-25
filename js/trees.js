@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { createTreeMaterial } from './tsl-materials.js';
 import { polygonBoxOverlaps } from './building-collision.js';
 import { mulberry32, hashPos } from './random.js';
+import { finish, inSlices } from './slices.js';
 
 // Seeded palms and street trees with three geometry levels, regrouped by spatial cell as the camera moves: date palms,
 // Washingtonia fan palms, ficus, clipped conocarpus and ghaf.
@@ -1082,14 +1083,29 @@ function treeShape(t) {
  * `update(cameraPosition)` from the frame loop to keep each tree's level of detail up to date. Returns
  * { group, material, atlas, sites (accepted placements), update(cameraPosition) }.
  */
-function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
+const createTreeField = (scene, sites, colliders, start) => finish(layTreeField(scene, sites, colliders, start));
+
+let _foliage = null; // { atlas, material }: all areas share them
+
+/** The same in slices (js/slices.js) */
+function* layTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
   const group = new THREE.Group();
   group.name = 'Trees';
-  const atlas = createLeafAtlas();
-  const material = createTreeMaterial(atlas.texture);
+  if (!_foliage) {
+    const atlas = createLeafAtlas();
+    _foliage = { atlas, material: createTreeMaterial(atlas.texture) };
+  }
+  const { atlas, material } = _foliage;
 
   // Geometries: [species][variant][lod]
-  const geos = SPECIES.map((sp, s) => Array.from({ length: variantsOf(sp) }, (_, v) => buildTreeGeometries(s, v)));
+  const geos = [];
+  for (const [s, sp] of SPECIES.entries()) {
+    geos.push([]);
+    for (let v = 0; v < variantsOf(sp); v++) {
+      geos[s].push(buildTreeGeometries(s, v));
+      yield;
+    }
+  }
   const clearOfBuildings = createClearance(colliders);
   // Stem and foliage apart: a palm may stand close by a low roof, its crown over it
   const treeBounds = geos.map((variants) => variants.map(([near]) => {
@@ -1103,6 +1119,7 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     const boxes = [stem, foliage].filter((points) => points.length).map((points) => new THREE.Box3().setFromPoints(points));
     return { boxes, margin };
   }));
+  yield;
   const worldBounds = new THREE.Box3();
   const plantedSites = new Set();
 
@@ -1136,7 +1153,7 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
-  sites.forEach((t) => {
+  yield* inSlices(sites, 200, (t) => {
     const { species, variant, yaw, sx, sy, sz } = treeShape(t), { boxes, margin } = treeBounds[species][variant];
     const r1 = hashPos(t.x, 1.3, t.z), r2 = hashPos(t.z, 7.1, t.x), r3 = hashPos(t.x + t.z, 3.3, 0.7);
     dummy.position.set(t.x, t.y || 0, t.z);
@@ -1228,7 +1245,9 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     return cell;
   });
 
-  const instanced = meshes.map((m) => {
+  yield;
+  const instanced = [];
+  yield* inSlices(meshes, 200, (m) => {
     const geo = new THREE.BufferGeometry();
     for (const name of Object.keys(m.type.geo.attributes)) geo.setAttribute(name, m.type.geo.attributes[name]);
     geo.setIndex(m.type.geo.index);
@@ -1249,7 +1268,7 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
     m.cell.group.add(mesh);
     m.type.meshes.push(mesh);
     counts.push(0);
-    return mesh;
+    instanced.push(mesh);
   });
 
   const last = new V3(Infinity, Infinity, Infinity); // where update() last looked from
@@ -1461,4 +1480,4 @@ function createTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) 
   return { group, material, atlas, update, setReach, meshes: instanced, stats, sites: plantedSites };
 }
 
-export { createTreeField, createClearance, createLeafAtlas, buildTreeGeometries, treeShape, SPECIES as TREE_SPECIES };
+export { createTreeField, layTreeField, createClearance, createLeafAtlas, buildTreeGeometries, treeShape, SPECIES as TREE_SPECIES };

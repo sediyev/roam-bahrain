@@ -34,7 +34,7 @@ test('nothing private, religious, medical or of the night among them', () => {
 
 test('the header credits the sources and their licences', () => {
   const header = readFileSync(new URL('../js/shop-geodata.js', import.meta.url), 'utf8').split('export')[0];
-  for (const credit of ['Overture Maps', 'CDLA-Permissive-2.0', 'Foursquare (Apache-2.0)', 'CC0-1.0']) assert.ok(header.includes(credit), credit);
+  for (const credit of ['Maps Foundation, overturemaps.org', 'CDLA-Permissive-2.0', 'Foursquare (Apache-2.0)', 'CC0-1.0']) assert.ok(header.includes(credit), credit);
 });
 
 test('every real shop keeps a front of its own on a wall that is let whatever the building draws', async () => {

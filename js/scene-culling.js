@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
+import { finish, inSlices } from './slices.js';
 
 // Spatial culling for the static geometry. Much of the zone's street furniture is built as a handful of instanced
 // meshes spanning all of it (bounding spheres ~6 km across), which three.js can never cull: every frame the GPU would
-// transform every lamp post and signal three times (the view and both sun shadow cascades). This module, run once after
-// the city is built (main.js):
+// transform every lamp post and signal three times (the view and both sun shadow cascades). This module, run once for the
+// country and once for every area that is built, whose set it drops again with the area (js/world.js):
 // 1. Splits the instanced meshes of small props into spatial chunks, each culled by the view frustum and hidden beyond
 //    the distance where its props shrink below a pixel or two (updateSceneCulling, every frame).
 // 2. Gives the big static shadow casters (buildings, street furniture) position-only stand-ins cut into cells, on
@@ -17,8 +18,9 @@ import * as THREE from 'three/webgpu';
 //    spheres laid out beforehand, and left out of the shadow passes as a whole, like the stand-ins of the view's.
 //    Everything that casts is on SHADOW_PROXY_LAYER too, the only one the shadow cameras see. A mesh that its builder shows
 //    and hides itself (userData.ownVisibility), like the near and far fronts of the landmarks, is left to it.
-// 5. The ground and the buildings of a full-detail zone (userData.zone) give way to its low-detail stand-in from country.js
-//    once the camera is so far from it that the haze leaves a sixth of them.
+// 5. The ground and the buildings of an area (userData.zone) give way to its low-detail stand-in from country.js once the
+//    camera is so far from it that the haze leaves a sixth of them. An area that is not loaded always shows its stand-in,
+//    and with it that of its landmarks.
 
 const SHADOW_PROXY_LAYER = 3;
 // Distance at which an instance of typical size s (m) is culled: about s / d * 1100 px tall on a 1300 px viewport
@@ -26,7 +28,7 @@ const CULL_PER_METRE = 1100;
 const CULL_MIN = 300; // never closer: the shadow cascades reach ~300 m at street level
 const CULL_MAX = 2000; // beyond this the props are kept at any distance
 const PROXY_CELL = 250; // the far cascade spans ~400 m at street level, the near one ~80 m: they see a few cells each
-const ZONE_AWAY = 4500; // m from a zone's border; the zones lie farther apart
+const ZONE_AWAY = 4500; // m from an area's border
 const STATIC_CELL = 1000;
 const SKYLINE_FROM = 800; // merged meshes drawn further than this are part of the skyline
 const LAND_DISTANCE = 4000; // ...or than this, of the country around (country.js)
@@ -154,13 +156,22 @@ function replaceWithChunks(mesh, cell) {
   return chunks;
 }
 
+// The stand-ins for the shadows have one material per face side, whatever area they are in
+const proxyMaterials = new Map();
+const sideKeys = new Map();
+
 /**
- * Sets up the culling of the static city under `roots` (Object3Ds). `shadow` is the SunLightShadow whose cascade
- * cameras render the shadow stand-ins (none are made without it). Per-frame culling runs in updateSceneCulling().
+ * Sets up the culling of the static things under `roots` (Object3Ds). `shadow` is the SunLightShadow whose cascade
+ * cameras render the shadow stand-ins (none are made without it); they go into `parent`. Per-frame culling runs in
+ * updateSceneCulling(). Returns the set, for dropCulling().
  */
-function setupSceneCulling(scene, roots, shadow = null) {
-  scene.updateMatrixWorld(true);
+const setupSceneCulling = (scene, roots, shadow, parent) => startCulling(finish(layCulling(scene, roots, shadow, parent)));
+
+/** The same in slices (js/slices.js), up to startCulling() */
+function* layCulling(scene, roots, shadow = null, parent = scene) {
+  parent.updateMatrixWorld(true);
   const culled = [];
+  yield;
 
   // 1. Small props & pre-chunked decals: chunked & distance culled
   const chunkable = [];
@@ -209,6 +220,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
       const sphere = chunk.boundingSphere.clone().applyMatrix4(chunk.matrixWorld);
       pushCulled(chunk, sphere, cullDist);
     }
+    yield;
   }
 
   // 2. Shadow stand-ins for the big static casters
@@ -220,10 +232,10 @@ function setupSceneCulling(scene, roots, shadow = null) {
       if (cam && cam.layers) cams.push(cam);
     }
   }
+  let proxies = null;
   if (cams.length) {
     const instancedBySig = new Map(); // geometry signature + face side -> { geometry, material, cells: Map(key -> [matrices]) }
     const triCells = new Map(); // face side -> Map(key -> number[] world positions)
-    const proxyMaterials = new Map();
     const proxyMaterial = (side) => {
       let m = proxyMaterials.get(side);
       if (!m) {
@@ -234,7 +246,6 @@ function setupSceneCulling(scene, roots, shadow = null) {
       }
       return m;
     };
-    const sideKeys = new Map();
     const sideOf = (mat) => {
       const k = mat.side + ',' + mat.shadowSide;
       let s = sideKeys.get(k);
@@ -269,7 +280,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
       });
     }
 
-    for (const o of sources) {
+    yield* inSlices(sources, 8, (o) => {
       const side = sideOf(o.material);
       const geo = o.userData.shadowStandIn?.isBufferGeometry ? o.userData.shadowStandIn : o.geometry;
       if (o.isInstancedMesh) {
@@ -314,11 +325,11 @@ function setupSceneCulling(scene, roots, shadow = null) {
         }
       }
       o.castShadow = false;
-    }
+    });
 
-    const proxies = new THREE.Group();
+    proxies = new THREE.Group();
     proxies.name = 'ShadowProxies';
-    scene.add(proxies);
+    parent.add(proxies);
     const firstProxy = new Map(); // material + kind -> the stand-in that compiles their shared pipeline
     const addProxy = (mesh) => {
       mesh.name = 'ShadowProxy';
@@ -340,6 +351,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
         mesh.computeBoundingSphere();
         addProxy(mesh);
       }
+      yield;
     }
     for (const [side, bySide] of triCells) {
       for (const list of bySide.values()) {
@@ -347,6 +359,7 @@ function setupSceneCulling(scene, roots, shadow = null) {
         g.setAttribute('position', new THREE.Float32BufferAttribute(list, 3));
         g.computeBoundingSphere();
         addProxy(new THREE.Mesh(g, proxyMaterial(side)));
+        yield;
       }
     }
   }
@@ -355,38 +368,64 @@ function setupSceneCulling(scene, roots, shadow = null) {
   // These large objects stay visible at any distance and need no per-frame distance checks.
   for (const mesh of largeMeshes) {
     if (!mesh.castShadow) replaceWithChunks(mesh, STATIC_CELL);
+    yield;
   }
 
-  Object.assign(state, { culled, still: [], all: culled, zones: new Map(), running: false });
-  if (cams.length) separateCasters(scene, roots, cams);
-  const zoneOf = new Map();
+  const set = { culled, still: [], all: culled, shadowless: [], proxies, standIns: [], detail: new Map() };
+  if (cams.length) separateCasters(scene, roots, cams, set, parent);
   for (const root of roots) root.traverse((o) => {
     if (!o.userData.zone) return;
-    if (!state.zones.has(o.userData.zone)) state.zones.set(o.userData.zone, { away: false, detail: [], standIns: [] });
-    const zone = state.zones.get(o.userData.zone), standIn = o.name === 'ZoneFromAfar';
-    zone[standIn ? 'standIns' : 'detail'].push(o);
-    if (!standIn) zoneOf.set(o, zone);
+    const zone = zoneState(o.userData.zone);
+    if (o.name === 'ZoneFromAfar') zone.standIns.push(o);
+    else if (o.name === 'LandmarksFromAfar') zone.landmarks.push(o);
+    else set.detail.set(o, zone);
   });
-  for (const c of state.all) c.zone = zoneOf.get(c.mesh);
+  for (const c of set.all) c.zone = set.detail.get(c.mesh);
+  return set;
 }
 
-// culled, still: what updateSceneCulling() hides and shows, by distance only or by the view too ({ mesh, x, y, z, r: its
-// sphere, maxDistSq, d, zone: the one it is a detail of }); zones: zone -> { away, detail: [its meshes], standIns: [the
-// groups drawn instead] }; running: past the warm-up frame, which draws everything
-const state = { culled: [], still: [], all: [], zones: new Map(), running: false };
+/** From now on the set is part of what is drawn */
+function startCulling(set) {
+  for (const [o, zone] of set.detail) {
+    zone.detail.add(o);
+    zone.near = null; // (to be decided anew)
+  }
+  state.sets.add(set);
+  setReach(set);
+  return set;
+}
+
+// sets: one for each call of layCulling(): culled, still: what updateSceneCulling() hides and shows, by distance only or by
+// the view too ({ mesh, x, y, z, r: its sphere, maxDistSq, d, zone: the one it is a detail of }); shadowless: what the
+// shadow passes leave out, proxies: what only they draw, standIns: the same as { mesh, sphere }; detail: mesh -> its zone.
+// zones: area -> { near: drawn in detail, detail: its meshes, none if it isn't loaded, standIns: the groups drawn instead,
+// landmarks: those drawn while it isn't loaded }. others: what else is in the scene and casts no shadow. running: past the
+// warm-up frame, which draws everything
+const state = { sets: new Set(), zones: new Map(), others: null, cams: [], running: false, reach: { props: 1, land: 1 } };
+
+function zoneState(area) {
+  if (!state.zones.has(area)) state.zones.set(area, { near: null, there: null, detail: new Set(), standIns: [], landmarks: [] });
+  return state.zones.get(area);
+}
+
+/** Forgets what layCulling() set up, for an area that is let go. (Its objects are for the caller to dispose of.) */
+function dropCulling(set) {
+  if (!state.sets.delete(set)) return;
+  for (const [o, zone] of set.detail) zone.detail.delete(o);
+}
 
 // Step 4 above: under each root, what is static and casts nothing goes into a group of its own, hidden while the shadow
 // maps are drawn
-function separateCasters(scene, roots, cams) {
+function separateCasters(scene, roots, cams, set, parent) {
   const casts = (o) => {
     let found = false;
     o.traverse((child) => { found ||= child.castShadow; });
     return found;
   };
-  scene.traverse((o) => { if (o.castShadow) o.layers.enable(SHADOW_PROXY_LAYER); });
+  (parent || scene).traverse((o) => { if (o.castShadow) o.layers.enable(SHADOW_PROXY_LAYER); });
   for (const cam of cams) cam.layers.set(SHADOW_PROXY_LAYER);
 
-  const distances = new Map(state.culled.map((c) => [c.mesh, c])), shadowless = [];
+  const distances = new Map(set.culled.map((c) => [c.mesh, c])), { shadowless } = set;
   for (const root of roots) {
     const group = new THREE.Group();
     group.name = `${root.name}Shadowless`;
@@ -400,29 +439,36 @@ function separateCasters(scene, roots, cams) {
         const { center: { x, y, z }, radius } = bounded.boundingSphere.clone().applyMatrix4(o.matrixWorld);
         entry = { mesh: o, x, y, z, r: radius, maxDistSq: Infinity };
       }
-      state.still.push(entry);
+      set.still.push(entry);
     }
     if (!group.children.length) continue;
     root.add(group);
     group.updateMatrixWorld(true);
     shadowless.push(group);
   }
-  const still = new Set(state.still);
-  state.culled = state.culled.filter((c) => !still.has(c));
-  state.all = [...state.culled, ...state.still];
+  const still = new Set(set.still);
+  set.culled = set.culled.filter((c) => !still.has(c));
+  set.all = [...set.culled, ...set.still];
 
-  const proxies = scene.getObjectByName('ShadowProxies');
-  const standIns = proxies.children.map((mesh) => {
+  set.standIns = set.proxies.children.map((mesh) => {
     const { center: { x, y, z }, radius } = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry.boundingSphere;
     return { mesh, x, y, z, r: radius };
   });
-  shadowless.push(...scene.children.filter((o) => o !== proxies && o.visible && !casts(o)));
-  let hidden = null; // those of them that a shadow pass has hidden: what was hidden before it stays so
+  // The rest of the scene (the sea, the lights) is there for good
+  state.cams = cams;
+  const first = !state.others, sets = [...state.sets, set];
+  state.others = scene.children.filter((o) => !sets.some((s) => s.proxies === o) && !roots.includes(o) && o !== parent
+    && (state.others?.includes(o) || (o.visible && !casts(o))));
+  if (first) hideForShadows(scene);
+}
+
+function hideForShadows(scene) {
+  let hidden = null; // what a shadow pass has hidden: what was hidden before it stays so
   const show = (forShadows) => {
     if (!state.running) return;
-    proxies.visible = forShadows;
+    for (const { proxies } of state.sets) if (proxies) proxies.visible = forShadows;
     if (forShadows && !hidden) {
-      hidden = shadowless.filter((o) => o.visible);
+      hidden = [...state.others, ...[...state.sets].flatMap((s) => s.shadowless)].filter((o) => o.visible);
       for (const o of hidden) o.visible = false;
     } else if (!forShadows && hidden) {
       for (const o of hidden) o.visible = true;
@@ -431,13 +477,13 @@ function separateCasters(scene, roots, cams) {
   };
   // (a shadow pass begins while the view's is under way, whose list of objects is complete by then)
   scene.onBeforeRender = (_renderer, _scene, camera) => {
-    const forShadows = cams.includes(camera);
+    const forShadows = state.cams.includes(camera);
     show(forShadows);
     if (!forShadows || !state.running) return;
     const inView = viewTest(camera);
-    for (const s of standIns) s.mesh.visible = inView(s);
+    for (const { standIns } of state.sets) for (const s of standIns) s.mesh.visible = inView(s);
   };
-  scene.onAfterRender = (_renderer, _scene, camera) => { if (cams.includes(camera)) show(false); };
+  scene.onAfterRender = (_renderer, _scene, camera) => { if (state.cams.includes(camera)) show(false); };
 }
 
 /**
@@ -445,7 +491,12 @@ function separateCasters(scene, roots, cams) {
  * to be seen from afar, like the parapets and minarets on the roofs and the lines on the roads, gives up less.
  */
 function setCullingReach({ props = 1, land = 1 }) {
-  for (const c of state.all) {
+  state.reach = { props, land };
+  for (const set of state.sets) setReach(set);
+}
+function setReach({ all }) {
+  const { props, land } = state.reach;
+  for (const c of all) {
     if (!c.d) continue; // drawn at any distance
     const share = c.d > LAND_DISTANCE ? land : c.d > SKYLINE_FROM && !c.mesh.isInstancedMesh ? Math.sqrt(props) : props;
     c.maxDistSq = (c.d * share + c.r) ** 2;
@@ -453,22 +504,25 @@ function setCullingReach({ props = 1, land = 1 }) {
 }
 
 /**
- * Lets go of the vertex data and indices of the static meshes under `roots` in JavaScript once the GPU has them: nothing
- * reads them again (whoever needs geometry later, like the colliders, keeps its own), and a lost GPU device means a new
- * page. Instances keep theirs: they get rewritten or go to the shaders in ways of their own. The large canvases that signs
- * were lettered on go the same way. Returns the function to call after a frame, when what it uploaded can go.
+ * Lets go of the vertex data and indices of static meshes in JavaScript once the GPU has them: nothing reads them again
+ * (whoever needs geometry later, like the colliders, keeps its own), and a lost GPU device means a new page. Instances keep
+ * theirs: they get rewritten or go to the shaders in ways of their own. The large canvases that signs were lettered on go
+ * the same way. Returns { add(roots): whose meshes that is about, flush(): to be called after a frame, when what it
+ * uploaded can go }.
  */
-function releaseUploads(renderer, roots) {
+function releaseUploads(renderer) {
   const { backend } = renderer, done = [], lettered = [], releasable = new WeakSet();
   const holder = (attribute) => (attribute.isInterleavedBufferAttribute ? attribute.data : attribute);
-  for (const root of roots) {
-    root.traverse((o) => {
-      if (!o.isMesh || !o.geometry) return;
-      for (const attribute of [o.geometry.index, ...Object.values(o.geometry.attributes)]) {
-        if (attribute && !attribute.isInstancedBufferAttribute && attribute.usage !== THREE.DynamicDrawUsage) releasable.add(holder(attribute));
-      }
-    });
-  }
+  const add = (roots) => {
+    for (const root of roots) {
+      root.traverse((o) => {
+        if (!o.isMesh || !o.geometry) return;
+        for (const attribute of [o.geometry.index, ...Object.values(o.geometry.attributes)]) {
+          if (attribute && !attribute.isInstancedBufferAttribute && attribute.usage !== THREE.DynamicDrawUsage) releasable.add(holder(attribute));
+        }
+      });
+    }
+  };
   for (const method of ['createAttribute', 'createIndexAttribute']) {
     const create = backend[method].bind(backend);
     backend[method] = (attribute) => {
@@ -482,7 +536,7 @@ function releaseUploads(renderer, roots) {
     updateTexture(texture, options);
     if (texture.isCanvasTexture && texture.image.width * texture.image.height > 1e6) lettered.push(texture);
   };
-  return () => {
+  const flush = () => {
     // (an empty array of the same kind: the renderer still asks for the type of the numbers)
     for (const held of done) held.array = new held.array.constructor(0);
     for (const texture of lettered) {
@@ -492,6 +546,7 @@ function releaseUploads(renderer, roots) {
     }
     done.length = lettered.length = 0;
   };
+  return { add, flush };
 }
 
 // Whether a sphere { x, y, z, r } reaches between the four sides of a camera's view
@@ -512,27 +567,33 @@ function viewTest(camera) {
 function updateSceneCulling({ x, y, z }, camera) {
   state.running = true;
   for (const [{ minX, maxX, minZ, maxZ }, zone] of state.zones) {
-    const away = Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ)) > ZONE_AWAY;
-    if (away === zone.away) continue;
-    zone.away = away;
-    for (const o of zone.detail) o.visible = !away;
-    for (const o of zone.standIns) o.visible = away;
+    const there = zone.detail.size > 0;
+    const near = there && Math.hypot(Math.max(minX - x, 0, x - maxX), Math.max(minZ - z, 0, z - maxZ)) <= ZONE_AWAY;
+    if (near === zone.near && there === zone.there) continue;
+    Object.assign(zone, { near, there });
+    for (const o of zone.detail) o.visible = near;
+    for (const o of zone.standIns) o.visible = !near;
+    for (const o of zone.landmarks) o.visible = !there;
   }
-  for (const c of state.culled) {
-    const dx = c.x - x;
-    const dy = c.y - y;
-    const dz = c.z - z;
-    c.mesh.visible = !c.zone?.away && dx * dx + dy * dy + dz * dz < c.maxDistSq;
+  for (const { culled } of state.sets) {
+    for (const c of culled) {
+      const dx = c.x - x;
+      const dy = c.y - y;
+      const dz = c.z - z;
+      c.mesh.visible = c.zone?.near !== false && dx * dx + dy * dy + dz * dz < c.maxDistSq;
+    }
   }
   if (!camera) return;
   camera.updateMatrixWorld();
   const inView = viewTest(camera);
-  for (const s of state.still) {
-    const dx = s.x - x;
-    const dy = s.y - y;
-    const dz = s.z - z;
-    s.mesh.visible = !s.zone?.away && dx * dx + dy * dy + dz * dz < s.maxDistSq && inView(s);
+  for (const { still } of state.sets) {
+    for (const s of still) {
+      const dx = s.x - x;
+      const dy = s.y - y;
+      const dz = s.z - z;
+      s.mesh.visible = s.zone?.near !== false && dx * dx + dy * dy + dz * dz < s.maxDistSq && inView(s);
+    }
   }
 }
 
-export { setupSceneCulling, updateSceneCulling, setCullingReach, releaseUploads, SHADOW_PROXY_LAYER };
+export { setupSceneCulling, layCulling, startCulling, dropCulling, updateSceneCulling, setCullingReach, releaseUploads, SHADOW_PROXY_LAYER };

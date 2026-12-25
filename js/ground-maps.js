@@ -1,13 +1,12 @@
 import * as THREE from 'three/webgpu';
-import { ZONES, LAND, GROUND, BLOCKS, ROADS, onZoneBorder, toPolygon } from './city-config.js';
-import { REAL_BUILDINGS } from './building-geodata.js';
+import { AREAS, FAR_BOXES } from './areas-geodata.js';
+import { AREA, GROUND, BLOCKS, ROADS, onZoneBorder, toPolygon } from './city-config.js';
 import { COUNTRY } from './country-geodata.js';
 
 // Small textures that tell the ground's shaders where they are: for the asphalt, how far off the kerb is and where the
-// lanes of the main roads run; for the sea, how far off the shore is and what stands on it. Made once from the map, at
-// the first question. Each is { texture, x0, z0, width, depth }: the corner and size (m) of what it covers. One that holds
-// several zones side by side is laid out for the first one; `shifts` [{ minX, maxX, minZ, maxZ, u, v }] says how far the
-// others were moved to their place in it.
+// lanes of the main roads run; for the sea, how far off the shore is and what stands on it. Each is { texture, x0, z0,
+// width, depth }: the corner and size (m) of what it covers. Every area has a roadMap() and a shoreMap() of its own, made
+// anew at every call for the present one, in slices (js/slices.js); coastMap() is about all of Bahrain and made once.
 
 const lazy = (make) => {
   let value = null;
@@ -128,30 +127,10 @@ const TRACKS = [0.8, 0.9, 1, 0.9, 0.6];
  * where every road has its own), how new the asphalt is, and the distance to the nearest kerb or quay (KERB), which is
  * negative on the pavement. Straight kerbs and lanes come out exactly in between its cells too, being linear.
  */
-const roadMap = lazy(() => {
-  // The zones side by side, with a few cells in between that carry on what is at their edges
-  const GAP = 8, parts = ZONES.map(roadCells);
-  const cols = parts.reduce((sum, p) => sum + p.cols + GAP, -GAP), rows = Math.max(...parts.map((p) => p.rows));
-  const data = new Uint8Array(cols * rows * 4), texels = new Uint32Array(data.buffer), shifts = [], [{ x0, z0 }] = parts;
-  let left = 0;
-  parts.forEach((part, k) => {
-    const cells = new Uint32Array(part.data.buffer), right = left + part.cols;
-    for (let j = 0; j < rows; j++) {
-      const at = j * cols, row = Math.min(j, part.rows - 1) * part.cols;
-      texels.fill(cells[row], at + Math.max(0, left - GAP / 2), at + left);
-      texels.set(cells.subarray(row, row + part.cols), at + left);
-      texels.fill(cells[row + part.cols - 1], at + right, at + Math.min(cols, right + GAP / 2));
-    }
-    if (k) shifts.push({ ...ZONES[k], u: (left - (part.x0 - x0) / ROAD_CELL) / cols, v: -(part.z0 - z0) / ROAD_CELL / rows });
-    left = right + GAP;
-  });
-  return { ...toTexture(data, cols, rows, THREE.RGBAFormat, THREE.UnsignedByteType, ROAD_CELL, x0, z0, true), shifts };
-});
-
-function roadCells(zone) {
+function* roadMap() {
   const grid = {
-    x0: zone.minX, z0: zone.minZ, cell: ROAD_CELL,
-    cols: Math.ceil((zone.maxX - zone.minX) / ROAD_CELL), rows: Math.ceil((zone.maxZ - zone.minZ) / ROAD_CELL)
+    x0: AREA.minX, z0: AREA.minZ, cell: ROAD_CELL,
+    cols: Math.ceil((AREA.maxX - AREA.minX) / ROAD_CELL), rows: Math.ceil((AREA.maxZ - AREA.minZ) / ROAD_CELL)
   };
   const { cols, rows } = grid, n = cols * rows;
 
@@ -159,7 +138,10 @@ function roadCells(zone) {
   const reach = KERB.most + ROAD_CELL / 2;
   const kerb = new Float32Array(n).fill(reach);
   for (const { poly } of BLOCKS) fill(grid, [poly], kerb, -reach);
+  yield;
   sharpen(grid, kerb, edgesOf([...BLOCKS.map((b) => b.poly), ...GROUND.flatMap((p) => [p.outer, ...p.holes])]), reach);
+
+  yield;
 
   // The main roads: whichever each cell lies deepest in
   const depth = new Float32Array(n).fill(1.35), lane = new Float32Array(n), newness = new Float32Array(n), tracks = new Float32Array(n);
@@ -182,6 +164,7 @@ function roadCells(zone) {
     }
   });
 
+  yield;
   const data = new Uint8Array(n * 4);
   const byte = (v, { least, most }) => Math.round(255 * Math.min(1, Math.max(0, (v - least) / (most - least))));
   for (let j = 0, c = 0; j < rows; j++) {
@@ -199,35 +182,37 @@ function roadCells(zone) {
       data[c * 4 + 3] = byte(kerb[c], KERB);
     }
   }
-  return { data, ...grid };
+  return toTexture(data, cols, rows, THREE.RGBAFormat, THREE.UnsignedByteType, ROAD_CELL, grid.x0, grid.z0, true);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The sea
 // ---------------------------------------------------------------------------------------------------------------------
 const SHORE_CELL = 20;
-const SHORE_MARGIN = 2600; // m around the zones: as far as one sees where the water meets the land
+const SHORE_MARGIN = 2600; // m around the area: as far as one sees where the water meets the land
 const COAST_CELL = 250; // the rest of the country
 
-const countryLand = lazy(() => COUNTRY.land.map(toPolygon));
+/** All land: that of every area, loaded or not, and of the country around them */
+const allLand = lazy(() => [...Object.values(AREAS.far).flatMap((far) => far.land), ...COUNTRY.land].map(toPolygon));
 
 /**
- * The water around the zones and between them, RGBA16F: metres to the nearest shore (negative on land); what stands there, for its reflection:
+ * The water around the present area, RGBA16F: metres to the nearest shore (negative on land); what stands there, for its reflection:
  * heights (m) and night lights (about 0.2 for a house, 1 for a tower) times the share of the cell built over, and that
  * share itself, so that all of them can be averaged.
  */
-const shoreMap = lazy(() => {
-  const x0 = Math.min(...ZONES.map((b) => b.minX)) - SHORE_MARGIN, z0 = Math.min(...ZONES.map((b) => b.minZ)) - SHORE_MARGIN;
-  const cols = Math.ceil((Math.max(...ZONES.map((b) => b.maxX)) + SHORE_MARGIN - x0) / SHORE_CELL);
-  const rows = Math.ceil((Math.max(...ZONES.map((b) => b.maxZ)) + SHORE_MARGIN - z0) / SHORE_CELL);
+function* shoreMap() {
+  const x0 = AREA.minX - SHORE_MARGIN, z0 = AREA.minZ - SHORE_MARGIN;
+  const cols = Math.ceil((AREA.maxX + SHORE_MARGIN - x0) / SHORE_CELL), rows = Math.ceil((AREA.maxZ + SHORE_MARGIN - z0) / SHORE_CELL);
   const grid = { x0, z0, cell: SHORE_CELL, cols, rows }, n = cols * rows;
-  const land = [...LAND, ...countryLand()];
   const mask = new Uint8Array(n);
-  for (const p of land) fill(grid, [p.outer, ...p.holes], mask, 1);
+  for (const p of allLand()) fill(grid, [p.outer, ...p.holes], mask, 1);
+  yield;
   // (the country's fine outlines meet the coarse ones 1.5 km out with a slit in between: no water)
   for (let c = cols; c < n - cols; c++) if (!mask[c] && ((mask[c - 1] && mask[c + 1]) || (mask[c - cols] && mask[c + cols]))) mask[c] = 1;
   const d = distanceTo(mask, grid, 40);
+  yield;
   sharpen(grid, d, shoreEdges(), 40);
+  yield;
 
   const height = new Float32Array(n), light = new Float32Array(n), built = new Float32Array(n);
   const stand = (x, z, area, h, glow) => {
@@ -244,24 +229,22 @@ const shoreMap = lazy(() => {
       }
     }
   };
-  for (const { minX, maxX, minZ, maxZ, height: h } of REAL_BUILDINGS) {
-    stand((minX + maxX) / 2, (minZ + maxZ) / 2, (maxX - minX) * (maxZ - minZ) * 0.8, h, 0.12 + Math.min(h, 200) / 90);
+  for (const { x, z, w, d: depth, h } of [FAR_BOXES, COUNTRY]) {
+    for (let i = 0; i < x.length; i++) stand(x[i], z[i], w[i] * depth[i], h[i], 0.12 + Math.min(h[i], 200) / 90);
+    yield;
   }
-  for (let i = 0; i < COUNTRY.x.length; i++) {
-    const h = COUNTRY.h[i];
-    stand(COUNTRY.x[i], COUNTRY.z[i], COUNTRY.w[i] * COUNTRY.d[i], h, 0.12 + h / 90);
-  }
-  for (const { rank, pts } of ROADS) { // the lamps along the main roads
+  for (const [rank, , line] of Object.values(AREAS.far).flatMap((far) => far.roads)) { // the lamps along the main roads
     if (rank > 3) continue;
-    for (let k = 0; k + 1 < pts.length; k++) {
-      const steps = Math.ceil(Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z) / SHORE_CELL);
+    for (let k = 0; k + 3 < line.length; k += 2) {
+      const steps = Math.ceil(Math.hypot(line[k + 2] - line[k], line[k + 3] - line[k + 1]) / SHORE_CELL);
       for (let s = 0; s < steps; s++) {
-        const i = Math.floor((pts[k].x + ((pts[k + 1].x - pts[k].x) * s) / steps - x0) / SHORE_CELL);
-        const j = Math.floor((pts[k].z + ((pts[k + 1].z - pts[k].z) * s) / steps - z0) / SHORE_CELL);
-        light[j * cols + i] += 0.15;
+        const i = Math.floor((line[k] + ((line[k + 2] - line[k]) * s) / steps - x0) / SHORE_CELL);
+        const j = Math.floor((line[k + 1] + ((line[k + 3] - line[k + 1]) * s) / steps - z0) / SHORE_CELL);
+        if (i >= 0 && j >= 0 && i < cols && j < rows) light[j * cols + i] += 0.15;
       }
     }
   }
+  yield;
 
   const half = THREE.DataUtils.toHalfFloat;
   const data = new Uint16Array(n * 4);
@@ -272,10 +255,10 @@ const shoreMap = lazy(() => {
     data[c * 4 + 3] = half(built[c]);
   }
   return toTexture(data, cols, rows, THREE.RGBAFormat, THREE.HalfFloatType, SHORE_CELL, x0, z0, true);
-});
+}
 
 /** The edges of the land that are shore. (Along the zones' borders the country's land overlaps them by 1.5 m.) */
-const shoreEdges = lazy(() => edgesOf([...LAND, ...countryLand()].flatMap((p) => [p.outer, ...p.holes]))
+const shoreEdges = lazy(() => edgesOf(allLand().flatMap((p) => [p.outer, ...p.holes]))
   .filter(([a, b]) => !onZoneBorder(a, b, 0, 2)));
 
 /** Metres to the nearest shore over the whole country, R16F, negative on land */
@@ -283,7 +266,7 @@ const coastMap = lazy(() => {
   const grid = { x0: -28000, z0: -12000, cell: COAST_CELL, cols: 224, rows: 352 };
   const { x0, z0, cols, rows } = grid;
   const mask = new Uint8Array(cols * rows);
-  for (const p of [...LAND, ...countryLand()]) fill(grid, [p.outer, ...p.holes], mask, 1);
+  for (const p of allLand()) fill(grid, [p.outer, ...p.holes], mask, 1);
   const d = distanceTo(mask, grid, 300);
   sharpen(grid, d, shoreEdges(), 300);
   const data = new Uint16Array(d.length);

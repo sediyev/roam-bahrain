@@ -3,6 +3,7 @@ import { CENTRE } from './marassi-shapes.js';
 import { marassiMaterial, signMaterial, SIGN } from './marassi-materials.js';
 import { buildMall, buildBlocks } from './marassi-buildings.js';
 import { buildBeach } from './marassi-beach.js';
+import { beachHeight, beachReach, marassiPalms } from './marassi-map.js';
 
 // Marassi Al Bahrain at Diyar Al Muharraq, modelled by hand on its mapped outlines: the mall Marassi Galleria, the hotels
 // and flats round it, and the beach. Everything built shares one material (js/marassi-materials.js) and stands in a
@@ -38,16 +39,19 @@ function signMesh(signs) {
 }
 
 /**
- * Builds the district. `update(elapsed, camera)` picks what is drawn; the colliders have the shape of buildings.js:
- * outlines with a bottom and a top.
+ * Builds the district, in slices. `update(elapsed, camera)` picks what is drawn; the colliders have the shape of buildings.js:
+ * outlines with a bottom and a top; for `trees` and `surfaces` see landmark-modules.js.
  */
-function buildMarassi(scene) {
+function* buildMarassi(scene) {
   const group = new THREE.Group();
   group.name = 'Marassi';
   group.position.set(CENTRE.x, 0, CENTRE.z);
   const colliders = [], signs = [], material = marassiMaterial();
 
-  const parts = [['Galleria', buildMall(colliders, signs)], ['Residences', buildBlocks(colliders)]].map(([name, faces]) => {
+  const parts = [];
+  for (const [name, buildFaces] of [['Galleria', () => buildMall(colliders, signs)], ['Residences', () => buildBlocks(colliders)]]) {
+    const faces = buildFaces();
+    yield;
     const [body, near, far] = ['body', 'near', 'far'].map((kind) => {
       const mesh = new THREE.Mesh(faces[kind].geometry(), material);
       mesh.name = `Marassi${name}_${kind}`;
@@ -63,8 +67,9 @@ function buildMarassi(scene) {
     near.userData.shadowStandIn = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
     far.visible = false;
     near.userData.ownVisibility = far.userData.ownVisibility = true; // (scene-culling.js)
-    return { near, far, box: new THREE.Box3().copy(near.geometry.boundingBox) };
-  });
+    parts.push({ near, far, box: new THREE.Box3().copy(near.geometry.boundingBox) });
+    yield;
+  }
 
   const names = signMesh(signs);
   const beach = buildBeach();
@@ -78,6 +83,8 @@ function buildMarassi(scene) {
   return {
     group,
     colliders,
+    trees: marassiPalms(),
+    surfaces: [{ height: beachHeight, reach: beachReach }],
     update(_elapsed, camera) {
       eye.copy(camera.position).sub(group.position);
       const away = eye.length();

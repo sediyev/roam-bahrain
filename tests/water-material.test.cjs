@@ -50,6 +50,7 @@ class TNode {
   get w() { return new TNode(() => [this.eval()[3]]); }
   get xy() { return new TNode(() => this.eval().slice(0, 2)); }
   get xyz() { return new TNode(() => this.eval().slice(0, 3)); }
+  get zw() { return new TNode(() => this.eval().slice(2, 4)); }
   get xz() { return new TNode(() => { const v = this.eval(); return [v[0], v[2]]; }); }
   add(b) { return new TNode(() => broadcast(this, b, (x, y) => x + y)); }
   sub(b) { return new TNode(() => broadcast(this, b, (x, y) => x - y)); }
@@ -94,7 +95,7 @@ const sandbox = {
   },
   cityUniforms: { uInteriorGlow: new TNode(() => [env.glow]), uSkyHorizonColor: new TNode(() => [0.67, 0.72, 0.74]) },
   getWaterWaveTexture: () => 'waves',
-  shoreMap: () => ({ texture: 'shore', x0: -5000, z0: -5000, width: 10000, depth: 10000 }),
+  shoreMaps: { node: 'shore', place: new TNode(() => [-5000, -5000, 1 / 10000, 1 / 10000]) },
   coastMap: () => ({ texture: 'coast', x0: -30000, z0: -30000, width: 90000, depth: 90000 }),
   tableNoise: () => new TNode(() => env.noise),
   specularColor: { assign: (v) => { env.f0 = arr(v); } },

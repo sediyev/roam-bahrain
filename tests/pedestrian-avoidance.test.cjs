@@ -149,3 +149,23 @@ test('on the road nobody waits behind someone standing in the way: they edge pas
   advance(9, 'person');
   assert.ok(walker.t > other.t + 1, `walked on past them (at ${walker.t.toFixed(1)} of ${walker.len} m)`);
 });
+
+test('when another area takes over, nobody stays on the pavements of the last one, nor what they knew of them', () => {
+  const { system, place, advance } = sidewalk();
+  const a = place(0, 10, 1), b = place(1, 30, -1);
+  Object.assign(a, { conversation: {}, fall: {}, block: {} });
+  system.fallen.push(a);
+  system.setNetwork({ deserted: true, nodes: [], crossings: [] });
+  for (const p of [a, b]) {
+    assert.deepEqual([p.placed, p.route, p.node, p.block, p.conversation, p.fall], [false, null, null, null, null, null]);
+    assert.equal(p.rig.placed, false);
+  }
+  assert.equal(system.fallen.length, 0);
+  assert.doesNotThrow(() => advance(1), 'nor does anybody mind that there are none');
+  // The walks of the next area, made beforehand (js/world.js), are taken as they are
+  let asked = 0;
+  const walks = { next: () => null, across: () => [], spots: [{ block: {}, s: 0, x: 0, z: 30, length: 1e5 }], trackAt: () => { asked++; return null; }, canDodge: () => true };
+  system.setNetwork({ nodes: [], crossings: [], walks });
+  advance(1);
+  assert.ok(asked > 0, 'people look for places there');
+});

@@ -52,6 +52,13 @@ class CityAcoustics {
     this.z = Infinity;
   }
 
+  /** Other buildings stand here now */
+  forget() {
+    this.buildings.length = 0;
+    this.nextRefresh = 0;
+    this.x = Infinity;
+  }
+
   update(listener, now) {
     if (now < this.nextRefresh && Math.hypot(listener.x - this.x, listener.y - this.y, listener.z - this.z) < 20) return;
     this.x = listener.x; this.y = listener.y; this.z = listener.z;

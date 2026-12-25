@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GEO } from '../js/bahrain-geodata.js';
-import { ROADS, SIDEWALK_HEIGHT, blockAt, groundKindAt, onGround } from '../js/city-config.js';
+import { GEO, loadArea } from '../js/bahrain-geodata.js';
+import { ROADS, ZONES, SIDEWALK_HEIGHT, blockAt, groundKindAt, onGround } from '../js/city-config.js';
 import { FURNITURE, createKerbs, createSpots, kerbs, placeFurniture, placeLamps, placeRailings, roadNear } from '../js/street-placements.js';
 import { BUS_STOPS } from '../js/street-geodata.js';
 import { distToSegment } from '../js/polygon.js';
 
 const open = () => true; // nothing built anywhere
-const lamps = placeLamps(open);
-const furniture = placeFurniture(open, lamps.map(({ x, z }) => ({ x, z, r: 0.4 })));
-const railings = placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 })));
-
-// The roadways as the traffic knows them: centrelines and widths of the road graph
-const segments = createSpots(64);
-{
+let lamps, furniture, railings;
+let segments; // the roadways as the traffic knows them: centrelines and widths of the road graph
+let here = null;
+async function goTo(zone) {
+  if (here === zone) return;
+  await loadArea((here = zone).id);
+  lamps = placeLamps(open);
+  furniture = placeFurniture(open, lamps.map(({ x, z }) => ({ x, z, r: 0.4 })));
+  railings = placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 })));
+  segments = createSpots(64);
   const { nodes, links } = GEO.roadGraph;
   for (const [a, b, , width, , , inner] of links) {
     const flat = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
@@ -23,6 +26,9 @@ const segments = createSpots(64);
     }
   }
 }
+// All of this holds in every area; how many of a kind there have to be is about Manama
+const checks = [];
+const inEveryArea = (name, check) => checks.push([name, check]);
 const toRoadway = (x, z) => Math.min(...segments.near(x, z, 40).map(({ item: [ax, az, bx, bz, half] }) => distToSegment(x, z, ax, az, bx, bz) - half));
 
 test('kerb lookups find the nearest edge, its inward normal and what a ray crosses, for either winding', () => {
@@ -42,8 +48,8 @@ test('kerb lookups find the nearest edge, its inward normal and what a ray cross
   assert.deepEqual(joined.cast(-10, 20, 1, 0, 200).map((h) => h.t), [10, 90]);
 });
 
-test('street lamps stand inside the kerb or on the edge of a bridge, never on a roadway', () => {
-  assert.ok(lamps.length > 5000 && lamps.length < 9000, `${lamps.length} lamps`);
+inEveryArea('street lamps stand inside the kerb or on the edge of a bridge, never on a roadway', (manama) => {
+  assert.ok(manama ? lamps.length > 5000 && lamps.length < 9000 : lamps.length > 500, `${lamps.length} lamps`);
   let bridges = 0;
   for (const { kind, x, y, z } of lamps) {
     assert.ok(toRoadway(x, z) > 0.1, `the ${kind} lamp at ${x}, ${z} stands on a roadway`);
@@ -56,10 +62,10 @@ test('street lamps stand inside the kerb or on the edge of a bridge, never on a 
       assert.ok(kerbs.nearest(x, z, 0.5) === null, 'at least half a metre inside the kerb');
     }
   }
-  assert.ok(bridges > 30);
+  if (manama) assert.ok(bridges > 30);
 });
 
-test('their light falls on the road, on that either side of the medians', () => {
+inEveryArea('their light falls on the road, on that either side of the medians', (manama) => {
   const kinds = { main: 0, street: 0, twin: 0, quad: 0 };
   for (const { kind, x, z, height, arms } of lamps) {
     kinds[kind]++;
@@ -76,10 +82,10 @@ test('their light falls on the road, on that either side of the medians', () => 
     assert.ok(arms[0].dx === -arms[1].dx && arms[0].dz === -arms[1].dz);
     assert.ok(kerbs.nearest(x, z, kind === 'quad' ? 3.9 : 0.75) === null, 'in the middle of a median wide enough for it');
   }
-  assert.ok(kinds.main > 2000 && kinds.street > 2000 && kinds.twin > 80 && kinds.quad > 80, JSON.stringify(kinds));
+  if (manama) assert.ok(kinds.main > 2000 && kinds.street > 2000 && kinds.twin > 80 && kinds.quad > 80, JSON.stringify(kinds));
 });
 
-test('white lamps and older orange ones, one kind to a street', () => {
+inEveryArea('white lamps and older orange ones, one kind to a street', () => {
   const colors = {};
   for (const { color } of lamps) colors[color] = (colors[color] || 0) + 1;
   const [older, newer] = Object.values(colors).sort((a, b) => a - b);
@@ -102,7 +108,7 @@ test('white lamps and older orange ones, one kind to a street', () => {
   assert.ok(odd < all * 0.06, `${odd} of ${all}`);
 });
 
-test('lamps are spread along every road', () => {
+inEveryArea('lamps are spread along every road', () => {
   const spots = createSpots();
   for (const { x, z } of lamps) spots.add(x, z);
   for (const { x, z } of lamps) assert.equal(spots.near(x, z, 7.9).length, 1);
@@ -116,7 +122,7 @@ test('lamps are spread along every road', () => {
   assert.ok(dark < points * 0.01, `${dark} of ${points} stretches of road have no lamp near`);
 });
 
-test('lamps and furniture keep out of buildings', () => {
+inEveryArea('lamps and furniture keep out of buildings', () => {
   const [{ x, z }] = lamps;
   const asked = [];
   const room = (px, pz, r, height) => {
@@ -127,7 +133,7 @@ test('lamps and furniture keep out of buildings', () => {
   assert.ok(Math.max(...asked) > 8 && Math.min(...asked) > 1);
 });
 
-test('furniture stands whole on its block, clear of the kerbs, the roads and each other', () => {
+inEveryArea('furniture stands whole on its block, clear of the kerbs, the roads and each other', (manama) => {
   const count = {};
   const spots = createSpots();
   for (const { x, z } of lamps) spots.add(x, z, 'lamp');
@@ -140,6 +146,7 @@ test('furniture stands whole on its block, clear of the kerbs, the roads and eac
     assert.equal(spots.near(x, z, 0.5).length, 0, `the ${kind} at ${x}, ${z} is inside something else`);
     spots.add(x, z, kind);
   }
+  if (!manama) return;
   const least = { bench: 700, shade: 100, bin: 250, planter: 150, bollard: 200, post: 350, skip: 300, shelter: 12 };
   assert.deepEqual(Object.keys(least).sort(), Object.keys(FURNITURE).sort());
   for (const kind in least) assert.ok(count[kind] > least[kind] && count[kind] < 2000, JSON.stringify(count));
@@ -148,7 +155,7 @@ test('furniture stands whole on its block, clear of the kerbs, the roads and eac
   assert.ok(inPark > 20, `${inPark} benches in the parks`);
 });
 
-test('bollards line the plazas, skips the residential streets, shelters the bus stops, and these face the road', () => {
+inEveryArea('bollards line the plazas, skips the residential streets, shelters the bus stops, and these face the road', () => {
   for (const { kind, x, z, yaw } of furniture) {
     const ahead = (d) => [x + Math.sin(yaw) * d, z + Math.cos(yaw) * d];
     if (kind === 'bollard') assert.equal(groundKindAt(...ahead(3.4 - 0.45)), 'plaza');
@@ -158,8 +165,8 @@ test('bollards line the plazas, skips the residential streets, shelters the bus 
   }
 });
 
-test('railings run along the medians of main roads, with gaps for whoever crosses', () => {
-  assert.ok(railings.length > 800 && railings.length < 3000, `${railings.length} panels`);
+inEveryArea('railings run along the medians of main roads, with gaps for whoever crosses', (manama) => {
+  if (manama) assert.ok(railings.length > 800 && railings.length < 3000, `${railings.length} panels`);
   const spots = createSpots();
   for (const { x, z, dx, dz, length } of railings) {
     assert.ok(length > 1.5 && length < 2.5 && Math.abs(Math.hypot(dx, dz) - 1) < 1e-9);
@@ -176,8 +183,17 @@ test('railings run along the medians of main roads, with gaps for whoever crosse
   }
 });
 
-test('placement is deterministic', () => {
+inEveryArea('placement is deterministic', () => {
   assert.deepEqual(placeLamps(open), lamps);
   assert.deepEqual(placeFurniture(open, lamps.map(({ x, z }) => ({ x, z, r: 0.4 }))), furniture);
   assert.deepEqual(placeRailings(lamps.map(({ x, z }) => ({ x, z, r: 0.2 }))), railings);
 });
+
+for (const zone of ZONES) {
+  for (const [name, check] of checks) {
+    test(`${name} (${zone.name})`, async () => {
+      await goTo(zone);
+      check(zone.id === 'manama');
+    });
+  }
+}

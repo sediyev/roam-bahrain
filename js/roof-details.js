@@ -8,6 +8,7 @@ import { STYLE, WALL_TINTS } from './building-styles.js';
 import { PARAPET_THICKNESS, UNIT } from './roof-placements.js';
 import { Solids, UV_RANGE, packed } from './solids.js';
 import { addDome, addMinaret, addMerlons } from './mosque-details.js';
+import { inSlices } from './slices.js';
 
 // What stands on the roofs and hangs on the walls (placed by roof-placements.js), drawn in two ways:
 // - the parts that make the skyline, parapets, stair rooms, shades, sign frames, domes and minarets, are merged into one
@@ -239,10 +240,11 @@ function addFrame(solids, { x, y, z, w, d, h, ry }) {
 }
 
 /** Adds the merged skyline of `records` ({ b, fixtures }) to `group`, a mesh per CELL */
-function buildSkyline(group, records) {
-  const material = fittingMaterial(['plain', 'wall', 'litWall', 'door', 'lamp', 'glow', 'green', 'corrugated', 'glass', 'litGlass']);
+let _skylineMaterial = null; // (all areas share it, like those of the pools below)
+function* buildSkyline(group, records) {
+  const material = _skylineMaterial ??= fittingMaterial(['plain', 'wall', 'litWall', 'door', 'lamp', 'glow', 'green', 'corrugated', 'glass', 'litGlass']);
   const cells = new Map();
-  for (const { b, fixtures: f } of records) {
+  yield* inSlices(records, 100, ({ b, fixtures: f }) => {
     const key = Math.floor(b.cx / CELL) + ',' + Math.floor(b.cz / CELL);
     let solids = cells.get(key);
     if (!solids) cells.set(key, (solids = new Solids(16384)));
@@ -259,7 +261,7 @@ function buildSkyline(group, records) {
       if (f.dome) addDome(solids, f.dome, paint);
       if (f.minaret) addMinaret(solids, f.minaret, paint);
     }
-  }
+  });
   let first = null;
   for (const solids of cells.values()) {
     if (!solids.triangles) continue;
@@ -273,6 +275,7 @@ function buildSkyline(group, records) {
     if (first) mesh.userData.sharesPipelineWith = first;
     else first = mesh;
     group.add(mesh);
+    yield;
   }
 }
 
@@ -483,17 +486,21 @@ function compileList(records, { list, place, look }) {
   return { start, matrices, fittings };
 }
 
+const _poolMaterials = new Map();
+
 /**
  * Builds the fittings of the buildings `records` ({ b, fixtures: see placeFixtures }) into `group`. The instances
- * stream around the player: begin(), add(i, distance) for the records nearby, the nearest first, then end().
+ * stream around the player: begin(), add(i, distance) for the records nearby, the nearest first, then end(). In slices.
  */
-function createRoofDetails(group, records) {
-  buildSkyline(group, records);
+function* createRoofDetails(group, records) {
+  yield* buildSkyline(group, records);
   const lists = new Map();
-  const pools = POOLS.map((pool) => {
+  const pools = [];
+  for (const pool of POOLS) {
     if (!lists.has(pool.list)) lists.set(pool.list, compileList(records, pool));
     const geometry = pool.geometry();
-    const material = pool.material?.() ?? fittingMaterial(pool.kinds, { instanced: true, ...pool.options });
+    if (!_poolMaterials.has(pool.name)) _poolMaterials.set(pool.name, pool.material?.() ?? fittingMaterial(pool.kinds, { instanced: true, ...pool.options }));
+    const material = _poolMaterials.get(pool.name);
     const mesh = new THREE.InstancedMesh(geometry, material, pool.capacity);
     mesh.name = pool.name;
     // Static usage on purpose, as in trees.js: three.js uploads a dynamic buffer again in every pass of every frame, end()
@@ -505,8 +512,9 @@ function createRoofDetails(group, records) {
     mesh.frustumCulled = false;
     mesh.count = 0;
     group.add(mesh);
-    return { ...pool, ...lists.get(pool.list), mesh, fitting, count: 0 };
-  });
+    pools.push({ ...pool, ...lists.get(pool.list), mesh, fitting, count: 0 });
+    yield;
+  }
 
   return {
     // The share of their radius within which the fittings show, from the next begin() on

@@ -124,6 +124,10 @@ const KNOCK_SPEED = 1.8;
 const LIE_MIN = 1.2, LIE_MAX = 6, LIE_LIMIT = 14;
 const RAGDOLL_RANGE = 160; // m from the focus: further off, a fallen person is just left lying (or respawned)
 
+/** Where people walk on `network`, that of the present area: worked out once and kept with it */
+// (js/world.js makes them beforehand. Between two areas there are no streets, and nobody walks round the blocks of the last)
+const walksOf = (network) => (network.walks ??= createPedestrianRoutes(network, network.deserted ? [] : BLOCKS, blockAt));
+
 function createPedestrianSystem(network, { player, nearCrossings, mayCross, walkOn, visible, nearView, movers = [] }) {
   let clock = 0;
   let focusX = 0, focusZ = 0;
@@ -132,11 +136,6 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
   let pedCursor = 0;
   let mode = '';
   let frame = 0;
-
-  for (const c of network.crossings) {
-    c.walkers = []; // pedestrians on it
-    c.curb = []; // pedestrians at or approaching its curbs
-  }
 
   // One instanced draw per level of detail; every pedestrian has a PersonRig that plants its footsteps on the
   // sidewalk (no sliding). Who they are is decided where they appear (somebodyAt)
@@ -197,7 +196,15 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
 
   const APRON = 2; // m of sidewalk at both ends of a crossing's track
   const KERB = 1.2; // how far along such a track pedestrians wait to cross (out of reach of a car cutting the corner)
-  const pedRoutes = createPedestrianRoutes(network, BLOCKS, blockAt);
+  let pedRoutes = null; // of the present area: useNetwork()
+  function useNetwork(next) {
+    for (const c of next.crossings) {
+      c.walkers = []; // pedestrians on it
+      c.curb = []; // pedestrians at or approaching its curbs
+    }
+    pedRoutes = walksOf(next);
+  }
+  useNetwork(network);
   const track = { ax: 0, az: 0, ux: 0, uz: 1, len: 1, node: null, line: 0, block: null, route: null };
 
   function crosswalkTrack(c) {
@@ -242,7 +249,6 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
 
   // Where to spawn (and walk to) is picked among the spots round the blocks near the focus (about every 40 m, see
   // pedestrian-routes.js), by how busy it is there and how much of a kerb each stands for
-  const spots = pedRoutes.spots;
   const nearSpots = [];
   const spawnWeights = [];
   let spawnTotal = 0, spawnX = Infinity, spawnZ = Infinity;
@@ -255,7 +261,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     nearSpots.length = spawnWeights.length = 0;
     spawnTotal = 0;
     let sidewalk = 0;
-    for (const o of spots) {
+    for (const o of pedRoutes.spots) {
       if ((o.x - focusX) * (o.x - focusX) + (o.z - focusZ) * (o.z - focusZ) > NEAR_RADIUS * NEAR_RADIUS) continue;
       if (o.weight === undefined) {
         const [near] = nearestRoads(o.x, o.z, 30);
@@ -1056,7 +1062,21 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     pedCrowd.add(p.rig, Math.sqrt(distSq));
   }
 
-  function update(dt, elapsed, x, z, jump, view, activeMode) {
+  /** Everybody leaves the pavements for those of another network (traffic.js) */
+  function setNetwork(next) {
+    for (const p of peds) {
+      Object.assign(p, { placed: false, node: null, route: null, nextRoute: null, nextLeg: 0, conversation: null, fall: null, ragdoll: null, block: null, _curbNode: null });
+      p.rig.placed = false;
+    }
+    Object.assign(track, { node: null, block: null, route: null });
+    for (const list of [curbNodes, walkedNodes, nearSpots, spawnWeights, fallen]) list.length = 0;
+    spawnTotal = 0;
+    spawnX = spawnZ = Infinity;
+    useNetwork(next);
+  }
+
+  // `filling`: the pavements are empty, and people may appear all at once where nobody looks
+  function update(dt, elapsed, x, z, jump, view, activeMode, filling = false) {
     clock = elapsed;
     focusX = x;
     focusZ = z;
@@ -1069,7 +1089,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
 
     for (const n of walkedNodes) n.walkers.length = 0;
     walkedNodes.length = 0;
-    let pedBudget = jump ? NUM_PEDS : 6;
+    let pedBudget = jump || filling ? NUM_PEDS : 6;
     const keepRadius = jump ? NEAR_RADIUS : PED_RADIUS;
     const keepRadiusSq = keepRadius * keepRadius;
     refreshSpawnWeights();
@@ -1288,6 +1308,7 @@ function createPedestrianSystem(network, { player, nearCrossings, mayCross, walk
     peds, meshes: pedCrowd.meshes, update, fallen,
     setWorld(w) { world = w; },
     setShare(s) { share = s; },
+    setNetwork,
     setHitListener(listener) { onHit = listener; }
   };
 }

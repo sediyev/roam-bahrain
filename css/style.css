@@ -174,7 +174,9 @@ body::after {
 /* ------------------------------------------------------------------------------------------------------------------
    Loading screen
    ------------------------------------------------------------------------------------------------------------------ */
-#loading-overlay {
+/* The loading screen, and the curtain between two areas (js/curtain.js) */
+#loading-overlay,
+#area-curtain {
   position: fixed;
   inset: 0;
   z-index: 100;
@@ -184,7 +186,13 @@ body::after {
   transition: opacity 0.6s ease, visibility 0.6s ease;
 }
 
-#loading-overlay.hidden {
+#area-curtain {
+  z-index: 97; /* above the map and the thumbs */
+  transition-duration: 0.35s;
+}
+
+#loading-overlay.hidden,
+#area-curtain.hidden {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -235,7 +243,8 @@ body::after {
   will-change: transform;
 }
 
-#loading-status {
+#loading-status,
+.loader-status {
   font-size: 12.5px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
@@ -2054,7 +2063,8 @@ body.touch-enabled .fullmap-modal .map-credits a { display: inline-block; paddin
 /* The loading screen comes before the scripts that know about touch */
 @media (pointer: coarse) {
   .loader { padding: 0 24px; }
-  #loading-status { font-size: 14px; color: var(--text-2); }
+  #loading-status,
+  .loader-status { font-size: 14px; color: var(--text-2); }
   .loader-note {
     display: block;
     max-width: 330px;

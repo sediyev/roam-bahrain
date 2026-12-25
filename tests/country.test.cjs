@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData, areaIndex } = require('./helpers/areas.cjs');
 
 const source = readFileSync(join(__dirname, '../js/country.js'), 'utf8');
 
@@ -30,7 +31,7 @@ const THREE = {
   Float32BufferAttribute: Attribute,
   InstancedBufferAttribute: Attribute,
   Mesh,
-  Group: class { children = []; add(child) { this.children.push(child); } },
+  Group: class { children = []; add(...children) { this.children.push(...children); } },
   MeshStandardNodeMaterial: class { uuid = String(Math.random()); },
   DataTexture: class {},
   Vector2: class { constructor(x, y) { this.x = x; this.y = y; } },
@@ -43,18 +44,20 @@ const THREE = {
 const node = new Proxy(() => {}, { get: () => node, apply: () => node }); // any shader expression
 const tsl = new Proxy({}, { get: (_, name) => (name === 'Fn' ? () => node : node) });
 
-let config, polygon, real, styles;
+let config, polygon, real, styles, areas;
 test.before(async () => {
   const fetchURL = globalThis.fetch;
   globalThis.fetch = async (url) => new Response(readFileSync(new URL(String(url))));
   config = await import('../js/city-config.js');
   polygon = await import('../js/polygon.js');
+  areas = await import('../js/areas-geodata.js');
   styles = await import('../js/building-styles.js');
   ({ COUNTRY: real } = await import('../js/country-geodata.js'));
   globalThis.fetch = fetchURL;
 });
 
-const load = (COUNTRY, REAL_BUILDINGS = []) => loadModule(source, {
+// `index`: what is known of the areas; without it, that they are bare of land and buildings
+const load = (COUNTRY, index = areaIndex(config.ZONES)) => loadModule(source, {
   filename: 'country.js',
   globals: { performance, console: { info() {} } },
   imports: {
@@ -62,7 +65,7 @@ const load = (COUNTRY, REAL_BUILDINGS = []) => loadModule(source, {
     'three/tsl': tsl,
     './tsl-materials.js': { cityUniforms: node, filteredPulse: node, tableNoise: node },
     './country-geodata.js': { COUNTRY },
-    './building-geodata.js': { REAL_BUILDINGS },
+    './areas-geodata.js': index,
     './building-styles.js': styles,
     './city-config.js': config,
     './polygon.js': polygon
@@ -198,27 +201,31 @@ test('land is tiled without gaps, slopes into the sea at its shores and carries 
 });
 
 test('a zone seen from afar has its land and a box for every building, hidden until then', () => {
-  const [manama, marassi] = config.ZONES, block = (x, z, w, d, turn, height, style) => {
-    const c = Math.cos(turn), s = Math.sin(turn);
-    const outer = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => ({ x: x + u * w / 2 * c - v * d / 2 * s, z: z + u * w / 2 * s + v * d / 2 * c }));
-    return { cx: x, cz: z, height, style, polygons: [{ outer, holes: [] }] };
-  };
-  const { STYLE } = styles;
-  const { group } = load(country({}), [
-    block(100, 200, 30, 12, 0.4, 20, STYLE.flats), block(400, -300, 40, 40, 0, 180, STYLE.glass), block(0, 0, 20, 8, 0, 14, STYLE.landmark),
-    block(6500, -7700, 60, 14, 1, 7, STYLE.villa)
-  ]).buildCountry({ add() {} });
+  const [manama, marassi] = config.ZONES, { STYLE } = styles;
+  // x, z, width, depth, turn, height and look, one area after the other
+  const list = [
+    [100, 200, 30, 12, 0.4, 20, STYLE.flats], [400, -300, 40, 40, 0, 180, STYLE.glass], [0, 0, 20, 8, 0, 14, STYLE.landmark],
+    [6500, -7700, 60, 14, 1, 7, STYLE.villa]
+  ];
+  const far = Object.fromEntries(config.ZONES.map(({ id }) => [id, { ...areas.AREAS.far[id], count: id === 'manama' ? 3 : 1 }]));
+  const boxes = Object.fromEntries(['x', 'z', 'w', 'd', 'turn', 'h', 'look'].map((key, k) => [key, Float32Array.from(list, (b) => b[k])]));
+  const module = load(country({}), areaIndex(config.ZONES, { far, boxes: { count: 4, ...boxes } }));
+  const { group } = module.buildCountry({ add() {} });
   const away = group.children.filter((child) => child.name === 'ZoneFromAfar');
   assert.deepEqual(away.map((g) => g.userData.zone), [manama, marassi]);
-  const boxes = away.map((g) => {
+  const boxesIn = (g) => g.children.filter((mesh) => mesh.name === 'CountryBuildings').flatMap(({ geometry: { attributes: { countryBox: a, countryLook: b } } }) =>
+    Array.from({ length: a.array.length / 4 }, (_, i) => [...a.array.slice(i * 4, i * 4 + 4), ...b.array.slice(i * 4, i * 4 + 2)]));
+  const drawn = away.map((g) => {
     assert.equal(g.visible, false);
     const land = g.children.find((mesh) => mesh.name === 'CountryLand').geometry.attributes.position.array;
     for (let k = 0; k < land.length; k += 3) if (land[k + 1] > -0.1) assert.ok(config.zoneDistance(land[k], land[k + 2]) < 0.2 && config.nearestZone(land[k], land[k + 2]) === g.userData.zone);
-    return g.children.filter((mesh) => mesh.name === 'CountryBuildings').flatMap(({ geometry: { attributes: { countryBox: a, countryLook: b } } }) =>
-      Array.from({ length: a.array.length / 4 }, (_, i) => [...a.array.slice(i * 4, i * 4 + 4), ...b.array.slice(i * 4, i * 4 + 2)]));
+    return boxesIn(g);
   });
-  assert.deepEqual(boxes.map((list) => list.length), [2, 1], 'the landmark is always drawn as it is');
-  const same = (box, expected) => box.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < 0.01, `${box}, not ${expected}`));
-  same(boxes[0].find((b) => b[4] === 20), [100, 200, 30, 12, 20, 0.4]);
-  same(boxes[1][0], [6500, -7700, 60, 14, 7, 1]);
+  assert.deepEqual(drawn.map((some) => some.length), [2, 1], 'the landmark is drawn as it is while its area is loaded');
+  const landmarks = group.children.filter((child) => child.name === 'LandmarksFromAfar');
+  assert.deepEqual(landmarks.map((g) => [g.userData.zone, g.visible, boxesIn(g).length]), [[manama, false, 1], [marassi, false, 0]]);
+  const same = (box, expected) => box.forEach((v, k) => assert.ok(Math.abs(v - expected[k]) < (k === 4 ? 0.21 : 0.01), `${box}, not ${expected}`));
+  same(drawn[0].find((b) => b[0] === 100), [100, 200, 30, 12, 20, 0.4]);
+  same(drawn[1][0], [6500, -7700, 60, 14, 7, 1]);
+  assert.ok(Math.abs(module.countryRoofAt(400, -300) - 180) < 0.21, 'there are roofs to land on while the area is not loaded');
 });

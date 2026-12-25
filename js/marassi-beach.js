@@ -416,6 +416,7 @@ class Nearby {
   }
 }
 
+let _poolOfLight = null; // (made once, like the others in marassi-materials.js)
 /** { meshes: the sand and what stands still, near: [Nearby], colliders } */
 function buildBeach() {
   const { sets, huts, lamps, rocks, glow, still, colliders } = furnish();
@@ -429,7 +430,7 @@ function buildBeach() {
     new Nearby('MarassiHuts', cabin, huts, 900, { casts: cabin }),
     new Nearby('MarassiLamps', bollard(), lamps, 260),
     new Nearby('MarassiBoulders', boulder(), rocks, 190),
-    new Nearby('MarassiLight', pool, glow, 450, { material: createParkLampPoolMaterial(), receives: false })
+    new Nearby('MarassiLight', pool, glow, 450, { material: _poolOfLight ??= createParkLampPoolMaterial(), receives: false })
   ];
   return { sand: sandMesh(), things, near, colliders };
 }

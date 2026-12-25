@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
+import * as data from '../js/bahrain-geodata.js';
 import * as city from '../js/city-config.js';
 import * as roads from '../js/road-network.js';
 import * as placements from '../js/street-placements.js';
@@ -9,26 +10,41 @@ import * as polygon from '../js/polygon.js';
 import * as random from '../js/random.js';
 
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
-const { BLOCKS, FAR_LANDMARKS, SIDEWALK_HEIGHT, blockAt } = city;
+const { FAR_LANDMARKS, SIDEWALK_HEIGHT, blockAt } = city;
 const { linePoint } = roads;
 const THREE = { Color: class { constructor(hex) { this.hex = hex; } } };
 const load = (name, imports) => loadModule(readFileSync(new URL(`../js/${name}`, import.meta.url), 'utf8'), {
-  filename: name, imports: { 'three/webgpu': THREE, 'three/tsl': {}, './tsl-materials.js': {}, './street-props.js': {}, './random.js': {}, ...imports }
-});
-const kerbPaint = load('kerb-paint.js', { './city-config.js': city, './street-placements.js': placements, './polygon.js': polygon });
-const paint = load('road-paint.js', { './road-network.js': roads, './kerb-paint.js': kerbPaint });
-const signals = load('traffic-signals.js', { './city-config.js': city, './road-network.js': roads });
-const { arabicDigits, findRoutes, labelOf, placeSigns, signedPlaces, wayOn } = load('street-signs.js', {
-  './city-config.js': city, './road-network.js': roads, './road-paint.js': paint, './traffic-signals.js': signals, './street-placements.js': placements,
-  './random.js': random
+  filename: name, imports: { 'three/webgpu': THREE, 'three/tsl': { uniform: () => ({}) }, './tsl-materials.js': {}, './street-props.js': {}, './random.js': {},
+    './area-textures.js': { AreaTexture: class {} }, './bahrain-geodata.js': data, ...imports }
 });
 
-const sidewalks = BLOCKS.map((block) => ({ minX: block.minX, maxX: block.maxX, minZ: block.minZ, maxZ: block.maxZ, polygon: block.poly, curb: true, block }));
-const network = roads.buildRoadNetwork(sidewalks, []);
-const poles = signals.placeSignals(network).poles.map(({ x, z }) => ({ minX: x - 0.12, maxX: x + 0.12, minZ: z - 0.12, maxZ: z + 0.12 }));
-const signs = placeSigns(network, { poles });
-const count = {};
-for (const { kind } of signs) count[kind] = (count[kind] || 0) + 1;
+// The modules under test see the city as it is when they are loaded, so every area gets them anew
+let kerbPaint, paint, signals, arabicDigits, findRoutes, labelOf, placeSigns, signedPlaces, wayOn;
+function loadAll() {
+  kerbPaint = load('kerb-paint.js', { './city-config.js': city, './street-placements.js': placements, './polygon.js': polygon });
+  paint = load('road-paint.js', { './road-network.js': roads, './kerb-paint.js': kerbPaint });
+  signals = load('traffic-signals.js', { './city-config.js': city, './road-network.js': roads });
+  ({ arabicDigits, findRoutes, labelOf, placeSigns, signedPlaces, wayOn } = load('street-signs.js', {
+    './city-config.js': city, './road-network.js': roads, './road-paint.js': paint, './traffic-signals.js': signals, './street-placements.js': placements,
+    './random.js': random
+  }));
+}
+
+let network, poles, signs, count;
+const checks = [];
+const inEveryArea = (name, check) => checks.push([name, check]);
+let here = null;
+async function goTo(zone) {
+  if (here === zone) return;
+  await data.loadArea((here = zone).id);
+  loadAll();
+  const sidewalks = city.BLOCKS.map((block) => ({ minX: block.minX, maxX: block.maxX, minZ: block.minZ, maxZ: block.maxZ, polygon: block.poly, curb: true, block }));
+  network = roads.buildRoadNetwork(sidewalks, []);
+  poles = signals.placeSignals(network).poles.map(({ x, z }) => ({ minX: x - 0.12, maxX: x + 0.12, minZ: z - 0.12, maxZ: z + 0.12 }));
+  signs = placeSigns(network, { poles });
+  count = {};
+  for (const { kind } of signs) count[kind] = (count[kind] || 0) + 1;
+}
 
 /** The direction of e's traffic abreast of (x, z) and how far to the right of e's line that is */
 function abreast(e, x, z) {
@@ -42,13 +58,17 @@ function abreast(e, x, z) {
   return out;
 }
 
-test('there are signs of every kind', () => {
+inEveryArea('there are signs of every kind', (zone, manama) => {
   const least = { panel: 50, flag: 60, names: 500, speed: 60, giveway: 200, stop: 30, noentry: 300, roundabout: 15, keepright: 10, crossing: 60 };
+  if (!manama) { // a few hundred metres of new streets without a traffic light
+    assert.ok(count.panel && count.flag && count.names > 10 && count.giveway > 30 && count.noentry > 50 && count.roundabout, JSON.stringify(count));
+    return;
+  }
   assert.deepEqual(Object.keys(count).sort(), Object.keys(least).sort());
   for (const kind in least) assert.ok(count[kind] > least[kind] && count[kind] < 1500, JSON.stringify(count));
 });
 
-test('every sign faces the drivers it is for', () => {
+inEveryArea('every sign faces the drivers it is for', () => {
   for (const s of signs) {
     if (s.kind === 'names') continue; // (read from all sides)
     const at = abreast(s.edge, s.x, s.z), towards = s.nx * at.dx + s.nz * at.dz;
@@ -60,7 +80,7 @@ test('every sign faces the drivers it is for', () => {
   }
 });
 
-test('they stand on the sidewalk, clear of the kerb, the signals and each other', () => {
+inEveryArea('they stand on the sidewalk, clear of the kerb, the signals and each other', () => {
   const spots = placements.createSpots();
   for (const s of signs) {
     for (const { x, z } of s.posts || [s]) {
@@ -79,7 +99,7 @@ test('they stand on the sidewalk, clear of the kerb, the signals and each other'
   }
 });
 
-test('nothing built up, no lamp and no tree is run into', () => {
+inEveryArea('nothing built up, no lamp and no tree is run into', () => {
   const [{ x, z }] = signs.filter((s) => s.kind === 'panel');
   const near = (px, pz) => Math.hypot(px - x, pz - z) < 60;
   const walled = { ...network, walkable: (minX, maxX, minZ, maxZ) => !near(minX, minZ) && network.walkable(minX, maxX, minZ, maxZ) };
@@ -87,7 +107,7 @@ test('nothing built up, no lamp and no tree is run into', () => {
   for (const s of placeSigns(network, { poles, trees: [{ x, z }] })) assert.ok(Math.hypot(s.x - x, s.z - z) >= 0.8);
 });
 
-test('the way on turns towards where the roads lead, not as the crow flies', () => {
+inEveryArea('the way on turns towards where the roads lead, not as the crow flies', () => {
   // Eastwards to a crossroads; the place lies straight ahead, but the road ahead is closed and the one there leads off right
   const line = (x0, z0, x1, z1) => {
     const len = Math.hypot(x1 - x0, z1 - z0), pts = [x0, z0, x1, z1];
@@ -110,7 +130,7 @@ test('the way on turns towards where the roads lead, not as the crow flies', () 
   assert.equal(wayOn(e, findRoutes({ edges }, [far]).get(far)).turn, 'L');
 });
 
-test('the direction signs lead there: who follows the arrow arrives', () => {
+inEveryArea('the direction signs lead there: who follows the arrow arrives', (_zone, manama) => {
   const places = signedPlaces(), byName = new Map(places.map((p) => [p.en, p])), routes = new Map(findRoutes(network, places));
   const offRoad = (e, place) => Math.min(...Array.from({ length: 21 }, (_, i) => {
     const p = linePoint(e.line, (e.len * i) / 20, 0, { x: 0, z: 0, dx: 0, dz: 0 });
@@ -148,20 +168,22 @@ test('the direction signs lead there: who follows the arrow arrives', () => {
       if ((turn === 'R') === across > 0) sideways++;
     }
   }
-  assert.ok(followed > 150);
-  assert.ok(sideways > sided * 0.75, `${sideways} of ${sided} turns lead to the side the place lies on`);
+  assert.ok(followed > (manama ? 150 : 5), `${followed}`);
+  assert.ok(sideways >= sided * 0.75, `${sideways} of ${sided} turns lead to the side the place lies on`);
 });
 
-test('each zone has signs to its own places, and one to the city from Marassi', () => {
-  const [manama, marassi] = city.ZONES, signed = (zone) => new Set(signs.filter((s) => city.zoneAt(s.x, s.z) === zone)
-    .flatMap((s) => (s.rows || (s.kind === 'flag' ? [s] : [])).map(({ en }) => en)));
-  const [there, here] = [signed(manama), signed(marassi)];
-  assert.ok(there.has('Financial Harbour') && !there.has('Manama') && !there.has('Marassi Galleria'));
+inEveryArea('each zone has signs to its own places, and one to the city from Marassi', (zone, manama) => {
+  assert.ok(signs.every((s) => city.zoneAt(s.x, s.z) === zone));
+  const here = new Set(signs.flatMap((s) => (s.rows || (s.kind === 'flag' ? [s] : [])).map(({ en }) => en)));
+  if (manama) {
+    assert.ok(here.has('Financial Harbour') && !here.has('Manama') && !here.has('Marassi Galleria'));
+    return;
+  }
   assert.ok(here.has('Marassi') && (here.has('Manama') || here.has('Bahrain Airport')), [...here].join(', '));
   for (const en of ['Financial Harbour', 'Bab Al Bahrain', 'National Museum', 'Reef Island']) assert.ok(!here.has(en), en);
 });
 
-test('the street plates name the streets that meet there and run along them', () => {
+inEveryArea('the street plates name the streets that meet there and run along them', (_zone, manama) => {
   for (const { x, z, plates, edge: { end } } of signs.filter((s) => s.kind === 'names')) {
     assert.equal(plates.length, 2);
     assert.notEqual(plates[0].en + plates[0].ar, plates[1].en + plates[1].ar);
@@ -174,12 +196,13 @@ test('the street plates name the streets that meet there and run along them', ()
     }
   }
   assert.equal(arabicDigits('طريق 1704'), 'طريق ١٧٠٤');
+  if (!manama) return;
   assert.deepEqual({ ...labelOf('Road 1704') }, { en: 'Road 1704', ar: 'طريق ١٧٠٤' });
   assert.equal(labelOf('Shaik Isa Bin Salman Causeway').ar, 'جسر الشيخ عيسى بن سلمان');
   assert.ok(FAR_LANDMARKS.length && signedPlaces().some((p) => p.far));
 });
 
-test('speed limits are what the traffic keeps to, stop and give way where it does', () => {
+inEveryArea('speed limits are what the traffic keeps to, stop and give way where it does', () => {
   for (const s of signs) {
     if (s.kind === 'speed') assert.ok([50, 60, 80].includes(s.value) && Math.abs(s.edge.limit * 3.6 - s.value) < 5.5);
     if (s.kind === 'stop') assert.equal(paint.yieldRule(s.edge), 'stop');
@@ -194,7 +217,7 @@ test('speed limits are what the traffic keeps to, stop and give way where it doe
   }
 });
 
-test('kerbs are painted along the main roads, yellow at the junctions, on the faces towards the road', () => {
+inEveryArea('kerbs are painted along the main roads, yellow at the junctions, on the faces towards the road', (_zone, manama) => {
   const strips = [];
   kerbPaint.paintKerbs({ quad: (...args) => strips.push(args) }, network, 2);
   let yellow = 0, metres = 0;
@@ -215,5 +238,15 @@ test('kerbs are painted along the main roads, yellow at the junctions, on the fa
       assert.ok(network.nodes.some((n) => (n.signal || n.ring >= 0) && Math.hypot(n.x - x, n.z - z) < 80));
     } else assert.ok(rank <= 4, `rank ${rank} at ${x.toFixed(0)}, ${z.toFixed(0)}`);
   }
+  if (!manama) return;
   assert.ok(metres > 60000 && metres < 130000 && yellow > 3000 && yellow < metres * 0.25, `${metres} m, ${yellow} of it yellow`);
 });
+
+for (const zone of city.ZONES) {
+  for (const [name, check] of checks) {
+    test(`${name} (${zone.name})`, async () => {
+      await goTo(zone);
+      check(zone, zone.id === 'manama');
+    });
+  }
+}

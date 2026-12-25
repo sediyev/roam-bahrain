@@ -1,20 +1,21 @@
 import * as THREE from 'three/webgpu';
-import { ROADS, SPAWN, ZONES, districtOf, nearestZone } from './city-config.js';
+import { AREA, ROADS, SPAWN, districtOf } from './city-config.js';
 import { createStorefrontMaterial } from './tsl-materials.js';
 import { facadeBuckets, facadeOf } from './facade-materials.js';
 import { STYLE } from './building-styles.js';
 import { GEO } from './bahrain-geodata.js';
 import { REAL_BUILDINGS } from './building-geodata.js';
 import { addBuildingDetails, boxCorners, createStreetIndex, streetWalls } from './building-details.js';
-import { createBuildingFootprints } from './building-footprints.js';
+import { layBuildingFootprints } from './building-footprints.js';
 import { polygonContains } from './building-collision.js';
 import { createStorefrontDetails } from './storefront-details.js';
 import { polygonBounds } from './polygon.js';
 import { placeFixtures } from './roof-placements.js';
 import { createRoofDetails } from './roof-details.js';
 import { mulberry32 } from './random.js';
+import { inSlices } from './slices.js';
 
-// Mapped footprints define buildings and collisions; architectural details stream around the player.
+// The buildings of an area. Mapped footprints define buildings and collisions; architectural details stream around the player.
 
 /**
  * Spatial 2D quadtree for range queries around the active player/camera position.
@@ -110,17 +111,20 @@ class Quadtree {
   }
 }
 
-function buildCityBlocks(scene) {
+let _storefrontMaterial = null; // all areas share it
+
+/**
+ * Builds the buildings of the present area, in slices (js/slices.js). `signSpans`: from makeAreaTextures() in tsl-materials.js,
+ * `storeLights`: from createStoreLights() in storefront-details.js.
+ */
+function* layCityBlocks(scene, { signSpans, storeLights }) {
   const group = new THREE.Group();
   group.name = 'CityBlocks';
   const colliders = [];
 
   // Stream nearby architectural details.
   const quadtree = new Quadtree({
-    minX: Math.min(...ZONES.map((zone) => zone.minX)) - 50,
-    maxX: Math.max(...ZONES.map((zone) => zone.maxX)) + 50,
-    minZ: Math.min(...ZONES.map((zone) => zone.minZ)) - 50,
-    maxZ: Math.max(...ZONES.map((zone) => zone.maxZ)) + 50
+    minX: AREA.minX - 50, maxX: AREA.maxX + 50, minZ: AREA.minZ - 50, maxZ: AREA.maxZ + 50
   }, 6, 10);
   const allBlocks = [];
 
@@ -160,10 +164,12 @@ function buildCityBlocks(scene) {
     return x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1 && r.polygons.some((p) => polygonContains(p, x, z));
   });
 
+  yield;
   const faced = createStreetIndex(GEO.roadGraph, ROADS);
   const surveyed = [];
   const detailsToPlace = [];
-  for (const b of REAL_BUILDINGS) {
+  yield;
+  yield* inSlices(REAL_BUILDINGS, 50, (b) => {
     const seed = Math.round(b.cx * 31 + b.cz * 17);
     const rand = mulberry32(seed);
     const tone = rand();
@@ -186,18 +192,15 @@ function buildCityBlocks(scene) {
     }
     allBlocks.push(detail);
     if (!landmark) detailsToPlace.push({ b: record, detail, rand, groundFloor: record.facade.ground });
-  }
-  for (const { b, detail, rand, groundFloor } of detailsToPlace) {
+  });
+  yield* inSlices(detailsToPlace, 50, ({ b, detail, rand, groundFloor }) => {
     const neighbours = nearbyReserves(b, 6);
     for (const reserve of addBuildingDetails(b, detail, { rand, neighbours, groundFloor })) addReserve(reserve);
     quadtree.insert(detail);
-  }
+  });
   // Shop walls draw their ground floor with the storefront material, as high as each building's own
-  const footprints = createBuildingFootprints(facadeBuckets(surveyed, (b) => nearbyReserves(b, 2)), createStorefrontMaterial());
-  for (const mesh of footprints.children) {
-    const { x, z } = mesh.geometry.boundingSphere.center;
-    mesh.userData.zone = nearestZone(x, z); // (see scene-culling.js)
-  }
+  const footprints = yield* layBuildingFootprints(facadeBuckets(surveyed, (b) => nearbyReserves(b, 2)), _storefrontMaterial ??= createStorefrontMaterial());
+  for (const mesh of footprints.children) mesh.userData.zone = AREA; // (see scene-culling.js)
   group.add(footprints);
 
   // ============================================================================
@@ -206,15 +209,16 @@ function buildCityBlocks(scene) {
   // Ground-floor shop awnings and projecting blade signs, hung on the shops the storefront material paints, and the
   // lights under the nearest awnings
   const MAX_AWNINGS = 1800;
-  const storefrontDetails = createStorefrontDetails(group, scene, MAX_AWNINGS);
+  const storefrontDetails = createStorefrontDetails(group, { maxAwnings: MAX_AWNINGS, spans: signSpans, spots: storeLights });
 
   // Everything on the roofs and on the upper walls: parapets, water tanks, balconies, minarets
-  const roofRecords = detailsToPlace.map(({ b, detail, groundFloor }, i) => {
+  const roofRecords = [];
+  yield* inSlices(detailsToPlace, 50, ({ b, detail, groundFloor }, i) => {
     detail.record = i;
     const rand = mulberry32(Math.round(b.cx * 31 + b.cz * 17) ^ 0x526f6f66);
-    return { b, fixtures: placeFixtures(b, { neighbours: nearbyReserves(b, 6), storey: groundFloor, street: faced, rand }) };
+    roofRecords.push({ b, fixtures: placeFixtures(b, { neighbours: nearbyReserves(b, 6), storey: groundFloor, street: faced, rand }) });
   });
-  const roofDetails = createRoofDetails(group, roofRecords);
+  const roofDetails = yield* createRoofDetails(group, roofRecords);
   // The helicopter flies round the minarets and domes, which stand far above the traffic
   for (const { fixtures: { dome, minaret } } of roofRecords) {
     const tower = (x, z, w, ry, minY, maxY) => {
@@ -288,4 +292,4 @@ function buildCityBlocks(scene) {
   };
 }
 
-export { buildCityBlocks };
+export { layCityBlocks };

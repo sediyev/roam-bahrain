@@ -53,7 +53,6 @@ import {
   texture,
   mrt,
   If,
-  select,
   sqrt,
   specularColor,
   specularColorBlended,
@@ -61,6 +60,7 @@ import {
 } from 'three/tsl';
 import { thrift, thriftyCanvas } from './thrift.js';
 import { mulberry32 } from './random.js';
+import { AreaTexture } from './area-textures.js';
 import { roadMap, shoreMap, coastMap, KERB, LANES } from './ground-maps.js';
 import { drawSigns, SIGN_CELL, SIGN_ROWS, BOARDS, GOODS, SHOP_FRONT } from './shop-signs.js';
 
@@ -257,15 +257,27 @@ const facadeAlongZ = varying(
 // to the ground, courtyards (`rear`) the same; the ones against a neighbour (`lotLine`) are plain cement render.
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 
-// The lettering of every shop sign (shop-signs.js), three to a cell
-let _signAtlas;
+// What the shared materials need of every area: where its kerbs and lanes are, how far off the shore is around it, and the
+// lettering of its shop signs (shop-signs.js), three to a cell
+const roadMaps = new AreaTexture(), shoreMaps = new AreaTexture(), signAtlases = new AreaTexture();
 
-function signAtlas() {
-  if (_signAtlas) return _signAtlas;
-  const { canvas, spans } = drawSigns();
-  const map = new THREE.CanvasTexture(thriftyCanvas(canvas));
+/** Makes these textures for the present area, `id`, in slices. Returns { signSpans }: how wide the letters of each shop sign are, as a share of its cell */
+function* makeAreaTextures(id) {
+  const placeOf = ({ x0, z0, width, depth }) => [x0, z0, 1 / width, 1 / depth];
+  const road = yield* roadMap();
+  roadMaps.set(id, road.texture, placeOf(road));
+  yield;
+  const shore = yield* shoreMap();
+  shoreMaps.set(id, shore.texture, placeOf(shore));
+  yield;
+  const { canvas, spans } = drawSigns(), map = new THREE.CanvasTexture(thriftyCanvas(canvas));
   map.anisotropy = 8; // signs are mostly read along the street
-  return (_signAtlas = { map, spans });
+  signAtlases.set(id, map, [SIGN_ROWS, 0, 0, 0]);
+  return { signSpans: spans };
+}
+
+function dropAreaTextures(id) {
+  for (const maps of [roadMaps, shoreMaps, signAtlases]) maps.drop(id);
 }
 
 // How much of a letter of `sign` covers the point at u (0..1 left to right) and v (0..1 down its cell). `across` and
@@ -274,9 +286,10 @@ function signInk(sign, u, v, across, down) {
   const { columns } = SIGN_CELL, share = thrift.lightShaders ? 0.5 : 1; // (thriftyCanvas)
   const width = SIGN_CELL.width * share, height = SIGN_CELL.height * share;
   const cell = floor(sign.div(3).add(0.01)), row = floor(cell.div(columns).add(0.01));
-  const at = vec2(cell.sub(row.mul(columns)).add(u.clamp(0, 1)).div(columns), float(1).sub(row.add(v.clamp(0, 1)).div(SIGN_ROWS)));
-  const dx = vec2(across.x.div(columns), down.x.div(SIGN_ROWS)), dy = vec2(across.y.div(columns), down.y.div(SIGN_ROWS));
-  const texel = texture(signAtlas().map, at).grad(dx, dy);
+  const rows = signAtlases.place.x;
+  const at = vec2(cell.sub(row.mul(columns)).add(u.clamp(0, 1)).div(columns), float(1).sub(row.add(v.clamp(0, 1)).div(rows)));
+  const dx = vec2(across.x.div(columns), down.x.div(rows)), dy = vec2(across.y.div(columns), down.y.div(rows));
+  const texel = texture(signAtlases.node, at).grad(dx, dy);
   const channel = sign.sub(cell.mul(3));
   const letter = mix(mix(texel.r, texel.g, step(0.5, channel)), texel.b, step(1.5, channel));
   // Up close, where a texel covers several pixels, the edges are drawn sharper than the filter leaves them
@@ -932,11 +945,8 @@ function asphaltReliefOctave(i, xz, gx, gy) {
   return tableNoiseFiltered(turned(xz).add(13.7 * i), turned(gx), turned(gy)).x.sub(0.5).mul(ASPHALT_RELIEF[i].a);
 }
 
-// Where one of the maps of ground-maps.js holds what is at world xz
-const mapUV = (map, xz) => (map.shifts || []).reduce((at, { minX, maxX, minZ, maxZ, u, v }) => {
-  const inside = xz.x.greaterThan(minX - 1).and(xz.x.lessThan(maxX + 1)).and(xz.y.greaterThan(minZ - 1)).and(xz.y.lessThan(maxZ + 1));
-  return at.add(select(inside, vec2(u, v), vec2(0.0)));
-}, vec2(xz.x.sub(map.x0).div(map.width), xz.y.sub(map.z0).div(map.depth)));
+// Where one of the maps of ground-maps.js holds what is at world xz; `place`: its corner and one over its size
+const mapUV = (place, xz) => xz.sub(place.xy).mul(place.zw);
 const fromByte = (v, { least, most }) => v.mul(most - least).add(least);
 
 /**
@@ -965,8 +975,7 @@ function createRoadSurfaceMaterial() {
   const footprint = fwidth(xz);
   const pixelSize = length(footprint); // the long axis of the pixel's footprint
   const street = streetFrame(xz);
-  const map = roadMap();
-  const here = texture(map.texture, mapUV(map, xz));
+  const here = texture(roadMaps.node, mapUV(roadMaps.place, xz));
   const lot = step(0.1, positionWorld.y); // parking lots and drives lie on the blocks, above the streets
   const newness = here.z.mul(float(1.0).sub(lot));
   const lane = fromByte(here.x, LANES);
@@ -1459,14 +1468,14 @@ function createWaterMaterial(sky = null) {
 
   const waveTex = getWaterWaveTexture();
   const xz = positionWorld.xz;
-  const near = shoreMap(), far = coastMap();
+  const near = shoreMaps.place, far = coastMap();
 
   // Metres to the nearest shore (x), and how much of it the fine map knows (y)
   const shore = Fn(() => {
     const at = mapUV(near, xz).toVar();
     const inFine = smoothstep(0.0, 0.04, min(min(at.x, at.y), min(float(1.0).sub(at.x), float(1.0).sub(at.y)))).toVar();
-    const coarse = texture(far.texture, mapUV(far, xz)).x;
-    return vec2(max(mix(coarse, texture(near.texture, at).level(0).x, inFine), 0.0), inFine);
+    const coarse = texture(far.texture, mapUV(vec4(far.x0, far.z0, 1 / far.width, 1 / far.depth), xz)).x;
+    return vec2(max(mix(coarse, texture(shoreMaps.node, at).level(0).x, inFine), 0.0), inFine);
   })().toVar();
   const camDist = length(positionWorld.sub(cameraPosition));
 
@@ -1539,7 +1548,7 @@ function createWaterMaterial(sky = null) {
       const day = cityUniforms.uSkyHorizonColor.mul(mix(float(0.5), float(0.03), night)).toVar();
       for (const [distance, level] of SKYLINE_STEPS) {
         const at = start.add(heading.mul(distance)).toVar();
-        const there = texture(near.texture, mapUV(near, at)).level(level).toVar(); // y height, z light, w built share
+        const there = texture(shoreMaps.node, mapUV(near, at)).level(level).toVar(); // y height, z light, w built share
         const top = there.y.div(max(there.w, 0.02));
         const up = rise.mul(distance);
         const below = smoothstep(top.add(spread.mul(distance)).add(2.0), top.mul(0.5), up);
@@ -1659,7 +1668,8 @@ export {
   canyonSkyAONode,
   facadeWorldNormal,
   facadeAlongZ,
-  signAtlas,
+  makeAreaTextures,
+  dropAreaTextures,
   signInk,
   boardColor,
   SHOP_NIGHT,

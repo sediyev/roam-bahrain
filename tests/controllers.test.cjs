@@ -3,8 +3,10 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 const source = readFileSync(join(__dirname, '../js/controllers.js'), 'utf8');
+const groundSource = readFileSync(join(__dirname, '../js/ground.js'), 'utf8');
 const polygonCollision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 
 function eventTarget() {
@@ -38,6 +40,7 @@ function squareGround(half) {
   };
 }
 
+// `country`: { countryRoofAt } of js/country.js, `beach`: { beachHeight, beachReach } of js/marassi-map.js
 function keyboardHarness(city = {}, country = {}, beach = {}) {
   const window = eventTarget();
   const document = { ...eventTarget(), hidden: false };
@@ -49,18 +52,26 @@ function keyboardHarness(city = {}, country = {}, beach = {}) {
     ...squareGround(1000),
     ...city
   };
+  // The real ground, of one loaded area that is all there is in config
+  const area = { id: 'here', minX: -Infinity, maxX: Infinity, minZ: -Infinity, maxZ: Infinity };
+  const inZone = (x, z) => config.inZone(x, z);
+  const ground = loadModule(groundSource, { imports: {
+    './city-config.js': { ...config, AREA: null, zoneAt: (x, z) => (inZone(x, z) ? area : null) },
+    './bahrain-geodata.js': areaData({}, area),
+    './country.js': { countryRoofAt: () => 0, ...country }
+  } });
+  ground.raiseGround('here', [{ height: beach.beachHeight ?? (() => null), reach: beach.beachReach ?? (() => 0) }]);
   const { ThirdPersonControllerManager } = loadModule(source, {
     globals: { window, document },
     imports: {
       'three/webgpu': {},
       './city-config.js': config,
+      './ground.js': ground,
       './tsl-materials.js': {},
       './cars.js': {},
       './helicopter.js': {},
       './pedestrians.js': {},
       './vehicle-lights.js': {},
-      './country.js': { countryRoofAt: () => 0, ...country },
-      './marassi-map.js': { beachHeight: () => null, beachReach: () => 0, ...beach },
       './building-collision.js': polygonCollision
     }
   });
@@ -745,14 +756,14 @@ test('the narrow ends of the real inlets do not throw a cyclist along the shore'
 });
 
 test('nobody gets into the sea or out of the zone on the real map, whatever the direction', async () => {
-  const city = await import('../js/city-config.js');
-  const edges = city.GROUND.flatMap((g) => [g.outer, ...g.holes])
-    .flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]))
-    .filter(([a, b]) => Math.hypot(a.x - b.x, a.z - b.z) > 2);
+  const city = await import('../js/city-config.js'), { loadArea } = await import('../js/bahrain-geodata.js');
   let seed = 1;
   const rand = () => (seed = seed * 48271 % 2147483647) / 2147483647;
   for (const zone of city.ZONES) {
-    const own = edges.filter(([a]) => city.nearestZone(a.x, a.z) === zone);
+    await loadArea(zone.id);
+    const own = city.GROUND.flatMap((g) => [g.outer, ...g.holes])
+      .flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]))
+      .filter(([a, b]) => Math.hypot(a.x - b.x, a.z - b.z) > 2);
     const thrown = { person: 0, car: 0, cyclist: 0 }, reached = { person: 0, car: 0, cyclist: 0 };
     for (const mode of ['person', 'car', 'cyclist']) {
       const { controller, ent } = teleportHarness(mode, [], city);
@@ -785,6 +796,7 @@ test('nobody gets into the sea or out of the zone on the real map, whatever the 
 });
 
 test('walkers go down the sand of Marassi to the water, and back; cars and cyclists stay on the land', async () => {
+  await (await import('../js/bahrain-geodata.js')).loadArea('marassi');
   const city = await import('../js/city-config.js'), beach = await import('../js/marassi-map.js');
   for (const [x, z, heading] of [[7095, -7700, Math.PI / 2], [6930, -7480, Math.PI / 2], [6850, -7300, Math.PI / 2]]) {
     for (const mode of ['person', 'car', 'cyclist']) {
@@ -874,6 +886,40 @@ test('the car tilts as its wheels climb a kerb one after another and stands leve
   assert.ok(Math.abs(ent.position.y - 0.22) < 0.005 && Math.abs(ent.mesh.rotation.x) < 0.005, 'level on the pavement');
   controller.teleportActiveTo(0, 10, 0);
   assert.ok(Math.abs(ent.position.y - 0.11) < 1e-9, 'a teleport onto a kerb puts it on its wheels at once');
+});
+
+test('a change of area leaves the player as they were, unless something stands there now', () => {
+  for (const mode of ['person', 'car', 'cyclist', 'helicopter']) {
+    const wall = { minX: 90, maxX: 110, minZ: 90, maxZ: 110, minY: 0, maxY: 20 };
+    const { controller, ent } = teleportHarness(mode, [wall]);
+    controller.getGroundHeight = () => 0;
+    Object.assign(ent, { heading: 0.4, speed: 6 });
+    ent.position.copy({ x: 100, y: mode === 'helicopter' ? 60 : 0, z: 40 });
+    controller.settle();
+    assert.deepEqual([ent.position.x, ent.position.z, ent.heading, ent.speed], [100, 40, 0.4, 6], mode);
+    // The buildings of the new area take the place of the old ones, right where the player is
+    assert.ok(controller.nearColliders(100, 100, 1).length, 'this one is known');
+    controller.setColliders([{ ...wall, minZ: 30, maxZ: 50 }]);
+    assert.equal(controller.nearColliders(100, 100, 1).length, 0, 'and forgotten');
+    controller.settle();
+    const { x, z } = ent.position, inside = x > 90 && x < 110 && z > 30 && z < 50;
+    assert.equal(inside, mode === 'helicopter', `${mode} at ${x}, ${z}`); // (it is over the roof)
+    assert.equal(ent.heading, 0.4);
+  }
+  const { controller, ent } = teleportHarness('car');
+  controller.getGroundHeight = () => 0;
+  ent.position.copy({ x: 520, y: 0, z: 0 });
+  controller.settle();
+  assert.ok(ent.position.x < 500, 'nor does anybody stay in the water');
+});
+
+test('who is left in an area that is not loaded waits there as they were', () => {
+  const { controller, ent } = teleportHarness('person');
+  ent.mesh.position = { copy(p) { Object.assign(this, { x: p.x, y: p.y, z: p.z }); } };
+  ent.position.set = function (x, y, z) { Object.assign(this, { x, y, z }); };
+  controller.leaveAt('person', { x: 6770, y: 0.22, z: -7730, heading: 1.2 }); // (all there is in this test is 1 km wide)
+  controller.strollPerson(1);
+  assert.deepEqual([ent.position.x, ent.position.y, ent.position.z, ent.heading, ent.speed, ent.mesh.position.x], [6770, 0.22, -7730, 1.2, 0, 6770]);
 });
 
 test('a displaced pedestrian samples ground and resets its feet at the resolved destination', () => {

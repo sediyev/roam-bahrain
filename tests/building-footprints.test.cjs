@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 class Attribute {
   constructor(array, itemSize) { this.array = Float32Array.from(array); this.itemSize = itemSize; }
@@ -48,7 +49,7 @@ const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
 const polygons = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
 const signs = loadModule(readFileSync(join(__dirname, '../js/shop-signs.js'), 'utf8'),
-  { imports: { './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } } });
+  { imports: { './bahrain-geodata.js': areaData(), './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } } });
 const details = loadModule(readFileSync(join(__dirname, '../js/building-details.js'), 'utf8'), {
   imports: { './building-collision.js': collision, './building-styles.js': styles, './polygon.js': polygons,
     './shop-signs.js': signs, './tsl-materials.js': { WALL_KINDS } }

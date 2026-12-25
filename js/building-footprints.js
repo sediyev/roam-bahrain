@@ -3,6 +3,7 @@ import { WALL_KINDS } from './tsl-materials.js';
 import { baysAlong } from './facade-materials.js';
 import { polygonContains } from './building-collision.js';
 import { addShopFronts, wallKey } from './building-details.js';
+import { finish, inSlices } from './slices.js';
 
 // Side of the square cells the buildings are merged by (m): the size of scene-culling.js's proxies
 const CELL = 500;
@@ -33,7 +34,10 @@ const encode = ({ r, g, b }) => [r, g, b].map((v) => Math.round(Math.sqrt(v) * 2
 // facadeOf) and their `walls` that face a street (building-details.js). With a `storefrontMaterial`, the ground floor of
 // every shop wall goes into one storefront mesh per cell instead (addShopFronts), so the facade shaders never run the
 // shop fronts.
-function createBuildingFootprints(buckets, storefrontMaterial = null) {
+const createBuildingFootprints = (buckets, storefrontMaterial) => finish(layBuildingFootprints(buckets, storefrontMaterial));
+
+/** The same in slices (js/slices.js) */
+function* layBuildingFootprints(buckets, storefrontMaterial = null) {
   const group = new THREE.Group();
   group.name = 'SurveyedBuildings';
   const pipelines = new Map();
@@ -60,7 +64,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
 
   for (const { material, records, getNeighbours } of buckets) {
     const cells = new Map();
-    records.forEach((record, index) => {
+    yield* inSlices(records, 40, (record, index) => {
       if (!(record.height > 0)) return;
       const key = cellKey(record);
       let cell = cells.get(key);
@@ -130,6 +134,7 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       addChunk('SurveyedBuildingChunk', material, { position: [cell.positions, 3], normal: [cell.normals, 3],
         box: [cell.boxes, 4], facadeWall: [cell.walls, 3], facadeGrid: [cell.grids, 4], facadePaint: [cell.paints, 4]
       }, cell.indices);
+      yield;
     }
   }
 
@@ -138,8 +143,9 @@ function createBuildingFootprints(buckets, storefrontMaterial = null) {
       normal: [shop.normals, 3], shopWall: [shop.walls, 4], shop: [shop.shops, 4] }, shop.indices);
     // Shop floors line every street at eye level: drawn before the rest, they hide the walls behind them early
     mesh.renderOrder = -1;
+    yield;
   }
   return group;
 }
 
-export { createBuildingFootprints };
+export { createBuildingFootprints, layBuildingFootprints };

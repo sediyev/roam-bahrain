@@ -6,6 +6,7 @@ import {
   PALE_STEEL, STEEL, beam, box, colored, createPropChunks, createStreetMaterial, merged, ngon, plate, shadowOf, tube
 } from './street-props.js';
 import { hashPos } from './random.js';
+import { finish } from './slices.js';
 
 // The traffic lights: for every approach that stops for them (edges with `signal`, see js/road-network.js) a pole on the
 // kerb beside its stop line, with a mast arm over the lanes of a wider road, and one across the junction, both facing the
@@ -226,21 +227,29 @@ function createPole(height, striped) {
   return merged(parts);
 }
 
-/** The signals of `network`: see drawSignals */
-const buildTrafficSignals = (scene, network) => drawSignals(scene, placeSignals(network));
+// The traffic's time, which the lamps of all signals go by: to be set every frame
+const signalClock = uniform(0);
+let _lampMaterial = null; // all areas share it
 
-/**
- * Builds what placeSignals() gives. Returns { group, colliders (one per pole), clock } : set clock.value to the traffic's
- * time every frame.
- */
-function drawSignals(scene, { poles, heads, walks }) {
+/** The signals of `network`: see laySignals */
+const buildTrafficSignals = (scene, network) => finish(laySignals(scene, network));
+const drawSignals = (scene, places) => finish(layPlacedSignals(scene, places));
+
+/** Builds the signals of `network` in slices (js/slices.js). Returns { group, colliders (one per pole), clock: signalClock } */
+function* laySignals(scene, network) {
+  const places = placeSignals(network);
+  yield;
+  return yield* layPlacedSignals(scene, places);
+}
+
+/** Builds what placeSignals() gives */
+function* layPlacedSignals(scene, { poles, heads, walks }) {
   const group = new THREE.Group();
   group.name = 'TrafficSignals';
-  const clock = uniform(0);
   const models = createSignalModels();
   const bodies = createPropChunks('SignalPosts', createStreetMaterial(), { cell: 480, cullDistance: 700 });
   // (lit, they read from farther away)
-  const lamps = createPropChunks('SignalLamps', createLampMaterial(clock), { cell: 480, cullDistance: 1000, castShadow: false });
+  const lamps = createPropChunks('SignalLamps', _lampMaterial ??= createLampMaterial(signalClock), { cell: 480, cullDistance: 1000, castShadow: false });
 
   const poleModels = new Map();
   for (const { x, z, height, arm } of poles) {
@@ -260,12 +269,12 @@ function drawSignals(scene, { poles, heads, walks }) {
   };
   place(heads, models.head, models.lamps, shadowOf([[0.74, 1.5, 0.05, 0, 0, 0]]));
   place(walks, models.walk, models.men, shadowOf([[0.32, 0.64, 0.2, 0, 0, 0]]));
-  bodies.build(group);
-  lamps.build(group);
+  yield* bodies.build(group);
+  yield* lamps.build(group);
 
   const colliders = poles.map(({ x, z, height }) => ({ minX: x - 0.12, maxX: x + 0.12, minZ: z - 0.12, maxZ: z + 0.12, minY: 0, maxY: height }));
   scene.add(group);
-  return { group, colliders, clock };
+  return { group, colliders, clock: signalClock };
 }
 
-export { buildTrafficSignals, createKerbside, drawSignals, placeSignals };
+export { signalClock, buildTrafficSignals, laySignals, createKerbside, drawSignals, placeSignals };

@@ -136,7 +136,11 @@ function createCarAttributes() {
   };
 }
 
-// (`network`: built beforehand if the caller wants to do something in between, both take a while)
+// Where no area is: no roads
+const NOWHERE = { deserted: true, nodes: [], edges: [], crossings: [], rings: [], isRoadClear: () => false, walkable: () => false, onSidewalk: () => false, kerbDistance: () => Infinity };
+
+// The vehicles, the people and their shaders are there for good; when another area takes over they move to its roads
+// (setNetwork). (`network`: built beforehand if the caller wants to do something in between, both take a while)
 function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNetwork(sidewalks, obstacles)) {
   const group = new THREE.Group();
   group.name = 'TrafficAndPedestrians';
@@ -166,13 +170,25 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // =========================================================================
   // 0. ROAD NETWORK
   // =========================================================================
-  const { nodes, edges, connector, conflicts, curvePoint, linePoint } = network;
-
-  // Everyone crossing a junction, or committed to, is in its `users`; a crossing for people on foot counts the vehicles
-  // on it or about to be. An edge's lanes list the vehicles in them, sorted by position.
-  for (const n of nodes) n.users = [];
-  for (const c of network.crossings) c.vehicles = 0;
-  for (const e of edges) e.occ = e.lanes.map(() => []);
+  let edges, connector, conflicts, curvePoint, linePoint; // of the network of the present area
+  let rounds = []; // its roundabouts, see ringRoom()
+  function useNetwork(next) {
+    network = next;
+    ({ edges, connector, conflicts, curvePoint, linePoint } = network);
+    // Everyone crossing a junction, or committed to, is in its `users`; a crossing for people on foot counts the vehicles
+    // on it or about to be. An edge's lanes list the vehicles in them, sorted by position.
+    for (const n of network.nodes) n.users = [];
+    for (const c of network.crossings) c.vehicles = 0;
+    for (const e of edges) {
+      e.occ = e.lanes.map(() => []);
+      e.minX = Math.min(...e.line.x); e.maxX = Math.max(...e.line.x);
+      e.minZ = Math.min(...e.line.z); e.maxZ = Math.max(...e.line.z);
+    }
+    rounds = network.rings.map((len, r) => ({
+      len, edges: edges.filter((e) => e.ring === r), arms: edges.filter((e) => e.ring < 0 && e.to.ring === r)
+    }));
+  }
+  useNetwork(network);
 
   // =========================================================================
   // 1. 3D LOFTED TAXIS, SEDANS, SUVS & POLICE CARS (200 VEHICLES)
@@ -686,10 +702,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   let nearZ = Infinity;
   const shares = [];
   let wanted = 0; // vehicles the roads around have room for
-  for (const e of edges) {
-    e.minX = Math.min(...e.line.x); e.maxX = Math.max(...e.line.x);
-    e.minZ = Math.min(...e.line.z); e.maxZ = Math.max(...e.line.z);
-  }
   const around = (r) => Math.hypot(Math.max(r.minX - focusX, 0, focusX - r.maxX), Math.max(r.minZ - focusZ, 0, focusZ - r.maxZ)) < NEAR_RADIUS;
   function refreshNear() {
     if (Math.hypot(focusX - nearX, focusZ - nearZ) < 40) return;
@@ -1233,9 +1245,6 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   // Is there room for v in lane j of the roundabout edge f belongs to? Filled up, nobody on it could get out past those
   // waiting to. Whoever has been waiting at another of its arms for long, and longer than v, counts as already on it:
   // else the busiest arm would take every place that comes free
-  const rounds = network.rings.map((len, r) => ({
-    len, edges: edges.filter((e) => e.ring === r), arms: edges.filter((e) => e.ring < 0 && e.to.ring === r)
-  }));
   function ringRoom(f, j, v) {
     const { len, edges: round, arms } = rounds[f.ring];
     let taken = 0;
@@ -2302,12 +2311,28 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
   let lastFocusX = Infinity;
   let lastFocusZ = Infinity;
   let vehicleCursor = 0;
+  let refill = false; // the streets are empty: fill them at once, wherever nobody sees it happen
   const share = { cars: 1, lights: 1 }; // of the vehicles and of their headlights that may be out (quality.js)
 
   function setDetail({ cars: vehiclesOut, people, lights }) {
     share.cars = vehiclesOut;
     share.lights = lights;
     pedestrianSystem.setShare(people);
+  }
+
+  /**
+   * Everybody leaves the streets for those of another area's network, null for none. (The bindings of city-config.js have to
+   * be turned to that area by then.)
+   */
+  function setNetwork(next) {
+    for (const v of vehicles) Object.assign(v, { edge: null, conn: null, way: null, move: null, commit: null, then: null, trail: null, claimed: false });
+    for (const o of pool) o.v = null;
+    for (const list of [filled, usedNodes, usedCrossings, nearEdges, nearCrossings, shares, movers]) list.length = 0;
+    poolUsed = 0;
+    nearX = nearZ = Infinity;
+    useNetwork(next || { ...NOWHERE });
+    pedestrianSystem.setNetwork(network);
+    refill = true;
   }
 
   function update(dt, elapsed, focusPos = null, playerEntity = null, activeMode = 'car', camera = null) {
@@ -2349,7 +2374,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     // 1. Cars & buses
     // Limit attempted placements, not just successes, and rotate through the pool so an awkward location
     // cannot monopolize a frame. Previous-frame lane lists protect spawn spacing; rebuild before driving.
-    let budget = jump ? vehicles.length : 4;
+    let budget = jump || refill ? vehicles.length : 4;
     const most = Math.round(vehicles.length * share.cars);
     let placed = 0;
     for (const v of vehicles) if (v.edge && Math.hypot(v.x - focusX, v.z - focusZ) <= VEHICLE_RADIUS) placed++;
@@ -2370,6 +2395,8 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
       }
       if (spawnVehicle(v, jump ? 0 : 100, NEAR_RADIUS, !jump)) placed++;
     }
+    const filling = refill;
+    refill = false;
     buildOccupancy();
     for (const m of bodyMeshes) m.count = 0;
     dirtyWheelStyles = false;
@@ -2449,7 +2476,7 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
 
     // 2. Pedestrians (and the people knocked down)
     gatherMovers(dt, playerEntity, activeMode);
-    pedestrianSystem.update(dt, elapsed, focusX, focusZ, jump, hasView, activeMode);
+    pedestrianSystem.update(dt, elapsed, focusX, focusZ, jump, hasView, activeMode, filling);
     feelFallen(playerEntity);
 
     // 3. Collision sparks, including the player's own impacts against buildings
@@ -2465,13 +2492,14 @@ function createTrafficSystem(scene, sidewalks, obstacles, network = buildRoadNet
     group,
     update,
     setDetail,
+    setNetwork,
     setCollisionListener,
     cars,
     buses,
     peds: pedestrianSystem.peds,
     fallen: pedestrianSystem.fallen,
     setWorld: pedestrianSystem.setWorld,
-    network
+    get network() { return network; }
   };
 }
 

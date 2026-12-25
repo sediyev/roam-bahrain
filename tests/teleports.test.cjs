@@ -5,10 +5,20 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const read = (path) => readFileSync(join(__dirname, '..', path), 'utf8');
-let TELEPORT_LOCATIONS, LANDMARKS, inZone, blockAt, onGround, GEO;
+let TELEPORT_LOCATIONS, LANDMARKS, zoneAt, blockAt, onGround, clampToGround, GEO;
+const arrivals = {}; // where each of them leads to: only the area itself knows (js/city-config.js)
+/** Loads an area, and what city-config.js says of it */
+async function goTo(area) {
+  const data = await import('../js/bahrain-geodata.js');
+  await data.loadArea(area);
+  ({ TELEPORT_LOCATIONS, LANDMARKS, zoneAt, blockAt, onGround, clampToGround } = await import('../js/city-config.js'));
+  ({ GEO } = data);
+}
 test.before(async () => {
-  ({ TELEPORT_LOCATIONS, LANDMARKS, inZone, blockAt, onGround } = await import('../js/city-config.js'));
-  ({ GEO } = await import('../js/bahrain-geodata.js'));
+  for (const area of ['marassi', 'manama']) {
+    await goTo(area);
+    for (const [name, place] of Object.entries(TELEPORT_LOCATIONS)) if (place.area === area) arrivals[name] = place.arrive();
+  }
 });
 
 // The mapped carriageway nearest to a point: { dist, width, name, dir, dx, dz } with (dx, dz) along the line
@@ -27,12 +37,15 @@ function carriagewayAt(x, z) {
   return best;
 }
 
-test('every teleport button has a destination on a real roadway, heading along its traffic', () => {
+test('every teleport button has a destination on a real roadway, heading along its traffic', async () => {
   const buttons = [...read('index.html').matchAll(/data-teleport="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(Object.keys(TELEPORT_LOCATIONS).sort(), buttons.sort());
-  for (const [name, { x, z, heading }] of Object.entries(TELEPORT_LOCATIONS)) {
+  assert.deepEqual(Object.keys(arrivals).sort(), buttons);
+  let area = null;
+  for (const [name, { x, z, heading }] of Object.entries(arrivals)) {
+    if (area !== TELEPORT_LOCATIONS[name].area) await goTo(area = TELEPORT_LOCATIONS[name].area);
     assert.ok(Number.isFinite(heading), `${name} has a heading`);
-    assert.ok(inZone(x, z), `${name} is inside a full-detail zone`);
+    assert.equal(zoneAt(x, z).id, area, `${name} is inside its area`);
     assert.ok(onGround(x, z), `${name} stays out of the water`);
     assert.equal(blockAt(x, z), null, `${name} lands off the kerb islands`);
     const road = carriagewayAt(x, z);
@@ -45,7 +58,7 @@ test('every teleport button has a destination on a real roadway, heading along i
 test('arrivals at the landmarks are close by, with the gate and the twin towers in view', () => {
   const sights = { bab: 'bab', bwtc: 'bwtc', harbour: 'bfh_east', bahrainbay: 'fourseasons', avenues: 'avenues', museum: 'museum', souq: 'goldcity', galleria: 'galleria' };
   for (const [name, id] of Object.entries(sights)) {
-    const { x, z, heading } = TELEPORT_LOCATIONS[name];
+    const { x, z, heading } = arrivals[name];
     const sight = LANDMARKS.find((l) => l.id === id);
     const distance = Math.hypot(sight.x - x, sight.z - z);
     assert.ok(distance > 15 && distance < (name === 'galleria' ? 380 : 320), `${name} arrives ${Math.round(distance)} m from it`); // (a mall 420 m long)
@@ -56,23 +69,26 @@ test('arrivals at the landmarks are close by, with the gate and the twin towers 
 });
 
 test('the arrival at Marassi Beach is on the coast road, the beach ahead', () => {
-  const { x, z, heading } = TELEPORT_LOCATIONS.marassibeach, { ring } = LANDMARKS.find((l) => l.id === 'marassibeach');
+  const { x, z, heading } = arrivals.marassibeach, { ring } = LANDMARKS.find((l) => l.id === 'marassibeach');
   const ahead = ring.map((p) => ({ d: Math.hypot(p.x - x, p.z - z), cos: ((p.x - x) * Math.sin(heading) + (p.z - z) * Math.cos(heading)) / Math.hypot(p.x - x, p.z - z) }));
   assert.ok(ahead.every((p) => p.cos > 0.75), 'all of it is in front');
   assert.ok(Math.min(...ahead.map((p) => p.d)) < 200);
 });
 
-test('preset and map teleports share arrival resets and mark the resolved landing point', () => {
+test('preset and map teleports share arrival resets and mark the resolved landing point', async () => {
   const main = read('js/main.js');
   const start = main.indexOf('  function headingAlongStreet(');
   const end = main.indexOf('  const openMapBtn', start);
   const handlers = new Map();
   const calls = [];
+  let arrive = null; // what is to happen behind the curtain, once the other area is there
   const landed = { x: -305.7, z: 5210 };
   let map;
   const environment = {
-    TELEPORT_LOCATIONS,
+    TELEPORT_LOCATIONS, zoneAt, clampToGround,
+    travel: { here: { id: 'manama' }, go: (area, place) => { calls.push(['curtain', area]); arrive = place; } },
     controllerManager: {
+      activeMode: 'car',
       teleportActiveTo: (...args) => { calls.push(['teleport', ...args]); return landed; }
     },
     touchControls: { reset: () => calls.push(['touch']) },
@@ -81,7 +97,7 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     selectCamera: (...args) => calls.push(['selectCamera', ...args]),
     getLocationLabel: (x, z) => `${x}, ${z}`,
     nearestRoads: () => [{ dx: 0.6, dz: 0.8 }],
-    cityBlocks: { allBlocks: [] },
+    world: { allBlocks: [] },
     BahrainMapSystem: class {
       constructor(options) { this.onTeleport = options.onTeleport; map = this; }
     },
@@ -92,9 +108,17 @@ test('preset and map teleports share arrival resets and mark the resolved landin
     closePopovers: () => {}
   };
   vm.runInNewContext(main.slice(start, end), environment);
-  for (const [name, point] of Object.entries(TELEPORT_LOCATIONS)) {
+  for (const [name, { area }] of Object.entries(TELEPORT_LOCATIONS)) {
     calls.length = 0;
     handlers.get(name)();
+    const point = arrivals[name];
+    if (area !== 'manama') {
+      assert.deepEqual(calls, [['curtain', area]], 'nobody arrives before the area is there');
+      calls.length = 0;
+      await goTo(area);
+      arrive();
+      await goTo('manama');
+    }
     assert.deepEqual(calls, [
       ['teleport', point.x, point.z, point.heading], ['touch'], ['gamepad'], ['camera'], ['selectCamera', 'chase', true]
     ]);
@@ -108,4 +132,15 @@ test('preset and map teleports share arrival resets and mark the resolved landin
   assert.equal(map.waypoint.x, landed.x, 'map marker follows the safe position returned by the controller');
   assert.equal(map.waypoint.z, landed.z);
   assert.equal(map.waypoint.name, `${landed.x}, ${landed.z}`);
+
+  // To a place in another area: which area shows on the map, the ground there only once it is loaded
+  calls.length = 0;
+  const shore = LANDMARKS.find((l) => l.id === 'marassibeach');
+  map.onTeleport(shore.x + 400, shore.z);
+  assert.deepEqual(calls, [['curtain', 'marassi']]);
+  await goTo('marassi');
+  assert.equal(onGround(shore.x + 400, shore.z), false);
+  arrive();
+  const [, x, z] = calls[1];
+  assert.ok(onGround(x, z) && Math.hypot(x - shore.x, z - shore.z) < 400, 'not in the sea');
 });

@@ -235,11 +235,14 @@ function marassiMaterial() {
   return mat;
 }
 
+let _sand = null;
+
 /**
  * The beach where it runs into the sea: pale sand like that of the flat ground behind it, darker where the waves wet it,
  * with a line of foam that comes and goes.
  */
 function sandMaterial() {
+  if (_sand) return _sand;
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.0 });
   const p = positionWorld;
   const surface = Fn(() => {
@@ -261,7 +264,7 @@ function sandMaterial() {
   })().toVar();
   mat.colorNode = surface.xyz;
   mat.roughnessNode = surface.w;
-  return mat;
+  return (_sand = mat);
 }
 
 // The mall's name in plain letters, one line each in Arabic and English
@@ -269,8 +272,11 @@ const SIGN = { width: 1024, height: 256, ratio: 8 }; // ratio: of one line
 const ARABIC_FACE = '"Noto Kufi Arabic", "Geeza Pro", "Segoe UI", Tahoma, "Noto Sans Arabic", "DejaVu Sans", Arial, sans-serif';
 const LATIN_FACE = '"Avenir Next", "Segoe UI", "Helvetica Neue", Arial, "Liberation Sans", sans-serif';
 
+let _sign = null;
+
 /** The letters over the entrances: dark bronze by day, lit from inside at night. uv.y 0.5 .. 1: Arabic, 0 .. 0.5: English */
 function signMaterial() {
+  if (_sign) return _sign;
   const canvas = document.createElement('canvas');
   canvas.width = SIGN.width;
   canvas.height = SIGN.height;
@@ -297,7 +303,7 @@ function signMaterial() {
   mat.colorNode = color(0x4a3b2a);
   mat.opacityNode = smoothstep(0.2, 0.65, ink);
   mat.emissiveNode = color(0xffe9c8).mul(shopNightFactor()).mul(1.7);
-  return mat;
+  return (_sign = mat);
 }
 
 export { SURFACE, FRET_PANEL, SIGN, marassiMaterial, sandMaterial, signMaterial };

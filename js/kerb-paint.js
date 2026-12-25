@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { BLOCKS, ROADS, SIDEWALK_HEIGHT, blockAt } from './city-config.js';
 import { roadNear } from './street-placements.js';
 import { polygonArea } from './polygon.js';
+import { finish, inSlices } from './slices.js';
 
 // Painted kerbs: stones of black and white in turn along the main roads, of black and yellow round the roundabouts and
 // signalled junctions, where nobody may stop. Drawn as strips of road paint (road-paint.js) a few millimetres in front of
@@ -18,7 +19,9 @@ const LIFT = 0.006; // m off the stone: enough not to flicker, too little to see
 const PIECE = 10; // m of kerb looked at at a time
 
 /** Paints the kerbs beside the roads of `network` with a `builder` of strips; `blackGaps`: its flag for two-coloured ones */
-function paintKerbs({ quad }, { nodes }, blackGaps) {
+const paintKerbs = (builder, network, blackGaps) => finish(layKerbPaint(builder, network, blackGaps));
+/** The same in slices (js/slices.js) */
+function* layKerbPaint({ quad }, { nodes }, blackGaps) {
   // Most kerbs are nowhere near anything painted: cells of 32 m that hold some, with the junctions around them
   const near = new Map(), cell = (x, z) => Math.floor(x / 32) * 4096 + Math.floor(z / 32);
   const mark = (x, z, reach, junction = null) => {
@@ -50,8 +53,8 @@ function paintKerbs({ quad }, { nodes }, blackGaps) {
     return beside.road.rank <= PAINTED ? WHITE : null;
   };
 
-  for (const { poly, kind } of BLOCKS) {
-    if (kind === 'pier') continue;
+  yield* inSlices(BLOCKS, 20, ({ poly, kind }) => {
+    if (kind === 'pier') return;
     const turn = Math.sign(polygonArea(poly)) || 1;
     let s = 0; // m round the block: the stones run on past the corners
     poly.forEach((a, i) => {
@@ -84,7 +87,7 @@ function paintKerbs({ quad }, { nodes }, blackGaps) {
         strip(-TOP / 2, SIDEWALK_HEIGHT + LIFT, [(-dz * TOP) / 2, 0, (dx * TOP) / 2], [0, 1, 0]);
       }
     });
-  }
+  });
 }
 
-export { paintKerbs };
+export { paintKerbs, layKerbPaint };

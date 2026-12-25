@@ -129,6 +129,12 @@ class Governor {
     this.clear();
   }
 
+  // Frames under way are slow for a reason that will pass, like the area next door being built (js/travel.js)
+  wait() {
+    this.settle = Math.max(this.settle, SETTLE);
+    this.clear();
+  }
+
   clear() {
     this.intervals = [];
     this.cpu = [];

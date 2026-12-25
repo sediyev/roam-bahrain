@@ -1,19 +1,20 @@
 import * as THREE from 'three/webgpu';
 import { createRenderPath } from './post-processing.js';
 import { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';
-import { getLocationLabel, inZone, isTypingInField, nearestRoads, roadsideArrival, ROADS, TELEPORT_LOCATIONS } from './city-config.js';
-import { buildCityGrid } from './city-grid.js';
+import { SAVED, savedPlaces } from './bahrain-geodata.js';
+import { AREA, clampToGround, getLocationLabel, isTypingInField, nearestRoads, roadsideArrival, zoneAt, ROADS, TELEPORT_LOCATIONS } from './city-config.js';
+import { buildSea } from './city-grid.js';
 import { buildCountry } from './country.js';
-import { buildCityBlocks } from './buildings.js';
-import { buildLandmarks } from './landmarks.js';
-import { buildMarassi } from './marassi.js';
-import { thrift, thriftFor, leaveOutSmallThings } from './thrift.js';
-import { buildStreetDetails } from './street-details.js';
-import { buildRoadNetwork } from './road-network.js';
+import { createStoreLights } from './storefront-details.js';
+import { createStreetLights } from './street-details.js';
+import { loadLandmarkModules } from './landmark-modules.js';
+import { STAGES, layWorld, showWorld } from './world.js';
+import { Travel } from './travel.js';
+import { Curtain } from './curtain.js';
+import { areaAt } from './ground.js';
+import { thrift, thriftFor } from './thrift.js';
 import { createTrafficSystem } from './traffic.js';
-import { buildTrafficSignals } from './traffic-signals.js';
-import { buildStreetSigns } from './street-signs.js';
-import { buildRoadPaint } from './road-paint.js';
+import { signalClock } from './traffic-signals.js';
 import { ThirdPersonControllerManager } from './controllers.js';
 import { TouchControls } from './touch-controls.js';
 import { PhoneUI } from './phone-ui.js';
@@ -39,8 +40,8 @@ async function initApp() {
   // animates). The fill glides through a stage as a compositor transition, so it keeps moving while the
   // stage's synchronous work blocks the main thread, at the pace the earlier stages ran at on this machine.
   const STAGE_MS = {
-    data: 1800, renderer: 50, lighting: 60, cityGrid: 1500, country: 600, blocks: 800, streetDetails: 1750,
-    network: 1700, traffic: 800, signals: 300, roadPaint: 170, controllers: 50, culling: 730, ui: 50, postFX: 60,
+    data: 1800, renderer: 50, lighting: 60, country: 600, cityGrid: 1100, blocks: 1100, streetDetails: 1100,
+    network: 1600, signals: 300, roadPaint: 200, culling: 500, traffic: 500, controllers: 50, ui: 50, postFX: 60,
     compile: 3900, warmup: 1950, gpu: 300
   };
   const stageNames = Object.keys(STAGE_MS);
@@ -81,6 +82,8 @@ async function initApp() {
     });
   }
 
+  // (js/bahrain-geodata.js has loaded the area where the player was last time)
+  const modelsComing = loadLandmarkModules(AREA.id);
   await showLoadingStage('Initializing graphics...', 'renderer');
 
   // 0. What this device can do. WebGPU only: on the WebGL2 fallback the city runs at a fraction of the frame rate and its
@@ -215,75 +218,60 @@ async function initApp() {
   const lightingSystem = new LightingSystem(scene, renderer);
   markInit('lighting');
 
-  // 3. Build the ground, the country around it, buildings, street details, traffic and its signals
-  await showLoadingStage('Building streets, parks and waterfronts...', 'cityGrid');
-  const cityGrid = buildCityGrid(scene);
-  markInit('cityGrid');
+  // 3. Build what is there for good, the country and the lights that all areas share, and then the area the player starts in
+  //    (js/world.js), with the traffic on its streets
   await showLoadingStage('Building the rest of Bahrain...', 'country');
-  buildCountry(scene);
-  markInit('country');
-  await showLoadingStage('Generating building footprints and facades...', 'blocks');
-  const cityBlocks = buildCityBlocks(scene, []);
-  const landmarks = buildLandmarks(scene);
-  const marassi = buildMarassi(scene);
-  markInit('blocks');
-  const allColliders = [...cityBlocks.colliders, ...landmarks.colliders, ...marassi.colliders, ...cityGrid.colliders];
-
-  await showLoadingStage('Placing trees, streetlights and street furniture...', 'streetDetails');
-  const streetDetails = buildStreetDetails(scene, allColliders);
-  markInit('streetDetails');
-  await showLoadingStage('Laying lanes and crossings...', 'network');
-  // What overhangs the street high enough for a bus to pass doesn't obstruct it
-  const obstacles = [
-    ...cityGrid.footprints,
-    ...streetDetails.footprints,
-    ...allColliders.filter((c) => (c.minY ?? 0) < 3.5)
-  ];
-  const network = buildRoadNetwork(cityGrid.sidewalks, obstacles);
-  markInit('network');
+  const sea = buildSea(scene), country = buildCountry(scene).group;
+  const kit = {
+    scene, streetLights: createStreetLights(scene), storeLights: createStoreLights(scene),
+    shadow: thrift.shadows ? lightingSystem.sunLight.shadow : null, smallThings: thrift.smallThings
+  };
+  if (!thrift.shadows) lightingSystem.sunLight.castShadow = false;
+  let world = null, stage = 'country';
+  for (const steps = layWorld(kit, AREA.id, null, await modelsComing); !world;) {
+    const { done, value } = steps.next();
+    if (done) world = value;
+    else if (STAGES[value] && value !== 'data') {
+      markInit(stage);
+      await showLoadingStage(STAGES[(stage = value)].says, value);
+    }
+  }
+  showWorld(kit, world);
+  sea.userData.area = world.id;
+  markInit(stage);
   await showLoadingStage('Creating traffic and pedestrian routes...', 'traffic');
-  const trafficSystem = createTrafficSystem(scene, cityGrid.sidewalks, obstacles, network);
+  const trafficSystem = createTrafficSystem(scene, null, null, world.network);
   markInit('traffic');
-  // The signals stand where the road network ended up with signalized junctions; the player bumps into their poles too
-  await showLoadingStage('Installing traffic signals...', 'signals');
-  const trafficSignals = buildTrafficSignals(scene, trafficSystem.network);
-  allColliders.push(...trafficSignals.colliders);
-  const streetSigns = buildStreetSigns(scene, trafficSystem.network, { poles: trafficSignals.colliders, trees: [...streetDetails.treeField.sites] });
-  allColliders.push(...streetSigns.colliders);
-  markInit('signals');
-  await showLoadingStage('Adding road markings...', 'roadPaint');
-  buildRoadPaint(scene, trafficSystem.network, cityGrid.roadPaint);
-  markInit('roadPaint');
 
   // 4. Initialize Third-Person Controllers (Person, Car, Cyclist, Helicopter) & Multi-Camera System
   await showLoadingStage('Preparing player, vehicles and controls...', 'controllers');
-  const controllerManager = new ThirdPersonControllerManager(scene, allColliders);
+  const controllerManager = new ThirdPersonControllerManager(scene, world.colliders);
   // People knocked down land on the same ground as the player and bounce off the same buildings & street furniture
   trafficSystem.setWorld({
     ground: (x, z) => controllerManager.getGroundHeight(x, z, 'person'),
     colliders: (x, z, r) => controllerManager.nearColliders(x, z, r),
     contact: (c, x, y, z, r, out) => controllerManager.sphereContact(c, x, y, z, r, out)
   });
-  // Reuse teleport placement so saved players return at rest, close to their last positions.
-  try {
-    const saved = JSON.parse(localStorage.getItem('bahrain-player-state'));
-    if (saved?.version === 1) {
-      for (const mode of Object.keys(controllerManager.entities)) {
-        const p = saved.entities?.[mode];
-        if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
-        controllerManager.setMode(mode);
-        controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
-      }
-      controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'car');
+  // Reuse teleport placement so saved players return at rest, close to their last positions. Those in an area that isn't
+  // loaded wait there as they were.
+  const saved = savedPlaces();
+  if (saved) {
+    for (const mode of Object.keys(controllerManager.entities)) {
+      const p = saved.entities[mode];
+      if (!p || ![p.x, p.y, p.z, p.heading].every(Number.isFinite)) continue;
+      controllerManager.setMode(mode);
+      if (mode === 'helicopter' || mode === saved.activeMode || areaAt(p.x, p.z)) controllerManager.teleportActiveTo(p.x, p.z, p.heading, p.y);
+      else controllerManager.leaveAt(mode, p);
     }
-  } catch { /* Missing or unavailable storage does not prevent playing. */ }
+    controllerManager.setMode(Object.hasOwn(controllerManager.entities, saved.activeMode) ? saved.activeMode : 'car');
+  }
 
   function savePlayerState() {
     try {
       const entities = Object.fromEntries(Object.entries(controllerManager.entities).map(([mode, entity]) => [mode, {
         x: entity.position.x, y: entity.position.y, z: entity.position.z, heading: entity.heading
       }]));
-      localStorage.setItem('bahrain-player-state', JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
+      localStorage.setItem(SAVED, JSON.stringify({ version: 1, activeMode: controllerManager.activeMode, entities }));
     } catch { /* Storage may be disabled or full. */ }
   }
 
@@ -294,7 +282,7 @@ async function initApp() {
   touchControls.onHorn = () => audioSystem.honk(controllerManager.getActiveEntity());
   const soundButton = document.getElementById('btn-sound');
   const soundRow = document.getElementById('menu-sound'); // the phones' menu
-  const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, trafficSignals }, {
+  const audioSystem = new CityAudioSystem({ controllerManager, trafficSystem, trafficSignals: world.signals }, {
     onStateChange: updateSoundButton
   });
   function updateSoundButton() {
@@ -320,17 +308,12 @@ async function initApp() {
   document.addEventListener('visibilitychange', () => { if (document.hidden) savePlayerState(); });
   markInit('controllers');
 
-  // City-wide static geometry: chunk & distance-cull the small props, shadow stand-ins for the big casters
-  // (scene-culling.js)
-  await showLoadingStage('Preparing scene visibility and shadows...', 'culling');
-  const cullingRoots = ['CityGrid', 'CityBlocks', 'Landmarks', 'Marassi', 'StreetDetails', 'TrafficSignals', 'StreetSigns', 'Country', 'RoadMarkings']
-    .map((name) => scene.getObjectByName(name))
-    .filter(Boolean);
-  if (!thrift.smallThings) leaveOutSmallThings(scene);
-  if (!thrift.shadows) lightingSystem.sunLight.castShadow = false;
-  setupSceneCulling(scene, cullingRoots, thrift.shadows ? lightingSystem.sunLight.shadow : null);
+  // The country's static geometry: chunk & distance-cull it, shadow stand-ins for the big casters (scene-culling.js). (The
+  // area has done that for itself.)
+  setupSceneCulling(scene, [country], kit.shadow);
   // On phones the city's vertices are kept once, by the GPU, instead of twice
-  const flushUploads = touchDevice ? releaseUploads(renderer, [...cullingRoots, scene.getObjectByName('ShadowProxies')].filter(Boolean)) : () => {};
+  const uploads = touchDevice ? releaseUploads(renderer) : { add() {}, flush() {} };
+  uploads.add([world.root, country]);
 
   // Initialize static world matrices once, including the chunks and shadow proxies created above.
   // Crowd, tree and building-detail animation changes instance/pose buffers, not Object3D transforms.
@@ -343,7 +326,6 @@ async function initApp() {
   ];
   scene.updateMatrixWorld(true);
   scene.matrixWorldAutoUpdate = false;
-  markInit('culling');
 
   // 5. The way from the scene to the canvas (post-processing.js): ambient occlusion, FSR 1 upscaling, bloom and filmic
   //    toning, at the level and the resolution quality.js finds for this device
@@ -384,8 +366,7 @@ async function initApp() {
       const { ao, shadow, reach, roofs, trees, props, land, lights, cars, people } = quality.level;
       renderPath.setOcclusion(ao);
       lightingSystem.setShadows(shadow, reach);
-      cityBlocks.setDetail({ reach: roofs, lights });
-      streetDetails.setDetail({ trees, lights });
+      travel.setDetail({ roofs, trees, lights });
       trafficSystem.setDetail({ cars, people, lights });
       setCullingReach({ props, land });
     }
@@ -514,12 +495,18 @@ async function initApp() {
     const ent = controllerManager.getActiveEntity();
     if (elMode) elMode.textContent = ent.label;
     renderControlHints(mode);
-    // Everything waits where it was last left, but not in the other zone, kilometres away: from there it comes along
-    if (inZone(x, z) && Math.hypot(ent.position.x - x, ent.position.z - z) > 3000) {
+    // Everything waits where it was last left, but not in another area: from there it comes along. From somewhere over the
+    // country one goes back to where it waits
+    const here = zoneAt(x, z), there = zoneAt(ent.position.x, ent.position.z);
+    const comeAlong = () => {
       const at = mode === 'car' || mode === 'cyclist' ? roadsideArrival(x, z, { minWidth: 5 }) : { x, z, heading: ent.heading };
       controllerManager.teleportActiveTo(at.x, at.z, at.heading, 0.5); // (the helicopter on its skids)
       cameraSystem.resetForTeleport();
-    }
+    };
+    const wanted = here && (here !== there || Math.hypot(ent.position.x - x, ent.position.z - z) > 3000) ? comeAlong : null;
+    const area = here || there;
+    if (area && mode !== 'helicopter' && area !== travel.here.area) travel.go(area.id, wanted || (() => cameraSystem.resetForTeleport()));
+    else wanted?.();
 
     // If currently on a static scenic camera, switch to 3rd-Person Chase so user sees their selected character/vehicle
     const currentCam = cameraSystem.getActivePreset();
@@ -630,7 +617,7 @@ async function initApp() {
   });
 
   // Where you are: the place's name over its street corner, drawn as a pair of street-name signs
-  const roadNames = new Set(ROADS.map((r) => r.name));
+  let roadNames = new Set(ROADS.map((r) => r.name)); // (of the area that is loaded)
   let locationText = '';
   function renderLocation(label) {
     if (!elLocation || label === locationText) return;
@@ -680,7 +667,18 @@ async function initApp() {
     return nearest ? Math.atan2(nearest.dx, nearest.dz) : Math.PI;
   }
 
-  function teleportTo(x, z, heading = headingAlongStreet(x, z)) {
+  // To another area the curtain falls first (js/travel.js)
+  function teleportTo(x, z, heading) {
+    const zone = zoneAt(x, z);
+    if (!zone || zone.id === travel.here.id) return arriveAt(x, z, heading);
+    travel.go(zone.id, () => {
+      const at = controllerManager.activeMode === 'helicopter' ? { x, z } : clampToGround(x, z, 3);
+      arriveAt(at.x, at.z, heading);
+    });
+    return { x, z };
+  }
+
+  function arriveAt(x, z, heading = headingAlongStreet(x, z)) {
     const destination = controllerManager.teleportActiveTo(x, z, heading);
     touchControls.reset();
     gamepadControls.reset();
@@ -697,7 +695,7 @@ async function initApp() {
   const mapSystem = new BahrainMapSystem({
     controllerManager,
     cameraSystem,
-    allBlocks: cityBlocks.allBlocks,
+    allBlocks: world.allBlocks,
     onToggle: (open) => {
       controllerManager.resetInput();
       touchControls.setEnabled(!open);
@@ -713,7 +711,12 @@ async function initApp() {
       const key = btn.getAttribute('data-teleport');
       const loc = TELEPORT_LOCATIONS[key];
       if (loc) {
-        teleportTo(loc.x, loc.z, loc.heading);
+        const arrive = () => {
+          const { x, z, heading } = loc.arrive();
+          arriveAt(x, z, heading);
+        };
+        if (loc.area === travel.here.id) arrive();
+        else travel.go(loc.area, arrive);
       }
       closePopovers();
     });
@@ -774,6 +777,49 @@ async function initApp() {
     if (mapSystem.isFullMapOpen) {
       mapSystem.resizeFullCanvas();
       mapSystem.renderFullMap();
+    }
+  });
+
+  // From one area to another (js/travel.js): what has to hear about it
+  const travel = new Travel({
+    kit, renderer, world, prepare, alone: touchDevice, curtain: new Curtain(),
+    settled: () => Promise.race([nextFrames(3).then(gpuIdle), new Promise((resolve) => setTimeout(resolve, 6000))]),
+    on: {
+      leave() {
+        world = null;
+        trafficSystem.setNetwork(null);
+        controllerManager.setColliders([]);
+        audioSystem.areaChanged([]);
+        mapSystem.areaChanged([]);
+      },
+      arrive(next, jumped) {
+        world = next;
+        sea.userData.area = next.id;
+        roadNames = new Set(ROADS.map((r) => r.name));
+        trafficSystem.setNetwork(next.network);
+        audioSystem.areaChanged(next.signals.colliders);
+        mapSystem.areaChanged(next.allBlocks);
+        if (jumped) cameraSystem.resetForTeleport();
+      },
+      colliders(worlds) { controllerManager.setColliders(worlds.flatMap((w) => w.colliders)); },
+      settle() { controllerManager.settle(); },
+      curtain(open) {
+        resumed = true; // no time has passed behind it
+        quality.governor.pause();
+        controllerManager.resetInput();
+        if (open) return visit.phase && visit.playing();
+        savePlayerState();
+        if (touchDevice) visit.building();
+        closePopovers();
+        if (mapSystem.isFullMapOpen) mapSystem.toggleFullMap(false);
+      },
+      failed(area, stay, error) {
+        if (!stay) return stopWith('Something broke', 'The way to another part of Bahrain ended in an error. Your place is saved.', { cause: String(error?.message || error) });
+        showNote(`${area.name} could not be loaded. Is there a connection?`);
+        const ent = controllerManager.getActiveEntity(), { minX, maxX, minZ, maxZ } = travel.here.area, inset = 15;
+        if (areaAt(ent.position.x, ent.position.z) || controllerManager.activeMode === 'helicopter') return;
+        arriveAt(Math.min(maxX - inset, Math.max(minX + inset, ent.position.x)), Math.min(maxZ - inset, Math.max(minZ + inset, ent.position.z)), ent.heading);
+      }
     }
   });
 
@@ -865,6 +911,50 @@ async function initApp() {
     for (const o of culled) o.frustumCulled = true;
   }
 
+  /**
+   * Gets the graphics card ready for what is below `root` before it is to be seen: its vertices and, where they are new,
+   * its shaders. The renderer does that a few milliseconds a frame. Phones only get one mesh for each shader; the vertices
+   * of the others follow when they come into view, as after the start: all at once they take twice the memory.
+   */
+  async function prepare(root) {
+    const { camera } = cameraSystem, meshes = [], known = new Set(), portion = touchDevice ? 20 : 400;
+    uploads.add([root]);
+    root.traverseVisible((o) => {
+      if (!o.isMesh || !o.layers.test(camera.layers)) return;
+      if (touchDevice) {
+        const pipeline = o.isInstancedMesh ? o.userData.sharesPipelineWith || o : o.material;
+        if (known.has(pipeline)) return;
+        known.add(pipeline);
+      }
+      meshes.push(o);
+    });
+    for (let i = 0; i < meshes.length; i += portion) {
+      const batch = new THREE.Group(), before = [renderer.getRenderTarget(), renderer.getMRT(), renderer.depth];
+      batch.children = meshes.slice(i, i + portion); // (they stay where they are)
+      batch.matrixWorldAutoUpdate = false;
+      const culled = batch.children.filter((o) => o.frustumCulled);
+      for (const o of culled) o.frustumCulled = false;
+      renderer.setRenderTarget(scenePass.renderTarget);
+      renderer.setMRT(sceneMRT);
+      renderer.depth = true; // (see precompileShaders)
+      const ready = renderer.compileAsync(batch, camera, scene); // it notes the state at once and works afterwards
+      renderer.setRenderTarget(before[0]);
+      renderer.setMRT(before[1]);
+      renderer.depth = before[2];
+      for (const o of culled) o.frustumCulled = true;
+      await ready;
+      uploads.flush();
+      if (touchDevice) await gpuIdle();
+    }
+  }
+
+  // Resolves once `n` more frames are drawn
+  const waiting = [];
+  const nextFrames = (n) => new Promise((resolve) => waiting.push({ n, resolve }));
+  function frameDrawn() {
+    for (let i = waiting.length - 1; i >= 0; i--) if (--waiting[i].n <= 0) waiting.splice(i, 1)[0].resolve();
+  }
+
   let warmedUp = false; // see the first frame below
   await precompileShaders();
   markInit('compile');
@@ -891,7 +981,7 @@ async function initApp() {
     touchControls.showBrake(controllerManager.getActiveEntity().speed);
     controllerManager.update(dt, elapsed, cameraSystem.initialized ? cameraSystem.currentPos : null);
     cameraSystem.update(dt, elapsed);
-    trafficSignals.clock.value = elapsed;
+    signalClock.value = elapsed;
     trafficSystem.update(
       dt,
       elapsed,
@@ -904,11 +994,7 @@ async function initApp() {
       savePlayerState();
       nextPlayerSave = now + 5000;
     }
-    cityBlocks.update(cameraSystem.currentPos.x, cameraSystem.currentPos.z);
-    if (cityBlocks.updateLights) cityBlocks.updateLights(cameraSystem.camera);
-    landmarks.update(elapsed, cameraSystem.camera);
-    marassi.update(elapsed, cameraSystem.camera);
-    if (streetDetails.update) streetDetails.update(cameraSystem.camera);
+    travel.update(elapsed, cameraSystem.currentPos, cameraSystem.camera);
     lightingSystem.update(cameraSystem.currentPos);
     mapSystem.update();
     audioSystem.update(dt, elapsed, cameraSystem.camera, lightingSystem.activePresetId === 'midnight');
@@ -938,7 +1024,7 @@ async function initApp() {
       markInit('warmup');
     }
     renderPath.render(dt);
-    flushUploads();
+    uploads.flush();
     if (!warmedUp) {
       warmedUp = true;
       markInit('firstFrame');
@@ -1039,7 +1125,7 @@ async function initApp() {
 
   let failures = 0, lastDrawn = 0, lastRemembered = 0;
   renderer.setAnimationLoop((now) => {
-    if (stopped || document.hidden) return;
+    if (stopped || document.hidden || travel.frozen) return;
     try {
       if (!warmedUp) frame(now);
       else if (!playing) {
@@ -1059,6 +1145,10 @@ async function initApp() {
           quality.remember();
         }
         lastDrawn = now;
+        frameDrawn();
+        const { position, speed } = controllerManager.getActiveEntity();
+        travel.step(position, controllerManager.activeMode === 'helicopter', Math.abs(speed));
+        if (travel.busy) quality.governor.wait();
       }
       failures = 0;
     } catch (error) {

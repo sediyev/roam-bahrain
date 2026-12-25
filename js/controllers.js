@@ -1,15 +1,11 @@
 import * as THREE from 'three/webgpu';
 import {
-  SIDEWALK_HEIGHT,
   SPAWN,
-  blockAt,
   clampToGround,
   groundDistance,
-  inZone,
   isTypingInField
 } from './city-config.js';
-import { beachHeight, beachReach } from './marassi-map.js';
-import { countryRoofAt } from './country.js';
+import { areaAt, groundHeight, groundReach, plainRoofAt } from './ground.js';
 import { cityUniforms, createCarPaintMaterial, createContactShadowMaterial } from './tsl-materials.js';
 import {
   BODY_SPECS,
@@ -34,17 +30,22 @@ import { polygonContact, polygonContains } from './building-collision.js';
 // Player models, animation and movement for walking, driving, cycling and flying.
 
 // Where everybody starts: the car in its lane by the Bab Al Bahrain gate, the cyclist on the sidewalk beside it, the
-// pedestrian on the green in front of the gate, facing it, and the helicopter on the open ground towards the harbour
-const START = {
-  person: { x: -14, z: -30, heading: 0.68 },
-  car: SPAWN,
-  cyclist: { x: -7.5, z: -73.5, heading: SPAWN.heading },
-  helicopter: { x: -42, z: -112, heading: -2.8 }
-};
+// pedestrian on the green in front of the gate, facing it, and the helicopter on the open ground towards the harbour.
+// In another area than the gate's: all of them round the place where one arrives there
+function startPlaces() {
+  const places = {
+    person: { x: -14, z: -30, heading: 0.68 },
+    car: SPAWN,
+    cyclist: { x: -7.5, z: -73.5, heading: SPAWN.heading },
+    helicopter: { x: -42, z: -112, heading: -2.8 }
+  };
+  if (Math.hypot(SPAWN.x, SPAWN.z) > 200) for (const mode of Object.keys(places)) places[mode] = SPAWN;
+  return places;
+}
 const groundCollider = { type: 'ground' };
 const roofCollider = { type: 'roof' };
 
-// The helicopter flies over the whole country, the others stay in the full-detail zone they are in
+// The helicopter flies over the whole country, the others stay in the full-detail areas
 const clampToCountry = (pos) => {
   pos.x = Math.max(-29000, Math.min(29000, pos.x));
   pos.z = Math.max(-15000, Math.min(77000, pos.z));
@@ -57,7 +58,7 @@ const SKIDS = 0.25; // the skids' height under the helicopter's origin
 // bicycle's middle, the corners of the car
 const EDGE_MARGIN = { person: 0.6, cyclist: 1.1, car: 0.35 };
 // On a beach, walkers go on down the sand to the water
-const edgeMargin = (mode, x, z) => EDGE_MARGIN[mode] - (mode === 'person' ? beachReach(x, z) : 0);
+const edgeMargin = (mode, x, z) => EDGE_MARGIN[mode] - (mode === 'person' ? groundReach(x, z) : 0);
 const CAR_HALF = { x: 0.86, z: 2.18 };
 const CAR_REACH = Math.hypot(CAR_HALF.x, CAR_HALF.z);
 const CAR_CORNERS = [[1, 1], [-1, 1], [1, -1], [-1, -1]]; // left (+) or right, front (+) or rear
@@ -166,8 +167,7 @@ function buildingContact(c, x, y, z, body, contact) {
 class ThirdPersonControllerManager {
   constructor(scene, colliders = []) {
     this.scene = scene;
-    this.colliders = colliders;
-    this._colliderCells = null; // built on first use, see nearColliders()
+    this.setColliders(colliders);
     this.activeMode = 'car'; // 'person' | 'car' | 'cyclist' | 'helicopter'
 
     this.keys = {
@@ -205,11 +205,18 @@ class ThirdPersonControllerManager {
     this.bindKeyboard();
 
     // By teleport, which keeps them clear of the street furniture around those places
-    for (const [mode, { x, z, heading }] of Object.entries(START)) {
+    for (const [mode, { x, z, heading }] of Object.entries(startPlaces())) {
       this.activeMode = mode;
       this.teleportActiveTo(x, z, heading, 0);
     }
     this.activeMode = 'car';
+  }
+
+  /** What stands in the way: of the area that is loaded, or of both on either side of a border */
+  setColliders(colliders) {
+    this.colliders = colliders;
+    this._colliderCells = null; // built on first use, see nearColliders()
+    if (this._nearList) this._nearList.length = 0;
   }
 
   setCollisionListener(listener) {
@@ -813,20 +820,45 @@ class ThirdPersonControllerManager {
     };
   }
 
-  // The ground in the full-detail zone: raised curb islands and roads
+  // (js/ground.js)
   getGroundHeight(x, z) {
-    return blockAt(x, z) ? SIDEWALK_HEIGHT : beachHeight(x, z) ?? 0;
+    return groundHeight(x, z);
   }
 
-  // The roof over (x, z) in the low-detail country outside the zone; the zone's buildings are colliders
   countryRoof(x, z) {
-    return inZone(x, z) ? 0 : countryRoofAt(x, z);
+    return plainRoofAt(x, z);
+  }
+
+  /**
+   * Puts a mode's entity where it was left, without looking whether there is room: in an area that isn't loaded. The player
+   * who changes to it gets it brought along (main.js).
+   */
+  leaveAt(mode, { x, y, z, heading }) {
+    const ent = this.entities[mode];
+    ent.position.set(x, y, z);
+    ent.heading = heading;
+    ent.speed = 0;
+    ent.lastStand = null;
+    ent.mesh.position.copy(ent.position);
+    ent.mesh.rotation.y = heading;
+  }
+
+  /** After a change of area: the active player goes on as it was, unless something stands there now that did not before */
+  settle() {
+    const ent = this.getActiveEntity(), heli = this.activeMode === 'helicopter', { x, y, z } = ent.position;
+    const radius = heli ? 4.5 : this.activeMode === 'person' ? 0.48 : 0.65, shape = collisionBody(this.activeMode, radius, ent.heading);
+    const free = !this.nearColliders(x, z, Math.max(shape.extX, shape.extZ) + 1).some((c) => buildingContact(c, x, y, z, shape));
+    const margin = heli ? -Infinity : edgeMargin(this.activeMode, x, z) - 0.05;
+    if (free && (heli || groundDistance(x, z) >= margin)) return;
+    const { speed } = ent;
+    this.teleportActiveTo(x, z, ent.heading, y);
+    if (heli && free) ent.speed = speed;
   }
 
   // What the helicopter at height y can set its skids on at (x, z): the highest roof under them, or the ground. Over
   // the sea it keeps to street level.
   landingHeight(x, z, y) {
-    if (!inZone(x, z)) return countryRoofAt(x, z);
+    if (!areaAt(x, z)) return plainRoofAt(x, z);
     let top = this.getGroundHeight(x, z);
     for (const c of this.nearColliders(x, z, 0.1)) {
       if (c.maxY > top && c.maxY <= y - SKIDS + 0.01 && c.polygon && polygonContains(c.polygon, x, z)) top = c.maxY;
@@ -852,7 +884,7 @@ class ThirdPersonControllerManager {
         }
       });
       this._nearList = [];
-      this._nearStamp = 0;
+      this._nearStamp ??= 0; // (goes on counting: colliders remember it when others join them, setColliders())
     }
     const out = this._nearList;
     out.length = 0;
@@ -1156,6 +1188,7 @@ class ThirdPersonControllerManager {
   // waits where there is no room to walk either way
   strollPerson(dt) {
     const p = this.entities.person;
+    if (!areaAt(p.position.x, p.position.z)) return; // left behind in an area that is not loaded
     p.prevX = p.position.x;
     p.prevZ = p.position.z;
     p.jumping = false;

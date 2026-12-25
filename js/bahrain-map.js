@@ -1,6 +1,8 @@
-import { GEO } from './bahrain-geodata.js';
+import { GEO, perArea } from './bahrain-geodata.js';
+import { AREAS, FAR_BOXES } from './areas-geodata.js';
 import { COUNTRY } from './country-geodata.js';
 import {
+  AREA,
   ZONES,
   GROUND,
   BLOCKS,
@@ -18,9 +20,11 @@ import {
   getLocationLabel,
   isTypingInField
 } from './city-config.js';
+import { inSlices } from './slices.js';
 
 // Minimap and full-screen map drawn from the same geography and building footprints as the 3D city: every kerb and
-// house inside the full-detail zones (ZONES), land, main roads and simplified buildings in the rest of the country.
+// house of the area that is loaded (AREA), land, main roads and simplified buildings in the rest of the country and in the
+// other areas (ZONES), whose streets can be searched for all the same.
 // World frame: 1 unit = 1 m, x = east, z = south; both maps have true north up.
 
 const FONT = 'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
@@ -223,23 +227,64 @@ class TiledLayer {
   }
 }
 
-let LAYERS = null;
-function mapLayers() {
-  if (LAYERS) return LAYERS;
-  const L = {};
+// Files a road under its rank and width
+function addRoad(roads, rank, width, pts) {
+  const key = `${rank} ${width}`;
+  if (!roads.has(key)) roads.set(key, { rank, width, layer: new TiledLayer(4000) });
+  roads.get(key).layer.line(pts);
+}
 
-  // Land outside the zones, and the zones' ground (land, road bridges & piers as one)
-  L.country = new Path2D();
+// What is there whatever area is loaded: the country, and of every area what is known from the start
+let COUNTRY_LAYERS = null;
+function countryLayers() {
+  if (COUNTRY_LAYERS) return COUNTRY_LAYERS;
+  const bounds = emptyBounds(), roads = new Map();
+  const outlined = (land) => {
+    const path = new Path2D(), shore = new Path2D();
+    for (const rings of land) {
+      uniteBounds(bounds, boundsOf(rings[0]));
+      rings.forEach((ring, i) => {
+        addRing(path, ring, i > 0);
+        addShore(shore, ring);
+      });
+    }
+    return { path, shore };
+  };
+  const country = outlined(COUNTRY.land);
+  for (const [rank, width, pts] of COUNTRY.roads) addRoad(roads, rank, width, pts);
+  const zones = ZONES.map((zone) => {
+    const far = AREAS.far[zone.id];
+    for (const [rank, width, pts] of far.roads) addRoad(roads, rank, width, pts);
+    return { zone, ...outlined([...far.land, ...far.decks]), cells: zoneCells(zone) };
+  });
+  return (COUNTRY_LAYERS = { country, zones, bounds, roads: [...roads.values()] });
+}
+
+// What the map has made of the area that is loaded: { layers, footprints, graph }, each at its first use
+let OWN = {};
+perArea(() => ({}), (made) => { OWN = made; });
+
+/** Makes the map's drawing of the present area in slices (js/slices.js), so that it is there when somebody looks */
+function* layMap(allBlocks) {
+  countryLayers();
+  yield;
+  yield* layLayers();
+  footprintLayers(allBlocks);
+  yield;
+  roadGraph();
+}
+
+const mapLayers = () => {
+  if (!OWN.layers) for (const steps = layLayers(); !steps.next().done;);
+  return OWN.layers;
+};
+function* layLayers() {
+  if (OWN.layers) return;
+  const own = OWN, L = {}, all = countryLayers();
+
+  // The ground: land, road bridges & piers as one
   L.ground = new Path2D();
   L.shore = new Path2D();
-  L.bounds = emptyBounds();
-  for (const rings of COUNTRY.land) {
-    uniteBounds(L.bounds, boundsOf(rings[0]));
-    rings.forEach((ring, i) => {
-      addRing(L.country, ring, i > 0);
-      addShore(L.shore, ring);
-    });
-  }
   for (const { outer, holes } of GROUND) {
     [outer, ...holes].forEach((ring, i) => {
       addRing(L.ground, ring, i > 0);
@@ -251,56 +296,66 @@ function mapLayers() {
   L.blocks = new TiledLayer();
   L.parks = new TiledLayer();
   L.piers = new Path2D();
-  for (const b of BLOCKS) {
+  yield* inSlices(BLOCKS, 200, (b) => {
     if (b.kind === 'pier') addRing(L.piers, b.poly);
     else (b.park ? L.parks : L.blocks).ring(b.poly);
-  }
+  });
   L.grounds = Object.entries(GROUND_STYLES).map(([kind, [color, from]]) => ({ kind, color, from, layer: new TiledLayer() }));
-  for (const g of GROUNDS) L.grounds.find((l) => l.kind === g.kind)?.layer.ring(g.poly);
+  yield* inSlices(GROUNDS, 1000, (g) => L.grounds.find((l) => l.kind === g.kind)?.layer.ring(g.poly));
 
   // Roads by rank and width, minor ones first so that the main roads run over them
   const roads = new Map();
-  const addRoad = (rank, width, pts) => {
-    const key = `${rank} ${width}`;
-    if (!roads.has(key)) roads.set(key, { rank, width, layer: new TiledLayer(4000) });
-    roads.get(key).layer.line(pts);
-  };
-  for (const r of ROADS) addRoad(r.rank, r.w, r.pts);
-  for (const [rank, width, pts] of COUNTRY.roads) addRoad(rank, width, pts);
-  L.roads = [...roads.values()].sort((a, b) => b.rank - a.rank);
+  for (const r of ROADS) addRoad(roads, r.rank, r.w, r.pts);
+  L.roads = [...roads.values(), ...all.roads].sort((a, b) => b.rank - a.rank);
 
   L.landmarks = new Path2D();
-  for (const l of LANDMARKS) addRing(L.landmarks, l.ring);
+  for (const l of LANDMARKS) if (l.area === AREA?.id) addRing(L.landmarks, l.ring);
 
-  LAYERS = L;
-  return L;
+  own.layers = L;
 }
 
 // Buildings by height: villas and shophouses, mid-rises, towers
 const toneOf = (h) => (h > 60 ? 2 : h > 18 ? 1 : 0);
 
 // Building footprints as generated by buildings.js
-let FOOTPRINTS = null;
+let footprintVersion = 0;
 function footprintLayers(all) {
   if (!all || !all.length) return null;
-  if (FOOTPRINTS && FOOTPRINTS.src === all && FOOTPRINTS.n === all.length) return FOOTPRINTS;
+  const { footprints } = OWN;
+  if (footprints && footprints.src === all && footprints.n === all.length) return footprints;
   const tones = [new TiledLayer(), new TiledLayer(), new TiledLayer()];
   for (const blk of all) for (const f of blk.footprints || []) tones[toneOf(f.h)].ring(f.pts, f.holes);
-  FOOTPRINTS = { src: all, n: all.length, tones, version: FOOTPRINTS ? FOOTPRINTS.version + 1 : 1 };
-  return FOOTPRINTS;
+  return (OWN.footprints = { src: all, n: all.length, tones, version: ++footprintVersion });
 }
 
-// Buildings outside the zones, as the turned boxes country.js draws: one path per tone and cell, made when first seen
+// The boxes of a zone's buildings in cells like the country's: [{ x, z, ids, boxes }]
+function zoneCells(zone) {
+  const cells = new Map(), size = COUNTRY.cell;
+  let first = 0;
+  for (const other of ZONES) {
+    if (other === zone) break;
+    first += AREAS.far[other.id].count;
+  }
+  for (let i = first; i < first + AREAS.far[zone.id].count; i++) {
+    const x = Math.floor(FAR_BOXES.x[i] / size) * size, z = Math.floor(FAR_BOXES.z[i] / size) * size, key = `${x},${z}`;
+    if (!cells.has(key)) cells.set(key, { x, z, ids: [], boxes: FAR_BOXES });
+    cells.get(key).ids.push(i);
+  }
+  return [...cells.values()];
+}
+
+// Buildings as the turned boxes country.js draws: one path per tone and cell, made when first seen
 const COUNTRY_TILES = new Map();
 function countryTile(cell) {
   let paths = COUNTRY_TILES.get(cell);
   if (paths) return paths;
   paths = [new Path2D(), new Path2D(), new Path2D()];
-  for (let i = cell.start; i < cell.start + cell.count; i++) {
-    const c = Math.cos(COUNTRY.turn[i]), s = Math.sin(COUNTRY.turn[i]);
-    const ux = c * COUNTRY.w[i] / 2, uz = s * COUNTRY.w[i] / 2, vx = -s * COUNTRY.d[i] / 2, vz = c * COUNTRY.d[i] / 2;
-    const x = COUNTRY.x[i], z = COUNTRY.z[i];
-    const path = paths[toneOf(COUNTRY.h[i])];
+  const { boxes = COUNTRY, ids = Array.from({ length: cell.count }, (_, i) => cell.start + i) } = cell;
+  for (const i of ids) {
+    const c = Math.cos(boxes.turn[i]), s = Math.sin(boxes.turn[i]);
+    const ux = c * boxes.w[i] / 2, uz = s * boxes.w[i] / 2, vx = -s * boxes.d[i] / 2, vz = c * boxes.d[i] / 2;
+    const x = boxes.x[i], z = boxes.z[i];
+    const path = paths[toneOf(boxes.h[i])];
     path.moveTo(x - ux - vx, z - uz - vz);
     path.lineTo(x + ux - vx, z + uz - vz);
     path.lineTo(x + ux + vx, z + uz + vz);
@@ -427,20 +482,30 @@ class LabelLine {
   }
 }
 
-// The streets by name: { name, arabic, keys, roads, lines }
-const STREETS = new Map();
-for (const r of ROADS) {
-  if (!r.name) continue;
-  if (!STREETS.has(r.name)) STREETS.set(r.name, { name: r.name, arabic: r.arabic, keys: [searchKey(r.name), searchKey(r.arabic)], roads: [] });
-  STREETS.get(r.name).roads.push(r);
-}
-const LABEL_LINES = [];
-for (const s of STREETS.values()) {
-  // An Arabic name says no more than the English one where that's only a number, and some streets have no other
-  s.second = s.arabic && s.arabic !== s.name && !/\d/.test(s.name) ? s.arabic : '';
-  s.lines = chainRoads(s.roads).map((c) => new LabelLine(c, s));
-  LABEL_LINES.push(...s.lines);
-}
+// The streets of the present area by name: { name, arabic, keys, second, roads, lines }
+let STREETS = new Map();
+let LABEL_LINES = [];
+// An Arabic name says no more than the English one where that's only a number, and some streets have no other
+const secondName = (name, arabic) => (arabic && arabic !== name && !/\d/.test(name) ? arabic : '');
+perArea(function* () {
+  const streets = new Map(), lines = [];
+  for (const r of ROADS) {
+    if (!r.name) continue;
+    if (!streets.has(r.name)) streets.set(r.name, { name: r.name, arabic: r.arabic, keys: [searchKey(r.name), searchKey(r.arabic)], second: secondName(r.name, r.arabic), roads: [] });
+    streets.get(r.name).roads.push(r);
+  }
+  yield;
+  yield* inSlices(streets.values(), 100, (s) => {
+    s.lines = chainRoads(s.roads).map((c) => new LabelLine(c, s));
+    lines.push(...s.lines);
+  });
+  return { streets, lines };
+}, (made) => { ({ streets: STREETS, lines: LABEL_LINES } = made); });
+
+// Those of the other areas, of which only a point on each is known: { name, keys, second, area, x, z, roads: [] }
+const FAR_STREETS = Object.entries(AREAS.streets).flatMap(([area, streets]) => streets.map(([name, arabic, x, z]) =>
+  ({ name, keys: [searchKey(name), searchKey(arabic)], second: secondName(name, arabic), area, x, z, roads: [] })));
+const searchable = () => [...STREETS.values(), ...FAR_STREETS.filter((s) => s.area !== AREA?.id)];
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Search
@@ -501,9 +566,8 @@ function crossingOf(a, b) {
 // ---------------------------------------------------------------------------------------------------------------------
 // GPS route: the shortest way along the road graph to the waypoint, from anywhere
 // ---------------------------------------------------------------------------------------------------------------------
-let GRAPH = null;
 function roadGraph() {
-  if (GRAPH) return GRAPH;
+  if (OWN.graph) return OWN.graph;
   const { nodes, links } = GEO.roadGraph;
   const xs = nodes.filter((_, i) => i % 2 === 0), zs = nodes.filter((_, i) => i % 2 === 1);
   const into = xs.map(() => []); // vertex -> flat [vertex one can come from, cost]
@@ -523,8 +587,7 @@ function roadGraph() {
       prev = v;
     }
   }
-  GRAPH = { xs, zs, into };
-  return GRAPH;
+  return (OWN.graph = { xs, zs, into });
 }
 
 /** Shortest ways from every vertex of the graph to the one nearest (x, z): { cost, next } per vertex */
@@ -679,8 +742,7 @@ class BahrainMapSystem {
     this.miniCtx = this.miniCanvas ? this.miniCanvas.getContext('2d') : null;
     this.miniScale = RADAR_SCALE;
     this.miniCache = null; // { canvas, cx, cz, s, version }: the radar's ground layers, twice the radar's size
-    const elCounts = document.getElementById('fullmap-counts');
-    if (elCounts) elCounts.textContent = `${STREETS.size} streets · ${BLOCKS.length.toLocaleString('en-US')} blocks`;
+    this.showCounts();
 
     this.modal = document.getElementById('fullmap-modal');
     this.fullCanvas = document.getElementById('fullmap-canvas');
@@ -739,6 +801,23 @@ class BahrainMapSystem {
     this.initEvents();
   }
 
+  showCounts() {
+    const elCounts = document.getElementById('fullmap-counts');
+    if (elCounts) elCounts.textContent = `${STREETS.size} streets · ${BLOCKS.length.toLocaleString('en-US')} blocks`;
+  }
+
+  /** Another area is loaded: `allBlocks` are the footprints of its buildings */
+  areaChanged(allBlocks) {
+    this.allBlocks = allBlocks;
+    this.routing = null;
+    this.miniCache = this.miniDrawn = null;
+    this.fullStaticKey = '';
+    this.searchHits = new Set();
+    this.searchPath = null;
+    this.showCounts();
+    if (this.isFullMapOpen) this.renderFullMap();
+  }
+
   initEvents() {
     const on = (id, handler) => document.getElementById(id)?.addEventListener('click', handler);
     on('minimap-card', () => this.toggleFullMap(true));
@@ -753,7 +832,7 @@ class BahrainMapSystem {
     });
     // One full-detail zone after the other, first the one the player is in or nearest to, and then all of the country
     on('map-view-all', () => {
-      const views = [...ZONES.map((zone) => [zone, 1.08]), [mapLayers().bounds, 1.06]];
+      const views = [...ZONES.map((zone) => [zone, 1.08]), [countryLayers().bounds, 1.06]];
       const shown = views.findIndex((view) => {
         const { x, z, zoom } = this.framing(...view);
         return x === this.viewCenterX && z === this.viewCenterZ && zoom === this.viewZoom;
@@ -880,7 +959,7 @@ class BahrainMapSystem {
   }
 
   placeView(x, z, zoom = this.viewZoom) {
-    const b = mapLayers().bounds;
+    const b = countryLayers().bounds;
     this.viewCenterX = Math.max(b.minX, Math.min(b.maxX, x));
     this.viewCenterZ = Math.max(b.minZ, Math.min(b.maxZ, z));
     this.viewZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
@@ -1101,14 +1180,15 @@ class BahrainMapSystem {
 
   /**
    * Where a click takes the active player: the helicopter anywhere over Bahrain, the others to the nearest ground inside
-   * a full-detail zone, the only places with streets to walk and drive on
+   * a full-detail zone, the only places with streets to walk and drive on. (Where the ground of an area is that isn't
+   * loaded shows when it is: js/travel.js.)
    */
   landingPoint({ x, z }) {
     const flying = this.controllerManager.activeMode === 'helicopter';
-    const b = flying ? mapLayers().bounds : nearestZone(x, z);
+    const zone = nearestZone(x, z), b = flying ? countryLayers().bounds : zone;
     x = Math.max(b.minX, Math.min(b.maxX, x));
     z = Math.max(b.minZ, Math.min(b.maxZ, z));
-    return flying ? { x, z } : clampToGround(x, z, 3);
+    return flying || zone !== AREA ? { x, z } : clampToGround(x, z, 3);
   }
 
   /**
@@ -1130,7 +1210,10 @@ class BahrainMapSystem {
     }
 
     const corner = this.searchCorner(text);
-    const places = bestMatches(PLACES, q), streets = bestMatches(STREETS.values(), q);
+    const places = bestMatches(PLACES, q), streets = bestMatches(searchable(), q);
+    // Of equally good ones, those of the area one is in
+    const own = streets.items.filter((s) => s.roads.length);
+    if (own.length) streets.items = own;
     let found = '';
     if (corner) {
       this.searchHits = new Set(corner.streets);
@@ -1139,7 +1222,11 @@ class BahrainMapSystem {
     } else if (places.tier <= streets.tier && places.items.length) {
       this.searchPoint = places.items[0];
       found = places.items[0].name;
-      if (streets.tier === places.tier) this.searchHits = new Set(streets.items);
+      if (streets.tier === places.tier) this.searchHits = new Set(own);
+    } else if (streets.items.length && !own.length) {
+      const [s] = streets.items;
+      this.searchPoint = { x: s.x, z: s.z, zoom: STREET_ZOOM };
+      found = s.second ? `${s.name} · \u2068${s.second}\u2069` : s.name;
     } else if (streets.items.length) {
       this.searchHits = new Set(streets.items);
       const [s] = streets.items;
@@ -1255,7 +1342,7 @@ class BahrainMapSystem {
    */
   routeFrom({ position: p, type }) {
     const wp = this.waypoint, zone = zoneAt(p.x, p.z);
-    if (type === 'helicopter' || !zone || zoneAt(wp.x, wp.z) !== zone || Math.hypot(wp.x - p.x, wp.z - p.z) < 30) return [p, wp];
+    if (type === 'helicopter' || !zone || zone !== AREA || zoneAt(wp.x, wp.z) !== zone || Math.hypot(wp.x - p.x, wp.z - p.z) < 30) return [p, wp];
     let r = this.routing;
     if (!r || r.x !== wp.x || r.z !== wp.z) r = this.routing = { x: wp.x, z: wp.z, ...waysTo(wp.x, wp.z), fromX: Infinity, fromZ: Infinity, points: [] };
     if (Math.hypot(p.x - r.fromX, p.z - r.fromZ) > 2) {
@@ -1291,7 +1378,8 @@ class BahrainMapSystem {
    * highlight (world transform of view v)
    */
   drawWorld(ctx, v, isMinimap) {
-    const L = mapLayers();
+    const L = mapLayers(), { country, zones } = countryLayers();
+    const others = zones.filter(({ zone }) => zone !== AREA && zone.minX < v.maxX && zone.maxX > v.minX && zone.minZ < v.maxZ && zone.maxZ > v.minZ);
     const s = v.s;
     const px = (n) => n / s; // screen pixels -> metres (line widths)
     const curbs = s >= CURB_ZOOM;
@@ -1299,11 +1387,12 @@ class BahrainMapSystem {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // 1. The country with its buildings
+    // 1. The country and the areas that aren't loaded, with their buildings
     ctx.fillStyle = MAP.block;
-    ctx.fill(L.country);
+    ctx.fill(country.path);
+    for (const { path } of others) ctx.fill(path);
     if (s >= BUILDING_ZOOM) {
-      for (const cell of COUNTRY.cells) {
+      for (const cell of [COUNTRY.cells, ...others.map((o) => o.cells)].flat()) {
         const m = 60; // (a cell's buildings reach over its edge)
         if (cell.x - m > v.maxX || cell.x + COUNTRY.cell + m < v.minX || cell.z - m > v.maxZ || cell.z + COUNTRY.cell + m < v.minZ) continue;
         countryTile(cell).forEach((path, i) => {
@@ -1313,12 +1402,12 @@ class BahrainMapSystem {
       }
     }
 
-    // 2. The zones: roadway (the streets are the gaps between the blocks), shoreline, piers, blocks & what lies on them
+    // 2. The area: roadway (the streets are the gaps between the blocks), shoreline, piers, blocks & what lies on them
     ctx.fillStyle = curbs ? MAP.streets : MAP.block;
     ctx.fill(L.ground);
     ctx.strokeStyle = MAP.shore;
     ctx.lineWidth = px(s < 0.03 ? 0.7 : isMinimap ? 1.4 : 1.6);
-    ctx.stroke(L.shore);
+    for (const { shore } of [country, ...others, L]) ctx.stroke(shore);
     if (curbs) {
       ctx.fillStyle = MAP.pier;
       ctx.fill(L.piers);
@@ -1850,4 +1939,4 @@ class BahrainMapSystem {
   }
 }
 
-export { BahrainMapSystem };
+export { BahrainMapSystem, layMap };

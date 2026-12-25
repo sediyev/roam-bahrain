@@ -120,6 +120,12 @@ class CityAudioSystem {
     document.addEventListener('visibilitychange', this.onVisibility);
   }
 
+  /** Another area is loaded, with these signal poles (their colliders) and buildings of its own */
+  areaChanged(poles) {
+    this.sources.hearSignals(poles);
+    this.acoustics.forget();
+  }
+
   unlock() {
     if (!this.supported || !this.enabled || this.disposed || document.hidden) return;
     try {

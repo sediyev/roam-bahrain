@@ -1,3 +1,4 @@
+import { perArea } from './bahrain-geodata.js';
 import { SHOP_NAMES, SHOP_PLACES } from './shop-geodata.js';
 
 // What stands on the shops of Manama: the real names the map knows (shop-geodata.js) and, for the other fronts, signs of
@@ -72,8 +73,9 @@ const GENERIC_SIGNS = [
   ['أدوات منزلية', 'HOUSEHOLD GOODS', 'gifts', 4, 2, 1]
 ];
 
-// Every sign, by its number in the atlas: the trades first, then the real names
-const SIGNS = [...GENERIC_SIGNS, ...SHOP_NAMES].map(([arabic, english, kind]) => ({ arabic, english, kind }));
+// Every sign of the present area, by its number in the atlas: the trades first, then the real names
+let SIGNS = [];
+let SIGN_ROWS = 0; // of the atlas
 
 // Shares of the trades in the souq (0), the old town (1) and elsewhere (2), added up to 1
 const SHARES = [3, 4, 5].map((column) => {
@@ -88,10 +90,7 @@ const genericSign = (area, pick) => Math.max(0, SHARES[area].findIndex((share) =
 const shopCell = (metres) => Math.round(metres * 4 + 0.137);
 const cellKey = (ix, iz) => ix * 65536 + iz;
 const shopKey = (x, z) => cellKey(shopCell(x), shopCell(z));
-const REAL_SHOPS = new Map();
-for (let i = 0; i < SHOP_PLACES.length; i += 3) {
-  REAL_SHOPS.set(cellKey(SHOP_PLACES[i], SHOP_PLACES[i + 1]), GENERIC_SIGNS.length + SHOP_PLACES[i + 2]);
-}
+let REAL_SHOPS = new Map();
 
 // The opening of a shop reaches up to `opening`, its shutter's box to `sill`, and from there to a little below the top of
 // the ground floor hangs its sign board, half a metre to a metre tall. `level` (0 to 2) sets neighbours' boards at
@@ -105,7 +104,11 @@ function boardSpan(top, level) {
 // The atlas of all their lettering. A cell is one sign without its colours, 16:3; the red, green and blue channels each
 // carry one, so that some 450 signs take up 20 MB. `spans`: the share of the cell's width that each one's letters fill.
 const SIGN_CELL = { width: 384, height: 72, columns: 5 };
-const SIGN_ROWS = Math.ceil(SIGNS.length / 3 / SIGN_CELL.columns);
+perArea(() => {
+  const signs = [...GENERIC_SIGNS, ...SHOP_NAMES].map(([arabic, english, kind]) => ({ arabic, english, kind })), shops = new Map();
+  for (let i = 0; i < SHOP_PLACES.length; i += 3) shops.set(cellKey(SHOP_PLACES[i], SHOP_PLACES[i + 1]), GENERIC_SIGNS.length + SHOP_PLACES[i + 2]);
+  return { signs, shops, rows: Math.ceil(signs.length / 3 / SIGN_CELL.columns) };
+}, (made) => { ({ signs: SIGNS, shops: REAL_SHOPS, rows: SIGN_ROWS } = made); });
 // Arabic needs a face that has it: these come with Windows, macOS, iOS and Android, or else the browser finds one
 const ARABIC_FACE = '"Noto Kufi Arabic", "Geeza Pro", "Segoe UI", Tahoma, "Noto Sans Arabic", "DejaVu Sans", Arial, sans-serif';
 const LATIN_FACE = '"Arial Narrow", "Roboto Condensed", Arial, "Liberation Sans", "Helvetica Neue", sans-serif';

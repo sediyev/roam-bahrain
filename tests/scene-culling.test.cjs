@@ -169,7 +169,8 @@ test('uploaded vertices leave JavaScript, instances and what changes stay', () =
   mesh.geometry.index = Object.assign(new BufferAttribute([0, 1, 2], 1), { array: new Uint16Array([0, 1, 2]) });
   root.add(mesh);
   const backend = { createAttribute: (a) => created.push(a.array.length), createIndexAttribute: (a) => created.push(a.array.length), updateTexture() {} };
-  const flush = C.releaseUploads({ backend }, [root]), { position } = mesh.geometry.attributes;
+  const { add, flush } = C.releaseUploads({ backend }), { position } = mesh.geometry.attributes;
+  add([root]);
   flush();
   assert.equal(position.array.length, 36, 'not before the GPU has it');
   for (const a of [position, instances, moving]) backend.createAttribute(a);
@@ -183,4 +184,13 @@ test('uploaded vertices leave JavaScript, instances and what changes stay', () =
   backend.updateTexture(texture);
   flush();
   assert.deepEqual([canvas.width, texture.image.width, texture.image.height], [1, 2048, 1024]);
+  // the meshes of the next area, too, once they are told about
+  const later = new Object3D(), another = lump(500, 0);
+  later.add(another);
+  for (const told of [false, true]) {
+    if (told) add([later]);
+    backend.createAttribute(another.geometry.attributes.position);
+    flush();
+    assert.equal(another.geometry.attributes.position.array.length, told ? 0 : 36);
+  }
 });

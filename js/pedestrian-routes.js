@@ -1,3 +1,5 @@
+import { finish } from './slices.js';
+
 // Where people walk: on a line round every block, inside its kerb, clear of the buildings and whatever else stands
 // there, and over the crossings between them (network.crossings; pedestrian-system.js checks with the traffic before
 // anyone steps onto one). A block's walks are laid out when somebody first gets there. They consist of tracks, straight
@@ -14,7 +16,10 @@ const LINES = [-0.75, 0.75]; // m off the middle of a crossing, for people to pa
 const LARGE = 1000; // m round a block
 const SPOT = 40; // m between the places round a block people are spread by
 
-function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, blockAt) {
+const createPedestrianRoutes = (network, blocks, blockAt) => finish(layPedestrianRoutes(network, blocks, blockAt));
+
+/** The same in slices (js/slices.js) */
+function* layPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, blockAt) {
   const point = (track, end) => ({ x: track.ax + track.ux * track.len * end, z: track.az + track.uz * track.len * end });
   const segment = (a, b, extra) => {
     const len = Math.hypot(b.x - a.x, b.z - a.z);
@@ -78,10 +83,10 @@ function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, b
   // The walks round a block: { tracks, stops: Map(crossing track end -> stop) }. A stop is { x, z, ways: [{ track, dir }]
   // (leaving it), ports: [{ track, end }] (of the crossings there) }
   const walks = new Map();
-  function layOut(block) {
-    let result = walks.get(block);
-    if (result) return result;
-    walks.set(block, (result = { tracks: [], landing: new Map(), length: 0 }));
+  const layOut = (block) => walks.get(block) || finish(layingOut(block));
+  function* layingOut(block) {
+    const result = { tracks: [], landing: new Map(), length: 0 };
+    walks.set(block, result);
     if (block.median) return result; // (people only wait on those)
     const { at, length } = outline(block);
     result.length = length;
@@ -124,7 +129,8 @@ function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, b
     };
     const runs = [];
     let last = null;
-    for (let i = 0; i < n; i++) {
+    for (let i = 0, step = 1; i < n; i++, step++) {
+      if (step % 100 === 0) yield;
       let first = null, next = null;
       for (const inset of INSETS) {
         const p = place(i, inset);
@@ -151,6 +157,7 @@ function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, b
     const joins = head.s + length - last.s < GAP && clear(last, head, block);
     if (joins && runs.length > 1) runs[0] = [...runs.pop().map((p) => ({ ...p, s: p.s - length })), ...runs[0]];
     else if (joins && end.length > 2) end.push({ ...head, s: length + head.s, closes: true });
+    yield;
     for (const run of runs) if (run[run.length - 1].s - run[0].s > 8) connect(block, straighten(run, block), result);
     return result;
   }
@@ -284,8 +291,11 @@ function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, b
     if (block.median) continue;
     const { at, length } = outline(block);
     // Walks are laid out when somebody first needs them. Round the largest blocks that takes up to a tenth of a second:
-    // done now, behind the loading screen, rather than in the middle of a drive
-    if (length > LARGE) layOut(block);
+    // done now, in slices, rather than in the middle of a drive
+    if (length > LARGE) {
+      yield* layingOut(block);
+      yield;
+    }
     const count = Math.max(1, Math.round(length / SPOT));
     for (let i = 0; i < count; i++) {
       const s = ((i + 0.5) / count) * length, { x, z } = at(s);
@@ -306,4 +316,4 @@ function createPedestrianRoutes({ walkable, kerbDistance, crossings }, blocks, b
   return { around: (block) => layOut(block).tracks, across, next, links, canDodge, spots, trackAt };
 }
 
-export { createPedestrianRoutes };
+export { createPedestrianRoutes, layPedestrianRoutes };

@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData, areaIndex } = require('./helpers/areas.cjs');
 
 const source = readFileSync(join(__dirname, '../js/bahrain-map.js'), 'utf8');
 
@@ -14,19 +15,21 @@ class Path2D {
 }
 
 const { boxLookups } = loadModule(readFileSync(join(__dirname, '../js/polygon.js'), 'utf8'));
-// What city-config.js says of its zones
+// What city-config.js says of its zones, the first of them being loaded
 function zones(ZONES) {
   const { at, nearest, onBorder } = boxLookups(ZONES);
-  return { ZONES, zoneAt: at, inZone: (x, z) => at(x, z) !== null, nearestZone: nearest, onZoneBorder: onBorder };
+  return { ZONES, AREA: ZONES[0], zoneAt: at, inZone: (x, z) => at(x, z) !== null, nearestZone: nearest, onZoneBorder: onBorder };
 }
 
 // An empty map, 20 km wide, for the tests of the viewport and its input
 const square = (r) => [-r, -r, r, -r, r, r, -r, r];
+const ZONE = { id: 'here', minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 };
 const EMPTY = {
-  './bahrain-geodata.js': { GEO: { roadGraph: { nodes: [], links: [] } } },
+  './bahrain-geodata.js': areaData({ roadGraph: { nodes: [], links: [] } }, ZONE),
+  './areas-geodata.js': areaIndex([ZONE]),
   './country-geodata.js': { COUNTRY: { cell: 1000, cells: [], land: [[square(10000)]], roads: [] } },
   './city-config.js': {
-    ...zones([{ minX: -10000, maxX: 10000, minZ: -10000, maxZ: 10000 }]),
+    ...zones([ZONE]),
     GROUND: [], BLOCKS: [], GROUNDS: [], ROADS: [], DISTRICTS: [], LANDMARKS: [], FAR_LANDMARKS: [],
     clampToGround: (x, z) => ({ x, z }),
     nearestRoads: () => [],
@@ -41,7 +44,10 @@ const REAL = {
 test.before(async () => {
   REAL['./city-config.js'] = await import('../js/city-config.js');
   REAL['./bahrain-geodata.js'] = await import('../js/bahrain-geodata.js');
+  REAL['./areas-geodata.js'] = await import('../js/areas-geodata.js');
 });
+const goTo = (id) => REAL['./bahrain-geodata.js'].loadArea(id);
+test.beforeEach(() => goTo('manama'));
 
 test('surveyed building courtyards remain holes in the map footprint layer', () => {
   const { footprintLayers } = loadModule(source + '\nexport { footprintLayers };', {
@@ -445,17 +451,32 @@ test('landmarks, neighbourhoods and towns are found, unknown names say so and cl
   assert.equal(search(h, '').text, 'hint');
 });
 
-test('map clicks land the helicopter anywhere and everyone else on the ground inside the nearest zone', () => {
+test('streets of the other areas are found too, as a point to go to; of equal names that of the loaded area comes first', async () => {
+  const { AREAS } = REAL['./areas-geodata.js'], [name, , x, z] = AREAS.streets.marassi.find(([n]) => !AREAS.streets.manama.some(([m]) => m.includes(n)));
+  const h = mapHarness({ imports: REAL }), found = search(h, name);
+  assert.deepEqual([found.text.split(' · ')[0], found.x, found.z, found.streets], [name, x, z, []], 'from Manama, a place on the map');
+  await goTo('marassi');
+  assert.deepEqual(search(mapHarness({ imports: REAL }), name).streets, [name], 'once there, the whole street lights up');
+  const shared = AREAS.streets.manama.find(([n]) => AREAS.streets.marassi.some(([m]) => m === n));
+  if (shared) assert.deepEqual(search(mapHarness({ imports: REAL }), shared[0]).streets, [shared[0]]);
+});
+
+test('map clicks land the helicopter anywhere and everyone else on the ground inside the nearest zone', async () => {
   const { ZONES: [manama, marassi], zoneAt, onGround } = REAL['./city-config.js'];
   const gulf = { x: -600, z: -800 }, riffa = { x: -1700, z: 11900 }, abroad = { x: 1e5, z: 1e5 }, amwaj = { x: 8820, z: -6020 };
   assert.equal(onGround(gulf.x, gulf.z), false);
   for (const activeMode of ['person', 'car', 'cyclist']) {
-    const { map } = mapHarness({ imports: REAL, activeMode });
-    for (const [point, zone] of [[gulf, manama], [riffa, manama], [abroad, manama], [amwaj, marassi], [{ x: 7300, z: -7300 }, marassi]]) {
-      const { x, z } = map.landingPoint(point);
-      assert.equal(zoneAt(x, z), zone, `${activeMode} lands in ${zone.name}`);
-      assert.ok(onGround(x, z), `${activeMode} lands on the ground`);
+    // (in an area that isn't loaded, where the ground is shows only on arrival: js/main.js, teleportTo)
+    for (const loaded of [marassi, manama]) {
+      await goTo(loaded.id);
+      const { map } = mapHarness({ imports: REAL, activeMode });
+      for (const [point, zone] of [[gulf, manama], [riffa, manama], [abroad, manama], [amwaj, marassi], [{ x: 7300, z: -7300 }, marassi]]) {
+        const { x, z } = map.landingPoint(point);
+        assert.equal(zoneAt(x, z), zone, `${activeMode} lands in ${zone.name}`);
+        assert.equal(onGround(x, z), zone === loaded, `${activeMode} lands on the ground`);
+      }
     }
+    const { map } = mapHarness({ imports: REAL, activeMode });
     assert.match(map.describe(riffa), /Only the helicopter goes there$/);
   }
   const { map } = mapHarness({ imports: REAL, activeMode: 'helicopter' });
@@ -470,7 +491,7 @@ test('map clicks land the helicopter anywhere and everyone else on the ground in
 test('the GPS route follows the streets to the waypoint, the helicopter flies straight', () => {
   const { blockAt, onGround, TELEPORT_LOCATIONS } = REAL['./city-config.js'];
   const { map } = mapHarness({ imports: REAL });
-  const { bab, museum } = TELEPORT_LOCATIONS;
+  const [bab, museum] = ['bab', 'museum'].map((id) => TELEPORT_LOCATIONS[id].arrive());
   map.waypoint = { x: museum.x, z: museum.z, name: '' };
   const from = { x: bab.x, z: bab.z };
   const route = map.routeFrom({ position: from, type: 'car' });
@@ -482,8 +503,11 @@ test('the GPS route follows the streets to the waypoint, the helicopter flies st
   assert.equal(map.routeFrom({ position: from, type: 'helicopter' }).length, 2);
 });
 
-test('no route leads from one zone to the other: the line to the waypoint is straight there', () => {
-  const { TELEPORT_LOCATIONS: { bab, galleria, marassibeach } } = REAL['./city-config.js'];
+test('no route leads from one zone to the other: the line to the waypoint is straight there', async () => {
+  const { TELEPORT_LOCATIONS } = REAL['./city-config.js'], arrive = (id) => TELEPORT_LOCATIONS[id].arrive();
+  const bab = arrive('bab');
+  await goTo('marassi');
+  const galleria = arrive('galleria'), marassibeach = arrive('marassibeach');
   const { map } = mapHarness({ imports: REAL });
   const from = (place) => map.routeFrom({ position: { x: place.x, z: place.z }, type: 'car' });
   map.waypoint = { x: galleria.x, z: galleria.z, name: '' };

@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData, finish } = require('./helpers/areas.cjs');
 const { makeLine, linePoint } = require('./helpers/road-lines.cjs');
 const random = loadModule(readFileSync(join(__dirname, '../js/random.js'), 'utf8'));
 
@@ -174,7 +175,7 @@ const { buildRoadPaint, createRoadPaintChunkBuilder, yieldRule } = loadModule(ro
     'three/webgpu': THREE,
     './road-network.js': { CROSSWALK: 3.8, linePoint },
     './tsl-materials.js': { createRoadPaintMaterial: () => sharedMat },
-    './kerb-paint.js': { paintKerbs: () => {} } // (street-signs.test.mjs paints the real ones)
+    './kerb-paint.js': { layKerbPaint: function* layKerbPaint() {} } // (street-signs.test.mjs paints the real ones)
   }
 });
 
@@ -203,7 +204,7 @@ function painted(streets, crossings = [], kerb = 7) {
   buildRoadPaint(new Scene(), { paintEdges: streets, crossings, isRoadClear: (x, z, clear) => Math.abs(z) < kerb - clear }, {
     strip3D: (ax, ay, az, bx, by, bz, w, col, period, duty, phase, side, taper) =>
       marks.push({ ax, az, bx, bz, w, yellow: col.b < 0.5, period, duty, taper }),
-    build: () => new Group()
+    build: function* build() { return new Group(); }
   });
   return marks;
 }
@@ -327,7 +328,7 @@ test('createRoadPaintChunkBuilder subdivides long strips across cells with conti
   const builder = createRoadPaintChunkBuilder('ShoreHighwayMarkings', { cellSize: 450 });
   // 700 m sloped highway stripe from y=0.012 to y=7.012 with period=12, duty=0.25, phase=3.5
   builder.strip3D(0, 0.012, 0, 0, 7.012, 700, 0.15, { r: 1, g: 1, b: 1 }, 12, 0.25, 3.5, 1);
-  const group = builder.build();
+  const group = finish(builder.build());
   assert.equal(group.children.length, 2, '700 m run spans two 450 m cells after 200 m subdivision');
 
   // Collect all 4-vertex quads in Z order and verify continuous u (paint.x) and y ramp
@@ -459,6 +460,7 @@ test('road paint keeps the colour of its vertices and fades out before its chunk
       'three/tsl': orInert(tsl),
       './city-config.js': orInert({}),
       './random.js': random,
+      './area-textures.js': { AreaTexture: class { node = wrap([0]); place = wrap([0, 0, 1, 1]); } },
       './ground-maps.js': orInert({}),
       './shop-signs.js': orInert({})
     }

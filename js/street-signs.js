@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, dot, mix, smoothstep, texture, uv, vec3 } from 'three/tsl';
-import { DISTRICTS, FAR_LANDMARKS, LANDMARKS, ROADS, SIDEWALK_HEIGHT, nearestRoads, zoneAt } from './city-config.js';
+import { perArea } from './bahrain-geodata.js';
+import { AREA, DISTRICTS, FAR_LANDMARKS, LANDMARKS, ROADS, SIDEWALK_HEIGHT, nearestRoads, zoneAt } from './city-config.js';
 import { linePoint } from './road-network.js';
 import { yieldRule } from './road-paint.js';
 import { createKerbside } from './traffic-signals.js';
@@ -8,6 +9,8 @@ import { createSpots } from './street-placements.js';
 import { PALE_STEEL, STEEL, beam, box, createPropChunks, merged, ngon, plate, shadowOf, tube } from './street-props.js';
 import { cityUniforms } from './tsl-materials.js';
 import { hashPos } from './random.js';
+import { AreaTexture } from './area-textures.js';
+import { finish, inSlices } from './slices.js';
 
 // The road signs: green direction signs, Arabic above English, whose arrows follow the shortest way through the road
 // network; the streets' names at the junctions; speed limits, give way, stop, no entry, roundabouts, keep right and
@@ -53,7 +56,8 @@ function signedPlaces() {
 }
 
 /** { en, ar } of the road called `name` in the data, or null; roads mapped under their Arabic name only have the other's */
-const roadLabels = (() => {
+let roadLabels = new Map();
+perArea(() => {
   const labels = new Map(), english = new Map();
   for (const { name, arabic } of ROADS) if (name && !ARABIC_LETTER.test(name) && ARABIC_LETTER.test(arabic)) english.set(arabic, name);
   for (const { name, arabic } of ROADS) {
@@ -62,7 +66,7 @@ const roadLabels = (() => {
     labels.set(name, { en: ARABIC_LETTER.test(name) ? english.get(arabic) || '' : name, ar });
   }
   return labels;
-})();
+}, (made) => { roadLabels = made; });
 const labelOf = (name) => roadLabels.get(name) || null;
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -75,7 +79,9 @@ const travelTime = (e) => e.len / e.limit + 5; // s, with the junction after it
  * For every place: seconds from the start of each edge (by id) to it, the way traffic may go; to what lies beyond the zone
  * the edge is in over the border of that. Infinity where no way leads there.
  */
-function findRoutes({ edges }, places) {
+const findRoutes = (network, places) => finish(layRoutes(network, places));
+/** The same in slices */
+function* layRoutes({ edges }, places) {
   const before = edges.map(() => []);
   for (const e of edges) for (const m of e.moves) before[m.to.id].push(e);
   const at = { x: 0, z: 0, dx: 0, dz: 0 }, samples = [], xz = [], zones = edges.map((e) => zoneAt(e.start.x, e.start.z));
@@ -85,7 +91,9 @@ function findRoutes({ edges }, places) {
     xz.push(at.x, at.z);
   }
   const off = new Float64Array(samples.length); // m, of each from the place in question
-  return new Map(places.map((place) => {
+  const routes = new Map();
+  yield;
+  yield* inSlices(places, 2, (place) => {
     const cost = new Float64Array(edges.length).fill(Infinity), heap = [];
     const push = (value, id) => {
       if (value >= cost[id]) return;
@@ -120,8 +128,9 @@ function findRoutes({ edges }, places) {
       if (value > cost[id]) continue;
       for (const e of before[id]) push(value + travelTime(e), e.id);
     }
-    return [place, cost];
-  }));
+    routes.set(place, cost);
+  });
+  return routes;
 }
 
 /** Which way on edge e's traffic turns for an edge heading along (dx, dz): 'S', 'L', 'R' or 'U' */
@@ -164,7 +173,9 @@ const PLATE = { height: 0.34, low: 2.45, step: 0.39 };
  *   'speed' (value, km/h), 'stop', 'giveway', 'noentry', 'roundabout', 'keepright', 'crossing'
  * `poles`: colliders of the signals, `trees` [{ x, z }]: to stay clear of.
  */
-function placeSigns(network, { poles = [], trees = [] } = {}) {
+const placeSigns = (network, obstacles) => finish(laySigns(network, obstacles));
+/** The same in slices */
+function* laySigns(network, { poles = [], trees = [] } = {}) {
   const { edges, nodes, crossings, isRoadClear, walkable, onSidewalk } = network;
   const { standsAt, beside } = createKerbside(network);
   const signs = [], taken = createSpots(), trunks = createSpots(), signals = createSpots();
@@ -189,20 +200,20 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
     return at && add({ kind, ...facing(at), edge: e, ...more });
   };
 
-  placeDirections();
-  for (const e of edges) placeRules(e);
-  for (const n of nodes) placeNames(n);
-  for (const c of crossings) placeCrossing(c);
+  yield* placeDirections();
+  yield* inSlices(edges, 100, placeRules);
+  yield* inSlices(nodes, 100, placeNames);
+  yield* inSlices(crossings, 200, placeCrossing);
   return signs;
 
-  function placeDirections() {
-    const places = signedPlaces(), routes = findRoutes(network, places), panels = createSpots(), flags = createSpots();
+  function* placeDirections() {
+    const places = signedPlaces(), routes = yield* layRoutes(network, places), panels = createSpots(), flags = createSpots();
     // Panels go up on main roads and roads one turns into are signed if they are, or are what comes nearest to that in a
     // zone without any
     const least = new Map();
     for (const e of edges) { const zone = zoneAt(e.start.x, e.start.z); least.set(zone, Math.min(least.get(zone) ?? MAIN, e.rank)); }
     const approaches = edges.filter((e) => e.rank <= MAIN && !e.slip && e.ring < 0 && !e.exit && e.len > 25);
-    for (const e of approaches.sort((a, b) => a.rank - b.rank || b.lanes.length - a.lanes.length || b.len - a.len)) {
+    yield* inSlices(approaches.sort((a, b) => a.rank - b.rank || b.lanes.length - a.lanes.length || b.len - a.len), 40, (e) => {
       // The best thing to sign for each turn
       const best = new Map(), zone = zoneAt(e.start.x, e.start.z), important = Math.max(3, least.get(zone));
       for (const place of places) {
@@ -225,7 +236,7 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
         if (!best.has(turn)) best.set(turn, { onto: m.to, place: label, metres: 0 });
       }
       best.delete('U');
-      if (!best.has('L') && !best.has('R')) continue;
+      if (!best.has('L') && !best.has('R')) return;
       const rows = ['S', 'L', 'R'].filter((t) => best.has(t)).map((turn) => {
         const { en, ar } = best.get(turn).place;
         return { turn, en, ar };
@@ -235,7 +246,7 @@ function placeSigns(network, { poles = [], trees = [] } = {}) {
         const { metres } = best.get(turn);
         if (turn !== 'S' && metres && metres < 1500) putFlag(e, turn, en, ar, flags);
       }
-    }
+    });
   }
 
   // Ahead of the junction: over the lanes from a pole at the kerb on roads with two lanes and more, else beside the road
@@ -448,18 +459,23 @@ const flagWidth = (label) => roughWidth(label) + 0.62;
 const GREEN = 0x0c6b43, BLUE = 0x17509c, RED = 0xb8191f, WHITE = 0xe9e9e4, BLACK = 0x17181a, BACK = 0x8f9396;
 const LAYER = 0.006; // m between what lies on top of each other on a sign
 
+// The lettering of every area's signs, and the one material that shows them all
+const letterings = new AreaTexture();
+let _signMaterial = null;
+
 /** What the signs are made of: vertex colours like the other street props, with the lettering's ink over them */
-function createSignMaterial(map) {
+function signMaterial() {
+  if (_signMaterial) return _signMaterial;
   const material = new THREE.MeshStandardNodeMaterial();
   const paint = attribute('color', 'vec4'), ink = attribute('ink', 'vec4'); // ink: the texture's channel; alpha: black, not white
-  const covered = dot(texture(map, uv()).rgb, ink.rgb);
+  const covered = dot(texture(letterings.node, uv().mul(letterings.place.zw)).rgb, ink.rgb);
   const surface = mix(paint.rgb, mix(vec3(0.83), vec3(0.008), ink.a), covered);
   material.colorNode = surface;
   material.metalnessNode = paint.a.mul(0.45);
   material.roughnessNode = mix(0.62, 0.5, paint.a);
   // Reflective sheeting: at night they stand out from their surroundings
   material.emissiveNode = surface.mul(paint.a.oneMinus()).mul(smoothstep(0.4, 1.2, cityUniforms.uInteriorGlow)).mul(0.13);
-  return material;
+  return (_signMaterial = material);
 }
 
 /** Without lettering */
@@ -609,8 +625,8 @@ function createNamePlate({ en, ar }, lettering) {
   ].map((g, i) => (back && i < 2 ? g.translate(0, 0, -0.09) : g))));
 }
 
-/** Puts up `signs` as placeSigns() gives them. Returns { group, colliders (one per post) } */
-function drawSigns(scene, signs) {
+/** Puts up `signs` as placeSigns() gives them, in slices (js/slices.js). Returns { group, colliders (one per post) } */
+function* drawSigns(scene, signs) {
   const lettering = createLettering();
   // Every text has to be known before the texture can be laid out, and that before the models
   for (const s of signs) {
@@ -619,14 +635,16 @@ function drawSigns(scene, signs) {
     if (s.kind === 'speed') lettering.tile('number', '', String(s.value));
   }
   lettering.tile('stop', 'قف', 'STOP');
-  const map = lettering.draw();
-  const material = createSignMaterial(map), chunks = createPropChunks('Signs', material, { cell: 400, cullDistance: 500 });
+  yield;
+  letterings.set(AREA.id, lettering.draw());
+  yield;
+  const chunks = createPropChunks('Signs', signMaterial(), { cell: 400, cullDistance: 500 });
   const small = createSmallSigns(lettering), smallShadow = postShadow(2.9, [[0.66, 0.66, 0.03, 0, 2.55, FRONT]]);
   const lowShadow = postShadow(1.4, [[0.6, 0.6, 0.03, 0, 1.15, FRONT]]);
   const namePost = pole(PLATE.low + 2 * PLATE.step), namePostShadow = postShadow(PLATE.low + 2 * PLATE.step, []);
   const names = new Map(), nameShadow = shadowOf([[1.1, PLATE.height, 0.06, 0, 0, 0]]), colliders = [];
   const collide = (x, z, r, height) => colliders.push({ minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r, minY: 0, maxY: height });
-  for (const s of signs) {
+  yield* inSlices(signs, 40, (s) => {
     const yaw = Math.atan2(s.nx, s.nz), { x, z } = s;
     if (s.kind === 'panel') {
       chunks.add(createPanel(s, lettering), x, DECK, z, yaw, panelShadow(s));
@@ -649,18 +667,23 @@ function drawSigns(scene, signs) {
       chunks.add(small(s.kind, s.value), x, DECK, z, yaw, s.kind === 'keepright' ? lowShadow : smallShadow);
       collide(x, z, 0.06, 3);
     }
-  }
+  });
   const group = new THREE.Group();
   group.name = 'StreetSigns';
-  chunks.build(group);
+  yield* chunks.build(group);
   scene.add(group);
   return { group, colliders };
 }
 
 /** The signs of `network` (see placeSigns), `poles` being the colliders of its signals and `trees` [{ x, z }] */
-function buildStreetSigns(scene, network, obstacles) {
-  const signs = placeSigns(network, obstacles);
-  return { ...drawSigns(scene, signs), signs };
+const buildStreetSigns = (scene, network, obstacles) => finish(layStreetSigns(scene, network, obstacles));
+/** The same in slices */
+function* layStreetSigns(scene, network, obstacles) {
+  const signs = yield* laySigns(network, obstacles);
+  yield;
+  return { ...(yield* drawSigns(scene, signs)), signs };
 }
+/** Lets go of the lettering of an area's signs */
+const dropLettering = (id) => letterings.drop(id);
 
-export { arabicDigits, buildStreetSigns, drawSigns, findRoutes, labelOf, placeSigns, signedPlaces, turnTowards, wayOn };
+export { arabicDigits, buildStreetSigns, layStreetSigns, dropLettering, drawSigns, findRoutes, labelOf, placeSigns, signedPlaces, turnTowards, wayOn };

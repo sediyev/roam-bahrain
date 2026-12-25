@@ -1,14 +1,16 @@
-import { GEO } from './bahrain-geodata.js';
+import { GEO, perArea } from './bahrain-geodata.js';
 import {
   BLOCKS, GROUND, GROUNDS, ROADS, SIDEWALK_HEIGHT,
   beachAt, blockAt, groundKindAt, onGround, onZoneBorder, districtOf
 } from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
 import { hashPos } from './random.js';
+import { finish, inSlices } from './slices.js';
 import { BUS_STOPS } from './street-geodata.js';
 
 // Where the street lamps, benches, skips, bus shelters and railings stand, worked out from the kerb outlines (BLOCKS), the roads and
-// the ground cover. Pure geometry: street-details.js builds the meshes, tree-placements.js uses the kerb lookups.
+// the ground cover. Pure geometry: street-details.js builds the meshes, tree-placements.js uses the kerb lookups. What is
+// placed by a function place...() all at once, its lay...() places in slices (js/slices.js).
 
 const LAMP_INSET = 0.6; // pole centre to kerb
 const POLE_ROOM = 0.25; // half width a pole needs clear of buildings
@@ -74,9 +76,10 @@ function createSegmentIndex(segments, cell) {
  * The kerbs of `blocks`: edges with the unit normal (nx, nz) pointing onto their block and the direction (dx, dz). A
  * block that went round a yard was cut in two: `under(x, z)`, the block there, tells where such halves meet without one.
  */
-function createKerbs(blocks, under = () => null) {
+const createKerbs = (blocks, under) => finish(layKerbs(blocks, under));
+function* layKerbs(blocks, under = () => null) {
   const edges = [];
-  for (const block of blocks) {
+  yield* inSlices(blocks, 300, (block) => {
     const { poly } = block, turn = Math.sign(polygonArea(poly)) || 1;
     for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
       const a = poly[j], b = poly[i], length = Math.hypot(b.x - a.x, b.z - a.z);
@@ -85,7 +88,8 @@ function createKerbs(blocks, under = () => null) {
       if (length > 0.5 && under((a.x + b.x) / 2 - nx * 0.15, (a.z + b.z) / 2 - nz * 0.15)) continue;
       edges.push({ ax: a.x, az: a.z, bx: b.x, bz: b.z, dx, dz, nx, nz, length, block });
     }
-  }
+  });
+  yield;
   const visit = createSegmentIndex(edges, 16);
   return {
     /** The nearest kerb within `radius`: { edge, distance, x, z } with (x, z) on it, or null */
@@ -114,12 +118,15 @@ function createKerbs(blocks, under = () => null) {
   };
 }
 
-const kerbs = createKerbs(BLOCKS, blockAt);
+// The kerbs of the present area
+let kerbs = null;
+perArea(() => layKerbs(BLOCKS, blockAt), (made) => { kerbs = made; });
 
-const visitRoads = createSegmentIndex(ROADS.flatMap((road) => road.pts.slice(1).map((b, i) => {
+let visitRoads = null;
+perArea(() => createSegmentIndex(ROADS.flatMap((road) => road.pts.slice(1).map((b, i) => {
   const a = road.pts[i], length = Math.hypot(b.x - a.x, b.z - a.z) || 1;
   return { road, ax: a.x, az: a.z, bx: b.x, bz: b.z, dx: (b.x - a.x) / length, dz: (b.z - a.z) / length };
-})), 32);
+})), 32), (made) => { visitRoads = made; });
 
 /** The road whose edge is nearest to (x, z), its centreline within `radius`: { road, distance to its edge, dx, dz }, or null */
 function roadNear(x, z, radius = 24, accept = null) {
@@ -132,22 +139,24 @@ function roadNear(x, z, radius = 24, accept = null) {
 }
 
 // Junctions (three roads or more meet) with the half width of their widest road; signal poles stand near the mapped ones
-const junctions = createSpots(32), crossings = createSpots(32);
-{
-  const { nodes, links } = GEO.roadGraph, roads = new Map();
+let junctions = null;
+let crossings = null;
+perArea((geo) => {
+  const { nodes, links } = geo.roadGraph, roads = new Map(), junctions = createSpots(32), crossings = createSpots(32);
   for (const [a, b, , width] of links) {
     for (const n of [a, b]) {
       const at = roads.get(n) || { count: 0, half: 0 };
       roads.set(n, { count: at.count + 1, half: Math.max(at.half, width / 2) });
     }
   }
-  const signals = new Set(GEO.signals.map(([x, z]) => `${x},${z}`));
+  const signals = new Set(geo.signals.map(([x, z]) => `${x},${z}`));
   for (const [n, { count, half }] of roads) {
     const x = nodes[n * 2], z = nodes[n * 2 + 1], signal = signals.has(`${x},${z}`);
     if (count > 2 || signal) junctions.add(x, z, half + 3 + DOORWAY + (signal ? 4 : 0));
   }
-  for (const [x, z] of GEO.crossings) crossings.add(x, z);
-}
+  for (const [x, z] of geo.crossings) crossings.add(x, z);
+  return { junctions, crossings };
+}, (made) => { ({ junctions, crossings } = made); });
 const atCorner = (x, z) => junctions.near(x, z, 24).some((j) => Math.hypot(j.x - x, j.z - z) < j.item);
 
 /** A polyline as at(s): the point and unit direction s metres along it */
@@ -178,7 +187,8 @@ function lightOf({ name, rank, pts }) {
  * square of half width r free of buildings up to that height? Returns [{ kind, x, y, z, height, color, arms: [{ dx, dz,
  * length, aim }] }], (dx, dz) pointing over the road, `length` metres to the lamp and `aim` to the middle of its light.
  */
-function placeLamps(room) {
+const placeLamps = (room) => finish(layLamps(room));
+function* layLamps(room) {
   const lamps = [], spots = createSpots();
   const add = (kind, road, x, y, z, arms) => {
     for (const arm of arms) arm.aim ??= arm.length + 0.8; // a little farther out, at the middle of the carriageway
@@ -237,9 +247,9 @@ function placeLamps(room) {
     return besideKerb(road, edge, kx, kz, apart, spare);
   };
 
-  for (const road of [...ROADS].sort((a, b) => a.rank - b.rank)) {
+  yield* inSlices([...ROADS].sort((a, b) => a.rank - b.rank), 25, (road) => {
     const line = measure(road.pts), wide = road.w >= 9;
-    if (line.length < 14) continue;
+    if (line.length < 14) return;
     const n = Math.max(1, Math.round(line.length / LAMPS[kindOn(road)].spacing)), gap = line.length / n;
     // Beside a wall when there is no better place: with a metre to spare first
     const place = (s, side) => [0.75, 0].some((spare) => SLIDES.some((slide) =>
@@ -251,7 +261,7 @@ function placeLamps(room) {
         place(k * gap, -1);
       } else if (!place((k + 0.5) * gap, side)) place((k + 0.5) * gap, -side);
     }
-  }
+  });
   return lamps;
 }
 
@@ -277,7 +287,8 @@ const onBorder = (x, z) => onZoneBorder({ x, z }, { x, z }, 0, 1);
  * `room` as for placeLamps(); `taken`: things to stay clear of, [{ x, z, r }]. Returns [{ kind, x, y, z, yaw }], facing
  * (sin yaw, cos yaw).
  */
-function placeFurniture(room, taken = []) {
+const placeFurniture = (room, taken) => finish(layFurniture(room, taken));
+function* layFurniture(room, taken = []) {
   const items = [], spots = createSpots();
   for (const t of taken) spots.add(t.x, t.z, t.r);
   const add = (kind, x, z, fx, fz) => {
@@ -298,18 +309,13 @@ function placeFurniture(room, taken = []) {
   const bench = (x, z, fx, fz) => {
     if (add('bench', x, z, fx, fz) && hashPos(x, 2, z) < 0.4) add('bin', x + fz * 1.9, z - fx * 1.9, fx, fz);
   };
-  placeShelters(add);
-  furnishWaterfront(add, bench);
-  furnishParks(bench);
-  furnishSquares(add, bench);
-  placeBollards(add);
-  placeSkips(add);
+  for (const place of [placeShelters, furnishWaterfront, furnishParks, furnishSquares, placeBollards, placeSkips]) yield* place(add, bench);
   return items;
 }
 
 // Where the ground ends in water in front of paving, a plaza or a lawn: lamps and benches looking out to sea, every
 // other one in the shade
-function furnishWaterfront(add, bench) {
+function* furnishWaterfront(add, bench) {
   const inviting = (x, z) => ['plaza', 'paved', 'grass'].includes(groundKindAt(x, z));
   for (const ring of GROUND.flatMap((p) => [p.outer, ...p.holes])) {
     const line = measure([...ring, ring[0]]);
@@ -325,11 +331,12 @@ function furnishWaterfront(add, bench) {
       else if (k % 6 === 4) add('planter', x, z, nx, nz);
       else if (k % 3 !== 2 || !add('shade', x + nx * 0.3, z + nz * 0.3, -nx, -nz)) bench(x, z, -nx, -nz);
     }
+    yield;
   }
 }
 
 // Benches just behind the sidewalk round the parks, looking onto it
-function furnishParks(bench) {
+function* furnishParks(_add, bench) {
   for (const block of BLOCKS) {
     if (!block.park) continue;
     const line = measure([...block.poly, block.poly[0]]);
@@ -339,12 +346,13 @@ function furnishParks(bench) {
       const { nx, nz } = kerb.edge;
       bench(p.x + nx * 3.2, p.z + nz * 3.2, -nx, -nz);
     }
+    yield;
   }
 }
 
 // Inside the plazas, the parks and the seaside lawns: a grid of lamps with a bench on either side, squared up with
 // their edges, and planters on the plazas
-function furnishSquares(add, bench) {
+function* furnishSquares(add, bench) {
   const isLawn = (x, z, block) => groundKindAt(x, z) === 'grass' && onGround(x, z, 2)
     && (block.park || (districtOf(x, z).kind === 'waterfront' && !roadNear(x, z, 26, (s) => s.road.rank <= 3)));
   const covers = new Map(); // block -> its plaza and lawn outlines
@@ -388,23 +396,24 @@ function furnishSquares(add, bench) {
         for (const way of [1, -1]) bench(x + fx * 2.2 * way, z + fz * 2.2 * way, fx * way, fz * way);
       }
     }
+    yield;
   }
 }
 
 // Bollards where a plaza comes up to the kerb of a road
-function placeBollards(add) {
-  for (const block of BLOCKS) {
+function* placeBollards(add) {
+  yield* inSlices(BLOCKS, 10, (block) => {
     const line = measure([...block.poly, block.poly[0]]);
     for (let s = 1; s < line.length; s += BOLLARD_STEP) {
       const p = line.at(s), side = blockAt(p.x - p.dz, p.z + p.dx) === block ? 1 : -1, nx = -p.dz * side, nz = p.dx * side;
       if (groundKindAt(p.x + nx * 3.4, p.z + nz * 3.4) !== 'plaza') s += 6;
       else if (roadNear(p.x, p.z, 12)?.distance < 1.5) add('bollard', p.x + nx * 0.45, p.z + nz * 0.45, nx, nz);
     }
-  }
+  });
 }
 
 // Shelters at the mapped bus stops, on the kerb beside them, looking onto the road
-function placeShelters(add) {
+function* placeShelters(add) {
   for (const [sx, sz] of BUS_STOPS) {
     const kerb = kerbs.nearest(sx, sz, 16);
     if (!kerb) continue;
@@ -414,12 +423,13 @@ function placeShelters(add) {
       return road?.distance < 2 && !atCorner(x, z) && !crossings.near(x, z, 6).length && add('shelter', x, z, -nx, -nz);
     });
   }
+  yield;
 }
 
 // Waste skips at the kerb of the residential streets
-function placeSkips(add) {
-  for (const road of ROADS) {
-    if (road.rank < 5 || road.w < 4.5) continue;
+function* placeSkips(add) {
+  yield* inSlices(ROADS, 60, (road) => {
+    if (road.rank < 5 || road.w < 4.5) return;
     const line = measure(road.pts);
     for (let s = 20 + 30 * hashPos(road.pts[0].x, 5, road.pts[0].z), k = 0; s < line.length - 8; s += 95, k++) {
       const p = line.at(s), first = hashPos(p.x, 6, p.z) < 0.5 ? 1 : -1;
@@ -431,7 +441,7 @@ function placeSkips(add) {
         return add('skip', x + nx * 0.95, z + nz * 0.95, -nx, -nz);
       });
     }
-  }
+  });
 }
 
 const RAILING = 2; // m, a panel
@@ -441,11 +451,12 @@ const RAILED = 55; // m from a junction or crossing: how far people would else w
  * Railings on the medians of the main roads, near the junctions and crossings, with gaps at those: panels RAILING m long
  * as [{ x, z, dx, dz, length }], (x, z) their middle and (dx, dz) the way they run. `taken` as for placeFurniture().
  */
-function placeRailings(taken = []) {
+const placeRailings = (taken) => finish(layRailings(taken));
+function* layRailings(taken = []) {
   const panels = [], spots = createSpots(), things = createSpots();
   for (const t of taken) things.add(t.x, t.z, t.r);
-  for (const road of ROADS) {
-    if (road.rank > 3 || road.w < 6) continue;
+  yield* inSlices(ROADS, 60, (road) => {
+    if (road.rank > 3 || road.w < 6) return;
     const line = measure(road.pts);
     const laid = [];
     let last = null;
@@ -465,7 +476,7 @@ function placeRailings(taken = []) {
       last = at;
     }
     for (const spot of laid) spots.add(...spot);
-  }
+  });
   return panels;
 
   // The place for a railing along the edge of the median to the left of p: its middle is the lamps' and the palms'
@@ -485,4 +496,4 @@ function placeRailings(taken = []) {
   }
 }
 
-export { FURNITURE, MAIN_RANK, createSpots, createKerbs, kerbs, roadNear, placeLamps, placeFurniture, placeRailings };
+export { FURNITURE, MAIN_RANK, createSpots, createKerbs, kerbs, roadNear, placeLamps, placeFurniture, placeRailings, layLamps, layFurniture, layRailings };

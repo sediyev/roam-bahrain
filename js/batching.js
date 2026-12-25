@@ -191,8 +191,8 @@ function createSurfaceChunks(materials, { chunk = 512, cell = 128 } = {}) {
     }
   }
 
-  /** Adds the meshes to `parent`, all receiving shadows */
-  function build(parent, name) {
+  /** Adds the meshes to `parent`, all receiving shadows, in slices (js/slices.js) */
+  function* build(parent, name) {
     const first = new Map(); // material -> its first mesh, which compiles their shared pipeline
     for (const buffers of chunks.values()) {
       const box = new THREE.Box3();
@@ -212,6 +212,7 @@ function createSurfaceChunks(materials, { chunk = 512, cell = 128 } = {}) {
         mesh.geometry.boundingSphere = sphere;
         parent.add(mesh);
       }
+      yield;
     }
     chunks.clear();
   }

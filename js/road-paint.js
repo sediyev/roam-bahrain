@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu';
 import { CROSSWALK, linePoint } from './road-network.js';
 import { createRoadPaintMaterial } from './tsl-materials.js';
-import { paintKerbs } from './kerb-paint.js';
+import { layKerbPaint } from './kerb-paint.js';
+import { finish, inSlices } from './slices.js';
 
 // Road markings generated from the drivable road network (js/road-network.js), so the paint matches where traffic
 // actually drives and stops: white lane and centre lines, stop lines at the lights and stop signs and broken ones where
@@ -136,7 +137,9 @@ function yieldRule(e) {
   return e.rank >= MARKED && main <= EDGED ? 'stop' : 'giveway';
 }
 
-function buildRoadPaint(scene, network, sharedBuilder = null) {
+const buildRoadPaint = (scene, network, sharedBuilder) => finish(layRoadPaint(scene, network, sharedBuilder));
+/** The same in slices (js/slices.js) */
+function* layRoadPaint(scene, network, sharedBuilder = null) {
   const builder = sharedBuilder || createRoadPaintChunkBuilder('RoadMarkings');
   const { isRoadClear } = network;
   const p = { x: 0, z: 0, dx: 0, dz: 1 }, q = { ...p };
@@ -228,11 +231,11 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
     });
   }
 
-  for (const s of network.paintEdges) {
+  yield* inSlices(network.paintEdges, 40, (s) => {
     const [n0, n1] = s.lanes, [ahead, against] = s.edges || [];
     // (at the lights even a side street has its stop line)
     const lights = [ahead, against].some((e) => e?.signal);
-    if (!(n0 + n1) || s.ring >= 0 || (s.rank > MARKED && !lights)) continue;
+    if (!(n0 + n1) || s.ring >= 0 || (s.rank > MARKED && !lights)) return;
     const L = s.line, s0 = s.stops[0], s1 = L.len - s.stops[1];
     // the gap between the lanes either way: where the centre line runs
     const middle = n0 && n1 ? (Math.min(...s.offsets[0]) + Math.max(...s.offsets[1].map((o) => -o))) / 2 : null;
@@ -259,18 +262,18 @@ function buildRoadPaint(scene, network, sharedBuilder = null) {
     }
     if (ahead?.moves.length) approach(ahead, middle);
     if (against?.moves.length) approach(against, middle === null ? null : -middle);
-  }
+  });
 
   // Zebra crossings, kerb to kerb, in whole stripes
   for (const c of network.crossings) {
     if (c.marked) strip(c.ax, c.az, c.bx, c.bz, CROSSWALK - 0.2, WHITE, c.len / Math.round(c.len / 1.1), 0.5);
   }
 
-  paintKerbs(builder, network, BLACK_GAPS);
+  yield* layKerbPaint(builder, network, BLACK_GAPS);
 
   const group = builder.build();
   scene.add(group);
   return group;
 }
 
-export { buildRoadPaint, createRoadPaintChunkBuilder, yieldRule };
+export { buildRoadPaint, layRoadPaint, createRoadPaintChunkBuilder, yieldRule };

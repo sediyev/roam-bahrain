@@ -3,6 +3,7 @@ import {
   Fn, float, vec2, vec3, vec4, cameraViewMatrix, normalView, color, uv, positionWorld, abs, floor, fract,
   fwidth, length, max, min, mix, select, smoothstep
 } from 'three/tsl';
+import { perArea } from './bahrain-geodata.js';
 import {
   SIDEWALK_HEIGHT,
   WATER_LEVEL,
@@ -17,7 +18,7 @@ import {
   blockAt,
   groundKindAt,
   districtOf,
-  nearestZone
+  AREA
 } from './city-config.js';
 import {
   PAVING,
@@ -36,10 +37,11 @@ import {
 import { createRoadPaintChunkBuilder } from './road-paint.js';
 import { createSurfaceChunks } from './batching.js';
 import { distToSegment, offsetOutline, pointInPolygon, polygonArea, polygonBounds } from './polygon.js';
+import { finish, inSlices } from './slices.js';
 
-// The ground of the full-detail zones, from the outlines in city-config.js: the sea, the asphalt all roads share, the
-// quays and bridges along the water, the raised blocks with their kerbs and what lies on them. Buildings, trees, street
-// furniture and lane markings are built elsewhere; the land beyond the zones is in country.js.
+// The ground of an area, from the outlines in city-config.js: the asphalt all roads share, the quays and bridges along the
+// water, the raised blocks with their kerbs and what lies on them; and the sea, which is there for good. Buildings, trees,
+// street furniture and lane markings are built elsewhere; the land beyond the area is in country.js.
 
 const SEABED = WATER_LEVEL - 1.2; // how far down walls and piles are built
 const SEA = { minX: -60000, maxX: 60000, minZ: -45000, maxZ: 107000 }; // the country and 30 km around it
@@ -252,14 +254,20 @@ const besideRing = (ring, x, z, r) => ring.some((p, i) => {
   return distToSegment(x, z, p.x, p.z, q.x, q.z) < r;
 });
 const withBounds = (polygon) => ({ ...polygon, bounds: polygonBounds(polygon.outer) });
-// Holes of a square metre or two are slips between the outlines of a bridge and the land, in the middle of the road
-const ground = GROUND.map((p) => ({ outer: p.outer, holes: p.holes.filter((h) => Math.abs(polygonArea(h)) > 5) }));
-const lands = LAND.map(withBounds);
-const decks = DECKS.map(withBounds);
+let ground = [];
+let lands = [];
+let decks = [];
+let piers = [];
+perArea(() => ({
+  // Holes of a square metre or two are slips between the outlines of a bridge and the land, in the middle of the road
+  ground: GROUND.map((p) => ({ outer: p.outer, holes: p.holes.filter((h) => Math.abs(polygonArea(h)) > 5) })),
+  lands: LAND.map(withBounds),
+  decks: DECKS.map(withBounds),
+  // A pier too small to be part of GROUND would hang in the air (nobody can get to it either)
+  piers: BLOCKS.filter((b) => b.kind === 'pier' && onGround(b.poly[0].x, b.poly[0].z, -1))
+}), (made) => { ({ ground, lands, decks, piers } = made); });
 const besideLand = (x, z, r) => lands.some((p) => inBounds(p.bounds, x, z, r) &&
   [p.outer, ...p.holes].some((ring) => besideRing(ring, x, z, r)));
-// A pier too small to be part of GROUND would hang in the air (nobody can get to it either)
-const piers = BLOCKS.filter((b) => b.kind === 'pier' && onGround(b.poly[0].x, b.poly[0].z, -1));
 
 /**
  * Outline `ring` as stretches of one kind, [{ kind, pts, closed }]: kindAt(x, z, outX, outZ) tells the kind at a point of
@@ -342,15 +350,17 @@ function pointsAlong(pts, spacing) {
 }
 
 /** Quays, bridge parapets, jetty edges and what holds them up. Returns the parapets' colliders */
-function buildShore(surfaces, { quay, rock }) {
+function* buildShore(surfaces, { quay, rock }) {
   const colliders = [];
   const pile = (x, z, r, top) => {
     const square = [[-r, -r], [r, -r], [r, r], [-r, r]].map(([dx, dz]) => ({ x: x + dx, z: z + dz }));
     surfaces.sweep(quay, square, true, [[0, SEABED], [0, top]]);
   };
 
-  for (const { kind, pts, closed } of shoreline()) {
-    if (kind === 'beach') continue; // no wall: the ground just ends there, at the top of the sand
+  const stretches = shoreline();
+  yield;
+  yield* inSlices(stretches, 20, ({ kind, pts, closed }) => {
+    if (kind === 'beach') return; // no wall: the ground just ends there, at the top of the sand
     if (kind === 'land') {
       surfaces.sweep(quay, pts, closed, QUAY, { cap: QUAY_CAP });
     } else if (kind === 'rocks') {
@@ -365,7 +375,8 @@ function buildShore(surfaces, { quay, rock }) {
       const outer = [...offsetOutline(pts, PARAPET.outer, closed), ...offsetOutline(pts, PARAPET.inner, closed).reverse()];
       colliders.push({ ...polygonBounds(outer), minY: 0, maxY: PARAPET.height, polygon: { outer, holes: [] } });
     }
-  }
+  });
+  yield;
   for (const { pts, closed } of abutments()) surfaces.sweep(quay, pts, closed, [[0, SEABED], [0, -0.02]]);
   for (const deck of decks) surfaces.flat(quay, deck, DECK_BOTTOM, { down: true });
   for (const pier of piers) surfaces.flat(quay, { outer: pier.poly }, PIER_BOTTOM, { down: true });
@@ -402,9 +413,9 @@ function pavingOf({ id, kind, poly }) {
 }
 
 /** Kerbs and paving of every raised block, and the decks of the piers */
-function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
-  for (const b of BLOCKS) {
-    if (b.kind === 'pier') continue;
+function* buildBlocks(surfaces, { curb, sidewalk, jetty }) {
+  yield* inSlices(BLOCKS, 10, (b) => {
+    if (b.kind === 'pier') return;
     const n = b.poly.length;
     // A block that went round a yard or a dead end was cut in two: no kerb where such halves meet, nor along a beach
     const joins = new Set(), sands = new Set();
@@ -426,7 +437,7 @@ function buildBlocks(surfaces, { curb, sidewalk, jetty }) {
       const strip = [p, q, { x: q.x + inX, z: q.z + inZ }, { x: p.x + inX, z: p.z + inZ }];
       surfaces.flat(sidewalk, { outer: strip }, SIDEWALK_HEIGHT + 0.006, { uv: laid });
     }
-  }
+  });
 
   for (const { poly, area } of piers) {
     // Narrow ones are timber jetties
@@ -491,7 +502,7 @@ function paintBays(roadPaint, lot, y) {
 // ---------------------------------------------------------------------------------------------------------------------
 /** The open water, in cells that grow with the distance from the city: a single huge quad would interpolate the
  * waves' coordinates too coarsely where the player is */
-function buildSea(sky) {
+function buildSea(scene) {
   const lines = (lo, hi) => {
     const out = [0];
     for (let at = 0, size = 1500; at < hi; size *= 1.5) out.push((at = Math.min(hi, at + size)));
@@ -501,39 +512,47 @@ function buildSea(sky) {
   const xs = lines(SEA.minX, SEA.maxX), zs = lines(SEA.minZ, SEA.maxZ);
   const geometry = new THREE.PlaneGeometry(1, 1, xs.length - 1, zs.length - 1).rotateX(-Math.PI / 2);
   zs.forEach((z, j) => xs.forEach((x, i) => geometry.attributes.position.setXYZ(j * xs.length + i, x, 0, z)));
-  const sea = new THREE.Mesh(geometry, createWaterMaterial(sky));
+  const sea = new THREE.Mesh(geometry, createWaterMaterial(scene.environment));
   sea.name = 'Sea';
   sea.position.y = WATER_LEVEL;
   sea.renderOrder = 1; // after the land, which hides most of it
+  scene.add(sea);
   return sea;
 }
 
-/**
- * Builds the ground and adds it to the scene. Returns { group, sidewalks, footprints, colliders, roadPaint }: the raised
- * blocks, which bound the roads; nothing else on the ground to keep clear of; the bridges' parapets; and the collector
- * road-paint.js adds the lane markings to, holding those of the parking lots.
- */
-function buildCityGrid(scene) {
-  const group = new THREE.Group();
-  group.name = 'CityGrid';
-  group.add(buildSea(scene.environment));
-
-  const asphalt = createRoadSurfaceMaterial();
-  const sidewalk = createSidewalkMaterial();
-  const curb = createCurbMaterial();
-  const soil = createSoilMaterial();
-  const lawn = createParkLawnMaterial();
+// The same for the ground of every area
+let _materials = null;
+function groundMaterials() {
+  if (_materials) return _materials;
   const pitch = new THREE.MeshStandardNodeMaterial({ color: 0x5c7f58, roughness: 0.92 });
   pitch.aoNode = float(OPEN_SKY);
-  const quay = createQuayMaterial();
-  const rock = createRockMaterial();
-  const jetty = createJettyMaterial();
+  return (_materials = {
+    asphalt: createRoadSurfaceMaterial(), sidewalk: createSidewalkMaterial(), curb: createCurbMaterial(), soil: createSoilMaterial(),
+    lawn: createParkLawnMaterial(), pitch, quay: createQuayMaterial(), rock: createRockMaterial(), jetty: createJettyMaterial()
+  });
+}
+
+/**
+ * Builds the ground of the present area and adds it to the scene. Returns { group, sidewalks, footprints, colliders,
+ * roadPaint }: the raised blocks, which bound the roads; nothing else on the ground to keep clear of; the bridges'
+ * parapets; and the collector road-paint.js adds the lane markings to, holding those of the parking lots.
+ */
+const buildCityGrid = (scene) => finish(layCityGrid(scene));
+
+/** The same in slices (js/slices.js) */
+function* layCityGrid(scene) {
+  const group = new THREE.Group();
+  group.name = 'CityGrid';
+  const { asphalt, sidewalk, curb, soil, lawn, pitch, quay, rock, jetty } = groundMaterials();
   // From the top down: what a chunk draws first hides the rest
   const surfaces = createSurfaceChunks([quay, rock, soil, lawn, pitch, jetty, sidewalk, curb, asphalt]);
 
-  for (const polygon of ground) surfaces.flat(asphalt, polygon, 0);
-  const colliders = buildShore(surfaces, { quay, rock });
-  buildBlocks(surfaces, { curb, sidewalk, jetty });
+  for (const polygon of ground) {
+    surfaces.flat(asphalt, polygon, 0);
+    yield;
+  }
+  const colliders = yield* buildShore(surfaces, { quay, rock });
+  yield* buildBlocks(surfaces, { curb, sidewalk, jetty });
 
   // What lies on the paving, [material, metres above it, uv or the kind of paving]: above by enough not to flicker from afar, by less than
   // the shadows under people and cars (2 cm), and each a little higher than the last, as neighbours may overlap by a
@@ -549,20 +568,18 @@ function buildCityGrid(scene) {
     pitch: [pitch, 0.013]
   };
   const roadPaint = createRoadPaintChunkBuilder('RoadMarkings');
-  for (const { kind, poly } of GROUNDS) {
-    if (!cover[kind]) continue;
+  yield* inSlices(GROUNDS, 60, ({ kind, poly }) => {
+    if (!cover[kind]) return;
     const [material, above, uvs] = cover[kind];
     const uv = typeof uvs === 'string' ? laidAlong(poly, uvs) : uvs;
     surfaces.flat(material, { outer: poly }, SIDEWALK_HEIGHT + above, { uv });
     if (kind === 'parking') paintBays(roadPaint, poly, SIDEWALK_HEIGHT + above + 0.01);
-  }
+  });
 
-  surfaces.build(group, 'Ground');
+  yield* surfaces.build(group, 'Ground');
   for (const mesh of group.children) {
     if (mesh.material === quay) mesh.castShadow = true;
-    if (mesh.name !== 'Ground') continue;
-    const { x, z } = mesh.geometry.boundingSphere.center;
-    mesh.userData.zone = nearestZone(x, z); // (see scene-culling.js)
+    mesh.userData.zone = AREA; // (see scene-culling.js)
   }
   scene.add(group);
 
@@ -578,4 +595,4 @@ function getStreetGroundHeight(x, z) {
   return onGround(x, z) ? 0 : WATER_LEVEL;
 }
 
-export { buildCityGrid, getStreetGroundHeight, shoreline };
+export { buildSea, buildCityGrid, layCityGrid, getStreetGroundHeight, shoreline };

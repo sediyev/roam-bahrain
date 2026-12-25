@@ -1,6 +1,6 @@
 // Marassi Al Bahrain's outlines and lines, taken from the open map data (Overture: OpenStreetMap and Microsoft's
-// buildings; see BAHRAIN.md), for the models in js/marassi*.js, and the shape of its beach. Data and sums only, without
-// three.js, so that the players' ground (js/controllers.js) can ask for the sand too.
+// buildings; see BAHRAIN.md), for the models in js/marassi*.js, and the shape of its beach, which the players' ground
+// (js/ground.js) asks for too. Data and sums only, without three.js.
 //
 // Everything in world metres, x east, z south, as flat lists x, z, x, z ... Rings run so that their area is positive
 // (js/polygon.js). `edges` tells what each edge of a ring borders: i another part of the mall, s the promenade, f the open.

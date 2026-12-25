@@ -3,12 +3,13 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
 const styles = loadModule(readFileSync(join(__dirname, '../js/building-styles.js'), 'utf8'));
 const { STYLE } = styles;
 const WALL_KINDS = { shop: 0, front: 1, side: 2, rear: 3, lotLine: 4 };
-const signs = loadModule(readFileSync(join(__dirname, '../js/shop-signs.js'), 'utf8'), { imports: { './shop-geodata.js':
+const signs = loadModule(readFileSync(join(__dirname, '../js/shop-signs.js'), 'utf8'), { imports: { './bahrain-geodata.js': areaData(), './shop-geodata.js':
   // One shop the map knows, its middle at 202.5, 0
   { SHOP_NAMES: [['', 'Pearl of the East', 'gold']], SHOP_PLACES: [810, 0, 0] } } });
 const { addBuildingDetails, createStreetIndex, streetWalls, wallKey, shopsAlong, shopAt, addShopFronts, AWNING_PROJECTION } = loadModule(

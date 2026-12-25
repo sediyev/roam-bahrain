@@ -3,13 +3,14 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 const load = (name, imports = {}) => loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports, filename: `${name}.js` });
 const collision = load('building-collision'), polygon = load('polygon'), styles = load('building-styles');
 const { STYLE } = styles;
 const { boxCorners, wallKey } = load('building-details', { './building-collision.js': collision, './polygon.js': polygon,
   './building-styles.js': styles, './tsl-materials.js': { WALL_KINDS: {} },
-  './shop-signs.js': load('shop-signs', { './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } }) });
+  './shop-signs.js': load('shop-signs', { './bahrain-geodata.js': areaData(), './shop-geodata.js': { SHOP_NAMES: [], SHOP_PLACES: [] } }) });
 const { placeFixtures, parapetStretches, containsBox, PARAPET_THICKNESS } = load('roof-placements', { './building-collision.js': collision,
   './polygon.js': polygon, './building-styles.js': styles, './building-details.js': { wallKey } });
 const { Solids } = load('solids', { 'three/webgpu': {} });

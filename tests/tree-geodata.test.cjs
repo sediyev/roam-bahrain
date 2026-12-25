@@ -3,39 +3,45 @@ const { execFileSync } = require('node:child_process');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
-const { Script } = require('node:vm');
 const { gunzipSync, gzipSync } = require('node:zlib');
+const { loadModule } = require('./helpers/module.cjs');
 
-const compressed = readFileSync(join(__dirname, '../js/tree-geodata.bin.gz'));
-const source = readFileSync(join(__dirname, '../js/tree-geodata.js'), 'utf8')
-  .replace('import.meta.url', JSON.stringify('https://example.test/city/js/tree-geodata.js'))
-  .replace('export const REAL_TREES', 'const REAL_TREES');
-const script = new Script(`(async () => { ${source}\nreturn REAL_TREES; })()`);
-
-function loadTrees(bytes = compressed, status = 200) {
-  return script.runInNewContext({ URL, Response, DecompressionStream, Float32Array,
-    fetch: async url => {
-      assert.equal(url.href, 'https://example.test/city/js/tree-geodata.bin.gz');
-      return new Response(bytes, { status });
-    }
-  });
+const compressed = readFileSync(join(__dirname, '../js/areas/manama-trees.bin.gz'));
+const { fetchData, unpackTrees } = loadModule(readFileSync(join(__dirname, '../js/packed-data.js'), 'utf8').replace("await import('node:fs/promises')", 'null'), {
+  globals: { Response, DecompressionStream, Float32Array, fetch: (url) => serve(url) }
+});
+let serve = null;
+async function loadTrees(bytes = compressed, status = 200) {
+  serve = async (url) => {
+    assert.equal(url.href, 'https://example.test/city/js/areas/manama-trees.bin.gz');
+    return new Response(bytes, { status });
+  };
+  return unpackTrees(await fetchData(new URL('https://example.test/city/js/areas/manama-trees.bin.gz')));
 }
-const trees = loadTrees();
 
 test('mapped tree locations are unique, quantized and on the kerb islands of the full-detail zones', async () => {
-  const REAL_TREES = await trees;
-  assert.ok(REAL_TREES instanceof Float32Array);
-  assert.equal(REAL_TREES.length, 9676 * 2);
-  const { zoneAt, blockAt } = await import('../js/city-config.js');
-  const seen = new Set();
-  for (let i = 0; i < REAL_TREES.length; i += 2) {
-    const x = REAL_TREES[i], z = REAL_TREES[i + 1];
-    assert.ok(Number.isInteger(x * 2) && Number.isInteger(z * 2));
-    const key = `${x},${z}`;
-    assert.ok(!seen.has(key), 'Quantized locations must not create duplicate trees.');
-    seen.add(key);
-    assert.ok(zoneAt(x, z));
-    assert.ok(blockAt(x, z), `the tree at ${key} stands on a roadway or in the water`);
+  assert.ok(await loadTrees() instanceof Float32Array);
+  const city = await import('../js/city-config.js'), { zoneAt } = city, { loadArea } = await import('../js/bahrain-geodata.js');
+  const data = await import('../js/tree-geodata.js'), seen = new Set();
+  let blockAt, REAL_TREES, total = 0;
+  for (const zone of city.ZONES) {
+    await loadArea(zone.id);
+    ({ blockAt } = city);
+    ({ REAL_TREES } = data);
+    total += REAL_TREES.length / 2;
+    check(zone);
+  }
+  assert.equal(total, 9676);
+  function check(zone) {
+    for (let i = 0; i < REAL_TREES.length; i += 2) {
+      const x = REAL_TREES[i], z = REAL_TREES[i + 1];
+      assert.ok(Number.isInteger(x * 2) && Number.isInteger(z * 2));
+      const key = `${x},${z}`;
+      assert.ok(!seen.has(key), 'Quantized locations must not create duplicate trees.');
+      seen.add(key);
+      assert.equal(zoneAt(x, z), zone);
+      assert.ok(blockAt(x, z), `the tree at ${key} stands on a roadway or in the water`);
+    }
   }
 });
 
@@ -55,7 +61,7 @@ sys.stdout.buffer.write(m['pack']([(-8192, 127), (16385, -16385), (0, 0), (-1, 1
 });
 
 test('tree data reports HTTP and gzip failures', async () => {
-  await assert.rejects(loadTrees(compressed, 404), /Tree data request failed: 404/);
+  await assert.rejects(loadTrees(compressed, 404), /Map data request failed: 404 for manama-trees/);
   await assert.rejects(loadTrees(Buffer.from('not gzip')));
 });
 

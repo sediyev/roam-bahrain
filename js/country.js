@@ -29,18 +29,17 @@ import {
   select
 } from 'three/tsl';
 import { cityUniforms, filteredPulse, tableNoise } from './tsl-materials.js';
+import { AREAS, FAR_BOXES } from './areas-geodata.js';
 import { COUNTRY } from './country-geodata.js';
-import { REAL_BUILDINGS } from './building-geodata.js';
 import { STYLE as LOOK } from './building-styles.js';
-import {
-  DECKS, LAND as ZONE_LAND, ROADS, ZONES, WATER_LEVEL, nearestZone, onZoneBorder, rasterize, toPolygon, zoneDistance
-} from './city-config.js';
+import { ZONES, WATER_LEVEL, nearestZone, onZoneBorder, rasterize, toPolygon, zoneDistance } from './city-config.js';
 import { polygonArea, distToSegment } from './polygon.js';
 
 // The rest of Bahrain in low detail, around the full-detail zones: land with sloping shores, the main roads and every
 // building as a turned box. All of it is static, cut into chunks that the view frustum culls; each chunk of buildings
-// or roads carries the distance beyond which it is not drawn (userData.cullDistance, see scene-culling.js). A zone far
-// from the camera is drawn in the same way: the groups 'ZoneFromAfar' stand in for its ground and buildings then.
+// or roads carries the distance beyond which it is not drawn (userData.cullDistance, see scene-culling.js). A zone that is
+// not loaded, or far from the camera, is drawn in the same way: the groups 'ZoneFromAfar' stand in for its ground and
+// buildings then, made from what js/areas-geodata.js knows of all of them.
 
 const LAND_Y = -0.03; // the zones' own ground is at 0 and overlaps the land here by 1.5 m
 const SHORE_FOOT_Y = -3; // under water
@@ -93,6 +92,19 @@ const BOXES = (() => {
     }
   }
   return { x, z, w, d, turn, h, count: x.length };
+})();
+
+// The boxes of each zone, { x, z, w, d, turn, h, look, count }, views into FAR_BOXES. The heights of these, too, are set
+// a little apart
+const ZONE_BOXES = (() => {
+  FAR_BOXES.h.forEach((_, i, h) => { h[i] += (((i * 0.618034) % 1) - 0.5) * 0.4; });
+  let first = 0;
+  return new Map(ZONES.map((zone) => {
+    const { count } = AREAS.far[zone.id], end = first + count, part = (key) => FAR_BOXES[key].subarray(first, end);
+    const boxes = { count, ...Object.fromEntries(['x', 'z', 'w', 'd', 'turn', 'h', 'look'].map((key) => [key, part(key)])) };
+    first = end;
+    return [zone, boxes];
+  }));
 })();
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -195,19 +207,21 @@ function countryGroundAt(x, z) {
   return WATER_LEVEL;
 }
 
+// All boxes, those of the zones after the country's
+const boxOf = (i) => (i < BOXES.count ? [BOXES, i] : [FAR_BOXES, i - BOXES.count]);
 // Buildings by cell: those of cell c are ids[start[c]] to ids[start[c + 1] - 1]. `built`: the share of each cell that
 // buildings cover, 0 to 255
 const buildingIndex = lazy(() => {
   const { cols, rows, cell } = GRID;
-  const { x, z, w, d, turn, count } = BOXES;
+  const count = BOXES.count + FAR_BOXES.count;
   const start = new Uint32Array(cols * rows + 1), covered = new Float32Array(cols * rows);
   const spans = new Uint16Array(count * 4);
   for (let i = 0; i < count; i++) {
-    const c = Math.cos(turn[i]), s = Math.sin(turn[i]);
-    const ex = (c * w[i] + s * d[i]) / 2, ez = (s * w[i] + c * d[i]) / 2;
-    const i0 = spans[i * 4] = Math.max(0, colOf(x[i] - ex)), i1 = spans[i * 4 + 1] = Math.min(cols - 1, colOf(x[i] + ex));
-    const j0 = spans[i * 4 + 2] = Math.max(0, rowOf(z[i] - ez)), j1 = spans[i * 4 + 3] = Math.min(rows - 1, rowOf(z[i] + ez));
-    const share = (w[i] * d[i]) / ((i1 - i0 + 1) * (j1 - j0 + 1));
+    const [{ x, z, w, d, turn }, k] = boxOf(i), c = Math.cos(turn[k]), s = Math.sin(turn[k]);
+    const ex = (c * w[k] + s * d[k]) / 2, ez = (s * w[k] + c * d[k]) / 2;
+    const i0 = spans[i * 4] = Math.max(0, colOf(x[k] - ex)), i1 = spans[i * 4 + 1] = Math.min(cols - 1, colOf(x[k] + ex));
+    const j0 = spans[i * 4 + 2] = Math.max(0, rowOf(z[k] - ez)), j1 = spans[i * 4 + 3] = Math.min(rows - 1, rowOf(z[k] + ez));
+    const share = (w[k] * d[k]) / ((i1 - i0 + 1) * (j1 - j0 + 1));
     for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) { start[j * cols + k + 1]++; covered[j * cols + k] += share; }
   }
   for (let c = 0; c < cols * rows; c++) start[c + 1] += start[c];
@@ -221,18 +235,18 @@ const buildingIndex = lazy(() => {
   return { start, ids, built };
 });
 
-/** Height of the roof over (x, z) outside the zones, 0 where there is no building */
+/** Height of the roof over (x, z) as it is drawn from afar, 0 where there is no building */
 function countryRoofAt(x, z) {
   const c = cellAt(x, z);
   if (c < 0) return 0;
   const { start, ids } = buildingIndex();
   let top = 0;
   for (let k = start[c]; k < start[c + 1]; k++) {
-    const i = ids[k];
-    const w = BOXES.w[i], d = BOXES.d[i], dx = x - BOXES.x[i], dz = z - BOXES.z[i];
-    if (BOXES.h[i] <= top || (dx * dx + dz * dz) * 4 > w * w + d * d) continue;
-    const cs = Math.cos(BOXES.turn[i]), sn = Math.sin(BOXES.turn[i]);
-    if (Math.abs(dx * cs + dz * sn) * 2 <= w && Math.abs(dz * cs - dx * sn) * 2 <= d) top = BOXES.h[i];
+    const [boxes, i] = boxOf(ids[k]);
+    const w = boxes.w[i], d = boxes.d[i], dx = x - boxes.x[i], dz = z - boxes.z[i];
+    if (boxes.h[i] <= top || (dx * dx + dz * dz) * 4 > w * w + d * d) continue;
+    const cs = Math.cos(boxes.turn[i]), sn = Math.sin(boxes.turn[i]);
+    if (Math.abs(dx * cs + dz * sn) * 2 <= w && Math.abs(dz * cs - dx * sn) * 2 <= d) top = boxes.h[i];
   }
   return top;
 }
@@ -626,42 +640,22 @@ function buildingStyle({ w, d, h: heights, look }, i, seed) {
   return area > 900 ? STYLE.shed : STYLE.villa;
 }
 
-// The boxes of the buildings of a zone, for when it is seen from afar: along their longest side, shrunk to their area.
-// Landmarks are drawn at any distance as they are (landmarks.js)
-function zoneBoxes(zone) {
-  const boxes = { x: [], z: [], w: [], d: [], turn: [], h: [], look: [], count: 0 };
-  for (const { cx, cz, height, style, polygons } of REAL_BUILDINGS) {
-    if (style === LOOK.landmark || nearestZone(cx, cz) !== zone) continue;
-    for (const { outer } of polygons) {
-      let longest = 0, c = 1, s = 0;
-      outer.forEach((p, i) => {
-        const q = outer[(i + 1) % outer.length], l = Math.hypot(q.x - p.x, q.z - p.z);
-        if (l > longest) { longest = l; c = (q.x - p.x) / l; s = (q.z - p.z) / l; }
-      });
-      let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
-      for (const p of outer) {
-        const u = p.x * c + p.z * s, v = p.z * c - p.x * s;
-        u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
-      }
-      const u = (u0 + u1) / 2, v = (v0 + v1) / 2, w = u1 - u0, d = v1 - v0, k = Math.sqrt(Math.min(1, Math.abs(polygonArea(outer)) / (w * d || 1)));
-      boxes.x.push(u * c - v * s); boxes.z.push(u * s + v * c); boxes.w.push(w * k); boxes.d.push(d * k);
-      boxes.turn.push(Math.atan2(s, c)); boxes.h.push(height); boxes.look.push(style);
-      boxes.count++;
-    }
-  }
-  return boxes;
+/** Those of `boxes` whose look is that of the landmarks, or all the others */
+function byLandmark(boxes, landmarks) {
+  const ids = [...boxes.look.keys()].filter((i) => (boxes.look[i] === LOOK.landmark) === landmarks);
+  return { count: ids.length, ...Object.fromEntries(['x', 'z', 'w', 'd', 'turn', 'h', 'look'].map((key) => [key, ids.map((i) => boxes[key][i])])) };
 }
 
-// The buildings of each chunk: { near, cullDistance, count, box, look, sphere }. `whole`: in one chunk for each size
-function buildingChunks(boxes, whole = false) {
+// The buildings of each chunk: { near, cullDistance, count, box, look, sphere }. `standIn`: those of a zone
+function buildingChunks(boxes, standIn = false) {
   const { x, z, w, d, turn, h, count } = boxes;
   const chunks = [], byKey = new Map(), chunkOf = new Uint16Array(count);
   for (let i = 0; i < count; i++) {
-    const near = !whole && zoneDistance(x[i], z[i]) < NEAR;
+    const near = !standIn && zoneDistance(x[i], z[i]) < NEAR;
     const apparent = Math.sqrt(h[i] * Math.max(w[i], d[i]));
     const cls = SIZE_CLASSES.findIndex((c) => apparent < c.upTo);
     const size = near ? NEAR_CHUNK : SIZE_CLASSES[cls].chunk;
-    const key = whole ? cls : (Math.floor(x[i] / size) + 512) * 1024 + Math.floor(z[i] / size) + 512 + (near ? 3 : cls) * 1048576;
+    const key = (Math.floor(x[i] / size) + 512) * 1024 + Math.floor(z[i] / size) + 512 + (near ? 3 : cls) * 1048576;
     let c = byKey.get(key);
     if (c === undefined) {
       byKey.set(key, (c = chunks.length));
@@ -698,7 +692,8 @@ function buildingChunks(boxes, whole = false) {
 
 /**
  * Builds the country around the full-detail zones. Returns { group } ('Country'), without colliders or an update. In it, a
- * hidden group 'ZoneFromAfar' for each zone (userData.zone) is what scene-culling.js shows of it from far away.
+ * group 'ZoneFromAfar' for each zone (userData.zone) is what scene-culling.js shows of it from far away or while it isn't
+ * loaded, in the latter case with 'LandmarksFromAfar': the landmarks' own models are drawn at any distance once they are there.
  */
 function buildCountry(scene) {
   const t0 = performance.now();
@@ -745,21 +740,24 @@ function buildCountry(scene) {
   for (const chunk of buildingChunks(BOXES)) addBuildings(chunk, group);
 
   for (const zone of ZONES) {
-    const away = new THREE.Group(), land = createParts(), lines = createParts();
+    const away = new THREE.Group(), landmarks = new THREE.Group(), land = createParts(), lines = createParts();
     away.name = 'ZoneFromAfar';
+    landmarks.name = 'LandmarksFromAfar';
     away.userData = { zone };
-    away.visible = false;
-    for (const polygon of [...ZONE_LAND, ...DECKS]) if (nearestZone(polygon.outer[0].x, polygon.outer[0].z) === zone) addLandPolygon(land, polygon);
-    const main = ROADS.filter(({ rank, pts: [p] }) => rank <= 4 && nearestZone(p.x, p.z) === zone);
-    addRoads(main.map(({ rank, w, pts }) => [rank, w, pts.flatMap((p) => [p.x, p.z])]), () => ({ parts: lines }), () => false);
+    landmarks.userData = { zone };
+    away.visible = landmarks.visible = false;
+    const far = AREAS.far[zone.id], boxes = ZONE_BOXES.get(zone);
+    for (const rings of [...far.land, ...far.decks]) addLandPolygon(land, toPolygon(rings));
+    addRoads(far.roads, () => ({ parts: lines }), () => false);
     add('CountryLand', toGeometry(land), landMaterial, { parent: away });
     add('CountryRoads', toGeometry(lines), roadMaterial, { cullDistance: ROAD_CULL.main, parent: away });
-    for (const chunk of buildingChunks(zoneBoxes(zone), true)) addBuildings(chunk, away);
-    group.add(away);
+    for (const chunk of buildingChunks(byLandmark(boxes, false), true)) addBuildings(chunk, away);
+    for (const chunk of buildingChunks(byLandmark(boxes, true), true)) addBuildings(chunk, landmarks);
+    group.add(away, landmarks);
   }
 
   scene.add(group);
-  console.info(`[country] ${BOXES.count} buildings in ${group.children.length} meshes built in ${(performance.now() - t0).toFixed(0)} ms`);
+  console.info(`[country] ${BOXES.count + FAR_BOXES.count} buildings in ${group.children.length} meshes built in ${(performance.now() - t0).toFixed(0)} ms`);
   return { group };
 }
 

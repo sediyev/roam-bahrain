@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { test } = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { areaData } = require('./helpers/areas.cjs');
 
 // js/city-grid.js and js/batching.js run unchanged on stand-ins for three.js: enough of its geometry to measure what is
 // built, and a plain ear clipper for its triangulation. Once on a small made-up city whose every area is known, once on
@@ -112,7 +113,7 @@ function build(city, triangulate) {
     'three/webgpu': THREE, 'three/addons/utils/BufferGeometryUtils.js': { mergeGeometries() {} }, './polygon.js': polygon
   } });
   const { buildCityGrid, getStreetGroundHeight } = loadModule(read('city-grid.js'), { imports: {
-    'three/webgpu': THREE, 'three/tsl': nodes, './city-config.js': city, './polygon.js': polygon, './batching.js': batching,
+    'three/webgpu': THREE, 'three/tsl': nodes, './bahrain-geodata.js': areaData(), './city-config.js': city, './polygon.js': polygon, './batching.js': batching,
     './tsl-materials.js': {
       ...Object.fromEntries(Object.entries(MATERIALS).map(([k, name]) => [`create${k}Material`, () => ({ name })])),
       ...Object.fromEntries(['tableNoise', 'tableNoiseFiltered', 'tableCell', 'bumpNormal', 'fadedDetail'].map((k) => [k, node])), PAVING, PAVING_SHIFT
@@ -279,6 +280,14 @@ test('along a beach the ground just ends: no quay, no rubble, no kerb', () => {
 });
 
 test('the real shore: parapets on both sides of every bridge, off its roadway', async () => {
+  const { loadArea } = await import('../js/bahrain-geodata.js');
+  for (const area of ['marassi', 'manama']) {
+    await loadArea(area);
+    await checkShore(area === 'manama');
+  }
+});
+
+async function checkShore(all) {
   const city = await import('../js/city-config.js');
   const { GEO } = await import('../js/bahrain-geodata.js');
   const { colliders, sidewalks, strips, getStreetGroundHeight } = build(city, () => []);
@@ -306,14 +315,14 @@ test('the real shore: parapets on both sides of every bridge, off its roadway', 
       }
     }
   }
-  assert.ok(checked > 1000);
+  if (all) assert.ok(checked > 1000, `${checked} looked at`);
 
-  assert.ok(strips.length > 200);
+  if (all) assert.ok(strips.length > 200, `${strips.length} rows of bays`);
   for (const [ax, , az, bx, , bz] of strips) assert.equal(city.groundKindAt((ax + bx) / 2, (az + bz) / 2), 'parking');
   for (const b of city.BLOCKS.slice(0, 200)) assert.equal(getStreetGroundHeight(b.poly[0].x + (b.paving[0][0].x - b.poly[0].x) * 2, b.poly[0].z + (b.paving[0][0].z - b.poly[0].z) * 2), 0.22);
   assert.equal(getStreetGroundHeight(-1000, -1300), city.WATER_LEVEL);
   assert.equal(getStreetGroundHeight(nodes[0], nodes[1]), 0);
-});
+}
 
 test('splitByGrid cuts triangles into cells without gaps, and neighbours at the same points', () => {
   const a = { x: -31.7, z: 12.9 }, b = { x: 411.3, z: 77.1 }, c = { x: 95.2, z: 390.4 }, d = { x: 500.5, z: 401.7 };

@@ -3,6 +3,7 @@ const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const test = require('node:test');
 const { loadModule } = require('./helpers/module.cjs');
+const { finish } = require('./helpers/areas.cjs');
 
 const node = new Proxy(function () {}, { get: (_, key) => (key === Symbol.toPrimitive ? () => 0 : node), apply: () => node, set: () => true });
 const tsl = new Proxy({}, { get: (_, name) => (name === 'Fn' ? () => () => node : node) });
@@ -40,7 +41,7 @@ const collision = loadModule(readFileSync(join(__dirname, '../js/building-collis
 const { buildLandmarks } = loadModule(readFileSync(join(__dirname, '../js/landmarks.js'), 'utf8'), {
   imports: { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': { cityUniforms: node, filteredPulse: node, shopNightFactor: node } }
 });
-const { group, colliders, update } = buildLandmarks({ add() {} });
+const { group, colliders, update } = finish(buildLandmarks({ add() {} }));
 const mesh = (name) => group.children.find((m) => m.name === name);
 
 const blocked = (x, y, z, r = 0.5) => colliders.some((c) => y > c.minY && y < c.maxY && collision.polygonContact(c.polygon, x, z, { radius: r }, null));

@@ -90,8 +90,7 @@ class CityAudioSources {
     this.cars = trafficSystem.cars;
     this.buses = trafficSystem.buses;
     this.peds = trafficSystem.peds;
-    // The crossings tick from the signal poles, at the height of the pedestrian lights
-    this.signalSites = trafficSignals.colliders.map((c) => ({ x: (c.minX + c.maxX) / 2, y: 3.15, z: (c.minZ + c.maxZ) / 2 }));
+    this.hearSignals(trafficSignals.colliders);
     this.motors = new NearestSources(10);
     this.sirens = new NearestSources(2);
     this.people = new NearestSources(6);
@@ -100,6 +99,11 @@ class CityAudioSources {
       motors: this.motors.items, sirens: this.sirens.items,
       people: this.people.items, signals: this.signals.items, traffic: 0, motion: 0
     };
+  }
+
+  /** The crossings tick from the signal poles (these are their colliders), at the height of the pedestrian lights */
+  hearSignals(poles) {
+    this.signalSites = poles.map((c) => ({ x: (c.minX + c.maxX) / 2, y: 3.15, z: (c.minZ + c.maxZ) / 2 }));
   }
 
   distanceSq(x, y, z) {

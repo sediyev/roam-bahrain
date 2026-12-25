@@ -642,7 +642,12 @@ function rotorGeometry() {
   return g;
 }
 
+let _rotorMaterial = null; // (made once, like the others: whoever comes back to Manama finds them)
+let _flagMaterial = null;
+const uTime = uniform(0);
+
 function rotorMaterial() {
+  if (_rotorMaterial) return _rotorMaterial;
   const mat = new THREE.MeshStandardNodeMaterial({ color: 0xeef0f0, roughness: 0.45 });
   // From afar a blade is thinner than a pixel and would break up into flickering crumbs as it turns. It is kept about a
   // pixel wide instead: 3 m more at 3 km. (Distance of the middle hub: the same for a whole rotor, so blades stay
@@ -650,7 +655,7 @@ function rotorMaterial() {
   const away = length(cameraPosition.sub(vec3(WTC.x, 98, WTC.z)));
   mat.positionNode = positionLocal.add(attribute('aChord', 'vec3').mul(clamp(away.div(860).sub(0.5), 0, 3)));
   mat.emissiveNode = color(0xfff0dc).mul(shopNightFactor().mul(0.3));
-  return mat;
+  return (_rotorMaterial = mat);
 }
 
 function buildWorldTradeCenter(group, colliders) {
@@ -1066,9 +1071,8 @@ function babEmblem(f) {
 // The flag: white at the hoist, red, five white points between; it hangs in loose folds in the light wind
 const FLAG = { y: 19.2, d: 5.4, width: 2.5, height: 1.5 };
 
-function babFlag(uTime) {
-  const geometry = new THREE.PlaneGeometry(FLAG.width, FLAG.height, 20, 5);
-  geometry.translate(FLAG.width / 2, -FLAG.height / 2, 0);
+function flagMaterial() {
+  if (_flagMaterial) return _flagMaterial;
   const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.75, side: THREE.DoubleSide });
   const across = positionGeometry.x.div(FLAG.width), down = positionGeometry.y.div(FLAG.height).negate();
   // Folds run from the hoist to the fly and grow on the way; the fly sags
@@ -1082,7 +1086,13 @@ function babFlag(uTime) {
   const cloth = mix(color(0xf2f0ec), color(0xc4122a), red);
   mat.colorNode = cloth;
   mat.emissiveNode = cloth.mul(shopNightFactor()).mul(0.25);
-  const flag = new THREE.Mesh(geometry, mat);
+  return (_flagMaterial = mat);
+}
+
+function babFlag() {
+  const geometry = new THREE.PlaneGeometry(FLAG.width, FLAG.height, 20, 5);
+  geometry.translate(FLAG.width / 2, -FLAG.height / 2, 0);
+  const flag = new THREE.Mesh(geometry, flagMaterial());
   flag.name = 'BabAlBahrainFlag';
   flag.position.set(...babAt(0, FLAG.y, FLAG.d));
   flag.rotation.y = 0.12; // blown south-east, by the same wind that turns the rotors
@@ -1090,7 +1100,7 @@ function babFlag(uTime) {
   return flag;
 }
 
-function buildBab(group, colliders, uTime) {
+function buildBab(group, colliders) {
   const f = new Faces();
   f.beam = ([, y]) => 0.38 + 0.62 * Math.exp(-Math.max(0, y - 1) / 5); // floodlit from the pavement
   babGate(f);
@@ -1098,7 +1108,7 @@ function buildBab(group, colliders, uTime) {
   gate.name = 'BabAlBahrain';
   gate.castShadow = gate.receiveShadow = true;
   gate.userData.shadowStandIn = true;
-  group.add(gate, babFlag(uTime));
+  group.add(gate, babFlag());
 
   // The street and the footpaths stay open: only piers and wings reach the ground, the rest hangs above
   const box = (x0, x1, d0, d1, y0, y1) => colliders.push(prismCollider(
@@ -1258,13 +1268,14 @@ function buildFinancialHarbour(group, colliders) {
  * Builds the landmarks. `update(elapsed, camera)` turns the rotors and picks the detail; the colliders have the shape
  * of buildings.js: outlines with a bottom and a top.
  */
-function buildLandmarks(scene) {
+function* buildLandmarks(scene) {
   const group = new THREE.Group();
   group.name = 'Landmarks';
   const colliders = [];
-  const uTime = uniform(0);
   const updates = [buildWorldTradeCenter(group, colliders)];
-  buildBab(group, colliders, uTime);
+  yield; // (js/slices.js)
+  buildBab(group, colliders);
+  yield;
   buildFinancialHarbour(group, colliders);
   scene.add(group);
   return {

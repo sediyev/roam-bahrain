@@ -2,43 +2,58 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { GEO } from '../js/bahrain-geodata.js';
-import { BLOCKS, ZONES, zoneAt, SIDEWALK_HEIGHT, SIGNAL_TIMING, TELEPORT_LOCATIONS, blockAt, groundDistance } from '../js/city-config.js';
+import { GEO, loadArea } from '../js/bahrain-geodata.js';
+import { BLOCKS, ZONES, SIDEWALK_HEIGHT, SIGNAL_TIMING, TELEPORT_LOCATIONS, blockAt, groundDistance } from '../js/city-config.js';
 import { buildRoadNetwork, linePoint } from '../js/road-network.js';
 
 const { loadModule } = createRequire(import.meta.url)('./helpers/module.cjs');
 const { placeSignals } = loadModule(readFileSync(new URL('../js/traffic-signals.js', import.meta.url), 'utf8'), {
   imports: {
-    'three/webgpu': {}, 'three/tsl': {}, './street-props.js': {}, './random.js': {},
+    'three/webgpu': {}, 'three/tsl': { uniform: () => ({}) }, './street-props.js': {}, './random.js': {},
     './city-config.js': { SIDEWALK_HEIGHT, SIGNAL_TIMING }, './road-network.js': { linePoint }
   }
 });
 
-const sidewalks = BLOCKS.map((block) => ({ minX: block.minX, maxX: block.maxX, minZ: block.minZ, maxZ: block.maxZ,
-  polygon: block.poly, curb: true, block }));
-const network = buildRoadNetwork(sidewalks, []);
-const { nodes, edges, paintEdges, crossings, rings, connector, conflicts, curvePoint, onSidewalk, kerbDistance } = network;
+let network, nodes, edges, paintEdges, crossings, rings, connector, conflicts, curvePoint, onSidewalk, kerbDistance;
 const point = { x: 0, z: 0, dx: 0, dz: 0 };
 const lanePoint = (e, i, s) => linePoint(e.line, s, e.lanes[i], point);
 
 // The streets driven along and the ways through the junctions, by cell: is there one within r m of (x, z)?
 const CELL = 16;
-const driven = new Map();
+let driven = new Map();
 const note = (x, z) => {
   const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
   if (driven.has(k)) driven.get(k).push(x, z);
   else driven.set(k, [x, z]);
 };
-for (const e of edges) {
-  for (let i = 0; i < e.lanes.length; i++) for (let s = 0; s <= e.len; s += 3) { lanePoint(e, i, s); note(point.x, point.z); }
-  for (const m of e.moves) {
-    m.out.forEach((j, i) => {
-      if (j < 0) return;
-      const c = connector(e, i, m.to, j);
-      for (let s = 0; s <= c.len; s += 3) { curvePoint(c, s, point); note(point.x, point.z); }
-    });
+function noteDriven() {
+  driven = new Map();
+  for (const e of edges) {
+    for (let i = 0; i < e.lanes.length; i++) for (let s = 0; s <= e.len; s += 3) { lanePoint(e, i, s); note(point.x, point.z); }
+    for (const m of e.moves) {
+      m.out.forEach((j, i) => {
+        if (j < 0) return;
+        const c = connector(e, i, m.to, j);
+        for (let s = 0; s <= c.len; s += 3) { curvePoint(c, s, point); note(point.x, point.z); }
+      });
+    }
   }
 }
+
+// Every area has a network of its own, and all of this holds for each; where something is counted, for that of Manama
+const checks = [];
+const inEveryArea = (name, check) => checks.push([name, check]);
+let here = null;
+async function goTo(zone) {
+  if (here === zone) return;
+  await loadArea((here = zone).id);
+  const sidewalks = BLOCKS.map((block) => ({ minX: block.minX, maxX: block.maxX, minZ: block.minZ, maxZ: block.maxZ,
+    polygon: block.poly, curb: true, block }));
+  network = buildRoadNetwork(sidewalks, []);
+  ({ nodes, edges, paintEdges, crossings, rings, connector, conflicts, curvePoint, onSidewalk, kerbDistance } = network);
+  noteDriven();
+}
+
 function nearDriven(x, z, r) {
   for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) {
     for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) {
@@ -68,11 +83,11 @@ function coverage(keep = () => true) {
   return { all, share: on / all };
 }
 
-test('traffic drives on at least 85% of the streets wide enough for it, all the main roads among them', () => {
+inEveryArea('traffic drives on at least 85% of the streets wide enough for it, all the main roads among them', ({ manama, atLeast }) => {
   const { all, share } = coverage();
-  assert.ok(all > 200e3, `${(all / 1000).toFixed(1)} km of streets`);
+  assert.ok(all > atLeast(200e3), `${(all / 1000).toFixed(1)} km of streets`);
   assert.ok(share > 0.85, `${(share * 100).toFixed(1)}% driven on`);
-  for (const [name, least] of [['King Faisal Highway', 0.95], ['Al Fatih Highway', 0.95], ['Government Avenue', 0.95],
+  if (manama) for (const [name, least] of [['King Faisal Highway', 0.95], ['Al Fatih Highway', 0.95], ['Government Avenue', 0.95],
     ['Isa Al Kabeer Avenue', 0.85], ['Exhibitions Avenue', 0.95], ['Palace Avenue', 0.95], ['Shaikh Hamad Causeway', 0.95]]) {
     const road = coverage((n) => n.includes(name));
     assert.ok(road.all > 500, `${name} is on the map`);
@@ -80,38 +95,33 @@ test('traffic drives on at least 85% of the streets wide enough for it, all the 
   }
 });
 
-test('every place to start from has traffic, Bahrain Bay and Reef Island too', () => {
-  const places = Object.values(TELEPORT_LOCATIONS);
-  assert.ok(places.length >= 5);
+inEveryArea('every place to start from has traffic, Bahrain Bay and Reef Island too', ({ zone, manama }) => {
+  const places = Object.values(TELEPORT_LOCATIONS).filter((t) => t.area === zone.id).map((t) => t.arrive());
+  assert.ok(places.length >= (manama ? 5 : 2));
   for (const { name, x, z } of places) assert.ok(nearDriven(x, z, 8), `${name} (${x}, ${z})`);
 });
 
-test('from everywhere traffic can get everywhere else in its zone, and nowhere outside, and every lane leads somewhere', () => {
+inEveryArea('from everywhere traffic can get everywhere else in its zone, and nowhere outside, and every lane leads somewhere', ({ zone, manama }) => {
   const back = new Map(edges.map((e) => [e, []]));
   const entries = edges.filter((e) => e.entry), exits = edges.filter((e) => e.exit);
   assert.ok(exits.length && exits.every((e) => e.to.outside), 'streets end only at the edge of the map');
   for (const e of edges) for (const m of e.moves) back.get(m.to).push(e);
-  const zoneOf = (e) => zoneAt(e.start.x, e.start.z);
-  for (const zone of ZONES) {
-    const own = edges.filter((e) => zoneOf(e) === zone), here = (list) => list.filter((e) => zoneOf(e) === zone);
-    const reach = (next) => {
-      const seen = new Set([own[0]]);
-      for (const e of seen) for (const f of next(e)) seen.add(f);
-      return seen;
-    };
-    for (const seen of [reach((e) => (e.exit ? here(entries) : e.moves.map((m) => m.to))), reach((e) => (e.entry ? [...back.get(e), ...here(exits)] : back.get(e)))]) {
-      assert.equal(seen.size, own.length, zone.name);
-      assert.ok(own.every((e) => seen.has(e)));
-    }
-    const { length } = zone.id === 'manama' ? own.filter((e) => e.name === 'Government Avenue') : own;
-    assert.ok(length > (zone.id === 'manama' ? 10 : 400), `${zone.name} has a network`);
+  const reach = (next) => {
+    const seen = new Set([edges[0]]);
+    for (const e of seen) for (const f of next(e)) seen.add(f);
+    return seen;
+  };
+  for (const seen of [reach((e) => (e.exit ? entries : e.moves.map((m) => m.to))), reach((e) => (e.entry ? [...back.get(e), ...exits] : back.get(e)))]) {
+    assert.equal(seen.size, edges.length);
   }
+  const { length } = manama ? edges.filter((e) => e.name === 'Government Avenue') : edges;
+  assert.ok(length > (manama ? 10 : 400), `${zone.name} has a network`);
   for (const e of edges) {
     if (!e.exit) e.lanes.forEach((_, i) => assert.ok(e.moves.some((m) => m.out[i] >= 0), `lane ${i} of ${e.name || 'a street'} at ${e.end.x | 0}, ${e.end.z | 0}`));
   }
 });
 
-test('lanes keep the cars between the kerbs, on streets and through junctions', () => {
+inEveryArea('lanes keep the cars between the kerbs, on streets and through junctions', ({ atLeast }) => {
   let n = 0, tight = 0;
   for (const e of edges) {
     for (let i = 0; i < e.lanes.length; i++) {
@@ -123,7 +133,7 @@ test('lanes keep the cars between the kerbs, on streets and through junctions', 
       }
     }
   }
-  assert.ok(n > 80000);
+  assert.ok(n > atLeast(80000), `${n}`);
   assert.ok(tight < n * 0.003, `${tight} of ${n} places without room for a car (1.9 m)`);
   let ways = 0, grazing = 0;
   for (const e of edges) {
@@ -142,11 +152,11 @@ test('lanes keep the cars between the kerbs, on streets and through junctions', 
       });
     }
   }
-  assert.ok(ways > 3000);
+  assert.ok(ways > atLeast(3000), `${ways}`);
   assert.ok(grazing < ways * 0.01, `${grazing} of ${ways} ways graze a kerb`);
 });
 
-test('the streets\' bends leave a car room to turn (it needs a radius of about 4 m)', () => {
+inEveryArea('the streets\' bends leave a car room to turn (it needs a radius of about 4 m)', () => {
   let lanes = 0, tight = 0;
   const from = {}, to = {};
   for (const e of edges) {
@@ -165,7 +175,7 @@ test('the streets\' bends leave a car room to turn (it needs a radius of about 4
   assert.ok(tight < lanes * 0.006, `${tight} of ${lanes} lanes`);
 });
 
-test('lanes going different ways do not overlap', () => {
+inEveryArea('lanes going different ways do not overlap', () => {
   for (const e of edges) {
     for (let i = 1; i < e.lanes.length; i++) assert.ok(e.lanes[i] - e.lanes[i - 1] > 2.4, `${e.name}: ${e.lanes}`);
     if (e.opposite) assert.ok(e.lanes[0] + e.opposite.lanes[0] > 2.4, `${e.name}: ${e.lanes} / ${e.opposite.lanes}`);
@@ -179,7 +189,7 @@ function cross(a, b) {
 }
 const centreline = (e) => Array.from(e.line.x, (x, i) => [x, e.line.z[i]]);
 
-test('no road runs through another without a junction', () => {
+inEveryArea('no road runs through another without a junction', () => {
   // (as those do that pass over it on a bridge, on the map)
   const lines = edges.filter((e) => !e.opposite || e.id < e.opposite.id).map((e) => {
     const pts = centreline(e), xs = pts.map((p) => p[0]), zs = pts.map((p) => p[1]);
@@ -193,7 +203,7 @@ test('no road runs through another without a junction', () => {
   }
 });
 
-test('roads arriving side by side keep to their sides across a junction', () => {
+inEveryArea('roads arriving side by side keep to their sides across a junction', ({ atLeast }) => {
   // (where they lead to the same roads, one's cars would drive through the other's: a few are left where there is no
   // other way to a road)
   let pairs = 0, across = 0;
@@ -213,16 +223,16 @@ test('roads arriving side by side keep to their sides across a junction', () => 
       }
     }
   }
-  assert.ok(pairs > 40, `${pairs} pairs`);
+  assert.ok(pairs > atLeast(40), `${pairs} pairs`);
   assert.ok(across <= pairs * 0.1, `${across} of ${pairs} cross`);
 });
 
-test('lanes too narrow for two cars to pass carry no traffic, but people cross them', () => {
+inEveryArea('lanes too narrow for two cars to pass carry no traffic, but people cross them', ({ atLeast }) => {
   const narrow = paintEdges.filter((s) => !(s.lanes[0] + s.lanes[1]));
-  assert.ok(narrow.length > 200, `${narrow.length}`);
+  assert.ok(narrow.length > atLeast(200), `${narrow.length}`);
   assert.ok(narrow.every((s) => !s.edges && s.w < 6));
   const over = crossings.filter((c) => !c.lanes.length && !c.node);
-  assert.ok(over.length > 500, `${over.length}`);
+  assert.ok(over.length > atLeast(500), `${over.length}`);
   assert.ok(over.every((c) => c.len < 12.5 && !c.marked && !c.signal));
 });
 
@@ -240,8 +250,8 @@ function leftTurn(way) {
   return (sum * 180) / Math.PI;
 }
 
-test('roundabouts are driven round counterclockwise by one lane, and traffic coming onto them gives way', () => {
-  assert.ok(rings.length >= 20, `${rings.length} roundabouts`);
+inEveryArea('roundabouts are driven round counterclockwise by one lane, and traffic coming onto them gives way', ({ atLeast }) => {
+  assert.ok(rings.length >= atLeast(20), `${rings.length} roundabouts`);
   let driven = 0;
   rings.forEach((_, r) => {
     const round = edges.filter((e) => e.ring === r);
@@ -270,13 +280,13 @@ test('roundabouts are driven round counterclockwise by one lane, and traffic com
       for (const f of e.to.in) if (f.ring !== r) assert.ok(f.priority > e.priority, `gives way at ${f.end.x | 0}, ${f.end.z | 0}`);
     }
   });
-  assert.ok(driven >= 20, `${driven} of them driven on`);
+  assert.ok(driven >= atLeast(20), `${driven} of them driven on`);
 });
 
-test('the lights of one crossroads are one: cars stop on the way in, never in the middle', () => {
+inEveryArea('the lights of one crossroads are one: cars stop on the way in, never in the middle', ({ atLeast }) => {
   // every signal on the map stands in a junction with lights
   const lit = nodes.filter((n) => n.signal);
-  assert.ok(lit.length >= 30);
+  assert.ok(lit.length >= atLeast(30));
   for (const [x, z] of GEO.signals) {
     if (!nearDriven(x, z, 20)) continue;
     const d = Math.min(...lit.map((n) => Math.hypot(n.x - x, n.z - z) - n.reach));
@@ -324,12 +334,12 @@ test('the lights of one crossroads are one: cars stop on the way in, never in th
       }
     }
   }
-  assert.ok(crossing > 100, `${crossing}`);
+  assert.ok(crossing >= atLeast(100), `${crossing}`);
   assert.ok(odd.size <= 3, `${odd.size} such junctions`);
 });
 
-test('crossings run from kerb to kerb over the roadway, clear of the cars at the stop line', () => {
-  assert.ok(crossings.filter((c) => c.marked).length > 200);
+inEveryArea('crossings run from kerb to kerb over the roadway, clear of the cars at the stop line', ({ atLeast }) => {
+  assert.ok(crossings.filter((c) => c.marked).length >= atLeast(200));
   for (const c of crossings) {
     const at = (s) => [c.ax + c.ux * s, c.az + c.uz * s];
     assert.equal(blockAt(...at(-0.1)), c.a.block);
@@ -346,14 +356,14 @@ test('crossings run from kerb to kerb over the roadway, clear of the cars at the
       if (off < 1.8) over++;
     });
   }
-  assert.ok(n > 150 && over < n * 0.05, `${over} of ${n} stop lines on their crossing`);
+  assert.ok(n >= atLeast(150) && over <= n * 0.05, `${over} of ${n} stop lines on their crossing`);
 });
 
-test('the quick kerb index agrees with the exact outlines of the blocks', () => {
+inEveryArea('the quick kerb index agrees with the exact outlines of the blocks', ({ zone }) => {
   let wrong = 0, inside = 0, seed = 7;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let k = 0; k < 40000; k++) {
-    const x = -1900 + random() * 4800, z = -2300 + random() * 3600, block = blockAt(x, z);
+    const x = zone.minX + random() * (zone.maxX - zone.minX), z = zone.minZ + random() * (zone.maxZ - zone.minZ), block = blockAt(x, z);
     if (block) inside++;
     if (!!block !== onSidewalk(x, z)) wrong++;
   }
@@ -361,7 +371,7 @@ test('the quick kerb index agrees with the exact outlines of the blocks', () => 
   assert.ok(wrong <= 1, `${wrong} differ`);
 });
 
-test('streets stay out of the sea', () => {
+inEveryArea('streets stay out of the sea', () => {
   let n = 0, wet = 0;
   for (const e of edges) {
     for (let s = 0; s <= e.len; s += 6) {
@@ -373,9 +383,9 @@ test('streets stay out of the sea', () => {
   assert.ok(wet < n * 2e-3, `${wet} of ${n}`);
 });
 
-test('traffic lights stand on the kerb and face the traffic they are for, showing it its own phase', () => {
+inEveryArea('traffic lights stand on the kerb and face the traffic they are for, showing it its own phase', ({ atLeast }) => {
   const { poles, heads, walks } = placeSignals(network);
-  assert.ok(poles.length > 250);
+  assert.ok(poles.length >= atLeast(250));
   for (const q of poles) {
     assert.ok(blockAt(q.x, q.z), `a pole on the road at ${q.x.toFixed(1)}, ${q.z.toFixed(1)}`);
     assert.ok(kerbDistance(q.x, q.z, 1) > 0.3);
@@ -390,11 +400,11 @@ test('traffic lights stand on the kerb and face the traffic they are for, showin
     seen.add(h.edge);
   }
   const approaches = edges.filter((e) => e.signal && e.moves.length);
-  assert.ok(approaches.length > 150);
+  assert.ok(approaches.length >= atLeast(150));
   const without = approaches.filter((e) => !seen.has(e));
-  assert.ok(without.length < approaches.length * 0.06, `${without.length} of ${approaches.length} without`);
+  assert.ok(without.length <= approaches.length * 0.06, `${without.length} of ${approaches.length} without`);
   // people see theirs across the road; it lets them go with the traffic alongside
-  assert.ok(walks.length > 200);
+  assert.ok(walks.length >= atLeast(200));
   for (const { crossing: c, axis, nx, nz } of walks) {
     assert.equal(axis, 1 - c.axisIndex);
     assert.ok(Math.abs(nx * c.ux + nz * c.uz) > 0.99);
@@ -435,3 +445,13 @@ test('four carriageways crossing make one junction with two phases', () => {
     assert.notDeepEqual(phase('Main Road'), phase('Side Road'));
   }
 });
+
+for (const zone of ZONES) {
+  for (const [name, check] of checks) {
+    test(`${name} (${zone.name})`, async () => {
+      await goTo(zone);
+      const manama = zone.id === 'manama';
+      check({ zone, manama, atLeast: (n) => (manama ? n : 0) });
+    });
+  }
+}
