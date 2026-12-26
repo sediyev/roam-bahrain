@@ -62,7 +62,7 @@ test('GitHub Pages has no functions: the game there sends its notes to the Verce
   assert.equal(lines.length, 2);
   // The page's own address stands in it for the preview of a shared link
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8'), page = 'https://sediyev.github.io/roam-bahrain/';
-  assert.ok(html.includes(`property="og:url" content="${page}"`) && html.includes(`property="og:image" content="${page}icons/share.jpg"`));
+  assert.ok(html.includes(`property="og:url" content="${page}"`) && html.includes(`property="og:image" content="${page}icons/share.jpg?v=`));
 });
 
 test('both ends know the same note', () => {
