@@ -1,0 +1,196 @@
+import * as THREE from 'three/webgpu';
+import { createGround } from './ground.js';
+import { createSea } from './sea.js';
+import { heightAt } from './land.js';
+import { createLane, createTown } from './lane.js';
+import { createSouq } from './souq.js';
+import { Walker } from './walk.js';
+import { Input } from './input.js';
+import { Hud } from './hud.js';
+
+// One pearling season in five chapters. This file leads from one to the next; what happens in them is in js/chapters/.
+//
+// A chapter is a module with `create(tale)`, which builds its place and returns
+//
+//   { group, enter(), begin(), update(dt, elapsed), leave() }     (all but group and update are optional)
+//
+// `group` is put into the scene while the chapter runs and thrown away after it. enter() comes before the first picture of it, begin()
+// when the page before the chapter has been read. update() moves everything and places the camera
+// (tale.walker does both for whoever walks or rides). When the chapter is over it calls tale.next(). What it finds in `tale`:
+//
+//   scene, camera, renderer, sky, sea, walker, input, hud     (see their files)
+//   town(), souq(), ground()     promises of the parts of Muharraq that several chapters show; the journey keeps them
+//   record                       what the season has brought so far, for the reckoning at the end
+//   shade(colliders, centre)     phones: the shade of what stands still (engine/shade.js), after building and with the sun in place
+//   next()                       on to the next chapter
+
+const CHAPTERS = [
+  {
+    id: 'souq', hour: 'dawn', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/souq.js'), over: 'Late May 1912', title: 'The day the fleet sails',
+    text: ['Half of Muharraq lives by the sea bed. In the four months of the great dive its boats lie over the pearl banks, and today they go.',
+      'You are a diver, a ghais. You have a donkey for the morning, a bundle with a change of clothes, and a debt in your captain’s book.']
+  },
+  {
+    id: 'crossing', hour: 'dawn', parts: ['town'], load: () => import('./chapters/crossing.js'), over: 'The same morning', title: 'Low water',
+    text: ['At low tide the sea draws back from the south of the town, and one can ride over its bed to the spit of Bu Mahir, where the water is deep enough for the big boats.',
+      'The tide has turned already. Your captain waits on the far side.']
+  },
+  {
+    id: 'sail', hour: 'morning', parts: ['town'], load: () => import('./chapters/sail.js'), over: 'Two hours later', title: 'Under sail',
+    text: ['The boats leave together. One captain is the admiral of the fleet, and nobody may turn for home before he does.',
+      'The helmsman gives you the wheel until the open sea.']
+  },
+  {
+    id: 'bank', hour: 'noon', parts: [], load: () => import('./chapters/bank.js'), over: 'July, on the pearl bank', title: 'Eight fathoms',
+    text: ['The boat has lain at anchor for weeks, out of sight of land. You dive from an hour after sunrise to an hour before sunset, on a few dates and coffee.',
+      'A stone takes you down. Your partner, the saib, holds the other rope and never takes his eyes off it.'],
+    small: 'Eight fathoms, about 15 metres, was an ordinary depth. Most dives lasted 40 to 75 seconds, up to fifty of them a day.'
+  },
+  {
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/sale.js'), over: 'Late September', title: 'What the sea was worth',
+    text: ['The admiral has hoisted his signal and the fleet is home. The town is full of men with money for a night.',
+      'In the souq your captain is about to sell what the boat has found.']
+  }
+];
+
+class Journey {
+  constructor(stage) {
+    const { scene, camera, renderer, sky } = stage;
+    const input = new Input(renderer.domElement), hud = new Hud(input), sea = createSea(sky.envRenderTarget.texture), walker = new Walker(camera);
+    walker.input = input;
+    scene.add(sea.mesh);
+    this.stage = stage;
+    this.built = {};
+    this.at = null; // the chapter that runs: { ...CHAPTERS[i], group, update ... }
+    this.free = { on: false }; // (the pictures of tests/look.cjs place the camera themselves)
+    this.tale = {
+      scene, camera, renderer, sky, sea, walker, input, hud, record: null,
+      ground: () => this.part('ground', async () => ({ group: createGround() })),
+      town: () => this.part('town', async () => {
+        const lane = createLane(), town = createTown(lane.outlines), group = new THREE.Group();
+        group.add(lane.group, town.group);
+        return { group, shops: lane.shops, colliders: [...lane.colliders, ...town.colliders] };
+      }),
+      souq: () => this.part('souq', async () => createSouq((await this.tale.town()).shops)),
+      shade: (colliders, centre) => sky.houseShade?.build(colliders, sky.sunLight.position, centre),
+      next: () => this.next()
+    };
+    this.start();
+    input.onKey = (code) => { if (code === 'KeyV') walker.first = !walker.first; };
+    document.getElementById('menu').addEventListener('click', () => this.choose());
+  }
+
+  /** A season from its beginning; the diver has owed since long before it */
+  start() {
+    this.tale.record = { owed: 264, advance: 0, dives: [], shells: 0, pearls: [] };
+  }
+
+  part(name, make) {
+    return (this.built[name] ||= new Promise((resolve) => setTimeout(resolve)).then(make).then((part) => {
+      part.group.visible = false;
+      this.tale.scene.add(part.group);
+      return part;
+    }));
+  }
+
+  /** Builds a chapter and goes there. quiet: without the page before it (for the first one behind the cover, and for tests) */
+  async go(id, { quiet = false } = {}) {
+    if (this.going) return;
+    this.going = true;
+    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0];
+    try {
+      await hud.dim(1, this.at ? 0.8 : 0);
+      this.leave();
+      let ready;
+      const wait = new Promise((resolve, reject) => { ready = resolve; this.failed = reject; });
+      const read = quiet ? null : hud.page({ ...chapter, choices: [['Go on', true]], wait, solid: true });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const parts = {};
+      for (const name of chapter.parts) parts[name] = await tale[name]();
+      for (const [name, part] of Object.entries(this.built)) (await part).group.visible = name in parts;
+      stage.setHour(this.hour || chapter.hour);
+      tale.sea.setBed();
+      tale.sea.setTide(0);
+      tale.sea.setSwell(0);
+      tale.sea.setHull(null);
+      tale.walker.mount = null;
+      tale.shade([]);
+      const made = await (await chapter.load()).create(tale);
+      if (made.group) scene.add(made.group);
+      this.at = { ...chapter, ...made };
+      made.enter?.();
+      this.held = !quiet; // (it stands still behind its page)
+      for (let i = 0; i < 4; i++) await new Promise((resolve) => { this.drawn = resolve; });
+      ready();
+      await read;
+      this.held = false;
+      tale.input.settle();
+      if (!quiet || !this.behindCover) made.begin?.();
+      await hud.dim(0, 1);
+    } finally { this.going = false; }
+  }
+
+  /** The first chapter's page, once the visitor begins */
+  async open() {
+    const { hud, input } = this.tale;
+    await hud.page(this.at);
+    this.held = false;
+    input.settle();
+    this.at.begin?.();
+  }
+
+  leave() {
+    const { at, tale } = this;
+    if (!at) return;
+    at.leave?.();
+    this.at = null;
+    tale.hud.clear();
+    if (at.group) {
+      tale.scene.remove(at.group);
+      at.group.traverse((o) => { o.geometry?.dispose(); });
+    }
+  }
+
+  next() {
+    if (this.going) return;
+    const i = CHAPTERS.findIndex((c) => c.id === this.at?.id);
+    if (i === CHAPTERS.length - 1) this.start();
+    this.go(CHAPTERS[(i + 1) % CHAPTERS.length].id).catch((error) => this.wrong(error));
+  }
+
+  /** The list of chapters, to go back or skip one */
+  async choose() {
+    if (this.going || this.tale.hud.reading || !this.at) return;
+    this.held = true;
+    const id = await this.tale.hud.page({
+      over: 'One season', title: 'Chapters', choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id])]
+    });
+    this.held = false;
+    if (!id) return;
+    if (id === 'souq') this.start();
+    this.go(id).catch((error) => this.wrong(error));
+  }
+
+  update(dt, elapsed) {
+    const { at, tale, free } = this, { camera, sea, hud, input } = tale;
+    if (at) {
+      const eye = free.on && { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov };
+      // Behind a page one can read through, the world goes on but nobody steers
+      if (this.held || hud.reading) { input.held.clear(); input.stick = null; input.settle(); }
+      at.update(this.held ? Math.min(dt, 0.02) : dt, elapsed);
+      if (eye) {
+        camera.position.copy(eye.p);
+        camera.quaternion.copy(eye.q);
+        camera.fov = eye.fov;
+        camera.updateProjectionMatrix();
+      }
+      camera.updateMatrixWorld();
+      hud.update(dt, camera);
+    }
+    sea.update(dt, camera);
+    input.settle();
+    this.drawn?.();
+  }
+}
+
+export { CHAPTERS, Journey };

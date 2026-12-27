@@ -1077,6 +1077,17 @@ export function createFleet(list, { heightAt, material }) {
   };
 }
 
+/** Length and beam at the water line (m), for vessel.js */
+export const BOATS = { sambuk: { length: 11.4, beam: 3.5 }, jalbut: { length: 8.9, beam: 2.4 }, batil: { length: 12, beam: 3.2 }, mashuwah: { length: 5, beam: 1.4 } };
+/** { near, far } geometries of a boat in its own metres */
+export const boatGeometry = geometryOf;
+/** How high one stands aboard, over the water line, `x` metres before amidships: hold, half deck and poop as TYPES lays them */
+export function deckHeight(type, x) {
+  if (type === 'sambuk') return x < -3.9 ? lerp(1.32, 1.9, ease(-3.9, -7.6, x)) : x < -2.35 ? 0.66 : x < 2.62 ? 0.22 : lerp(0.72, 1.42, Math.pow(clamp((x - 2.6) / 4), 1.5));
+  if (type === 'jalbut') return x < -2.4 ? lerp(0.56, 0.68, ease(-2.4, -4.8, x)) : x < 1.75 ? 0.18 : lerp(0.52, 0.82, ease(1.7, 4.6, x));
+  return x < -2.15 ? 0.38 : x < 1.85 ? 0.1 : 0.5;
+}
+
 /** One of each, on the beach and off it, for the studio page */
 export function demo({ heightAt, material }) {
   const west = Math.PI;

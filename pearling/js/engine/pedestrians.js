@@ -2450,18 +2450,19 @@ class PersonRig {
   }
 
   /**
-   * Sitting or squatting at (x, z), facing `yaw`, on something at height y; `way`: one of the postures REST, `ground` the height
-   * under the feet of somebody on a bench
+   * Sitting, squatting or holding on to something at (x, z), facing `yaw`, on something at height y; `way`: one of the postures
+   * REST by name, or an object like them (its numbers may change from picture to picture: a hand that hauls, a rider that sways;
+   * `lap`: the robe lies over crossed legs; `head`: how far the head is bowed), `ground` the height under the feet of somebody on a bench
    */
   rest(dt, x, y, z, yaw, way, ground = y) {
-    const s = this.s, { pelvis, tilt, chest, feet, knee, hands, elbow } = REST[way];
+    const posture = REST[way] || way, s = this.s, { pelvis, tilt, chest, feet, knee, hands, elbow } = posture;
     this.time += dt;
     this.x = x;
     this.z = z;
     this.yaw = yaw;
     this.gait = this.speed = this.headTurn = 0;
     this.placed = false; // (walking starts afresh from here)
-    this.pose.set([way.startsWith('crossLegged') ? 1 : 0, y], LAP * 4);
+    this.pose.set([posture.lap ?? (typeof way === 'string' && way.startsWith('crossLegged')) ? 1 : 0, y], LAP * 4);
     this.trailX = this.trailZ = 0;
     this.hangRobe(0);
     const breathe = Math.sin(this.time * 1.6 + this.seed) * 0.011, sway = Math.sin(this.time * 0.29 + this.seed * 2) * 0.02;
@@ -2476,7 +2477,7 @@ class PersonRig {
     this.writeBone(BONE.PELVIS, _qPelvis, _pelvis);
     _qChest.copy(_qRoot).multiply(qZ(_q, sway)).multiply(qX(_q, chest + breathe));
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
-    this.writeHead(0.03 + chest * 0.15);
+    this.writeHead(posture.head ?? 0.03 + chest * 0.15);
     for (let i = 0; i < 2; i++) {
       const side = SIDES[i], [fx, fy, fz, lies] = feet[i];
       this.jointFrom(BONE.PELVIS, LIMB.thigh[i], _qPelvis, _pelvis, _hip);

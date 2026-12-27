@@ -1,63 +1,46 @@
 import { createStage } from './stage.js';
-import { createGround } from './ground.js';
-import { createSea } from './sea.js';
-import { heightAt } from './land.js';
-import { createLane, createTown } from './lane.js';
-import { createSouq } from './souq.js';
-import { Obstacles, Walker } from './walk.js';
+import { Journey } from './journey.js';
 
-// The walk: builds the lane and the shore, then draws them
-
-const START = { x: 41.5, z: -10.2, facing: -1.33 }; // in the souq, looking down to the sea
+// Opens the stage, builds the first chapter behind the cover and lets the visitor begin
 
 async function begin() {
-  const says = document.getElementById('says');
-  const stage = await createStage(document.getElementById('view'), { hour: new URLSearchParams(location.search).get('hour') || 'dawn' });
-  const { scene, camera, sky } = stage, parts = [], colliders = [];
-  const add = (part) => {
-    if (part.group) scene.add(part.group);
-    if (part.colliders) colliders.push(...part.colliders);
-    if (part.update) parts.push(part);
-  };
+  const query = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
+  const stage = await createStage($('view'), { hour: 'dawn' }), journey = new Journey(stage);
   stage.renderer.backend.device?.lost.then((info) => { if (info.reason !== 'destroyed') stop('The graphics of this device stopped. Please load the page again.'); });
-  says.textContent = 'Laying the ground';
-  scene.add(createGround());
-  const sea = createSea(sky.envRenderTarget.texture);
-  scene.add(sea.mesh);
-  for (const [text, make] of await sections()) {
-    says.textContent = text;
-    await new Promise((resolve) => setTimeout(resolve));
-    add(await make());
-  }
-  sky.houseShade?.build(colliders, sky.sunLight.position);
-  const walker = new Walker(stage.renderer.domElement, camera, new Obstacles(colliders), heightAt, START);
-  const free = { on: false }; // (the screenshots of tests/look.cjs place the camera themselves)
-  window.stage = { ...stage, walker, sea, free, parts };
-  stage.run((dt, elapsed) => {
-    if (!free.on) walker.update(dt);
-    for (const part of parts) part.update(dt, elapsed, camera, walker);
-  });
+  journey.wrong = failed;
+  journey.hour = query.get('hour'); // (?hour=noon: another time of day than the chapter's)
+  window.stage = { ...stage, journey, tale: journey.tale, free: journey.free };
+  stage.run((dt, elapsed) => journey.update(dt, elapsed));
+  // ?chapter=sail goes there at once
+  const wanted = query.get('chapter');
+  journey.behindCover = !wanted;
+  $('progress').textContent = 'Building the town';
+  await journey.go(wanted || 'souq', { quiet: true });
+  if (!wanted) {
+    journey.held = true;
+    $('progress').textContent = 'Late May, the day the pearling fleet sails';
+    $('begin').hidden = false;
+    $('begin').focus({ preventScroll: true });
+  } else document.body.classList.add('begun');
   document.body.classList.add('ready');
+  $('begin').addEventListener('click', () => {
+    document.body.classList.add('begun');
+    journey.open();
+  });
 }
 
 /** Says over everything why it does not go on */
 function stop(text) {
-  document.body.classList.remove('ready');
+  document.body.classList.remove('ready', 'begun');
   document.body.classList.add('failed');
-  document.getElementById('says').textContent = text;
+  document.getElementById('begin').hidden = true;
+  document.getElementById('progress').textContent = text;
 }
 
-async function sections() {
-  let built;
-  return [
-    ['Building the lane', () => (built = createLane())],
-    ['Building the town', () => createTown(built.outlines)],
-    ['Filling the souq and the shore', () => createSouq(built.shops)]
-  ];
-}
-
-begin().catch((error) => {
+function failed(error) {
   console.error(error);
-  stop(error.message === 'no-webgpu' ? 'This walk needs a browser with WebGPU: a recent Chrome or Edge, or Safari on iOS 26. Inside another app, open it in the browser itself.'
+  stop(error.message === 'no-webgpu' ? 'This needs a browser with WebGPU: a recent Chrome or Edge, or Safari on iOS 26. Inside another app, open it in the browser itself.'
     : 'Something went wrong while loading. Please try again.');
-});
+}
+
+begin().catch(failed);

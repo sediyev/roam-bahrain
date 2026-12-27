@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, float, vec2, vec3, vec4, mat4, color, attribute, positionWorld, normalWorldGeometry, uniform,
+  Fn, If, float, vec2, vec3, vec4, mat4, color, attribute, positionGeometry, positionWorld, normalWorldGeometry, uniform,
   abs, dot, floor, fract, fwidth, length, max, min, mix, sin, smoothstep, step
 } from 'three/tsl';
 import { bumpNormal, filteredPulse, hash2D, skyUniforms, tableCell, tableNoise } from './shading.js';
@@ -26,17 +26,18 @@ const lumps = Fn(([p]) => {
   return vec3(one, two.sub(one), who);
 });
 
-let _built = null;
-function periodMaterial() {
-  if (_built) return _built;
+const _built = {};
+/** moving: for what travels or swings (a boat under sail, a donkey): its pattern stays on it instead of on the place it passes */
+function periodMaterial({ moving = false } = {}) {
+  if (_built[moving]) return _built[moving];
   const mat = new THREE.MeshStandardNodeMaterial();
-  mat.name = 'Period';
+  mat.name = moving ? 'PeriodMoving' : 'Period';
   const tint = attribute('aTint', 'vec4'), face = attribute('aFace', 'vec2'), more = attribute('aKind', 'vec4');
 
   const surface = Fn(() => {
     const at = face.toVar(), kind = more.x.mul(255.0).toVar(), extra = more.y.toVar(), shade = more.z.toVar(), up = more.w.mul(10.0).toVar();
     const px = max(fwidth(at), vec2(1e-4)).toVar(), wide = max(px.x, px.y).toVar();
-    const p = positionWorld.toVar(), normal = normalWorldGeometry.toVar();
+    const p = vec3(moving ? positionGeometry : positionWorld).toVar(), normal = normalWorldGeometry.toVar();
     const lie = at.add(vec2(p.x.mul(0.31).add(p.z.mul(0.27)), 0.0)).toVar(); // so that no two walls weather alike
     const blotch = tableNoise(lie.mul(0.21)).toVar(), grain = tableNoise(lie.mul(1.9)).toVar(), fine = tableNoise(lie.mul(11.0)).toVar(), dust = tableNoise(lie.mul(47.0)).toVar();
     const near = smoothstep(0.03, 0.004, wide).toVar(); // 1 within arm's reach .. 0 across the street
@@ -172,7 +173,7 @@ function periodMaterial() {
   mat.emissiveNode = surface.element(1).xyz;
   mat.metalnessNode = surface.element(1).w;
   mat.normalNode = bumpNormal(surface.element(2).x);
-  _built = mat;
+  _built[moving] = mat;
   return mat;
 }
 

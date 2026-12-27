@@ -25,6 +25,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { HouseShade } from './shade.js';
 import { skyUniforms } from './shading.js';
+import { throughWater } from './underwater.js';
 
 // Atmospheric sky, environment lighting, sunlight and times of day. Taken over from Roam Bahrain (js/lighting.js); the suns
 // are those of late May, when the pearling fleet sailed, and there is no electric light in the sky.
@@ -61,6 +62,12 @@ const TIME_PRESETS = {
     hemiSky: 0xd9cdc4, hemiGround: 0xd8b48a, hemiIntensity: 1.15, skyHorizon: 0xe9cdaa,
     fogColor: 0xdcc3a4, fogDensity: 0.00042, envIntensity: 0.6, bounce: 0.5, mieCoefficient: 0.0065, skyExposure: 0.25,
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80
+  },
+  morning: { // three hours after sunrise, a breeze from the land
+    id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
+    hemiSky: 0xecdccc, hemiGround: 0xdfc6a2, hemiIntensity: 1.2, skyHorizon: 0xdfdcd2,
+    fogColor: 0xd3d2c9, fogDensity: 0.0003, envIntensity: 0.5, bounce: 0.55, mieCoefficient: 0.006, skyExposure: 0.15,
+    skyTint: 0xfff6e2, nightFactor: 0, lamps: 0, glowZenith: 0x6c7d8e, glowHorizon: 0xb0a596
   },
   noon: { // the hour when nobody walks in the sun who need not
     id: 'noon', sunDir: skyDirection(80, 150), lightColor: 0xfff4e4, lightIntensity: 7.5,
@@ -263,7 +270,7 @@ class Sky {
     const phase = inverseSqrt(k.mul(k).mul(k)).mul((1 - g * g) / (4 * Math.PI));
     // Further out the sky-coloured fog takes over, which carries the sun's glow already
     const inscatter = this.uHazeSunColor.mul(phase).mul(float(1.0).sub(exp(tau.negate()))).mul(float(1.0).sub(factor));
-    return Fn(() => vec4(mix(output.rgb, skyColor, factor).add(inscatter), output.a))();
+    return Fn(() => vec4(throughWater(mix(output.rgb, skyColor, factor).add(inscatter), dist, dir), output.a))();
   }
 
   bakeEnvironmentMap() {

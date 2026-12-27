@@ -46,14 +46,15 @@ function heightAtDistance(d, x, z) {
 }
 const heightAt = (x, z) => heightAtDistance(inland(x, z), x, z);
 
-// The same for the shaders: height in r, metres inland in g; a fine map around the lane and a coarse one for the rest
+// The same for the shaders: height in r, metres inland in g; a fine map around the lane and a coarse one for the rest. A place of
+// another chapter brings its own: sample(x, z) => [height, metres inland]
 const FINE = { x0: -200, z0: -150, size: 300, n: 300 }, COARSE = { x0: -3400, z0: -3400, size: 6400, n: 400 };
-function heightMap({ x0, z0, size, n }) {
+function heightMap({ x0, z0, size, n, sample = null }) {
   const data = new Float32Array(n * n * 4), step = size / n;
   for (let j = 0, k = 0; j < n; j++) {
     for (let i = 0; i < n; i++, k += 4) {
-      const x = x0 + (i + 0.5) * step, z = z0 + (j + 0.5) * step, d = inland(x, z);
-      data[k] = heightAtDistance(d, x, z);
+      const x = x0 + (i + 0.5) * step, z = z0 + (j + 0.5) * step, [h, d] = sample ? sample(x, z) : [null, inland(x, z)];
+      data[k] = h ?? heightAtDistance(d, x, z);
       data[k + 1] = d;
       data[k + 3] = 1;
     }
@@ -65,4 +66,4 @@ function heightMap({ x0, z0, size, n }) {
   return map;
 }
 
-export { heightAt, heightMap, inland, FINE, COARSE, smooth };
+export { heightAt, heightAtDistance, heightMap, inland, FINE, COARSE, smooth };

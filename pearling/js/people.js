@@ -109,7 +109,7 @@ class Person {
     this.other = null; // whom somebody talking talks to
     const t = prand(role.seed, 91);
     const ways = WAYS[role.pose];
-    this.way = ways && ways[Math.floor(t * ways.length)]; // of sitting, none for who stands or walks
+    this.way = role.way || (ways && ways[Math.floor(t * ways.length)]); // of sitting or holding on, none for who stands or walks
     if (role.pose === 'walk') {
       this.route = new Route(role.path, role.closed);
       this.done = t * this.route.length;
@@ -239,10 +239,14 @@ function feetSpots(count) {
 /**
  * Everybody in the cast: [{ outfit, seed, pose: 'stand' | 'talk' | 'bench' | 'crossLegged' | 'squat' | 'walk', x, z, facing (radians;
  * 0 looks along +z, PI / 2 along +x), y (height to sit on, instead of the ground's), path: [[x, z] ...] for who walks (there and
- * back, or round if `closed`), speed, load: 'basket' | 'bundle' | 'jar' }], and the player, where the walker is
+ * back, or round if `closed`), speed, load: 'basket' | 'bundle' | 'jar', way: a posture of one's own instead of `pose` (see
+ * PersonRig.rest) }], and the player, where the walker is.
+ *
+ * frame: an Object3D they are all aboard of, such as a boat's. Everything in the cast, heightAt and the walker are then in its own
+ * metres, and the caller adds the group to it. The people made are in `people`, in the order of the cast.
  */
-export function createPeople(cast, { heightAt, material }) {
-  const group = new THREE.Group(), made = {};
+export function createPeople(cast, { heightAt, material, frame = null }) {
+  const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
   const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 7 : 12, shadows: !PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
@@ -272,8 +276,14 @@ export function createPeople(cast, { heightAt, material }) {
   const player = new PersonRig(build({ outfit: 'player', seed: 1912, pose: 'walk' }));
 
   return {
-    group,
+    group, people, player,
     update(dt, elapsed, camera, walker) {
+      if (frame) {
+        back.copy(frame.matrixWorld).invert();
+        eye.position.copy(camera.position).applyMatrix4(back);
+        camera.getWorldDirection(eye.way).transformDirection(back);
+        camera = eye;
+      }
       const others = walker ? [...people, walker] : people;
       crowd.begin();
       let spot = 0;
@@ -292,9 +302,10 @@ export function createPeople(cast, { heightAt, material }) {
       if (walker) {
         // (he may stand on a jetty or a step: the ground under his feet is as high above the land as he is)
         const over = walker.y - heightAt(walker.x, walker.z);
-        player.update(dt, walker.x, walker.z, walker.heading, (x, z) => heightAt(x, z) + over);
+        if (walker.mount) walker.mount.seat(dt, player); // (riding: the animal carries him)
+        else player.update(dt, walker.x, walker.z, walker.heading, (x, z) => heightAt(x, z) + over);
         if (!walker.first) crowd.add(player, 0);
-        if (over < 0.1) stands(walker.x, walker.z);
+        if (over < 0.1 && !walker.mount) stands(walker.x, walker.z);
       }
       crowd.end();
       if (spots) {

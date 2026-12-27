@@ -29,14 +29,15 @@
     const query = new URLSearchParams(location.search), show = query.get('show') || 'swatches';
     try {
       const stage = await createStage(document.getElementById('view'), { hour: query.get('hour') || 'dawn' });
-      stage.scene.add(createGround(), createSea(stage.sky.envRenderTarget.texture).mesh);
+      const sea = createSea(stage.sky.envRenderTarget.texture);
+      stage.scene.add(createGround(), sea.mesh);
       const { demo } = await import(show === 'swatches' ? './swatches.js' : `../js/${show}.js`);
-      const part = await demo({ heightAt, material: periodMaterial() });
+      const part = await demo({ heightAt, material: periodMaterial(), sea, stage });
       stage.scene.add(part.group);
       stage.camera.position.set(4, 4, 8);
       stage.camera.lookAt(4, 2, -8);
       window.stage = { ...stage, free: { on: true }, part };
-      stage.run((dt, elapsed) => part.update?.(dt, elapsed, stage.camera));
+      stage.run((dt, elapsed) => { part.update?.(dt, elapsed, stage.camera); sea.update(dt, stage.camera); });
       document.body.classList.add('ready');
     } catch (error) {
       console.error(error);

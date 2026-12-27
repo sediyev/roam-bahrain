@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Muharraq 1912</title>
-  <meta name="description" content="A walk through the pearling town of Muharraq, Bahrain, in the early summer of 1912." />
+  <meta name="description" content="One pearling season out of Muharraq, Bahrain, in 1912: the souq, the ride over the tide flat, the sail to the banks, the dive and the sale." />
   <link rel="stylesheet" href="./css/style.css" />
   <script type="importmap">
     {
@@ -18,15 +18,27 @@
   </script>
 </head>
 <body>
-  <main id="view" aria-label="The walk"></main>
+  <main id="view" aria-label="Muharraq in 1912"></main>
+  <div id="over">
+    <p id="goal" hidden></p>
+    <p id="count" hidden></p>
+    <div id="mark" hidden><i></i><span id="mark-text"></span></div>
+    <div id="breath" role="img" aria-label="Breath left" hidden><i></i></div>
+    <p id="says" role="status" hidden></p>
+    <button id="act" type="button" hidden></button>
+    <button id="menu" type="button">Chapters</button>
+  </div>
+  <div id="dim"></div>
+  <section id="page" hidden></section>
   <section id="cover">
     <h1>Muharraq <span>1912</span></h1>
-    <p>An early summer morning, the day the pearling fleet sails</p>
-    <p id="says" role="status">Loading</p>
+    <p>One season of pearls, from the souq to the banks and back</p>
+    <p id="progress" role="status">Loading</p>
+    <button id="begin" type="button" hidden>Begin</button>
     <p class="honest">The shore is drawn from a survey of 1901 and 1902. The houses, people and goods are imagined after accounts of the time.</p>
+    <p id="credits">House plots © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and Microsoft</p>
   </section>
-  <p id="credits">House plots © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and Microsoft</p>
-  <p id="help"><span class="keys">Walk: W A S D or arrows. Look: drag. Hurry: Shift. Own eyes: V</span><span class="touch">Left thumb walks, right thumb looks</span></p>
+  <p id="help"><span class="keys">Move: W A S D or arrows. Look: drag. Hurry: Shift. Do: E. Own eyes: V</span><span class="touch">Left thumb moves, right thumb looks. Push farther to hurry</span></p>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

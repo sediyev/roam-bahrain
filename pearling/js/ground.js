@@ -8,8 +8,8 @@ import { heightAt, inland } from './land.js';
 
 // The ground: lanes of trodden sand and crushed shell, the beach, and the sand under the shallows
 
-/** A grid over the land around (0, 0), its cells small near by and growing outwards */
-function gridGeometry(rings) {
+/** A grid over the land around `centre`, its cells small near by and growing outwards; heights: another land than that of land.js */
+function gridGeometry(rings, centre, heightAt) {
   const axis = [0];
   let at = 0, step = 0.8;
   while (at < rings) {
@@ -21,8 +21,8 @@ function gridGeometry(rings) {
   const position = new Float32Array(n * n * 3), normal = new Float32Array(n * n * 3), index = [];
   for (let j = 0, k = 0; j < n; j++) {
     for (let i = 0; i < n; i++, k += 3) {
-      const x = line[i] + 10, z = line[j] - 10, y = heightAt(x, z), e = 0.6;
-      const near = Math.hypot(x, z) < 160;
+      const x = line[i] + centre.x, z = line[j] + centre.z, y = heightAt(x, z), e = 0.6;
+      const near = Math.hypot(line[i], line[j]) < 160;
       const nx = near ? (heightAt(x - e, z) - heightAt(x + e, z)) / (2 * e) : 0, nz = near ? (heightAt(x, z - e) - heightAt(x, z + e)) / (2 * e) : 0;
       const l = Math.hypot(nx, 1, nz);
       position.set([x, y, z], k);
@@ -94,11 +94,11 @@ function groundMaterial() {
   return mat;
 }
 
-function createGround() {
-  const mesh = new THREE.Mesh(gridGeometry(2600), groundMaterial());
+function createGround({ centre = { x: 10, z: -10 }, heights = heightAt, reach = 2600, material = groundMaterial() } = {}) {
+  const mesh = new THREE.Mesh(gridGeometry(reach, centre, heights), material);
   mesh.name = 'Ground';
   mesh.receiveShadow = true;
   return mesh;
 }
 
-export { createGround };
+export { createGround, groundMaterial };

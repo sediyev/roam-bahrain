@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 
 // Where one can walk, and the walker's controls and camera
 
-const RADIUS = 0.3, CELL = 8, REACH = 110;
+const RADIUS = 0.3, CELL = 8;
 
 /** Keeps a walker out of colliders ({ minX .. maxZ, minY, maxY, polygon: { outer } } as shapes.js makes them) */
 class Obstacles {
@@ -70,81 +70,58 @@ class Obstacles {
   }
 }
 
-const KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
-
-/** Walking with keys, mouse and touch. heightAt(x, z): the ground; body: a PersonRig that is seen from behind, or null */
+/**
+ * Walking or riding, seen from behind the shoulder or out of one's own eyes. heightAt(x, z): the ground; may(x, z): whether one can
+ * go there at all (deep water, the end of what is built).
+ *
+ * mount: null, or the animal one sits on (mounts.js): { radius, eye, boom, walk, trot, run (m/s), turn (rad/s), place(dt, walker): puts
+ * it where the walker is, seat(dt, rig): sits the rider on it }
+ */
 class Walker {
-  constructor(element, camera, obstacles, heightAt, { x, z, facing }) {
-    Object.assign(this, { camera, obstacles, heightAt, x, z, yaw: facing, pitch: -0.04, y: heightAt(x, z), speed: 0, first: false, boom: 2.6 });
-    this.heading = facing;
-    this.held = new Set();
-    this.stick = null; // a thumb on the left half of a touch screen: { id, x0, y0, x, y }
-    this.look = null;
+  constructor(camera) {
+    Object.assign(this, { camera, input: null, obstacles: new Obstacles([]), heightAt: () => 0, may: () => true, x: 0, z: 0, y: 0, yaw: 0, heading: 0, pitch: -0.04, speed: 0, first: false, boom: 2.6, mount: null });
     this.eye = new THREE.Vector3();
-    addEventListener('keydown', (e) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.code === 'KeyV' && !e.repeat) this.first = !this.first;
-      if (KEYS[e.code]) e.preventDefault();
-      this.held.add(e.code);
-    });
-    addEventListener('keyup', (e) => this.held.delete(e.code));
-    addEventListener('blur', () => this.held.clear());
-    element.style.touchAction = 'none';
-    element.addEventListener('pointerdown', (e) => {
-      element.setPointerCapture(e.pointerId);
-      if (e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.45 && !this.stick) this.stick = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY };
-      else if (!this.look) this.look = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    });
-    element.addEventListener('pointermove', (e) => {
-      if (this.stick?.id === e.pointerId) { this.stick.x = e.clientX; this.stick.y = e.clientY; }
-      if (this.look?.id === e.pointerId) {
-        const k = e.pointerType === 'mouse' ? 0.0032 : 0.0052;
-        this.turn((e.clientX - this.look.x) * k, (e.clientY - this.look.y) * k);
-        this.look.x = e.clientX;
-        this.look.y = e.clientY;
-      }
-    });
-    const up = (e) => {
-      if (this.stick?.id === e.pointerId) this.stick = null;
-      if (this.look?.id === e.pointerId) this.look = null;
-    };
-    element.addEventListener('pointerup', up);
-    element.addEventListener('pointercancel', up);
   }
 
-  turn(right, down) {
-    this.yaw -= right;
-    this.pitch = Math.min(0.9, Math.max(-1.1, this.pitch - down));
+  /** Puts the walker into a place: { colliders, heightAt, may, start: { x, z, facing } } */
+  enter({ colliders = [], heightAt, may = () => true, start }) {
+    this.obstacles = new Obstacles(colliders);
+    Object.assign(this, { heightAt, may, x: start.x, z: start.z, yaw: start.facing, heading: start.facing, pitch: -0.04, y: heightAt(start.x, start.z), speed: 0 });
   }
 
   update(dt) {
-    let side = 0, ahead = 0;
-    for (const code of this.held) if (KEYS[code]) { side += KEYS[code][0]; ahead += KEYS[code][1]; }
-    if (this.stick) {
-      side += Math.min(1, Math.max(-1, (this.stick.x - this.stick.x0) / 55));
-      ahead += Math.min(1, Math.max(-1, (this.stick.y0 - this.stick.y) / 55));
+    const { side, ahead, hurry, right, down } = this.input.read(), { mount } = this, l = Math.min(1, Math.hypot(side, ahead));
+    this.yaw -= right;
+    this.pitch = Math.min(0.9, Math.max(-1.1, this.pitch - down));
+    const pace = l * (mount ? (hurry ? mount.run : l > 0.6 ? mount.trot : mount.walk) : hurry ? 3.4 : 1.55);
+    this.speed += (pace - this.speed) * (1 - Math.exp(-dt / (mount ? 0.7 : 0.12)));
+    if (l > 0.05) {
+      const to = this.yaw + Math.atan2(-side, ahead);
+      if (mount) {
+        // An animal comes round in a bend, and the rider's view follows it
+        const off = Math.atan2(Math.sin(to - this.heading), Math.cos(to - this.heading)), step = Math.sign(off) * Math.min(Math.abs(off), mount.turn * dt);
+        this.heading += step;
+        this.speed *= 1 - Math.min(1, Math.abs(off) / 2.5) * Math.min(1, dt * 2.2);
+      } else this.heading = to;
     }
-    const l = Math.hypot(side, ahead), pace = Math.min(1, l) * (this.held.has('ShiftLeft') || this.held.has('ShiftRight') ? 3.4 : 1.55);
-    this.speed += (pace - this.speed) * (1 - Math.exp(-dt / 0.12));
-    if (l > 0.05) this.heading = this.yaw + Math.atan2(-side, ahead);
     if (this.speed > 0.02) {
       const p = { x: this.x + Math.sin(this.heading) * this.speed * dt, z: this.z + Math.cos(this.heading) * this.speed * dt };
-      this.obstacles.push(p, this.y);
-      // No deeper than the thighs, and no farther along the shore than the houses are solid
-      if (this.heightAt(p.x, p.z) > -0.65 && Math.abs(p.z) < REACH) { this.x = p.x; this.z = p.z; }
+      this.obstacles.push(p, this.y, mount?.radius);
+      if (this.may(p.x, p.z)) { this.x = p.x; this.z = p.z; } else this.speed *= Math.exp(-dt / 0.1);
     }
     this.y += (this.heightAt(this.x, this.z) - this.y) * (1 - Math.exp(-dt / 0.08));
+    mount?.place(dt, this);
     this.place(dt);
   }
 
   /** Behind the shoulder, or out of the walker's own eyes; closer where a wall is in the way */
   place(dt) {
-    const c = Math.cos(this.pitch), dx = Math.sin(this.yaw) * c, dy = Math.sin(this.pitch), dz = Math.cos(this.yaw) * c;
-    const ex = this.x, ey = this.y + 1.62, ez = this.z;
+    const c = Math.cos(this.pitch), dx = Math.sin(this.yaw) * c, dy = Math.sin(this.pitch), dz = Math.cos(this.yaw) * c, { mount } = this;
+    const ex = this.x, ey = this.y + (mount?.eye ?? 1.62), ez = this.z, back = mount?.boom ?? 2.6;
     if (this.first) this.eye.set(ex, ey, ez);
     else {
       const sx = ex - Math.cos(this.yaw) * 0.42, sz = ez + Math.sin(this.yaw) * 0.42;
-      const far = this.obstacles.reach(sx, ey + 0.06, sz, -dx, -dy, -dz, 2.6);
+      const far = this.obstacles.reach(sx, ey + 0.06, sz, -dx, -dy, -dz, back);
       this.boom += (far - this.boom) * (far < this.boom ? 1 : 1 - Math.exp(-dt / 0.35));
       this.eye.set(sx - dx * this.boom, Math.max(ey + 0.06 - dy * this.boom, this.heightAt(sx - dx * this.boom, sz - dz * this.boom) + 0.25), sz - dz * this.boom);
     }
