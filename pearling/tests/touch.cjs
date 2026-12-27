@@ -44,7 +44,7 @@ async function main() {
   await page.waitForTimeout(800);
   const names = await page.locator('#page .choices button').allTextContents();
   say(names.join(' | '));
-  if (names.length !== 7) fault('the menu does not list six chapters');
+  if (names.length !== 8) fault('the menu does not list six chapters and the history cards');
   await close();
 }
 

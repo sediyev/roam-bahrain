@@ -16,6 +16,39 @@
       }
     }
   </script>
+  <!-- preload: what the first chapter needs, asked for at once (tests/files.mjs) -->
+  <link rel="modulepreload" href="./js/main.js" />
+  <link rel="modulepreload" href="./js/stage.js" />
+  <link rel="modulepreload" href="./js/engine/sky.js" />
+  <link rel="modulepreload" href="./js/engine/shade.js" />
+  <link rel="modulepreload" href="./js/engine/shading.js" />
+  <link rel="modulepreload" href="./js/engine/random.js" />
+  <link rel="modulepreload" href="./js/engine/underwater.js" />
+  <link rel="modulepreload" href="./js/engine/picture.js" />
+  <link rel="modulepreload" href="./js/journey.js" />
+  <link rel="modulepreload" href="./js/ground.js" />
+  <link rel="modulepreload" href="./js/land.js" />
+  <link rel="modulepreload" href="./js/shore-1902.js" />
+  <link rel="modulepreload" href="./js/sea.js" />
+  <link rel="modulepreload" href="./js/lane.js" />
+  <link rel="modulepreload" href="./js/engine/shapes.js" />
+  <link rel="modulepreload" href="./js/engine/surfaces.js" />
+  <link rel="modulepreload" href="./js/houses.js" />
+  <link rel="modulepreload" href="./js/plots.js" />
+  <link rel="modulepreload" href="./js/souq.js" />
+  <link rel="modulepreload" href="./js/boats.js" />
+  <link rel="modulepreload" href="./js/people.js" />
+  <link rel="modulepreload" href="./js/engine/pedestrians.js" />
+  <link rel="modulepreload" href="./js/props.js" />
+  <link rel="modulepreload" href="./js/walk.js" />
+  <link rel="modulepreload" href="./js/input.js" />
+  <link rel="modulepreload" href="./js/hud.js" />
+  <link rel="modulepreload" href="./js/notes.js" />
+  <link rel="modulepreload" href="./js/chapters/souq.js" />
+  <link rel="modulepreload" href="./js/reckoning.js" />
+  <link rel="modulepreload" href="./js/mounts.js" />
+  <link rel="modulepreload" href="./js/engine/quadruped.js" />
+  <!-- /preload -->
 </head>
 <body>
   <main id="view" aria-label="Muharraq in 1912"></main>
@@ -27,6 +60,7 @@
     <p id="says" role="status" hidden></p>
     <button id="act" type="button" hidden></button>
     <button id="menu" type="button">Chapters</button>
+    <button id="note" type="button" hidden></button>
   </div>
   <div id="dim"></div>
   <section id="page" hidden></section>
@@ -38,7 +72,7 @@
     <p class="honest">The shore is drawn from a survey of 1901 and 1902. The houses, people and goods are imagined after accounts of the time.</p>
     <p id="credits">House plots © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and Microsoft</p>
   </section>
-  <p id="help"><span class="keys">Move: W A S D or arrows. Look: drag. Hurry: Shift. Do: E. Own eyes: V</span><span class="touch">Left thumb moves, right thumb looks. Push farther to hurry</span></p>
+  <p id="help"><span class="keys">Move: W A S D or arrows. Look: drag. Hurry: Shift. Do: E. Own eyes: V. Read more: H</span><span class="touch">Left thumb moves, right thumb looks. Push farther to hurry</span></p>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

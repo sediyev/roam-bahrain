@@ -47,7 +47,7 @@ export async function create(tale) {
   m.skin(Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (_, j) => [hands.x + (i / 6 - 1) * wide, hands.y, hands.z + (j / 6 - 1) * long])), look(0xe0d3b8, KIND.cloth, { extra: 0.35, glow: 0.5 }), { both: true });
   const cloth = meshOf(m, material, 'Cloth'), rest = cloth.geometry.attributes.position.array.slice(), shape = cloth.geometry.attributes.position;
   cloth.geometry.deleteAttribute('normal'); // (the packed one is too coarse to be worked out anew)
-  cloth.visible = false;
+  cloth.frustumCulled = false; // (drawn once with the first pictures, so that its pipeline is ready)
   group.add(cloth);
   const drape = (time) => {
     for (let k = 0; k < shape.count; k++) {
@@ -61,7 +61,7 @@ export async function create(tale) {
 
   const colliders = [...town.colliders, ...souq.colliders], from = lane.at(50, 0.2), door = at(0.12, 1.3), sea = { x: -11, z: 3 };
   const eye0 = new THREE.Vector3(), look0 = new THREE.Vector3(), eye1 = at(0.2, 1.75, 1.02), look1 = at(0.02, -0.75, 0.42), aim = new THREE.Vector3(), eye = new THREE.Vector3();
-  let step = 'come', t = 0, line = 0, back = 0;
+  let warm = 4, step = 'come', t = 0, line = 0, back = 0;
 
   const account = async () => {
     step = 'account';
@@ -118,6 +118,7 @@ export async function create(tale) {
     update(dt, elapsed) {
       walker.update(dt);
       t += dt;
+      if (warm > 0 && --warm === 0) cloth.visible = false;
       if (step === 'come') {
         const close = Math.hypot(walker.x - door.x, walker.z - door.z) < 2.6;
         hud.offer(close ? 'Wait at the door' : '');

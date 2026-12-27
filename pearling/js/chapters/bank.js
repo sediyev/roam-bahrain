@@ -35,7 +35,7 @@ const UP = V(0, 1, 0), HALF = new THREE.Quaternion().setFromAxisAngle(UP, Math.P
 
 // Postures of the others (see PersonRig.rest): at a rope in the water, bent over the bottom, and at the rail
 const HANGING = { pelvis: [0.9, 0], tilt: 0.02, chest: 0.05, feet: [[0.07, -0.04, 0.04], [0.09, -0.02, -0.12]], knee: [0.15, 0.2, 1], hands: [[0.03, 1.66, 0.27], [0.02, 1.47, 0.27]], elbow: [0.7, -1, 0.1], head: -0.25 };
-const BENT = { pelvis: [0.46, -0.2], tilt: 1.0, chest: 1.32, feet: [[0.12, 0.2, -0.86], [0.15, 0.08, -0.74]], knee: [0.3, -0.6, 1], hands: [[0.13, 0.06, 0.42], [0.1, 0.1, 0.5]], elbow: [0.9, 0.2, -0.4], head: -0.3 };
+const BENT = { pelvis: [0.36, -0.28], tilt: 1.32, chest: 1.5, feet: [[0.1, 0.34, -1.02], [0.13, 0.2, -0.9]], knee: [0.3, -1, 0.3], hands: [[0.16, 0.03, 0.46], [0.13, 0.05, 0.52]], elbow: [0.9, 0.3, -0.3], head: -0.5 }; // (stretched out along the bottom, the feet a little up)
 const HAULING = { pelvis: [0.86, -0.16], tilt: 0.3, chest: 0.62, feet: [[0.13, 0, 0.0], [0.13, 0, -0.34]], knee: [0.2, 0.3, 1], hands: [[0.07, 0.98, 0.5], [0.05, 0.86, 0.56]], elbow: [0.9, -0.6, -0.4], head: 0.55 };
 // The visitor's own body, leaning back on the stone
 const OWN = { pelvis: [0.93, 0.05], tilt: -0.2, chest: -0.12, feet: [[0.02, 0.02, 0.5], [0.05, 0.05, 0.42]], knee: [0.12, 0.3, 1], hands: [[0.24, 0.8, -0.3], [0.24, 0.8, -0.3]], elbow: [0.8, -0.3, -1], head: -0.7 };
@@ -60,7 +60,7 @@ function crewOf(places) {
   cast.push({ outfit: 'captain', seed: 811, pose: 'crossLegged', x: -4.6, z: -0.5, facing: 0.5 });
   // Two at their ropes, two at work (they come and go), and the visitor's own body, seen when one looks down along it
   for (const i of [0, 1]) cast.push({ outfit: 'diver', seed: [921, 933][i], pose: 'custom', way: copy(HANGING), x: OARS[i] + 0.12, z: OUT - 0.28, y: -1.36, facing: 2.6, rests: true });
-  for (const i of [0, 1]) cast.push({ outfit: 'diver', seed: [937, 929][i], pose: 'custom', way: copy(HANGING), x: [-5.4, 7.2][i], z: [6.4, 4.6][i], y: -1.36, facing: [1.2, -1.4][i], works: true, at: [21, 50][i], home: [[-5.4, 6.4], [7.2, 4.6]][i] });
+  for (const i of [0, 1]) cast.push({ outfit: 'diver', seed: [937, 929][i], pose: 'custom', way: copy(HANGING), x: [-6.4, 7.6][i], z: [6.6, 4.6][i], y: -1.36, facing: [0.45, -0.5][i], works: true, at: [21, 50][i], home: [[-6.4, 6.6], [7.6, 4.6]][i] });
   cast.push({ outfit: 'diver', seed: 929, pose: 'custom', way: copy(OWN), x: REST.x, z: REST.z, y: -1.5, facing: 0, own: true });
   return cast;
 }
@@ -98,8 +98,6 @@ export async function create(tale) {
     group.add(h.group);
     h.mesh.castShadow = h.above.castShadow = false; // (seen from this near they are half of all triangles)
     h.idle = { p: V(), q: new THREE.Quaternion() };
-    h.at0 = V();
-    h.on = 0;
   }
   const people = vessel.people.people, saibs = people.filter((p) => p.role.saib), workers = people.filter((p) => p.role.works), resting = people.filter((p) => p.role.rests), own = people.find((p) => p.role.own);
 
@@ -159,6 +157,7 @@ export async function create(tale) {
 
   const plunge = () => {
     to('sinks');
+    tale.sound?.cue('breath');
     hud.offer('');
     hud.goal('');
     dives++;
@@ -171,6 +170,8 @@ export async function create(tale) {
 
   const rise = (forced) => {
     to('rises');
+    pull = 0;
+    tale.sound?.cue('rope', { strength: forced ? 1 : 0.8 });
     hud.offer('');
     hud.goal('');
     target = taking = null;
@@ -256,7 +257,8 @@ export async function create(tale) {
     } else if (s < T[2]) { y = lerp(bed + 0.1, -1.36, ease((s - T[1]) / (T[2] - T[1]))); role.air = 0.22; }
     else { y = -1.36 + sea.heightAt(p.x, p.z); role.air = 0; }
     blend(way, HANGING, BENT, k);
-    if (k > 0.5) { const w = elapsed * 2.2 + role.at; way.hands[0][2] = 0.42 + 0.14 * Math.sin(w); way.hands[1][2] = 0.5 - 0.14 * Math.sin(w); way.hands[1][1] = 0.1 + 0.1 * Math.max(0, Math.sin(w * 0.7)); }
+    if (k > 0.5) { const w = elapsed * 2.2 + role.at; way.hands[0][2] = 0.42 + 0.14 * Math.sin(w); way.hands[1][2] = 0.5 - 0.14 * Math.sin(w); way.hands[1][1] = 0.05 + 0.12 * Math.max(0, Math.sin(w * 0.7)); }
+    role.bent = k;
     role.y = y;
     if (seen && role.air && (role.next = (role.next || 0) - dt) < 0) { role.next = role.air * (0.6 + Math.random() * 0.8); bubbles.burst(a.set(p.x, y + 1.5 - k * 0.9, p.z), role.air < 1 ? 3 : 5, 0.07, 0.011); }
     return s;
@@ -276,7 +278,8 @@ export async function create(tale) {
     workers.forEach((p, i) => {
       const { role } = p, [hx, hz] = role.home;
       world(i ? 4.1 : -4.4, 1.25, i ? 1.35 : 1.5, c);
-      a.set(p.x, role.y + 0.95, p.z);
+      const k = role.bent || 0;
+      a.set(p.x - Math.sin(p.facing) * 0.24 * k, role.y + lerp(0.95, 0.44, k), p.z - Math.cos(p.facing) * 0.24 * k);
       ropes.set(7 + i * 2, a, c, sag.set(0.15 + flow.x * 1.5, 0, 0.25 + flow.z * 1.5), 0.0085);
       const s = (elapsed + role.at) % 52, bed = bank.height(hx, hz), y = s < 7.5 ? role.y + 0.1 : s < 10 ? bed + 0.1 : Math.min(-1.3, bed + 0.1 + (s - 10) * 1.1);
       a.set(hx, y, hz);
@@ -341,7 +344,7 @@ export async function create(tale) {
         const narrow = Math.min(1, camera.aspect * 0.8), x = (0.2 + i * 0.11 + 0.05 * glide * lift) * narrow + 0.02;
         inView((i ? -1 : 1) * x, -0.185 - 0.025 * (1 - glide) + 0.05 * glide * lift + 0.006 * Math.sin(elapsed * 1.3 + i), -0.41 - 0.11 * fore * glide, a);
         // Not through the floor
-        a.y = Math.max(a.y, bank.height(a.x, a.z) + 0.05);
+        a.y = Math.max(a.y, bank.ground(a.x, a.z) + 0.05);
         q2.copy(camera.quaternion).multiply(HALF).multiply(q.setFromEuler(turned(0.34 - 0.2 * lift * glide, (i ? -1 : 1) * 0.28, (i ? 1 : -1) * 0.25)));
         h.idle.p.copy(a);
         h.idle.q.copy(q2);
@@ -391,13 +394,13 @@ export async function create(tale) {
     } else {
       inView(-0.13 * narrow, stage === 'bottom' ? -0.18 : -0.3, stage === 'bottom' ? -0.43 : -0.3, a);
       // (near the bottom it lies on it, drawn together)
-      const ground = bank.height(a.x, a.z);
+      const ground = bank.ground(a.x, a.z);
       a.y = Math.max(a.y, ground + 0.1);
       bag.scale.y += (clamp((a.y - ground) / 0.28, 0.35, 1) - bag.scale.y) * toward(dt, 0.15);
       bag.position.copy(a);
       q.setFromEuler(turned(0.12 + 0.05 * Math.sin(elapsed * 1.1) + speed.length() * 0.35, yaw, 0.06 * Math.sin(elapsed * 0.9) + roll, 'YXZ'));
       bag.quaternion.slerp(q, toward(dt, 0.25));
-      bag.visible = under;
+      bag.visible = under || warm > 0; // (drawn once with the first pictures, so that nothing needs building in the middle of a dive)
     }
     bag.updateMatrixWorld(true);
     bagged.forEach((o, k) => {
@@ -413,6 +416,28 @@ export async function create(tale) {
       f.p.addScaledVector(f.v, dt);
       oysters.place(f.o.index, f.p, q.setFromEuler(turned(f.wait * 3, f.o.x, f.wait * 2)), f.p.y > foot.y - 1 ? f.o.size : 0);
     }
+  };
+
+  /** What one hears: the boat and its song over the water, one's own heart below it (js/sound.js) */
+  const BOAT = { x: 0.8, y: 1.0, z: 1.6 };
+  let headUnder = false, pull = 0, pouring = 0;
+  const listen = (dt) => {
+    const { sound } = tale;
+    if (!sound) return;
+    const deep = water.level.value - eye.y, wet = stage === 'sinks' || stage === 'bottom' || stage === 'rises', under = wet ? clamp((deep + 0.08) / 0.16) : 0, idle = stage === 'rest' || stage === 'ends';
+    sound.set('under', under);
+    sound.set('water', wet ? 0.1 : 0.3, { at: BOAT });
+    sound.set('creak', 0.35, { at: BOAT });
+    sound.set('wind', 0.12);
+    sound.set('song', idle ? 0.22 : 0.1, { at: BOAT });
+    // Slow as long as there is air, then faster; it calms down again at the rope
+    sound.set('heart', wet ? 0.2 + 0.8 * clamp((0.6 - breath) / 0.6) * under : stage === 'breathes' ? 0.35 * clamp(1 - t / 6) : 0);
+    if (under > 0.5 && !headUnder) { headUnder = true; sound.cue('dive'); sound.cue('bubbles', { strength: 0.9 }); }
+    if (under < 0.5 && headUnder) { headUnder = false; sound.cue('surface'); }
+    // The saib hauls arm over arm
+    if (stage === 'rises' && Math.floor(t * 1.1) > pull) { pull = Math.floor(t * 1.1); sound.cue('rope', { strength: 0.3 }); }
+    // The bag is emptied: a few shells, one after another
+    if (pouring > 0) { const left = Math.ceil(pouring / 0.13); pouring -= dt; if (Math.ceil(Math.max(0, pouring) / 0.13) < left) sound.cue('shell', { at: BOAT, strength: 0.7 }); }
   };
 
   /** Air or water: what is drawn, and what the water is told */
@@ -448,6 +473,7 @@ export async function create(tale) {
       const bed = { n: 4, sample: () => [-14, -4000] };
       sea.setBed({ x0: -600, z0: -600, size: 1200, ...bed }, { x0: -9000, z0: -9000, size: 18000, ...bed });
       sea.setSwell(0.25);
+      tale.shade([], { x: 4000, z: 4000 }); // (the phones' map of the houses' shade takes whatever lies deeper than 4 m for shaded: out of the way with it)
       water.faint.value = water.beat.value = 0;
       moor();
       this.update(0.016, 1);
@@ -514,6 +540,7 @@ export async function create(tale) {
             bagged.push(taking.o);
             n++;
             hud.count(countOf(n));
+            tale.sound?.cue('shell', { strength: 0.6 });
             if (n === FULL) hud.say('The bag is full. Pull the rope.');
           }
           if (T > 1.02) { taking = null; lately = 0; }
@@ -547,7 +574,7 @@ export async function create(tale) {
           if (dive === 2) swimmers.send('shark', at(9.5, -15, 0.9), at(8.5, 15, 1.4), 19, 1.5); else swimmers.send('ray', at(6.5, 10, 0.5), at(3.4, -11, 0.7), 15, 1.2);
           hud.say(dive === 2 ? 'At the edge of the blue something large swims by. It does not come nearer.' : 'A spotted ray comes past, close over the bottom.', 6);
         }
-        if ((puff -= dt) < 0) { puff = 5 + Math.random() * 4; bubbles.burst(inView(0, 0.02, -0.2, a), 4, 0.03, 0.006); }
+        if ((puff -= dt) < 0) { puff = 5 + Math.random() * 4; bubbles.burst(inView(0, 0.02, -0.2, a), 4, 0.03, 0.006); tale.sound?.cue('bubbles', { strength: 0.35 }); }
       } else if (stage === 'rises') {
         down += dt;
         const rest = level + 0.2 - eye.y;
@@ -565,7 +592,7 @@ export async function create(tale) {
         speed.set(0, 0, 0);
         guide(0.12, 0.42, 0.9, 1);
         bagUp = clamp((t - 0.9) / 1.6);
-        if (t > 2.6 && !said) { said = 1; hud.say(verdict(n, dive, spilled), 7); }
+        if (t > 2.6 && !said) { said = 1; pouring = Math.min(n, 9) * 0.13; hud.say(verdict(n, dive, spilled), 7); }
         if (t > 6.5 && !hud.reading && said === 1) {
           said = 2;
           dive++;
@@ -630,6 +657,7 @@ export async function create(tale) {
       bag.position.add(before);
       before.copy(eye);
       waters(dt, elapsed);
+      listen(dt);
       bank.update(dt, elapsed, camera.position);
       oysters.update(dt, eye, target);
       carryBag(dt, elapsed);

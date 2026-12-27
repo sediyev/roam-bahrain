@@ -5,13 +5,14 @@ import {
 } from 'three/tsl';
 import { hash2D, noise2D, skyUniforms, tableNoise, tableNoiseFiltered } from './engine/shading.js';
 import { heightAt, inland } from './land.js';
+import { PHONE } from './stage.js';
 
 // The ground: lanes of trodden sand and crushed shell, the beach, and the sand under the shallows
 
 /** A grid over the land around `centre`, its cells small near by and growing outwards; heights: another land than that of land.js */
 function gridGeometry(rings, centre, heightAt) {
   const axis = [0];
-  let at = 0, step = 0.8;
+  let at = 0, step = PHONE ? 1.1 : 0.8;
   while (at < rings) {
     if (at > 70) step *= 1.13;
     at += step;

@@ -46,6 +46,7 @@ export async function create(tale) {
       choices: [['Borrow Rs 60 for the family', 60], ['Borrow Rs 120', 120], ['Borrow nothing more', 0]]
     });
     record.advance = advance;
+    record.signed = true;
     signed = true;
     step = 'south';
     hud.goal(walker.mount ? 'Ride south along the shore' : 'Go south along the shore');

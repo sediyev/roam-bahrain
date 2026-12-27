@@ -1,0 +1,53 @@
+// What a phone has to carry, chapter by chapter: draw calls and triangles over the whole way, graphics memory, and the pipelines that
+// are built only in the middle of a chapter (each of them makes the picture stop for a moment).
+//
+//     node pearling/tests/speed.cjs [first chapter] [last chapter] [--every 1.5]
+const { open } = require('./browser.cjs');
+const { play } = require('./player.cjs');
+
+const CALLS = 95, TRIANGLES = 520000, LATE = 3; // at most, in the version for phones
+
+async function main() {
+  const args = process.argv.slice(2), at = args.indexOf('--every'), every = at < 0 ? 1.5 : Number(args.splice(at, 2)[1]), [first = 'souq', last = first] = args;
+  const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 196, height: 380 });
+  const found = await page.evaluate(async ([play, last, every]) => {
+    const { journey, renderer, path, sky } = window.stage, out = [], device = renderer.backend.device;
+    renderer.setAnimationLoop(null);
+    let made = [], drawn = null;
+    const show = renderer.renderObject;
+    renderer.renderObject = function (object, ...rest) { drawn = object; return show.call(this, object, ...rest); };
+    for (const name of ['createRenderPipeline', 'createRenderPipelineAsync']) {
+      const make = device[name].bind(device);
+      device[name] = (d) => { made.push(`${d.label || '?'} for ${drawn?.name || drawn?.type} in ${drawn?.parent?.name || drawn?.parent?.type}`); return make(d); };
+    }
+    let now = null, since = 0;
+    const draw = async () => {
+      sky.update();
+      path.render(1 / 60);
+      await new Promise((r) => setTimeout(r));
+      const { drawCalls, triangles } = renderer.info.render;
+      now.calls = Math.max(now.calls, drawCalls);
+      if (triangles > now.triangles) Object.assign(now, { triangles, where: `${now.time.toFixed(0)} s` });
+      now.pictures++;
+      if (made.length && now.pictures > 1) now.late.push(`${now.time.toFixed(0)} s: ${[...new Set(made)].join(', ')}`);
+      made = [];
+    };
+    await new Function(`return ${play}`)()(window.stage, {
+      last,
+      enter: (id) => { now = { id, calls: 0, triangles: 0, where: '', pictures: 0, late: [], time: 0 }; since = 99; made = []; },
+      step: async (id, time) => { now.time = time; since += 0.05; if (since >= every) { since = 0; await draw(); } },
+      leave: () => { out.push({ ...now, memory: Object.fromEntries(Object.entries(renderer.info.memory).filter(([, v]) => typeof v === 'number')) }); },
+      wrong: (text) => console.error(text)
+    });
+    return out;
+  }, [play, last, every]).catch((error) => fault(error.message));
+  for (const c of found || []) {
+    say(`${c.id}: up to ${c.calls} draw calls, ${c.triangles} triangles (at ${c.where}); ${c.pictures} pictures; memory ${JSON.stringify(c.memory)}`);
+    if (c.late.length) say(`   built late: ${c.late.join(' | ')}`);
+    if (c.calls > CALLS || c.triangles > TRIANGLES) fault(`${c.id} is too heavy for a phone`);
+    if (c.late.length > LATE) fault(`${c.id} builds ${c.late.length} times in the middle of the way`);
+  }
+  await close();
+}
+
+main().catch((error) => { console.error(error); process.exit(1); });

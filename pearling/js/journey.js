@@ -7,6 +7,7 @@ import { createSouq } from './souq.js';
 import { Walker } from './walk.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
+import { NOTES, Notes } from './notes.js';
 
 // One pearling season in six chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
@@ -83,8 +84,10 @@ class Journey {
       next: () => this.next()
     };
     this.start();
-    input.onKey = (code) => { if (code === 'KeyV') walker.first = !walker.first; };
+    this.notes = new Notes(hud);
+    input.onKey = (code) => { if (code === 'KeyV') walker.first = !walker.first; if (code === 'KeyH') this.tellMore(); };
     document.getElementById('menu').addEventListener('click', () => this.choose());
+    document.getElementById('note').addEventListener('click', () => this.tellMore());
   }
 
   /** A season from its beginning; the diver has owed since long before it. owed: what the last season left in the book */
@@ -133,6 +136,10 @@ class Journey {
       this.held = false;
       tale.input.settle();
       if (!quiet || !this.behindCover) made.begin?.();
+      this.notes.enter(chapter.id);
+      stage.pace?.reset();
+      // What comes next is fetched while there is time
+      setTimeout(() => CHAPTERS[CHAPTERS.indexOf(chapter) + 1]?.load().catch(() => {}), 4000);
       await hud.dim(0, 1);
     } finally { this.going = false; }
   }
@@ -165,21 +172,49 @@ class Journey {
     this.go(CHAPTERS[(i + 1) % CHAPTERS.length].id).catch((error) => this.wrong(error));
   }
 
-  /** The list of chapters, to go back or skip one */
+  /** Shows the history card that is offered; the story stands still meanwhile */
+  async tellMore() {
+    const { now } = this.notes;
+    if (!now || this.going || this.tale.hud.reading || !this.at) return;
+    this.still = true;
+    try { await this.notes.page(now); } finally { this.still = false; }
+  }
+
+  /** All history cards */
+  async library() {
+    const { hud } = this.tale, { read } = this.notes;
+    for (;;) {
+      const id = await hud.page({
+        over: 'Muharraq in 1912', title: 'What is known', list: true,
+        text: [`${NOTES.length} short pages on the town, the sea and the trade, each with its source. You have read ${read.size}.`],
+        choices: [['Back', null], ...NOTES.map((n) => [n.title, n.id])]
+      });
+      if (!id) return;
+      await this.notes.page(NOTES.find((n) => n.id === id), 'Back to the list');
+    }
+  }
+
+  /** The list of chapters, to go back or skip one, and what else there is to set and read */
   async choose() {
     if (this.going || this.tale.hud.reading || !this.at) return;
-    this.held = true;
+    this.still = true;
+    try { await this.menu(); } finally { this.still = false; }
+  }
+
+  async menu() {
     const id = await this.tale.hud.page({
-      over: 'One season', title: 'Chapters', list: true, choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id])]
+      over: 'One season', title: 'Chapters', list: true, small: this.stage.pace?.says() || '',
+      choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id]), [`What is known (${NOTES.length} pages)`, 'library']]
     });
-    this.held = false;
     if (!id) return;
+    if (id === 'library') return this.library();
     if (id === 'souq') this.start();
     this.go(id).catch((error) => this.wrong(error));
   }
 
   update(dt, elapsed) {
     const { at, tale, free } = this, { camera, sea, hud, input } = tale;
+    if (this.still && hud.reading) { input.held.clear(); input.stick = null; input.settle(); return; } // (behind a card or the menu nothing moves)
     if (at) {
       const eye = free.on && { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov };
       // Behind a page one can read through, the world goes on but nobody steers
@@ -193,6 +228,7 @@ class Journey {
       }
       camera.updateMatrixWorld();
       hud.update(dt, camera);
+      if (!this.held && !this.going && !hud.reading) this.notes.update(dt, tale);
     }
     sea.update(dt, camera);
     input.settle();

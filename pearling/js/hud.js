@@ -43,6 +43,9 @@ class Hud {
     this.write('act', text || '');
   }
 
+  /** The title of a history card one may read here; '' for none */
+  note(title) { this.write('note', title); }
+
   /** A mark over the place to go to: a Vector3 (or a function that returns one) and a word; null: none */
   mark(at, text = '') {
     this.target = at ? { at, text } : null;
@@ -120,6 +123,7 @@ class Hud {
   clear() {
     this.goal('');
     this.offer('');
+    this.note('');
     this.count('');
     this.write('says', '');
     this.breath(null);

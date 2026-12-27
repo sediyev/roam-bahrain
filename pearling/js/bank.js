@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, clamp, color, cos, cross, dot, float, floor, fract, frontFacing, fwidth, length, max, min, mix, mod, mrt, normalLocal, normalView, normalize,
+  Fn, abs, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, color, cos, cross, dot, float, floor, fract, frontFacing, fwidth, length, max, min, mix, mod, mrt, normalView, normalize,
   pmremTexture, positionGeometry, positionLocal, positionView, positionWorld, pow, select, sin, smoothstep, sqrt, step, texture, uniform, uv, varying, normalGeometry, normalWorldGeometry, vec2, vec3, vec4
 } from 'three/tsl';
 import { getWaterWaveTexture, tableCell, tableNoise } from './engine/shading.js';
@@ -346,14 +346,14 @@ function lifeMaterial() {
     const c = vec3(tint.rgb).toVar(), high = float(0).toVar();
     const is = (k) => step(abs(sort.sub(k)), 0.5), stone = is(SORT.stone).add(is(SORT.sinker).mul(0.6)).toVar(), maze = is(SORT.maze), pores = is(SORT.pores), rope = is(SORT.rope);
     // Old stone under turf and crusts, bored through
-    const holes = smoothstep(0.52, 0.76, n1.x.mul(0.55).add(n2.x.mul(0.45))), old = c.mul(n1.w.mul(0.6).add(n2.w.mul(0.6)).add(0.35)).toVar();
+    const holes = smoothstep(0.5, 0.82, n1.x.mul(0.35).add(n2.x.mul(0.65))), old = c.mul(n1.w.mul(0.6).add(n2.w.mul(0.6)).add(0.35)).toVar();
     old.assign(mix(old, color(0xa87a78), smoothstep(0.5, 0.64, n0.y.mul(0.5).add(n1.y.mul(0.5))).mul(0.45)));
-    old.assign(mix(old, mix(color(0x3f3d24), color(0x7b6b3c), n2.z), smoothstep(0.4, 0.62, n0.x.mul(0.45).add(n1.z.mul(0.35)).add(n2.x.mul(0.2))).mul(0.75)));
+    old.assign(mix(old, mix(color(0x3f3d24), color(0x7b6b3c), n2.z), smoothstep(0.34, 0.68, n0.x.mul(0.45).add(n1.z.mul(0.3)).add(n2.x.mul(0.25))).mul(0.7)));
     old.mulAssign(holes.mul(0.55).mul(near).oneMinus());
     // Brain coral: ridges that wind about, of one breadth everywhere
-    const ridge = texture(mazeTexture(), p.mul(5.2).add(n0.xy.sub(0.5).mul(0.22))).r.toVar();
+    const ridge = texture(mazeTexture(), p.mul(6.4).add(n0.xy.sub(0.5).mul(0.24))).r.toVar();
     c.assign(mix(c, old, min(stone, 1)));
-    c.assign(mix(c, c.mul(ridge.mul(0.62).add(0.44)).mul(n0.z.mul(0.5).add(0.75)), maze));
+    c.assign(mix(c, c.mul(ridge.mul(0.5).add(0.5)).mul(n0.z.mul(0.5).add(0.75)), maze));
     c.assign(mix(c, c.mul(smoothstep(0.5, 0.72, n2.z).mul(near).mul(-0.6).add(1)).mul(n1.x.mul(0.6).add(0.7)), pores));
     c.assign(mix(c, c.mul(abs(fract(P.x.add(P.y.mul(1.7)).add(P.z.mul(0.6)).mul(58)).sub(0.5)).mul(near).mul(1.1).add(0.6)), rope));
     high.assign(is(SORT.stone).mul(n1.z.mul(0.022).add(n0.z.mul(0.04))).add(maze.mul(ridge).mul(0.0026)).add(pores.mul(n2.z.mul(0.0025).add(n1.x.mul(0.012)))).mul(smoothstep(0.05, 0.008, px)).mul(edge));
@@ -473,14 +473,14 @@ function createOysters() {
   const list = [], place = (i, p, q, size) => { at.setXYZW(i, p.x, p.y, p.z, size); turn.setXYZW(i, q.x, q.y, q.z, q.w); at.needsUpdate = turn.needsUpdate = true; };
   return {
     mesh, list, place,
-    lay(lay, seed, count) {
+    lay(lay, seed, count, solids) {
       const rand = mulberry32(seed * 613 + 29);
       list.length = 0;
       let guard = 0;
       while (list.length < count && guard++ < 4000) {
         // In clumps on the rock and along its edge
         const a = rand() * TAU, r = 0.7 + 14.5 * Math.pow(rand(), 0.72), cx = CENTRE.x + Math.cos(a) * r, cz = CENTRE.z + Math.sin(a) * r, k = lay.rock(cx, cz);
-        if (k < 0.18 + rand() * 0.3) continue;
+        if (k < 0.18 + rand() * 0.3 || solids.some((s) => Math.hypot(s.x - cx, s.z - cz) < s.r + 0.08)) continue; // (nor inside a coral)
         const n = 1 + Math.floor(rand() ** 1.8 * 5.5);
         for (let i = 0; i < n && list.length < count; i++) {
           const b = rand() * TAU, d = i ? 0.035 + 0.05 * Math.sqrt(i) * (0.6 + rand() * 0.6) : 0, x = cx + Math.cos(b) * d, z = cz + Math.sin(b) * d, size = 0.056 + 0.03 * rand();
@@ -938,10 +938,16 @@ function createBank({ sky, hull }) {
       it.lay = layOf(place);
       bed.userData.lay(it.lay);
       life.lay(it.lay, place.seed);
-      oysters.lay(it.lay, place.seed, place.shells);
+      oysters.lay(it.lay, place.seed, place.shells, life.solids);
       swimmers.lay(it.lay);
     },
     height: (x, z) => it.lay.height(x, z),
+    /** The same with the larger stones and corals, for whatever must not pass through them */
+    ground(x, z) {
+      let y = it.lay.height(x, z);
+      for (const s of life.solids) { const far = Math.hypot(s.x - x, s.z - z) / s.r; if (far < 1) y = Math.max(y, lerp(y, s.top, Math.sqrt(1 - far * far))); }
+      return y;
+    },
     setStone(i, x, y, z, turn = 0, tip = 0) {
       stones.setMatrixAt(i, _m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(tip, turn, 0, 'YXZ')), _s.set(1, 1, 1)));
       stones.instanceMatrix.needsUpdate = true;
