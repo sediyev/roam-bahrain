@@ -23,6 +23,7 @@ import {
 import { SkyMesh } from 'three/addons/objects/SkyMesh.js';
 import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
+import { HouseShade } from './shade.js';
 import { skyUniforms } from './shading.js';
 
 // Atmospheric sky, environment lighting, sunlight and times of day. Taken over from Roam Bahrain (js/lighting.js); the suns
@@ -127,7 +128,8 @@ function blendStates(a, b, t, out) {
 }
 
 class Sky {
-  constructor(scene, renderer = null) {
+  /** shadows: false for the houses' shade only, worked out once (engine/shade.js) */
+  constructor(scene, renderer = null, { shadows = true } = {}) {
     this.scene = scene;
     this.activePresetId = 'dawn';
     // What is shown, and a change of time of day under way (blending `from` into `to`)
@@ -187,7 +189,9 @@ class Sky {
     // Two-cascade sunlight (the moon at night) points from its position toward the origin; no target object is needed.
     this.sunLight = new SunLight(TIME_PRESETS.dawn.lightColor, TIME_PRESETS.dawn.lightIntensity);
     this.sunLight.position.copy(TIME_PRESETS.dawn.sunDir);
-    this.sunLight.castShadow = true;
+    this.sunLight.castShadow = shadows;
+    this.houseShade = shadows ? null : new HouseShade(); // (phones)
+    if (!shadows) this.sunLight.colorNode = this.houseShade.colorNode;
     // Two cascades share a 4096x2048 atlas (2048px tiles), cutting shadow-map texel fill by 56% vs 3072px tiles.
     this.setShadows(2048, SHADOW_REACH);
     this.sunLight.shadow.camera.near = 0.5;
@@ -305,6 +309,7 @@ class Sky {
     // The directional light is the sun by day and the moon once the sun has set
     this.sunLight.color.copy(s.lightColor);
     this.sunLight.intensity = s.lightIntensity;
+    this.houseShade?.color.value.copy(s.lightColor).multiplyScalar(s.lightIntensity);
     this.sunLight.position.copy(s.lightDir);
     this.sunLight.updateMatrixWorld();
     this.uHazeSunDir.value.copy(s.lightDir);

@@ -1,7 +1,9 @@
 import * as THREE from 'three/webgpu';
+import { smoothstep, uv } from 'three/tsl';
 import { PersonCrowd, PersonRig } from './engine/pedestrians.js';
 import { prand } from './engine/random.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
+import { PHONE } from './stage.js';
 
 // The people of Muharraq on the morning the boats go out: who stands, sits, talks and walks where. How they look and move is
 // in engine/pedestrians.js; what they are doing here is a guess from Lorimer's list of the town's trades (merchants, sailors,
@@ -223,6 +225,17 @@ class Person {
   }
 }
 
+const _spot = new THREE.Matrix4();
+/** Soft dark spots for the ground under people's feet */
+function feetSpots(count) {
+  const material = new THREE.MeshBasicNodeMaterial({ color: 0x2a1c10, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  material.opacityNode = smoothstep(0.5, 0.08, uv().sub(0.5).length()).mul(0.5);
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2), material, count);
+  mesh.name = 'Feet';
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
 /**
  * Everybody in the cast: [{ outfit, seed, pose: 'stand' | 'talk' | 'bench' | 'crossLegged' | 'squat' | 'walk', x, z, facing (radians;
  * 0 looks along +z, PI / 2 along +x), y (height to sit on, instead of the ground's), path: [[x, z] ...] for who walks (there and
@@ -230,8 +243,10 @@ class Person {
  */
 export function createPeople(cast, { heightAt, material }) {
   const group = new THREE.Group(), made = {};
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: matchMedia('(pointer: coarse)').matches ? 7 : 12 }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 7 : 12, shadows: !PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
+  const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
+  if (spots) group.add(spots);
   const thing = (name) => {
     if (!made[name]) {
       const m = new Masonry({ x: 0, z: 0 });
@@ -261,6 +276,8 @@ export function createPeople(cast, { heightAt, material }) {
     update(dt, elapsed, camera, walker) {
       const others = walker ? [...people, walker] : people;
       crowd.begin();
+      let spot = 0;
+      const stands = (x, z) => spots?.setMatrixAt(spot++, _spot.makeTranslation(x, heightAt(x, z) + 0.02, z));
       camera.getWorldDirection(view).setY(0).normalize();
       for (const p of people) {
         p.update(dt, others, walker);
@@ -269,6 +286,7 @@ export function createPeople(cast, { heightAt, material }) {
         if (d < FAR) {
           const ahead = (p.x - camera.position.x) * view.x + (p.z - camera.position.z) * view.z;
           crowd.add(p.rig, d, d < 3 || ahead > d * 0.2);
+          if (!p.way && d < 60) stands(p.x, p.z);
         }
       }
       if (walker) {
@@ -276,8 +294,13 @@ export function createPeople(cast, { heightAt, material }) {
         const over = walker.y - heightAt(walker.x, walker.z);
         player.update(dt, walker.x, walker.z, walker.heading, (x, z) => heightAt(x, z) + over);
         if (!walker.first) crowd.add(player, 0);
+        if (over < 0.1) stands(walker.x, walker.z);
       }
       crowd.end();
+      if (spots) {
+        spots.count = spot;
+        spots.instanceMatrix.needsUpdate = true;
+      }
     }
   };
 }

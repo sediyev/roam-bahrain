@@ -19,6 +19,7 @@ async function begin() {
     if (part.colliders) colliders.push(...part.colliders);
     if (part.update) parts.push(part);
   };
+  stage.renderer.backend.device?.lost.then((info) => { if (info.reason !== 'destroyed') stop('The graphics of this device stopped. Please load the page again.'); });
   says.textContent = 'Laying the ground';
   scene.add(createGround());
   const sea = createSea(sky.envRenderTarget.texture);
@@ -28,6 +29,7 @@ async function begin() {
     await new Promise((resolve) => setTimeout(resolve));
     add(await make());
   }
+  sky.houseShade?.build(colliders, sky.sunLight.position);
   const walker = new Walker(stage.renderer.domElement, camera, new Obstacles(colliders), heightAt, START);
   const free = { on: false }; // (the screenshots of tests/look.cjs place the camera themselves)
   window.stage = { ...stage, walker, sea, free, parts };
@@ -36,6 +38,13 @@ async function begin() {
     for (const part of parts) part.update(dt, elapsed, camera, walker);
   });
   document.body.classList.add('ready');
+}
+
+/** Says over everything why it does not go on */
+function stop(text) {
+  document.body.classList.remove('ready');
+  document.body.classList.add('failed');
+  document.getElementById('says').textContent = text;
 }
 
 async function sections() {
@@ -49,7 +58,6 @@ async function sections() {
 
 begin().catch((error) => {
   console.error(error);
-  document.body.classList.add('failed');
-  document.getElementById('says').textContent = error.message === 'no-webgpu'
-    ? 'This walk needs a browser with WebGPU: a recent Chrome, Edge or Safari.' : 'Something went wrong while loading. Please try again.';
+  stop(error.message === 'no-webgpu' ? 'This walk needs a browser with WebGPU: a recent Chrome or Edge, or Safari on iOS 26. Inside another app, open it in the browser itself.'
+    : 'Something went wrong while loading. Please try again.');
 });

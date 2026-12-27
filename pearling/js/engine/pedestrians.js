@@ -1480,11 +1480,11 @@ function createPersonMaterial(pose, detail = 1) {
 // ============================================================================
 class PersonCrowd {
   /** maxCount: most people drawn at once; beyond farDistance (m) people use the far level of detail */
-  constructor(maxCount, { farDistance = 13 } = {}) {
+  constructor(maxCount, { farDistance = 13, shadows = true } = {}) {
     this.farDistance = farDistance;
     this.updates = 0;
     // The third draws only the shadows of all of them, with the simple figure: layer 1 is seen by the sun's cameras alone (sky.js)
-    this.lods = [1, 0, 0].map((detail, i) => {
+    this.lods = (shadows ? [1, 0, 0] : [1, 0]).map((detail, i) => {
       const pose = attributeArray(maxCount * STRIDE, 'vec4').toReadOnly();
       const mesh = new THREE.Mesh(buildPersonGeometry(detail), createPersonMaterial(pose, detail));
       mesh.name = ['PeopleNear', 'PeopleFar', 'PeopleShadows'][i];

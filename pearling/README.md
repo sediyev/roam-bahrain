@@ -15,6 +15,10 @@ python3 -m http.server 8000 --directory pearling
 ```
 
 Then open http://localhost:8000. `?hour=noon` and `?hour=dusk` change the time of day (dawn otherwise).
+Phones and tablets do without shadow maps, which an iPhone 17 did not survive in Roam Bahrain; the shade of the houses is worked out once
+instead (`js/engine/shade.js`). `?light` shows a computer the same.
+
+Every push to this branch also makes a Vercel preview of the whole repository; the walk is under `/pearling/` there.
 
 ## What is known and what is not
 
