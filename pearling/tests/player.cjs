@@ -4,7 +4,7 @@ async function play({ journey, renderer }, { last, limit = 420, enter = () => {}
   const { input, hud, walker, camera } = journey.tale, STEP = 1 / 20, dir = camera.position.clone(), to = camera.position.clone();
   renderer.setAnimationLoop(null);
   const rest = (ms = 0) => new Promise((r) => setTimeout(r, ms)), hear = hud.say;
-  let id = null, time = 0, asked = 0, heard = [], pages = 0;
+  let id = null, time = 0, asked = 0, offered = 0, heard = [], pages = 0;
   hud.say = function (text, s) { heard.push(text); hear.call(this, text, s); };
   journey.at.begin?.();
   for (let n = 0; ; n++) {
@@ -28,8 +28,9 @@ async function play({ journey, renderer }, { last, limit = 420, enter = () => {}
     }
     time += STEP;
     if (time > limit) { wrong(`${id} does not end; goal "${hud.shown.goal}", offered "${hud.shown.act}", last said "${heard.at(-1)}", stands at ${walker.x.toFixed(1)}, ${walker.z.toFixed(1)}`); break; }
-    // Do what is offered, now and then, after a look round
-    if (hud.shown.act && n % 14 === 0 && time > 1.5) { input.acts++; asked++; }
+    // Do what is offered, but not before having read it
+    offered = hud.shown.act ? offered + STEP : 0;
+    if (offered > 1.2 && n % 14 === 0) { input.acts++; asked++; }
     input.held.clear();
     const target = hud.target && (typeof hud.target.at === 'function' ? hud.target.at() : hud.target.at);
     if (target) {

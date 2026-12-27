@@ -61,6 +61,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 #help { position: fixed; left: 0; right: 0; bottom: calc(14px + var(--safe-b)); margin: 0; padding: 0 16px; text-align: center; font-size: 14px; text-shadow: 0 1px 4px #000; pointer-events: none; opacity: 0; }
 body:not([data-foot]) #help { display: none; }
+body:has(#page:not([hidden])) #help { visibility: hidden; }
 .begun #help { animation: help 9s ease 1s; }
 @keyframes help { 0%, 100% { opacity: 0; } 12%, 80% { opacity: 0.95; } }
 .touch { display: none; }

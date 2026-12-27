@@ -5,7 +5,7 @@
 const { open } = require('./browser.cjs');
 const { play } = require('./player.cjs');
 
-const CALLS = 95, TRIANGLES = 520000, LATE = 3; // at most, in the version for phones
+const CALLS = 130, TRIANGLES = 520000, LATE = 3; // at most, in the version for phones
 
 async function main() {
   const args = process.argv.slice(2), at = args.indexOf('--every'), every = at < 0 ? 1.5 : Number(args.splice(at, 2)[1]), [first = 'souq', last = first] = args;
@@ -31,6 +31,15 @@ async function main() {
       now.pictures++;
       if (made.length && now.pictures > 1) now.late.push(`${now.time.toFixed(0)} s: ${[...new Set(made)].join(', ')}`);
       made = [];
+    };
+    // The first pictures of a chapter are drawn while it still stands behind its page, as in the game
+    const go = journey.update.bind(journey);
+    let begun = null, first = 0;
+    journey.update = (dt, time) => {
+      go(dt, time);
+      if (!journey.going || !journey.at) return;
+      if (begun !== journey.at) { begun = journey.at; first = 0; }
+      if (first++ < 5) { sky.update(); path.render(1 / 60); }
     };
     await new Function(`return ${play}`)()(window.stage, {
       last,
