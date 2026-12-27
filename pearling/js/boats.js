@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { KIND, Masonry, lerp, look, outlineCollider, pt, ringOf } from './engine/shapes.js';
+import { KIND, Masonry, boxRing, lerp, look, outlineCollider, pt, ringOf } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
 
 // The pearling boats off the beach and on it: sambuk, batil, jalbut and the little mashuwah.
@@ -24,6 +24,8 @@ const mix3 = (p, q, t) => [lerp(p[0], q[0], t), lerp(p[1], q[1], t), lerp(p[2], 
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const unit = (v) => { const l = Math.hypot(...v) || 1; return v.map((c) => c / l); };
+/** How finely something is made: far off, as one walks past it, or `close`, for the boat one lives on */
+const CLOSE = 2, detail = (fine, far, near, close = near) => (fine === CLOSE ? close : fine ? near : far);
 
 // --- Surfaces: the colours are guesses from the photograph's greys and from what teak, coir and cotton look like ---------------
 
@@ -327,16 +329,17 @@ function spreadSail(m, yard, q0, q1, tack, clew, belly, rand, fine) {
 
 /**
  * A mast with its yard, sail and ropes. foot, head: [x, y]; yard: its length; set: 'lowered' (along the deck, its after
- * end on a crutch), 'hoisted' (hauled half up, the sail still lashed), 'set' or 'none'; tack, clew: [x, y] where the sail's
+ * end on a crutch), 'hoisted' (hauled half up, the sail still lashed), 'set', 'none' or 'live' (no more than the mast and its
+ * halyard: all that moves under sail is made by vessel.js); tack, clew: [x, y] where the sail's
  * corners are made fast; shrouds: the x of their feet; tackle: [x, y] of the lower halyard block
  */
 function rig(m, hull, { foot, head, radius, yard: length, set, tack, clew, crutch, shrouds, tackle, side = 1 }, rand, fine) {
   const tall = head[1] - foot[1], onMast = (y) => [lerp(foot[0], head[0], (y - foot[1]) / tall), y, 0], way = unit([head[0] - foot[0], tall, 0]);
   const crook = fine ? 0.05 : 0; // (a mast is one tree, trimmed)
-  m.tube(spread(0, 1, fine ? 6 : 1).map((t) => {
+  m.tube(spread(0, 1, detail(fine, 1, 6, 12)).map((t) => {
     const p = onMast(lerp(foot[1], head[1], t));
     return [p[0] + Math.sin(t * 4.2) * crook, p[1], Math.sin(t * 5.1) * crook * 0.7];
-  }), (t) => radius * lerp(1, 0.62, t), fine ? 10 : 5, SPAR);
+  }), (t) => radius * lerp(1, 0.62, t), detail(fine, 5, 10, 16), SPAR);
   const top = add([head[0], head[1], 0], way, -0.35);
   if (fine) {
     // The thicker head with the sheave in it, through which the halyard runs
@@ -344,7 +347,7 @@ function rig(m, hull, { foot, head, radius, yard: length, set, tack, clew, crutc
     lashing(m, onMast(foot[1] + 1.15), way, radius * 1.02 + 0.01, 4, TARRED);
   }
   const r = fine ? 0.02 : 0.028, sides = fine ? 4 : 3;
-  shrouds.forEach((x, i) => {
+  if (set !== 'live') shrouds.forEach((x, i) => {
     for (const e of [1, -1]) {
       const y = hull.rail(x), z = hull.inside(x, y) + 0.05, low = [x, y + 0.62, z * e * 0.93], a = add(top, [0, -0.12 * i, 0.06 * e]);
       rope(m, a, fine ? low : [x, y, z * e], { r, sides, s: TARRED });
@@ -355,14 +358,14 @@ function rig(m, hull, { foot, head, radius, yard: length, set, tack, clew, crutc
     }
   });
   // The halyard: a pendant from the sheave down to a treble block, which stays the mast from aft
-  const upper = mix3(top, [...tackle, 0], set === 'lowered' ? 0.35 : 0.72), lower = [tackle[0], tackle[1] + 0.25, 0];
+  const [hx, hy, hz = 0] = tackle, upper = mix3(top, [hx, hy, hz], set === 'lowered' ? 0.35 : 0.72), lower = [hx, hy + 0.25, hz];
   rope(m, top, fine ? upper : lower, { r: r * 1.15, sides, s: TARRED });
   if (fine) {
     block(m, upper, radius * 0.75);
     block(m, lower, radius * 0.75);
     for (const d of [-0.05, -0.017, 0.017, 0.05]) rope(m, add(upper, [0, -0.08, d]), add(lower, [0, 0.08, d]), { r: 0.011, sides: 3 });
   }
-  if (set === 'none') return;
+  if (set === 'none' || set === 'live') return;
 
   const off = side * (radius + 0.13), rests = [[tack[0] - 0.3, tack[1] + 0.1], crutch], slope = (rests[0][1] - crutch[1]) / (rests[0][0] - crutch[0]);
   let high = foot[1] + tall * (set === 'set' ? 0.92 : 0.56);
@@ -411,18 +414,18 @@ function rig(m, hull, { foot, head, radius, yard: length, set, tack, clew, crutc
 
 /** Bottom, topsides, inner planking, keel, wales and gunwale */
 function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timbers, stern, ornament }, fine) {
-  const ts = spread(0, 1, fine ? 25 : 10), wander = (t) => (fine ? 0.02 * Math.sin(t * 19) + 0.012 * Math.sin(t * 41 + 1) : 0);
+  const ts = spread(0, 1, detail(fine, 10, 25, 48)), wander = (t) => (fine ? 0.02 * Math.sin(t * 19) + 0.012 * Math.sin(t * 41 + 1) : 0);
   const line = (rise) => (t) => hull.level(t, white + rise * (1 + 14 * wander(t + 3)) + wander(t) + 0.16 * Math.pow(Math.abs(t - 0.45) * 2, 3));
   const count = boards ?? Math.round(hull.girth / 0.2), options = { boards: count };
   // Grease and whitewash, greyer and greener towards the keel and stained near the water
-  strakes(m, hull, ts, 0, line(0), fine ? 5 : 2, (t, s, p) => {
+  strakes(m, hull, ts, 0, line(0), detail(fine, 2, 5, 7), (t, s, p) => {
     const old = clamp(0.3 + 0.5 * Math.sin(p[0] * 2.3 + s * 9) * Math.sin(p[0] * 0.9 + 1));
     return wood([0xc6c0b0, 0xbdb5a2, 0xaea791, 0x9f9983][Math.floor(clamp(old + (1 - s) * 0.5) * 3.99)], 0.1);
   }, options);
   strakes(m, hull, ts, line(0), line(0.09), 1, wood(WOOD.weed, 0.2), options);
-  strakes(m, hull, ts, line(0.09), 1, fine ? 4 : 2, (t, s) => wood(tint, 0.05 + 0.5 * Math.pow(s, 3)), options);
+  strakes(m, hull, ts, line(0.09), 1, detail(fine, 2, 4, 8), (t, s) => wood(tint, 0.05 + 0.5 * Math.pow(s, 3)), options);
   const deep = (t) => hull.level(t, floor - 0.05), bottom = hull.y(0.5, deep(0.5));
-  strakes(m, hull, ts, deep, 1, fine ? 3 : 1, (t, s, p) => wood(WOOD.inside, 0.45, lerp(0.42, 1, ease(bottom, hull.sheer(t), p[1]))), { boards: count, into: 0.06 });
+  strakes(m, hull, ts, deep, 1, detail(fine, 1, 3, 7), (t, s, p) => wood(WOOD.inside, 0.45, lerp(0.42, 1, ease(bottom, hull.sheer(t), p[1]))), { boards: count, into: 0.06 });
 
   const heavy = fine ? [[0.02, -0.07], [0.105, -0.045], [0.105, 0.045], [0.06, 0.085], [-0.105, 0.085], [-0.125, -0.05]] : [[0.1, -0.06], [0.1, 0.08], [-0.12, 0.08]];
   for (const e of [1, -1]) {
@@ -437,7 +440,7 @@ function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timb
     // Frames show inside, roughly squared
     const frame = [[0, -0.045], [0.075, -0.04], [0.075, 0.04], [0, 0.045]];
     for (const t of timbers.flatMap(([a, b, n]) => spread(a, b, n))) {
-      const S = spread(deep(t), 0.985, 2), N = S.map((s) => hull.normal(t, s, e));
+      const S = spread(deep(t), 0.985, detail(fine, 2, 2, 6)), N = S.map((s) => hull.normal(t, s, e));
       moulding(m, S.map((s, i) => add(hull.at(t, s, e), N[i], -0.055)), N.map((v) => v.map((c) => -c)), [1, 0, 0], frame, wood(WOOD.rib, 0.35, 0.72));
     }
     if (ornament.strake) {
@@ -457,7 +460,7 @@ function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timb
     }
   }
   // Sternpost, keel and stem in one line, standing out from the planks
-  const n = fine ? 9 : 3, up = spread(0, 1, n), post = up.map((q) => hull.stern(q * stern)).reverse(), bow = up.map((q) => hull.stem(q));
+  const n = detail(fine, 3, 9, 18), up = spread(0, 1, n), post = up.map((q) => hull.stern(q * stern)).reverse(), bow = up.map((q) => hull.stem(q));
   const spine = [...post, ...bow], outward = spine.map((p, i) => {
     const a = spine[Math.max(0, i - 1)], b = spine[Math.min(spine.length - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
     return [(b[1] - a[1]) / l, (a[0] - b[0]) / l, 0];
@@ -493,6 +496,15 @@ function transom(m, hull, tint, fine) {
   const S = spread(0, 1, fine ? 12 : 4), P = S.map((s) => { const [x, y, z] = hull.at(0, s); return spread(-1, 1, 4).map((k) => [x - 0.015, y, z * k]); });
   const N = S.map((s) => { const a = hull.stern(clamp(s - 0.02)), b = hull.stern(clamp(s + 0.02)); return unit([a[1] - b[1], b[0] - a[0], 0]); });
   surface(m, P, N.map((n) => range(5, () => n)), (i, j) => wood(P[i][j][1] < 0.12 ? 0xbdb59b : tint, 0.25), (i, j) => [P[i][j][1] / 0.21 + 20, P[i][j][2] + 9]);
+  if (!fine) return;
+  // Its inside, over the deck, with three timbers up it
+  const into = (p, n, d) => add(p, n, -d), I = P.map((row, i) => row.map((p) => into(p, N[i], 0.075)));
+  surface(m, I, N.map((n) => range(5, () => n.map((v) => -v))), wood(WOOD.inside, 0.55), (i, j) => [P[i][j][1] / 0.21 + 40, P[i][j][2] + 9]);
+  const inner = S.map((_, i) => i).filter((i) => P[i][0][1] > hull.stern(1)[1] * 0.45);
+  for (const k of [-0.62, 0, 0.62]) {
+    moulding(m, inner.map((i) => { const p = into(P[i][2], N[i], 0.075); return [p[0], p[1], P[i][4][2] * k]; }), inner.map((i) => N[i].map((v) => -v)), [0, 0, 1],
+      [[0, -0.05], [0.08, -0.045], [0.08, 0.045], [0, 0.05]], wood(WOOD.rib, 0.45, 0.85));
+  }
 }
 
 /** A point on the raking stern at height y, `out` metres behind it */
@@ -538,16 +550,19 @@ const GEAR = {
     m.tube([[x - c, y + 0.09, z - d], [x + c, y + 0.09, z + d]], 0.09, 8, MAT);
   },
   stone: (m, x, y, z) => {
-    m.lathe(x, z, [[0.01, y], [0.08, y + 0.02], [0.09, y + 0.1], [0.05, y + 0.2], [0.01, y + 0.22]], 7, look(0x8c8474, KIND.plain));
+    m.lathe(x, z, [[0.01, y], [0.08, y + 0.02], [0.09, y + 0.1], [0.05, y + 0.2], [0.01, y + 0.22]], 7, look(0x8c8474, KIND.plain, { extra: 0.55 }));
   },
-  sack: (m, x, y, z, a) => m.skin(range(5, (i) => range(9, (j) => {
-    const b = j / 8 * Math.PI * 2, r = [0.24, 0.3, 0.29, 0.2, 0.02][i], u = Math.cos(b) * r * 1.35, w = -Math.sin(b) * r;
-    return [x + u * Math.cos(a) - w * Math.sin(a), y + [0, 0.07, 0.17, 0.27, 0.3][i], z + u * Math.sin(a) + w * Math.cos(a)];
+  sack: (m, x, y, z, a) => m.skin(range(8, (i) => range(17, (j) => {
+    // (tied up at one end, pressed flat by its weight, its seams drawn in)
+    const b = j / 16 * Math.PI * 2, r = [0.23, 0.29, 0.305, 0.29, 0.25, 0.18, 0.09, 0.01][i] * (1 + 0.045 * Math.sin(b * 3 + a * 5) + 0.03 * Math.sin(b * 7 + i));
+    const u = Math.cos(b) * r * 1.35, w = -Math.sin(b) * r * (1 - 0.18 * Math.cos(b)), up = [0, 0.05, 0.11, 0.18, 0.235, 0.275, 0.295, 0.3][i];
+    return [x + u * Math.cos(a) - w * Math.sin(a), y + up * (1 + 0.1 * Math.sin(b * 2 + a)), z + u * Math.sin(a) + w * Math.cos(a)];
   })), look(0xb09c74, KIND.cloth, { extra: 0.95 }), { closed: true }),
   // Old sailcloth and nets thrown down in a heap
-  heap: (m, x, y, z, a, wide = 0.9) => m.skin(range(5, (i) => range(15, (j) => {
-    const b = j / 14 * Math.PI * 2, r = [1, 0.86, 0.6, 0.3, 0.02][i] * wide * (1 + 0.13 * Math.sin(b * 3 + a) + 0.1 * Math.sin(b * 5 + i * 1.3));
-    const u = Math.cos(b) * r, w = -Math.sin(b) * r * 0.62, up = [0, 0.15, 0.25, 0.31, 0.34][i] * (1 + 0.3 * Math.sin(b * 2 + a + i));
+  heap: (m, x, y, z, a, wide = 0.9) => m.skin(range(9, (i) => range(27, (j) => {
+    const b = j / 26 * Math.PI * 2, t = i / 8, r = Math.pow(1 - t, 0.75) * wide * (1 + 0.13 * Math.sin(b * 3 + a) + 0.08 * Math.sin(b * 5 + t * 5)) + 0.01;
+    // Folds run down it, deeper towards the foot
+    const u = Math.cos(b) * r, w = -Math.sin(b) * r * 0.62, up = 0.34 * Math.sin(t * 1.5) * (1 + 0.25 * Math.sin(b * 2 + a + t * 3)) + 0.035 * Math.sin(b * 9 + t * 7 + a) * Math.sin(t * 3.1);
     return [x + u * Math.cos(a) - w * Math.sin(a), y + up, z + u * Math.sin(a) + w * Math.cos(a)];
   })), look(0x8f866f, KIND.cloth, { extra: 1 }), { closed: true }),
   // The hearth: a box of sand with three stones, a pot over the ash
@@ -629,7 +644,15 @@ const TYPES = {
       half: [[0, 1.2], [0.15, 1.68], [0.35, 2.08], [0.5, 2.12], [0.68, 1.92], [0.83, 1.3], [0.94, 0.52], [1, 0.05]],
       section: SECTION
     }),
-    build(m, { hull }, { set, variant, anchored }, rand, fine) {
+    rigs: [{
+      foot: [0.95, -0.7], head: [3.35, 10.4], radius: 0.16, yard: 14.6,
+      tack: [7.4, 2.45], clew: [-3.4, 2.5], crutch: [-5.6, 3.1], shrouds: [1.6, 0.5, -0.6], tackle: [-3.4, 1.35]
+    }, {
+      foot: [-4.7, 0.6], head: [-3.5, 7.2], radius: 0.1, yard: 8,
+      tack: [-2.3, 2.2], clew: [-6.6, 2.7], crutch: [-7, 3], shrouds: [-4.5, -5.3], tackle: [-6.4, 1.9], side: -1
+    }],
+    build(m, { hull, rigs: [main, mizzen] }, { set, variant, anchored }, rand, fine) {
+      const live = set === 'live';
       const poop = (x) => lerp(1.32, 1.9, ease(-3.9, -7.6, x)), fore = (x) => lerp(0.72, 1.42, Math.pow(clamp((x - 2.6) / 4), 1.5));
       const tint = variant ? 0x3e2c20 : WOOD.topside;
       shell(m, hull, {
@@ -647,17 +670,13 @@ const TYPES = {
       // The plain stem head: a blade that carries on the line of the stem and is cut off square
       const blade = cutout([[6.55, 0.98], [7.15, 1.7], [7.72, 2.5]], [[7.38, 2.72], [6.95, 2.2], [6.4, 1.55]], fine ? 6 : 2);
       board(m, blade, 0.13, wood(WOOD.stem, 0.3), { grain: 0.9 });
-      rig(m, hull, {
-        foot: [0.95, -0.7], head: [3.35, 10.4], radius: 0.16, yard: 14.6, set,
-        tack: [7.4, 2.45], clew: [-3.4, 2.5], crutch: [-5.6, 3.1], shrouds: [1.6, 0.5, -0.6], tackle: [-3.4, 1.35]
-      }, rand, fine);
-      rig(m, hull, {
-        foot: [-4.7, 0.6], head: [-3.5, 7.2], radius: 0.1, yard: 8, set: set === 'none' ? set : 'hoisted',
-        tack: [-2.3, 2.2], clew: [-6.6, 2.7], crutch: [-7, 3], shrouds: [-4.5, -5.3], tackle: [-6.4, 1.9], side: -1
-      }, rand, fine);
-      rudder(m, [[-5.35, -0.98], [-5.55, -0.2], [-5.95, 0.65], [-6.2, 1.02]], 0.72, fine);
+      // (under sail the halyards come down out of the way of the men at the wheel and the sheet)
+      rig(m, hull, { ...main, set, ...(live && { tackle: [-1.95, 0.75] }) }, rand, fine);
+      rig(m, hull, { ...mizzen, set: set === 'none' || live ? set : 'hoisted', ...(live && { tackle: [-5.7, 2.0, -1.68] }) }, rand, fine);
+      if (!live) rudder(m, RUDDER, 0.72, fine);
       if (!fine) return;
       carvedStern(m, hull, variant);
+      if (live) return underWay(m, hull, { poop, fore }, rand);
       thwarts(m, hull, [-1.3, -0.2, 1.05, 1.9], 0.86);
       wheel(m, -5.9, 1.78);
       privy(m, hull, -5.7, 1);
@@ -697,7 +716,14 @@ const TYPES = {
       half: [[0, 0.05], [0.07, 0.52], [0.2, 1.24], [0.38, 1.88], [0.52, 1.98], [0.68, 1.76], [0.83, 1.06], [0.94, 0.38], [1, 0.05]],
       section: [[0.03, 0], [0.42, 0.18], [0.78, 0.42], [0.95, 0.7], [1, 1]], fine: 0.9
     }),
-    build(m, { hull }, { set, variant, anchored }, rand, fine) {
+    rigs: [{
+      foot: [1.0, -0.7], head: [3.5, 10.2], radius: 0.155, yard: 15.4,
+      tack: [8.2, 2.1], clew: [-3.2, 1.9], crutch: [-5.8, 2.3], shrouds: [1.7, 0.6, -0.5], tackle: [-3.0, 0.7]
+    }, {
+      foot: [-4.4, 0.2], head: [-3.15, 6.6], radius: 0.095, yard: 8,
+      tack: [-1.7, 1.5], clew: [-6.1, 1.8], crutch: [-6.6, 2.4], shrouds: [-4.2, -5.0], tackle: [-6.2, 1.1], side: -1
+    }],
+    build(m, { hull, rigs: [main, mizzen] }, { set, variant, anchored }, rand, fine) {
       const aft = (x) => lerp(0.56, 0.98, ease(-2.8, -7.2, x)), fore = (x) => lerp(0.56, 1.1, Math.pow(clamp((x - 2.8) / 4.4), 1.6));
       const tint = variant ? 0x54402e : 0x442f21;
       shell(m, hull, { tint, white: 0.15, floor: 0.2, timbers: [[0.08, 0.27, 5], [0.31, 0.67, 12], [0.7, 0.9, 5]], stern: 1, ornament: { wales: [0.7, 0.9] } }, fine);
@@ -707,14 +733,8 @@ const TYPES = {
       gloom(m, hull, -2.8, 0.18, 0.5, 1);
       gloom(m, hull, 2.8, 0.18, 0.5, -1);
       heads(m, fine);
-      rig(m, hull, {
-        foot: [1.0, -0.7], head: [3.5, 10.2], radius: 0.155, yard: 15.4, set,
-        tack: [8.2, 2.1], clew: [-3.2, 1.9], crutch: [-5.8, 2.3], shrouds: [1.7, 0.6, -0.5], tackle: [-3.0, 0.7]
-      }, rand, fine);
-      rig(m, hull, {
-        foot: [-4.4, 0.2], head: [-3.15, 6.6], radius: 0.095, yard: 8, set: set === 'none' ? set : 'hoisted',
-        tack: [-1.7, 1.5], clew: [-6.1, 1.8], crutch: [-6.6, 2.4], shrouds: [-4.2, -5.0], tackle: [-6.2, 1.1], side: -1
-      }, rand, fine);
+      rig(m, hull, { ...main, set }, rand, fine);
+      rig(m, hull, { ...mizzen, set: set === 'none' ? set : 'hoisted' }, rand, fine);
       rudder(m, [[-4.9, -0.78], [-6.2, -0.2], [-7.1, 0.62], [-7.4, 1.1]], 0.55, fine);
       if (!fine) return;
       thwarts(m, hull, [-1.9, -0.8, 0.2, 1.1, 2.0], 0.7);
@@ -753,7 +773,11 @@ const TYPES = {
       half: [[0, 0.88], [0.2, 1.25], [0.45, 1.45], [0.65, 1.36], [0.82, 0.92], [0.94, 0.36], [1, 0.05]],
       section: SECTION, fine: 1.5
     }),
-    build(m, { hull }, { set, variant, anchored }, rand, fine) {
+    rigs: [{
+      foot: [0.55, -0.5], head: [2.0, 7.7], radius: 0.12, yard: 10,
+      tack: [4.9, 1.8], clew: [-3.0, 1.7], crutch: [-3.9, 2.1], shrouds: [1.0, 0.0], tackle: [-2.6, 0.65]
+    }],
+    build(m, { hull, rigs: [main] }, { set, variant, anchored }, rand, fine) {
       const aft = (x) => lerp(0.56, 0.68, ease(-2.4, -4.8, x)), fore = (x) => lerp(0.52, 0.82, ease(1.7, 4.6, x));
       const tint = variant ? 0x413228 : 0x523c2a;
       shell(m, hull, { tint, white: 0.14, floor: 0.18, timbers: [[0.05, 0.22, 4], [0.27, 0.66, 10], [0.7, 0.92, 5]], stern: 0.5, ornament: { wales: [0.8] } }, fine);
@@ -765,10 +789,7 @@ const TYPES = {
       gloom(m, hull, 1.7, 0.16, 0.48, -1, 3);
       board(m, [[4.6, 1.2], [5.0, 1.2], [5.08, 1.78], [4.74, 1.78]], 0.13, wood(WOOD.stem, 0.4), { grain: 1.5 });
       m.tube([[3.4, 1.16, 0.12], [7.3, 1.98, 0.12]], (t) => lerp(0.075, 0.045, t), fine ? 8 : 4, SPAR);
-      rig(m, hull, {
-        foot: [0.55, -0.5], head: [2.0, 7.7], radius: 0.12, yard: 10, set,
-        tack: [4.9, 1.8], clew: [-3.0, 1.7], crutch: [-3.9, 2.1], shrouds: [1.0, 0.0], tackle: [-2.6, 0.65]
-      }, rand, fine);
+      rig(m, hull, { ...main, set }, rand, fine);
       rope(m, [2.0, 7.4, 0], [7.2, 1.98, 0.12], { r: 0.016, sides: 3, s: TARRED });
       rudder(m, [[-4.1, -0.84], [-4.28, -0.2], [-4.55, 0.45], [-4.95, 1.24], [-5.08, 1.52]], 0.5, fine);
       if (!fine) return;
@@ -834,6 +855,80 @@ const TYPES = {
     }
   }
 };
+
+/** Where the sambuk's rudder hangs: the line of its post */
+const RUDDER = [[-5.35, -0.98], [-5.55, -0.2], [-5.95, 0.65], [-6.2, 1.02]];
+/** The middle of the sambuk's steering wheel under sail */
+const HELM = [-5.98, 2.49, 0];
+
+/** What stands and lies on a sambuk whose crew is at work: room to haul in, thwarts to sit on, the gear for the season stowed */
+function underWay(m, hull, { poop, fore }, rand) {
+  thwarts(m, hull, [-1.25, -0.15, 1.2, 2.05], 0.62, 0.24, 0.1);
+  privy(m, hull, -5.7, 1);
+  rails(m, hull, -6.9, -4.2, 0.42);
+  tholes(m, hull, [-2, -1, 0, 2.7, 3.7]);
+  oars(m, hull, 3, -2.2, 4.1, rand);
+  // The frame the wheel turns in, and the lines from its drum out to the sides and aft to the rudder
+  const [hx, hy] = HELM, deck = poop(hx) + 0.04, dark = wood(0x5a4028, 0.35);
+  for (const x of [hx + 0.13, hx + 0.55]) {
+    beam(m, [x, deck, 0], [x, hy + 0.1, 0], 0.13, 0.08, dark, { up: [1, 0, 0] });
+    for (const e of [1, -1]) beam(m, [x, deck, e * 0.34], [x, deck + 0.42, e * 0.05], 0.06, 0.06, dark, { up: [1, 0, 0] });
+    beam(m, [x, deck + 0.03, -0.42], [x, deck + 0.03, 0.42], 0.1, 0.08, dark);
+  }
+  for (const e of [1, -1]) {
+    const x = hx + 0.34, side = [x, poop(x) + 0.09, e * 1.3];
+    rope(m, [x, hy - 0.02, e * 0.095], side, { r: 0.012 });
+    block(m, side, 0.05);
+    rope(m, side, [-7.0, poop(-7) + 0.12, e * 0.8], { r: 0.012 });
+  }
+  // The compass in its box, where the helmsman looks down on it
+  const cx = hx + 0.95, cy = poop(cx) + 0.04;
+  m.box(cx, 0.42, 0, 0.17, 0.17, cy, cy + 0.44, wood(0x6b4527, 0.15), { top: wood(0x6b4527, 0.25) });
+  m.lathe(cx, 0.42, [[0.125, cy + 0.44], [0.13, cy + 0.475], [0.115, cy + 0.48], [0.105, cy + 0.455]], 16, look(0xa07a3c, KIND.metal, { extra: 0.35 }), { hard: true });
+  m.lathe(cx, 0.42, [[0.105, cy + 0.458], [0.01, cy + 0.459]], 16, look(0xd8ccb0, KIND.plain, { extra: 0.9 }));
+  m.face3([[cx + 0.095, cy + 0.462, 0.42], [cx, cy + 0.462, 0.435], [cx - 0.095, cy + 0.462, 0.42], [cx, cy + 0.462, 0.405]], [0, 1, 0], look(0x2c211a, KIND.plain, { extra: 0.6 }));
+  // Timber heads along the rail, with turns of rope on them
+  for (const x of [-3.55, -2.7, 2.2, 4.6]) {
+    for (const e of [1, -1]) {
+      const y = hull.rail(x), z = e * hull.inside(x, y);
+      beam(m, [x, y - 0.3, z], [x, y + 0.24, z], 0.11, 0.11, wood(WOOD.gunwale, 0.6), { up: [1, 0, 0] });
+      lashing(m, [x, y + 0.13, z], [0, 1, 0.01], 0.085, 3);
+    }
+  }
+  // The foot of the main halyard, a post in the hold, with its tail coiled down
+  beam(m, [-1.95, 0.2, 0], [-1.95, 1.0, 0], 0.16, 0.14, wood(WOOD.beam, 0.45), { up: [1, 0, 0] });
+  beam(m, [-1.95, 0.72, -0.28], [-1.95, 0.72, 0.28], 0.07, 0.07, wood(WOOD.beam, 0.5));
+  coil(m, [-2.75, 0.72, -0.62], 0.27, 4, rand);
+  coil(m, [-3.45, 0.72, 0.62], 0.25, 3, rand, TARRED);
+  GEAR.cask(m, -2.72, 0.7, 1.42);
+  GEAR.jar(m, -3.3, 0.7, -1.5);
+  GEAR.jar(m, -2.85, 0.7, -1.48);
+  // In the hold: dates and rice for the season, the baskets for the oysters, the divers' ropes and stones
+  for (const [x, z] of [[-1.75, 1.3], [-0.72, 1.35], [-0.65, -1.4], [1.62, 1.25]]) GEAR.basket(m, x, 0.22, z);
+  for (const [x, z, a] of [[0.35, -1.25, 0.3], [0.62, -0.75, 1.2], [0.42, 1.15, 0.1], [1.65, -1.05, 1.4], [2.4, 0.3, 1.5], [2.45, -0.35, 1.7]]) GEAR.sack(m, x, 0.22, z, a);
+  GEAR.sack(m, 0.45, 0.46, -1.0, 0.8);
+  GEAR.sack(m, 2.42, 0.47, 0.0, 1.45);
+  coil(m, [-0.7, 0.24, 0.45], 0.3, 4, rand);
+  GEAR.hearth(m, 3.25, fore(3.25), -0.85, 0.1);
+  GEAR.heap(m, 5.35, fore(5.35) - 0.02, 0.38, 1.1, 0.5);
+  for (const [x, z] of [[3.25, 1.2], [3.47, 1.27], [3.33, 1.03], [3.62, 1.08]]) GEAR.stone(m, x, fore(x) + 0.04, z);
+  coil(m, [4.25, fore(4.25) + 0.03, 0.75], 0.32, 4, rand);
+  anchor(m, [5.35, fore(5.35) + 0.1, -0.42]);
+  GEAR.mat(m, -4.75, poop(-4.75) + 0.04, 1.42, 0.12);
+  // A mat laid down on the poop for the captain
+  m.flat(boxRing(-4.35, 0.95, 0.12, 0.62, 0.42), (x) => poop(x) + 0.062, MAT, { scale: 1 });
+  drying(m, hull, 2.9, 0.9, -1, look(0xc9bfa9, KIND.cloth, { extra: 0.6 }));
+}
+
+/** The boat's grapnel, lying on deck: a shank and four arms of iron */
+function anchor(m, [x, y, z]) {
+  m.tube([[x - 0.62, y + 0.05, z - 0.06], [x + 0.55, y + 0.12, z + 0.05]], 0.028, 7, IRON);
+  for (let k = 0; k < 4; k++) {
+    const a = k * Math.PI / 2 + 0.75, c = Math.cos(a), d = Math.sin(a);
+    m.tube(spread(0, 1, 5).map((t) => [x + 0.55 - 0.3 * t * t, y + 0.12 + d * 0.3 * Math.sin(t * 1.5), z + 0.05 + c * 0.3 * Math.sin(t * 1.5)]), (t) => lerp(0.026, 0.009, t), 6, IRON);
+  }
+  m.tube(range(11, (i) => [x - 0.68 + 0.06 * Math.cos(i / 5 * Math.PI), y + 0.05, z - 0.06 + 0.06 * Math.sin(i / 5 * Math.PI)]), 0.011, 5, IRON, { caps: false });
+}
 
 /** Beams across the open hold; what stands in it is stowed between them */
 function thwarts(m, hull, xs, y, w = 0.17, h = 0.13) {
@@ -934,7 +1029,7 @@ function geometryOf(type, set, variant, anchored) {
       TYPES[type].build(m, TYPES[type], { set, variant, anchored }, mulberry32(variant * 77 + type.length * 13 + 5), fine);
       return m.geometry();
     };
-    cache.set(id, { near: make(true), far: make(false) });
+    cache.set(id, { near: make(set === 'live' ? CLOSE : true), far: make(false) });
   }
   return cache.get(id);
 }
@@ -1076,6 +1171,134 @@ export function createFleet(list, { heightAt, material }) {
     }
   };
 }
+
+// --- Under sail: what vessel.js and the fleet at sea are put together from --------------------------------------------------
+
+const pieces = new Map();
+/** Makes something once: paint(m) into a new collection of faces */
+function piece(id, paint) {
+  if (!pieces.has(id)) {
+    const m = new Masonry({ x: 0, z: 0 });
+    paint(m);
+    pieces.set(id, m.geometry());
+  }
+  return pieces.get(id);
+}
+
+/** The steering wheel, its hub at the origin and its axle along x: a rim, eight spokes with turned handles, and a drum for the lines */
+const wheelGeometry = () => piece('wheel', (m) => {
+  const s = wood(0x5f4229, 0.25), turn = (a, r, x = 0) => [x, Math.cos(a) * r, Math.sin(a) * r];
+  for (const [r, x, w] of [[0.36, 0.014, 0.024], [0.36, -0.014, 0.024], [0.335, 0, 0.02]]) m.tube(range(33, (i) => turn(i / 16 * Math.PI, r, x)), w, 7, s, { caps: false });
+  for (let k = 0; k < 8; k++) {
+    const a = k * Math.PI / 4, at = [0.05, 0.33, 0.37, 0.4, 0.45, 0.5, 0.545], wide = [0.017, 0.015, 0.02, 0.013, 0.021, 0.019, 0.009];
+    m.tube(at.map((r) => turn(a, r)), (t) => wide[Math.round(t * 6)], 8, s);
+  }
+  lashing(m, turn(0, 0.43), turn(0, 1), 0.024, 2); // (the spoke that stands up when the rudder lies straight)
+  m.tube([[-0.06, 0, 0], [0.06, 0, 0]], 0.075, 14, s);
+  m.tube([[-0.08, 0, 0], [0.62, 0, 0]], 0.032, 9, wood(0x4a3322, 0.2));
+  m.tube([[0.2, 0, 0], [0.48, 0, 0]], 0.075, 12, wood(0x6a4c31, 0.4));
+  m.tube(range(57, (i) => [0.235 + i / 56 * 0.21, Math.cos(i / 4 * Math.PI) * 0.088, Math.sin(i / 4 * Math.PI) * 0.088]), 0.014, 4, ROPE);
+});
+
+/** The rudder by itself */
+const rudderGeometry = () => piece('rudder', (m) => rudder(m, RUDDER, 0.72, true));
+
+/**
+ * A yard by itself: slung at the origin, a third of its `length` ahead along x and two behind, sagging towards both ends. It is
+ * two spars lashed together, with the ties of the sail round it
+ */
+const YARD_SLING = 0.34;
+const yardSag = (q, length) => -length * 0.035 * Math.pow((q - YARD_SLING) * 1.5, 2);
+const yardGeometry = (length, fine) => piece(`yard${length},${fine}`, (m) => {
+  const at = (q) => [(YARD_SLING - q) * length, yardSag(q, length), 0], thick = length * 0.0062, way = [-1, 0, 0];
+  if (!fine) return m.tube(spread(0, 1, 5).map(at), (t) => thick * lerp(0.95, 0.45, t), 5, SPAR);
+  m.tube(spread(0, 0.62, 12).map(at), (t) => thick * lerp(0.72, 1, ease(0, 0.6, t)), 12, SPAR);
+  m.tube(spread(0.38, 1, 14).map((q) => add(at(q), [0, thick * 1.15, 0])), (t) => thick * lerp(0.95, 0.36, t), 12, SPAR);
+  for (const q of [0.39, 0.44, 0.49, 0.54, 0.6]) lashing(m, add(at(q), [0, thick * 0.55, 0]), way, thick * 1.75, 4, TARRED);
+  m.tube([at(YARD_SLING - 0.035), at(YARD_SLING), at(YARD_SLING + 0.035)], thick * 1.5, 12, look(0x8f7a4e, KIND.matting, { extra: 0.7 }));
+  // One tie to every seam of the sail and a half, as vessel.js has its head cut
+  const ties = Math.round(length * 0.94 / 0.62);
+  for (let i = 0; i <= ties; i++) {
+    const q = lerp(0.02, 0.96, i / ties), r = thick * (q > 0.38 && q < 0.62 ? 1.8 : lerp(1.08, 0.75, q));
+    lashing(m, add(at(q), [0, q > 0.38 && q < 0.62 ? thick * 0.4 : q > 0.6 ? thick : 0, 0]), way, r, 1.3, ROPE);
+  }
+});
+
+/** A man seen from another boat */
+function man(m, x, y, z, facing, sits, cloth, rand) {
+  const skin = look([0x6b4a33, 0x4f3524, 0x7d5a40][Math.floor(rand() * 3)], KIND.plain), dress = look(cloth, KIND.cloth, { extra: 0.6 }), white = look(rand() < 0.82 ? 0xcfc6b2 : 0x7d5046, KIND.cloth, { extra: 0.8 });
+  const low = sits ? 0.12 : 0.78, c = Math.sin(facing), d = Math.cos(facing), at = (ahead, up, side) => [x + c * ahead - d * side, y + up, z + d * ahead + c * side];
+  if (sits) m.tube([at(0, 0.12, 0), at(0.2, 0.3, 0), at(0.42, 0.08, 0)], 0.13, 5, dress);
+  else for (const e of [0.09, -0.09]) m.tube([at(0, 0, e), at(0, low, e)], 0.075, 4, rand() < 0.5 ? dress : skin, { caps: false });
+  const torso = [[0.17, low - 0.1], [0.19, low + 0.1], [0.17, low + 0.35], [0.2, low + 0.55], [0.07, low + 0.66]];
+  m.lathe(x, z, torso.map(([r, h]) => [r, y + h]), 7, rand() < 0.35 ? skin : dress);
+  m.lathe(x, z, [[0.05, 0.62], [0.09, 0.7], [0.1, 0.8]].map(([r, h]) => [r, y + low + h]), 6, skin);
+  m.lathe(x, z, [[0.105, 0.765], [0.15, 0.79], [0.158, 0.835], [0.125, 0.885], [0.05, 0.905], [0, 0.9]].map(([r, h]) => [r, y + low + h]), 9, white);
+  for (const e of [1, -1]) {
+    const up = rand() * 0.35;
+    m.tube([at(0, low + 0.52, 0.2 * e), at(0.16, low + 0.24 + up * 0.3, 0.27 * e), at(0.4, low + 0.2 + up, 0.12 * e)], 0.045, 4, skin, { caps: false });
+  }
+}
+
+const CREW = { sambuk: [[-6.4, 0, 1], [-4.8, 1.0], [-3.2, -0.5, 1], [-2.7, 0.6, 1], [-1.2, -1.0], [-0.1, 0.9], [1.4, -0.8], [3.4, 0.6], [5.6, 0.1, 1]] };
+CREW.batil = [...CREW.sambuk, [2.1, 0.9], [-1.9, 1.1]];
+CREW.mashuwah = [[-1.35, 0.1], [0.9, -0.12]];
+CREW.jalbut = [[-4.1, 0, 1], [-2.9, 0.5], [-1.5, -0.6], [0.3, 0.6], [2.6, -0.1, 1]];
+/** A boat under sail as others see it, without its yards and sails: { near, far }. Men are aboard, and foam stands round the far one's bow */
+function sailingGeometry(type, variant = 0) {
+  const make = (fine) => piece([type, variant, fine].join(), (m) => {
+    const rand = mulberry32(variant * 131 + type.length * 17 + 3), { hull } = TYPES[type], cottons = [0xc9bfa6, 0xb8a98a, 0x6b7280, 0x7b5a43, 0xd6cdb8];
+    TYPES[type].build(m, TYPES[type], { set: 'none', variant, anchored: false }, rand, fine);
+    for (const [x, z, stands] of CREW[type]) man(m, x, deckHeight(type, x), z, stands ? 1.57 + (rand() - 0.5) : rand() * 6, !stands, cottons[Math.floor(rand() * 5)], rand);
+    if (fine) return;
+    const foam = look(0xb4c3c3, KIND.plain), n = 22;
+    for (const e of [1, -1]) {
+      const line = (out, up) => range(n + 1, (i) => {
+        const t = 1 - i / n * 0.98, bow = Math.pow(1 - i / n, 2.2), s = hull.level(t, 0), p = hull.at(t, s, e), rag = 0.5 + 0.5 * Math.sin(i * 2.4 + e) * Math.sin(i * 1.1);
+        return [p[0], up ? 0.03 + 0.34 * bow + 0.08 * rag : -0.25, p[2] + e * (up ? 0.03 + 0.12 * rag : out + 0.35 * bow)];
+      });
+      m.skin(e > 0 ? [line(0.3, false), line(0, true)] : [line(0, true), line(0.3, false)], foam, { both: true });
+    }
+  });
+  return { near: make(true), far: make(false) };
+}
+
+/** Red cotton on a pole, for the material of the sails (vessel.js) to blow about: its foot at the origin */
+const flagPole = () => piece('pole', (m) => m.tube([[0, -0.7, 0], [0.02, 1.2, 0.01], [0, 3.1, 0]], (t) => lerp(0.032, 0.018, t), 7, POLE));
+
+/**
+ * How wide the hull is at every height, for the sea to stay out of it: a map of n x m points between x0 .. x1 and y0 .. y1 in the
+ * boat's metres; red: half its breadth to the outside of the planks, green: metres to the nearer end of the boat, less than 0 beyond
+ */
+function hullProfile(type) {
+  if (!pieces.has(`profile${type}`)) {
+    const { hull } = TYPES[type], n = 96, rows = 24, x0 = -9, x1 = 9, y0 = -0.9, y1 = 1.4, data = new Uint16Array(n * rows * 4);
+    const F = (points) => { const line = [...points].sort((a, b) => a[1] - b[1]); return (y) => {
+      let i = 0;
+      while (i < line.length - 2 && y > line[i + 1][1]) i++;
+      const [a, b] = [line[i], line[i + 1]];
+      return lerp(a[0], b[0], clamp((y - a[1]) / (b[1] - a[1] || 1)));
+    }; };
+    const stem = F(spread(0, 1, 20).map(hull.stem)), stern = F(spread(0, 1, 20).map(hull.stern));
+    for (let j = 0; j < rows; j++) {
+      const y = lerp(y0, y1, j / (rows - 1));
+      for (let i = 0; i < n; i++) {
+        const x = lerp(x0, x1, i / (n - 1)), t = hull.frame(x, y), half = y < hull.y(t, 0) ? 0 : hull.z(t, hull.level(t, y)), k = (j * n + i) * 4;
+        data[k] = THREE.DataUtils.toHalfFloat(half);
+        data[k + 1] = THREE.DataUtils.toHalfFloat(Math.min(stem(y) - x, x - stern(y)));
+      }
+    }
+    const map = new THREE.DataTexture(data, n, rows, THREE.RGBAFormat, THREE.HalfFloatType);
+    map.magFilter = map.minFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    pieces.set(`profile${type}`, { map, x0, x1, y0, y1 });
+  }
+  return pieces.get(`profile${type}`);
+}
+
+const RIGS = Object.fromEntries(Object.entries(TYPES).map(([type, { rigs }]) => [type, rigs]));
+const railAt = (type, x) => { const { hull } = TYPES[type], y = hull.rail(x); return [x, y, hull.inside(x, y)]; };
+export { FLAG_AT, HELM, RIGS, RUDDER, YARD_SLING, flagPole, hullProfile, railAt, rudderGeometry, sailingGeometry, wheelGeometry, yardGeometry, yardSag };
 
 /** Length and beam at the water line (m), for vessel.js */
 export const BOATS = { sambuk: { length: 11.4, beam: 3.5 }, jalbut: { length: 8.9, beam: 2.4 }, batil: { length: 12, beam: 3.2 }, mashuwah: { length: 5, beam: 1.4 } };
