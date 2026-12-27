@@ -5,7 +5,7 @@ import {
   gridSlot, onCourse, sightHeight, treeHeight, unpack
 } from '../js/south-map.js';
 import { distToSegment, pointInPolygon } from '../js/polygon.js';
-import { LapClock, lapTime } from '../js/lap-timer.js';
+import { LapClock, createLapTimer, lapTime } from '../js/lap-timer.js';
 
 const { points, length, step, kerbs } = course();
 const at = (s, d = 0) => {
@@ -138,4 +138,42 @@ test('lap times read like lap times', () => {
   assert.equal(lapTime(92.347), '1:32.35');
   assert.equal(lapTime(59.999), '1:00.00');
   assert.equal(lapTime(null), '-:--.--');
+});
+
+test('the lap times show on the track only, and stay for a moment when the car runs wide', () => {
+  const before = globalThis.document;
+  globalThis.document = { createElement: () => ({ setAttribute() {}, textContent: '' }) };
+  const { element, clock, update } = createLapTimer({ append() {} });
+  globalThis.document = before;
+  /** Some seconds at one place; whether the times show then */
+  const stay = (place, seconds) => {
+    for (let t = 0; t < seconds; t += 0.1) update(place, 0.1);
+    return !element.hidden;
+  };
+  const ground = [];
+  for (const p of points) for (const d of [-60, -45, 45, 60]) {
+    const place = { x: p.x + p.nx * d, z: p.z + p.nz * d };
+    if (circuitSurface(place.x, place.z) === 'asphalt') ground.push(place);
+  }
+  assert.ok(ground.length > 100);
+  assert.ok(ground.every((place) => !stay(place, 0.1)), 'not on the paving around the track');
+
+  const wide = [12, 14, 16, 18, 20].map((d) => at(2300, d)).find(({ x, z }) => !['track', 'kerb', 'pit'].includes(circuitSurface(x, z)));
+  for (const s of [60, 66, 72, 78]) assert.ok(stay(at(s), 0.1), 'on the track');
+  assert.match(element.textContent, /^Lap 0:00\.\d\d  Last -/);
+  assert.ok(stay(at(0, 13.3), 0.1), 'in the pit lane');
+  assert.ok(stay(wide, 2), 'still there after a slip');
+  assert.ok(!stay(wide, 2), 'gone after a while');
+  assert.ok(stay(at(2300), 0.1), 'back at once with the track');
+
+  assert.ok(!stay({ x: 0, z: 0 }, 0.1), 'gone at once elsewhere');
+  stay(at(2300), 0.1);
+  assert.ok(!stay(null, 0.1), 'and on foot');
+
+  // A lap goes on through the sand, but not from far off
+  for (const s of [60, 66, 72, 78]) stay(at(s), 0.1);
+  stay(at(90, 14), 5);
+  assert.ok(clock.lap > 5);
+  stay(at(90, 60), 0.1);
+  assert.equal(clock.lap, null);
 });

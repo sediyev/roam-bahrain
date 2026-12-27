@@ -108,7 +108,7 @@ the area.
 | Riffa Fort | `js/landmarks-riffa.js` | One photograph; the courts are judgement |
 | Arad Fort, Shaikh Isa bin Ali House | `js/landmarks-muharraq.js` | No photograph; heights, gate and fronts are judgement |
 | Marassi: mall, hotels, apartment blocks, promenade, beach | `js/marassi*.js` | A photograph, a drawing by the developer and listings; some heights are judgement |
-| Bahrain International Circuit, Sakhir Tower | `js/landmarks-circuit.js` | The real course of 5.4 km, a photograph each of tower and grandstand. `js/lap-timer.js` times the laps |
+| Bahrain International Circuit, Sakhir Tower | `js/landmarks-circuit.js` | The real course of 5.4 km, a photograph each of tower and grandstand. `js/lap-timer.js` times the laps and shows them on the track only |
 | Tree of Life | `js/landmarks-tree.js` | The published height of 9.75 m; its shape is judgement |
 | King Fahd Causeway, border island | `js/landmarks-causeway.js` | Published lengths and heights, a photograph of the towers |
 | Bahrain International Airport | `js/landmarks-airport.js` | One photograph of the terminal; the heights are judgement |
