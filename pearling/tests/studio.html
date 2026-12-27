@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Studio</title>
+  <link rel="stylesheet" href="../css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+        "three/webgpu": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.webgpu.js",
+        "three/tsl": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.tsl.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <main id="view"></main>
+  <script type="module">
+    // One part of the walk by itself on the beach: ?show=boats imports js/boats.js and puts what its demo(context) returns,
+    // { group, update(dt, elapsed, camera) }, beside the real ground and sea. &hour=dawn|noon|dusk
+    import { createStage } from '../js/stage.js';
+    import { createGround } from '../js/ground.js';
+    import { createSea } from '../js/sea.js';
+    import { heightAt } from '../js/land.js';
+    import { periodMaterial } from '../js/engine/surfaces.js';
+
+    const query = new URLSearchParams(location.search), show = query.get('show') || 'swatches';
+    try {
+      const stage = await createStage(document.getElementById('view'), { hour: query.get('hour') || 'dawn' });
+      stage.scene.add(createGround(), createSea(stage.sky.envRenderTarget.texture).mesh);
+      const { demo } = await import(show === 'swatches' ? './swatches.js' : `../js/${show}.js`);
+      const part = await demo({ heightAt, material: periodMaterial() });
+      stage.scene.add(part.group);
+      stage.camera.position.set(4, 4, 8);
+      stage.camera.lookAt(4, 2, -8);
+      window.stage = { ...stage, free: { on: true }, part };
+      stage.run((dt, elapsed) => part.update?.(dt, elapsed, stage.camera));
+      document.body.classList.add('ready');
+    } catch (error) {
+      console.error(error);
+      document.body.classList.add('failed');
+    }
+  </script>
+</body>
+</html>
