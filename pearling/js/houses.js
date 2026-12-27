@@ -1,3 +1,4 @@
+import * as THREE from 'three/webgpu';
 import { KIND, look, lerp, pt, boxRing, edgesOf, outlineCollider, ringOf } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
 
@@ -91,6 +92,35 @@ function slit(u, y, { width = 0.45, height = 0.6 } = {}) {
   return { at: u, w: width, sill: y, spring: y + height, depth: 0.25, fill: dark };
 }
 
+/**
+ * A bench of rubble and gypsum along a wall, u metres along it, half its length: laid by hand and sat on for forty years, so its
+ * edges are round, its front bellies out and its top is not quite level. top: its height over y
+ */
+function bench(m, w, u, half, y, top, rand, s) {
+  const bent = Array.from({ length: 4 }, () => rand() * 6), corner = 0.13, deep = 0.7, plan = [[-half, 0], [-half, 0.3], [-half, deep - corner], [-half + corner * 0.35, deep - corner * 0.35], [-half + corner, deep]];
+  for (let i = 1; i < 6; i++) plan.push([-half + corner + (half - corner) * 2 * i / 6, deep]);
+  plan.push([half - corner, deep], [half - corner * 0.35, deep - corner * 0.35], [half, deep - corner], [half, 0.3], [half, 0]);
+  // [height, how far in from the line on the ground, how much daylight]
+  const rows = [[-0.35, -0.05, 0.6], [0.02, -0.035, 0.7], [0.16, 0.0, 0.86], [top - 0.1, 0.012, 1], [top - 0.035, 0.032, 1], [top - 0.006, 0.075, 1], [top, 0.17, 1]], first = m.position.length / 3;
+  const points = rows.map(([h, inset], r) => plan.map(([a, out], j) => {
+    const k = Math.sin(a * 2.3 + bent[0] + h * 5) * 0.5 + Math.sin(a * 5.9 + bent[1] - h * 9) * 0.3 + Math.sin(out * 7 + bent[2]) * 0.3, side = Math.max(-1, Math.min(1, a / (half - corner))), free = out > 0.05 ? 1 : 0;
+    const p = w.at(u + a - side ** 9 * inset + k * 0.008, Math.max(out > 0.05 ? 0.02 : -0.02, out - free * inset * Math.min(1, out / deep * 1.1) + free * k * 0.016));
+    return [p.x, y + h + (r > 2 ? Math.sin(a * 1.9 + bent[3]) * 0.007 + k * 0.006 : 0), p.z];
+  }).reverse());
+  const way = plan.reduce((list, p, i) => (list.push(i ? list[i - 1] + Math.hypot(p[0] - plan[i - 1][0], p[1] - plan[i - 1][1]) : u), list), []).reverse();
+  m.skin(points, s, { at: (i, j) => [way[j], y + rows[i][0] - rows[i][1]] });
+  for (let i = 0; i < rows.length; i++) for (let j = 0; j < plan.length; j++) m.kind[(first + i * plan.length + j) * 4 + 2] = Math.round(s.shade * rows[i][2]);
+  m.sheet(points.at(-1), THREE.ShapeUtils.triangulateShape(points.at(-1).map((p) => new THREE.Vector2(p[0], p[2])), []), [0, 1, 0], s, points.at(-1).map((p, j) => { const [a, out] = plan[plan.length - 1 - j]; return [u + a, y + top + deep - out]; }));
+}
+
+/** Takes daylight from what was built since vertex `first` behind the front of wall w: the deeper in the room, the darker */
+function deepen(m, first, w, a, { least = 0.16, reach = 2.2 } = {}) {
+  for (let i = first; i < m.position.length / 3; i++) {
+    const out = (m.position[i * 3] + m.centre.x - a.x) * w.nx + (m.position[i * 3 + 2] + m.centre.z - a.z) * w.nz;
+    if (out < -0.06) m.kind[i * 4 + 2] = Math.round(m.kind[i * 4 + 2] * Math.max(least, 1 - (1 - least) * Math.sqrt(Math.min(1, -out / reach))));
+  }
+}
+
 /** One shop: a raised floor behind a wide opening, with its folding boards beside it or shut. Returns its opening */
 function shop(m, w, u, y, { width = 2.3, floor = 0.5, height = 2.05, deep = 2.4, open = true, rand }) {
   const wood = look(TEAK[Math.floor(rand() * TEAK.length)], KIND.wood, { extra: 0.7 }), top = y + floor + height;
@@ -114,7 +144,7 @@ function shop(m, w, u, y, { width = 2.3, floor = 0.5, height = 2.05, deep = 2.4,
     boards(u - width / 2 - 0.2, 0.12, 0.12, height - 0.05);
     boards(u + width / 2 + 0.2, -0.16, 0.13, height - 0.05);
     // Shelves along the back
-    const shelf = look(TEAK[3], KIND.wood, { extra: 0.6, shade: 0.55 });
+    const shelf = look(TEAK[3], KIND.wood, { extra: 0.6 });
     for (const h of [0.75, 1.3]) {
       const p = w.at(u, -deep + 0.2);
       m.box(p.x, p.z, w.turn, width / 2, 0.18, y + floor + h, y + floor + h + 0.035, shelf, { bottom: true });
@@ -124,10 +154,10 @@ function shop(m, w, u, y, { width = 2.3, floor = 0.5, height = 2.05, deep = 2.4,
   }
   // A ledge of plastered stone to sit on in front, where the dealing is done
   const ledge = w.at(u, 0.36);
-  m.box(ledge.x, ledge.z, w.turn, width / 2 + 0.35, 0.36, y - 0.4, y + floor - 0.02, look(0xb7a582, KIND.plaster, { extra: 0.42 }));
+  bench(m, w, u, width / 2 + 0.35, y, floor - 0.02, rand, look([0xd6cbb3, 0xcabb9f, 0xd0c3a8][Math.floor(rand() * 3)], KIND.plaster, { extra: 0.44 }));
   return {
-    at: u, w: width, sill: y + floor, spring: top, depth: open ? deep : 0.16, fill: look(0x6f5d44, KIND.plaster, { extra: 0.5, shade: 0.12 }),
-    sides: look(0x8b7756, KIND.plaster, { extra: 0.5, shade: 0.2 }), ledge
+    at: u, w: width, sill: y + floor, spring: top, depth: open ? deep : 0.16, fill: look(0x8a7657, KIND.plaster, { extra: 0.5 }),
+    sides: look(0x94866c, KIND.plaster, { extra: 0.5, shade: 0.55 }), ledge
   };
 }
 
@@ -185,7 +215,7 @@ function house(m, near, outline, plan, { ground, fronts }) {
   const shops = [];
   m.foot = near.foot = foot;
   for (const { a, b, length } of edgesOf(ring)) {
-    const kind = fronts({ a, b, length }), w = along(a, b), openings = [];
+    const kind = fronts({ a, b, length }), w = along(a, b), openings = [], start = near.position.length / 3;
     if (kind === 'lane' || (kind === 'sea' && plan.sea)) {
       const shown = kind === 'sea' ? plan.sea : plan;
       const bays = Math.max(1, Math.round(length / 2.9)), fits = (u, width) => u > width / 2 + 0.4 && u < length - width / 2 - 0.4;
@@ -220,7 +250,9 @@ function house(m, near, outline, plan, { ground, fronts }) {
       poleEnds(near, w, y1 - 0.12, rand, { pitch: 0.7 });
     }
     openings.sort((p, q) => p.at - q.at);
+    const first = m.position.length / 3;
     m.facade(a, b, y - 0.4, y1 + rise, openings, s);
+    if (openings.some((o) => o.ledge)) for (const [part, from] of [[m, first], [near, start]]) deepen(part, from, w, a);
   }
   roof(m, ring, y1, rise, s);
   if (plan.tower) windTower(m, ...plan.tower, y1, s, { rand });
@@ -251,4 +283,4 @@ function plainHouse(m, outline, seed, ground, detail) {
   return outlineCollider(ring, y0, y1 + rise);
 }
 
-export { house, plainHouse, windTower, along, poleEnds, LIME, TEAK, POLE, GYPSUM, dark };
+export { house, plainHouse, windTower, along, deepen, poleEnds, LIME, TEAK, POLE, GYPSUM, dark };

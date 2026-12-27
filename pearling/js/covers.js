@@ -1,0 +1,81 @@
+import * as THREE from 'three/webgpu';
+import {
+  Fn, If, abs, attribute, cameraPosition, cross, dot, float, length, max, min, mix, mrt, normalize, positionGeometry, positionWorld, renderGroup, smoothstep, step, uniform, varying, vec2, vec3, vec4
+} from 'three/tsl';
+import { mulberry32 } from './engine/random.js';
+import { skyUniforms, tableNoise } from './engine/shading.js';
+import { heightAt } from './land.js';
+
+// The light under the palm mats of the souq. Old mats are full of holes: the sun comes through in spots, on the ground, on the
+// walls and on whoever walks there. That is worked out where the light arrives (engine/sky.js) and not in a shadow map, so it is
+// the same on phones, which have none, and finer than a shadow map could draw. The mats themselves throw no shadow, then.
+
+const FROM = [22, -6], TO = [44, -11], LONG = Math.hypot(TO[0] - FROM[0], TO[1] - FROM[1]), WAY = [(TO[0] - FROM[0]) / LONG, (TO[1] - FROM[1]) / LONG]; // the straight piece of the lane (lane.js) under them
+const START = 39.05; // metres along the lane at FROM
+const COVERS = [[39.6, 44], [45, 48.6], [50.6, 55.4], [56, 59.2]], HIGH = 3.45, HALF = 2.05;
+const roofY = heightAt((FROM[0] + TO[0]) / 2, (FROM[1] + TO[1]) / 2) + HIGH;
+
+/** Holes and thin places in the mats, 0 .. 1, at metres [along the lane, across it] */
+const holes = (at) => {
+  const wide = tableNoise(at.mul(vec2(1.7, 2.6))), small = tableNoise(at.mul(vec2(4.6, 6.4)).add(wide.zw)); // (a little longer than wide: the sun stands low)
+  return smoothstep(0.6, 0.76, wide.x.mul(0.42).add(small.y.mul(0.58))).max(smoothstep(0.86, 0.97, small.x).mul(0.8));
+};
+/** x: 1 below a mat, y: how much sun gets through it there. The sun is taken to stand higher than it does, or its spots would lie 16 m off */
+const under = Fn(() => {
+  const out = vec2(0.0).toVar(), p = positionWorld, below = float(roofY).sub(p.y).toVar();
+  const q = p.xz.add(slant().mul(below)).sub(vec2(...FROM)).toVar(), at = vec2(dot(q, vec2(...WAY)), dot(q, vec2(-WAY[1], WAY[0]))).toVar();
+  If(below.greaterThan(0.3).and(below.lessThan(HIGH + 0.6)).and(abs(at.y).lessThan(HALF + 0.3)).and(at.x.greaterThan(0.0)).and(at.x.lessThan(21.0)), () => {
+    let off = float(99.0);
+    for (const [a, b] of COVERS) off = min(off, abs(at.x.sub((a + b) / 2 - START)).sub((b - a) / 2));
+    const ragged = tableNoise(at.mul(3.0)).z.mul(0.3);
+    out.assign(vec2(smoothstep(0.0, 0.16, max(off, abs(at.y).sub(HALF)).negate().sub(ragged.sub(0.12))).mul(smoothstep(0.3, 0.7, below)), holes(at)));
+  });
+  return out;
+});
+
+/** The sun's way from the mats to the ground, metres to the side for each down: a little from the north too, so that its beams are seen from within the lane */
+const slant = () => { const sun = skyUniforms.uSunDir; return sun.xz.div(max(sun.xz.length(), 0.01)).mul(min(sun.xz.length().div(max(sun.y, 0.05)), 0.85)).add(vec2(WAY[1], -WAY[0]).mul(0.25)); };
+
+/** Dust in the air of the lane shows the light that falls through the bigger holes: thin beams, one draw call. Those without a hole at their upper end have no width */
+function createBeams(count = 110) {
+  const rand = mulberry32(12), position = [], place = [], index = [];
+  for (let i = 0; i < count; i++) {
+    const [a, b] = COVERS[i % COVERS.length], along = a - START + 0.2 + (b - a - 0.4) * rand(), across = (rand() * 2 - 1) * (HALF - 0.15), wide = 0.06 + 0.07 * rand();
+    for (const flat of [0, 1]) {
+      const first = position.length / 3;
+      for (const [u, v] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { position.push(u, v, flat); place.push(along, across, wide); }
+      index.push(first, first + 1, first + 2, first, first + 2, first + 3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+  g.setAttribute('aBeam', new THREE.Float32BufferAttribute(place, 3));
+  g.setIndex(index);
+  const mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false });
+  mat.name = 'Beams';
+  const beam = attribute('aBeam', 'vec3'), corner = positionGeometry, much = varying(smoothstep(0.45, 0.95, holes(beam.xy))), flat = slant();
+  mat.positionNode = Fn(() => {
+    const top = vec3(float(FROM[0]).add(beam.x.mul(WAY[0])).sub(beam.y.mul(WAY[1])), roofY - 0.14, float(FROM[1]).add(beam.x.mul(WAY[1])).add(beam.y.mul(WAY[0]))), down = vec3(flat.x.negate(), -1.0, flat.y.negate()).toVar();
+    const side = normalize(cross(down, vec3(0, 1, 0))).toVar(), over = normalize(cross(side, down)), w = mix(side, over, corner.z).mul(corner.x).mul(beam.z).mul(corner.y.mul(0.7).add(1.0)).mul(step(0.02, much));
+    return top.add(down.mul(corner.y.mul(HIGH - 0.16))).add(w);
+  })();
+  const across = varying(corner.x), along = varying(corner.y), dust = tableNoise(positionWorld.xy.add(positionWorld.zz).mul(1.7)).x;
+  const soft = float(1.0).sub(across.mul(across)), close = smoothstep(1.2, 3.2, length(positionWorld.sub(cameraPosition)));
+  mat.colorNode = vec4(skyUniforms.uSunColor.mul(1.1), soft.mul(soft).mul(much).mul(dust.mul(0.6).add(0.7)).mul(float(1.0).sub(along.mul(0.55))).mul(close).mul(0.055));
+  mat.mrtNode = mrt({ normal: vec4(0.0) }); // (nothing: engine/picture.js would else shade the corners by the beams' normals, not by those of what lies behind)
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.name = 'Beams';
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 3;
+  return mesh;
+}
+
+/** The sunlight as it arrives: the light's colorNode, made from the one it had */
+const throughCovers = (color) => {
+  const u = under().toVar();
+  return color.mul(mix(float(1.0), u.y.mul(0.92).add(0.08), u.x));
+};
+
+const sunColor = uniform(new THREE.Color()).setGroup(renderGroup); // (where the light has no colorNode of its own yet)
+
+export { COVERS, createBeams, throughCovers, sunColor, under };

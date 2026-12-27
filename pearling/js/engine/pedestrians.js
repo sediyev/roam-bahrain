@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, float, int, uint, vec2, vec3, vec4, color, attribute, instanceIndex, attributeArray, normalLocal, varying, vertexStage,
   texture, positionView, normalView, normalWorldGeometry, positionViewDirection, cross, normalize, atan, abs, sign, sin, cos, dot,
-  length, floor, fract, fwidth, max, min, clamp, mix, step, smoothstep, select
+  length, floor, fract, fwidth, max, min, clamp, mix, step, smoothstep, select, positionWorld, property, varyingProperty
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, prand } from './random.js';
@@ -280,8 +280,8 @@ const LEG = [
   [0.975, 0.054, 0.054, 0.054, 0], [0.925, 0.062, 0.07, 0.074, 0], [0.865, 0.076, 0.082, 0.086, 0.003], [0.77, 0.07, 0.076, 0.077, 0.006],
   [0.67, 0.062, 0.068, 0.065, 0.008], [0.59, 0.054, 0.06, 0.056, 0.008], [0.54, 0.049, 0.056, 0.049, 0.008], [0.5, 0.048, 0.057, 0.046, 0.008],
   [0.465, 0.044, 0.05, 0.045, 0.004], [0.415, 0.045, 0.046, 0.053, 0], [0.36, 0.047, 0.046, 0.059, -0.003], [0.3, 0.043, 0.043, 0.054, -0.004],
-  [0.23, 0.034, 0.037, 0.041, -0.003], [0.17, 0.029, 0.033, 0.034, 0], [0.13, 0.029, 0.034, 0.034, 0.002], [0.105, 0.034, 0.04, 0.036, 0.003],
-  [0.075, 0.034, 0.045, 0.036, 0.003]
+  [0.23, 0.034, 0.037, 0.041, -0.003], [0.17, 0.029, 0.033, 0.034, 0], [0.13, 0.029, 0.034, 0.034, 0.002], [0.105, 0.0325, 0.038, 0.034, 0.002],
+  [0.075, 0.028, 0.038, 0.03, 0.001]
 ];
 const LEG_ROWS = { near: LEG.map((r) => r[0]), far: [0.975, 0.865, 0.67, 0.54, 0.5, 0.44, 0.35, 0.2, 0.09] };
 function legSkin(y, k) {
@@ -361,8 +361,9 @@ function hairRing(f, n) {
 }
 
 // Headcloths from the crown down, [y, half width, depth front, depth back, middle z]: closed tubes whose front runs inside the
-// head or the chest where a face or a throat shows. `hung`: held by the agal, the ends over the shoulders; `wound`: as most of
-// the men in the photograph have it, close round the head and once round the neck; `veil`: a woman's, falling before the face
+// head or the chest where a face or a throat shows. `hung`: held by the agal, a corner down the back and the ends over the
+// breast (how far the throat is open, and how far the cloth falls below y at the back and at the ends); `wound`: as most of the men
+// in the photograph have it, close round the head and once loosely round the neck; `veil`: a woman's, falling before the face
 const SCARF = [
   { hung: [1.777, 0.006, 0.006, 0.006, -0.012], wound: [1.774, 0.006, 0.006, 0.006, -0.012], veil: [1.763, 0.006, 0.006, 0.006, -0.012], far: 1 },
   { hung: [1.769, 0.045, 0.05, 0.055, -0.013], wound: [1.766, 0.046, 0.051, 0.057, -0.013], veil: [1.754, 0.04, 0.045, 0.05, -0.012], far: 0 },
@@ -370,26 +371,36 @@ const SCARF = [
   { hung: [1.722, 0.09, 0.102, 0.11, -0.013], wound: [1.722, 0.091, 0.102, 0.111, -0.013], veil: [1.715, 0.085, 0.1, 0.1, -0.012], far: 0 },
   { hung: [1.699, 0.0935, 0.1065, 0.115, -0.012], wound: [1.698, 0.096, 0.1085, 0.117, -0.012], veil: [1.69, 0.089, 0.108, 0.1, -0.012], far: 1 },
   { hung: [1.684, 0.094, 0.1035, 0.115, -0.012], wound: [1.677, 0.0965, 0.106, 0.118, -0.012], veil: [1.665, 0.09, 0.112, 0.1, -0.01], far: 0 },
-  { hung: [1.655, 0.097, 0.055, 0.117, -0.014], wound: [1.655, 0.095, 0.068, 0.116, -0.012], veil: [1.64, 0.09, 0.115, 0.1, -0.008], far: 1 },
-  { hung: [1.612, 0.102, 0.05, 0.121, -0.017], wound: [1.612, 0.094, 0.062, 0.112, -0.01], veil: [1.605, 0.09, 0.118, 0.1, -0.006], far: 0 },
-  { hung: [1.565, 0.108, 0.046, 0.124, -0.021], wound: [1.57, 0.094, 0.062, 0.108, -0.008], veil: [1.57, 0.089, 0.118, 0.098, -0.004], far: 1 },
-  { hung: [1.515, 0.127, 0.066, 0.124, -0.026, 0.8], wound: [1.53, 0.098, 0.082, 0.107, -0.006], veil: [1.53, 0.09, 0.117, 0.096, -0.004],
-    far: 0 },
-  { hung: [1.478, 0.156, 0.108, 0.122, -0.027, 0.95], wound: [1.502, 0.108, 0.108, 0.113, -0.004], veil: [1.5, 0.095, 0.116, 0.095, -0.004],
-    far: 1 },
-  { hung: [1.43, 0.178, 0.138, 0.13, -0.025, 0.92], wound: [1.478, 0.126, 0.124, 0.124, -0.008], veil: [1.46, 0.11, 0.12, 0.1, -0.004], far: 0 },
-  { hung: [1.37, 0.178, 0.156, 0.139, -0.018, 0.9, 0.02], wound: [1.455, 0.134, 0.126, 0.127, -0.012], veil: [1.41, 0.125, 0.13, 0.11, 0],
-    far: 1 },
-  { hung: [1.31, 0.168, 0.16, 0.142, -0.012, 0.9, 0.05], wound: [1.438, 0.112, 0.1, 0.1, -0.014], veil: [1.37, 0.11, 0.115, 0.1, 0], far: 1 }
+  { hung: [1.655, 0.1, 0.055, 0.124, -0.014], wound: [1.65, 0.093, 0.068, 0.114, -0.012], veil: [1.64, 0.09, 0.115, 0.1, -0.008], far: 1 },
+  { hung: [1.612, 0.113, 0.05, 0.138, -0.017], wound: [1.605, 0.0885, 0.06, 0.103, -0.01], veil: [1.605, 0.09, 0.118, 0.1, -0.006], far: 0 },
+  { hung: [1.565, 0.132, 0.046, 0.149, -0.021], wound: [1.562, 0.0865, 0.062, 0.097, -0.008], veil: [1.57, 0.089, 0.118, 0.098, -0.004], far: 1 },
+  { hung: [1.526, 0.155, 0.066, 0.155, -0.025, 0.8], wound: [1.54, 0.094, 0.078, 0.104, -0.008], veil: [1.53, 0.09, 0.117, 0.096, -0.004], far: 0 },
+  { hung: [1.504, 0.176, 0.108, 0.157, -0.024, 0.95, 0.03, 0.025], wound: [1.522, 0.11, 0.108, 0.12, -0.006], veil: [1.5, 0.095, 0.116, 0.095, -0.004], far: 1 },
+  { hung: [1.495, 0.2, 0.136, 0.159, -0.021, 0.92, 0.085, 0.075], wound: [1.503, 0.123, 0.124, 0.131, -0.008], veil: [1.46, 0.11, 0.12, 0.1, -0.004], far: 0 },
+  { hung: [1.488, 0.215, 0.154, 0.162, -0.017, 0.9, 0.135, 0.135], wound: [1.482, 0.132, 0.131, 0.135, -0.01], veil: [1.43, 0.12, 0.125, 0.105, -0.002], far: 1 },
+  { hung: [1.48, 0.226, 0.158, 0.166, -0.012, 0.9, 0.195, 0.19], wound: [1.462, 0.133, 0.128, 0.13, -0.012], veil: [1.41, 0.125, 0.13, 0.11, 0], far: 0 },
+  { hung: [1.471, 0.234, 0.16, 0.171, -0.008, 0.9, 0.255, 0.235], wound: [1.447, 0.122, 0.112, 0.115, -0.014], veil: [1.39, 0.12, 0.125, 0.107, 0], far: 1 },
+  { hung: [1.462, 0.24, 0.161, 0.176, -0.004, 0.9, 0.315, 0.27], wound: [1.44, 0.1, 0.09, 0.095, -0.014], veil: [1.37, 0.11, 0.115, 0.1, 0], far: 1 }
 ];
-function scarfRing([y, rx, rzF, rzB, cz, open = 0, dip = 0], n, crumple, roll = 0) {
-  const loose = crumple * smooth(1.67, 1.5, y), band = roll * bell(y, 1.706, 0.024); // (wound cloth is thickest round the brow)
-  const bump = (a) => loose * (1 - lobe(a, FRONT, 1.1)) * (Math.sin(a * 5 + y * 31) + 0.7 * Math.sin(a * 9 - y * 47 + 1))
-    + band * (1 + 0.6 * Math.sin(a * 2 + 0.8) + 0.4 * Math.sin(a * 5 + y * 160));
-  return ringY(y, rx, rzF, rzB, cz, n, { ex: 2.1, warp: 0.3, bump }).map((p, i) => {
-    const a = angleOf(i, n, 0.3);
+// The folds of a hanging headcloth, that run from the cord down: few of them, each laid over to one side with a sharp edge. [where, from the
+// middle of the back round to the left (rad), how wide, how high]. 1 on an edge, below 0 in the shade beside it
+const HUNG_WARP = -0.28; // (its columns stand closest at the back, where one sees most of it)
+const FOLDS = [[-0.62, 0.42, 1], [0.1, 0.36, 0.8], [0.74, 0.44, 1], [-1.4, 0.4, 0.7], [1.5, 0.4, 0.7], [-2.25, 0.3, 0.8], [2.2, 0.3, 0.8]];
+const pleats = (a) => FOLDS.reduce((sum, [at, wide, high]) => {
+  const d = (Math.atan2(Math.sin(a + FRONT - at), Math.cos(a + FRONT - at)) / wide) * (at < 0.4 ? 1 : -1);
+  return sum + high * (d < -1 || d > 0.9 ? 0 : d < 0 ? 1 + d : d < 0.3 ? 1 - d / 0.2 : ((d - 0.9) / 0.6) * 0.5);
+}, 0);
+function scarfRing([y, rx, rzF, rzB, cz, open = 0, back = 0, ends = 0], n, pleat, roll = 0, warp = 0.3) {
+  // Its folds begin under the agal and deepen on the way down; cloth wound round lies in rolls that climb round brow and neck
+  const deep = pleat * smooth(1.69, 1.5, y), band = roll * bell(y, 1.7, 0.034), neck = roll * smooth(1.6, 1.525, y);
+  const bump = (a) => deep * (1 - lobe(a, FRONT, 0.9)) * pleats(a) + band * (1.7 + 0.8 * Math.sin(a + y * 95) + 0.7 * Math.sin(a * 2 - y * 150 + 0.8))
+    + neck * (1.1 * Math.sin(a - y * 105) + 0.9 * Math.sin(a * 2 + y * 140 + 1) + 0.4 * Math.sin(a * 5 + y * 60));
+  return ringY(y, rx, rzF, rzB, cz, n, { ex: 2.1 + 0.6 * smooth(0, 0.1, back), warp, bump }).map((p, i) => {
+    const a = angleOf(i, n, warp), off = Math.abs(a - FRONT - Math.PI);
     p.z -= open * lobe(a, FRONT + 0.1, 0.42) * rzF; // the throat shows between the ends, the right one thrown further back
-    p.y -= dip * (Math.cos(a) + 0.8 * lobe(a, -FRONT, 0.9));
+    // A square of cloth folded once: a corner hangs down the back, the other two over the breast, and between them it lies on the shoulders
+    p.y -= back * (0.12 * lobe(a, FRONT + Math.PI, 0.9) + 0.88 * Math.max(0, 1 - off / 1.35)) + ends * (lobe(a, FRONT - 0.8, 0.5) + 0.7 * lobe(a, FRONT + 0.95, 0.45));
+    p.y -= (back + ends) * 0.04 * pleats(a);
     return p;
   });
 }
@@ -444,8 +455,8 @@ function cloakAngles(open, outer, inner) {
 
 // A bare foot, heel to toe: [z from the ankle, half width, top, sole] (the heights from the ankle joint too)
 const FOOT = [
-  [-0.074, 0.013, -0.044, -0.066], [-0.066, 0.025, -0.012, -0.078], [-0.048, 0.031, 0.022, -0.08], [-0.018, 0.033, 0.034, -0.08],
-  [0.018, 0.035, 0.02, -0.078],
+  [-0.074, 0.013, -0.044, -0.066], [-0.066, 0.025, -0.012, -0.078], [-0.048, 0.031, 0.006, -0.08], [-0.018, 0.0335, 0.016, -0.08],
+  [0.018, 0.0335, 0.012, -0.078],
   [0.054, 0.039, -0.006, -0.077], [0.09, 0.044, -0.027, -0.078], [0.12, 0.047, -0.041, -0.08], [0.143, 0.047, -0.051, -0.08],
   [0.158, 0.045, -0.057, -0.079],
   [0.172, 0.041, -0.057, -0.079], [0.186, 0.033, -0.062, -0.078], [0.194, 0.02, -0.068, -0.076]
@@ -533,12 +544,13 @@ function buildPersonGeometry(detail = 1) {
   // Headwear
   const capRing = ([y, rx, f, b]) => ringY(y, rx, f, b, -0.0125, near ? 24 : 8);
   B.loft(pick(CAP).map((r) => ({ pts: capRing(r.skull), a: capRing(r.stiff), skin: rigid(BONE.HEAD) })), PART.CAP, { capStart: true });
+  const nScarf = near ? 44 : 12;
   B.loft(pick(SCARF).map(({ hung, wound, veil }) => ({
-    pts: scarfRing(hung, near ? 32 : 10, 0.006), a: scarfRing(wound, near ? 32 : 10, 0.008, 0.0045), b: scarfRing(veil, near ? 32 : 10, 0.001),
+    pts: scarfRing(hung, nScarf, 0.021, 0, HUNG_WARP), a: scarfRing(wound, nScarf, 0.0015, 0.0055), b: scarfRing(veil, nScarf, 0.003),
     skin: hung[0] > 1.55 ? rigid(BONE.HEAD) : [BONE.HEAD, BONE.CHEST, hung[0] > 1.5 ? 0.3 : hung[0] > 1.46 ? 0.62 : 1],
-    dirs: Array.from({ length: near ? 32 : 10 }, (_, i) => {
-      const a = angleOf(i, near ? 32 : 10, 0.3);
-      return [Math.cos(a), Math.sin(a)];
+    dirs: Array.from({ length: nScarf }, (_, i) => {
+      const a = angleOf(i, nScarf, HUNG_WARP), k = 1 + 0.2 * pleats(a); // (how long this way out is tells the shader where the pleats lie)
+      return [Math.cos(a) * k, Math.sin(a) * k];
     })
   })), PART.SCARF);
   B.loft((near ? TURBAN : TURBAN.filter((_, i) => i % 2 === 0))
@@ -572,7 +584,7 @@ function buildPersonGeometry(detail = 1) {
   if (near) { coil(0, 54, 7); coil(1, 54, 7); } else coil(0, 14, 4);
 
   // The robe
-  const nRobe = near ? 40 : 12, dirs = Array.from({ length: nRobe },
+  const nRobe = near ? 48 : 14, dirs = Array.from({ length: nRobe },
     (_, i) => [Math.cos((i / nRobe) * Math.PI * 2), Math.sin((i / nRobe) * Math.PI * 2)]);
   B.loft(ROBE_ROWS[near ? 'near' : 'far'].map((t) => {
     const y = lerp(ROBE_TOP, 0.1, t);
@@ -607,7 +619,7 @@ function buildPersonGeometry(detail = 1) {
 // Lists are drawn from evenly: a colour given twice is twice as common. Cotton as it was sold and as sun, salt and washing
 // leave it; never the clean white of today. (Lorimer, p. 245, has Bahrain weaving woollen cloaks, "lungis both white and
 // coloured, and checked sheeting", and lately a striped cotton for coats, the qaba and the zabun)
-const COTTON = [0xd9cdb2, 0xcfc1a2, 0xd3c6ab, 0xc7b793, 0xdcd2bc, 0xc2b290, 0xbfa982];
+const COTTON = [0xcec4b0, 0xc5baa3, 0xc8beaa, 0xbcaf95, 0xd2cab9, 0xb5a88f, 0xb1a083];
 const WORK_COTTON = [0xc7b793, 0xbba884, 0xa99474, 0xcfc1a2, 0xb39d79, 0x8f7c62, 0x4a5468, 0x5f6675];
 const STRIPED = [0xcdbf9f, 0xc6b28a, 0xb99d72, 0xcfc4ab];
 const WIZARS = [0xc6b691, 0xb8a27a, 0x7b3f34, 0x384359, 0x6d5a45, 0xcbbd9e, 0x8a5b41, 0x4c566a];
@@ -615,6 +627,7 @@ const WOOL = [0x1d1815, 0x2a1f18, 0x3b2a1e, 0x17161a, 0x4d3826]; // black and br
 const WOMEN = [0x15151b, 0x1b1f30, 0x232a42, 0x1c1719]; // black, and indigo dyed deep or washed out
 const CHEQUERS = [0x6e2a26, 0x22222c, 0x22222c, 0x2c3654]; // the second colour of a chequered headcloth
 const HEADCLOTHS = [0xccc3b0, 0xc3b8a2, 0xd2cab9, 0xbcae94];
+const WHITE_CLOTHS = [0xddd7ca, 0xd3ccbc, 0xe1dcd0, 0xcdc2ab]; // those that hang from a cord: the good one, washed oftener
 const TURBANS = [0xd3c7ac, 0xc4b390, 0xb79f77, 0x7b3f34, 0x3a4660, 0xdad0ba, 0x8c7a5f];
 const BELTS = [0x9c8a69, 0x6b3a2e, 0x3a4358, 0xb7a27b, 0x55402c];
 const GOLD = 0x8f6a33; // "the edges of the aba must be worked in scarlet and gold thread" (Harrison, p. 57)
@@ -792,11 +805,12 @@ function dressPerson(seed, outfit) {
   } else {
     // The player: a young man come down to the shore to sign on
     Object.assign(look, {
-      topColor: 0xc3b18d, head: HEADWEAR.WOUND, scarf: 0xc9bda2, chequered: true, second: 0x22222c, belt: true, accent: 0x6b3a2e,
-      beard: BEARD.STUBBLE, skin: 0x9c6e48, sleeve: 0.36, cuff: 0.076, robeHem: 0.3, robeWidth: 1.46, loose: 0.3, wear: 0.6, fold: 0.3
+      topColor: 0xb8ac94, head: HEADWEAR.HUNG, agal: AGAL.CORD, scarf: 0xdcd7ca, chequered: true, second: 0x74201d, belt: true, accent: 0x5f3228,
+      beard: BEARD.STUBBLE, skin: 0x936a4a, sleeve: 0.42, cuff: 0.069, robeHem: 0.27, robeWidth: 1.42, loose: 0.27, wear: 0.6, fold: 0.3
     });
   }
   look.robeColor ??= look.topColor;
+  if (look.head === HEADWEAR.HUNG && outfit !== 'player') look.scarf = pick(WHITE_CLOTHS, 67);
   if (look.cloaked) look.loose = Math.min(look.loose, 0.12); // (held in by the cloak over it)
   else look.cloakHem = 0; // (no hem, no cloak: the shader folds it away)
   return look;
@@ -832,52 +846,50 @@ function clothTexture() {
   if (_cloth) return _cloth;
   const { n, across, down } = CLOTH, h = new Float32Array(n * n), random = mulberry32(1912);
   const at = (x, y) => (((y % n) + n) % n) * n + (((x % n) + n) % n);
-  // Folds: long soft pipes that begin and end somewhere, a little slanted and bent
-  for (let k = 0; k < 44; k++) {
-    const u0 = random() * n, v0 = random() * n, long = (0.22 + 0.5 * random()) * n;
-    const wide = (0.01 + 0.026 * random() ** 1.6) * n, high = wide / n * across * (0.2 + 0.24 * random());
-    const slant = (random() - 0.5) * 0.2 * n, bend = (random() - 0.5) * 0.05 * n;
-    for (let j = 0; j < long; j++) {
-      const t = j / long, middle = u0 + slant * (t - 0.5) + bend * Math.sin(t * 5), a = high * Math.sin(Math.PI * t) ** 0.7;
-      for (let i = Math.floor(middle - wide * 2.6); i <= middle + wide * 2.6; i++) {
-        h[at(i, Math.floor(v0 + j))] += a * Math.exp(-(((i - middle) / wide) ** 2));
-      }
-    }
-  }
-  // Creases: ridges of smooth noise at three sizes
-  const lattice = (cells) => Float32Array.from({ length: cells * cells }, random);
-  const noise = (values, cells, x, y) => {
-    const u = (x / n) * cells, v = (y / n) * cells, i = Math.floor(u), j = Math.floor(v), f = smooth(0, 1, u - i), g = smooth(0, 1, v - j);
-    const get = (p, q) => values[(q % cells) * cells + (p % cells)];
-    return lerp(lerp(get(i, j), get(i + 1, j), f), lerp(get(i, j + 1), get(i + 1, j + 1), f), g);
+  // Smooth noise that repeats with the tile, cells across by cells down
+  const gradients = (across, down) => ({ across, down, turn: Float32Array.from({ length: across * down }, () => random() * Math.PI * 2) });
+  const noise = ({ across, down, turn }, x, y) => {
+    const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, f = u * u * u * (u * (u * 6 - 15) + 10), g = v * v * v * (v * (v * 6 - 15) + 10);
+    const get = (p, q) => { const t = turn[(((j + q) % down) + down) % down * across + (((i + p) % across) + across) % across]; return Math.cos(t) * (u - p) + Math.sin(t) * (v - q); };
+    return lerp(lerp(get(0, 0), get(1, 0), f), lerp(get(0, 1), get(1, 1), f), g) * 1.5;
   };
-  const sizes = [[9, 0.005], [21, 0.0018], [45, 0.0006]].map(([cells, high]) => ({ cells, high, values: lattice(cells) }));
-  const stains = [[4, 0.45], [9, 0.3], [31, 0.25]].map(([cells, high]) => ({ cells, high, values: lattice(cells) }));
+  // Cloth that hangs lies in pipes, round on top and pinched between: long ones, slighter ones across their backs, and creases every
+  // way where it was folded, sat on and slept in. How deep they are changes from place to place, so that no two are alike
+  const bends = gradients(3, 3), deep = gradients(4, 3), pipes = gradients(8, 1), slight = gradients(19, 2), crumpled = gradients(10, 8), fine = gradients(29, 23);
+  const stains = [[4, 0.5], [9, 0.32], [33, 0.22]].map(([cells, high]) => ({ field: gradients(cells, cells), cells, high }));
   const wear = new Float32Array(n * n);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
-      for (const { cells, high, values } of sizes) h[y * n + x] += high * (1 - Math.abs(2 * noise(values, cells, x, y) - 1)) ** 2;
-      for (const { cells, high, values } of stains) wear[y * n + x] += high * noise(values, cells, x, y);
+      const u = x / n, v = y / n, bend = noise(bends, u * 3, v * 3), much = 0.75 + 0.8 * noise(deep, u * 4, v * 3), b = bend * 0.034;
+      const crease = noise(crumpled, u * 10 + bend, v * 8 + u * 10 - bend);
+      h[y * n + x] = 0.047 * clamp01(much + 0.1) * Math.sqrt(noise(pipes, (u + b) * 8, v) ** 2 + 0.0035)
+        + 0.016 * clamp01(1.3 - much) * Math.sqrt(noise(slight, (u + b * 0.6) * 19, v * 2) ** 2 + 0.004)
+        + 0.0052 * Math.sqrt(crease * crease + 0.004) + 0.0008 * noise(fine, u * 29 + bend * 2, v * 23);
+      for (const { field, cells, high } of stains) wear[y * n + x] += high * (0.5 + 0.75 * noise(field, u * cells, v * cells));
     }
   }
-  // The surroundings' mean height (a box 3 cm to each side): lower than that lies in the shade of the folds beside it
-  const mean = new Float32Array(h), box = 14;
-  for (const [dx, dy] of [[1, 0], [0, 1]]) {
-    const from = mean.slice();
-    for (let a = 0; a < n; a++) {
-      let sum = 0;
-      for (let b = -box; b <= box; b++) sum += from[dx ? at(b, a) : at(a, b)];
-      for (let b = 0; b < n; b++) {
-        mean[dx ? a * n + b : b * n + a] = sum / (box * 2 + 1);
-        sum += from[dx ? at(b + box + 1, a) : at(a, b + box + 1)] - from[dx ? at(b - box, a) : at(a, b - box)];
+  // The surroundings' mean height (5 cm to each side, and 14 mm): lower than that lies in the shade of the folds beside it
+  const meanOver = (box) => {
+    const mean = new Float32Array(h);
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const from = mean.slice();
+      for (let a = 0; a < n; a++) {
+        let sum = 0;
+        for (let b = -box; b <= box; b++) sum += from[dx ? at(b, a) : at(a, b)];
+        for (let b = 0; b < n; b++) {
+          mean[dx ? a * n + b : b * n + a] = sum / (box * 2 + 1);
+          sum += from[dx ? at(b + box + 1, a) : at(a, b + box + 1)] - from[dx ? at(b - box, a) : at(a, b - box)];
+        }
       }
     }
-  }
+    return mean;
+  };
+  const mean = meanOver(22), close = meanOver(6);
   const data = new Uint8Array(n * n * 4), byte = (v) => Math.round(255 * clamp01(v));
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const i = y * n + x, su = (h[at(x + 1, y)] - h[at(x - 1, y)]) / (2 * across / n), sv = (h[at(x, y + 1)] - h[at(x, y - 1)]) / (2 * down / n);
-      data.set([byte(su * 0.5 + 0.5), byte(sv * 0.5 + 0.5), byte(0.74 + (h[i] - mean[i]) / 0.011), byte(wear[i])], i * 4);
+      data.set([byte(su * 0.5 + 0.5), byte(sv * 0.5 + 0.5), byte(0.72 + (h[i] - mean[i]) / 0.03 + (h[i] - close[i]) / 0.011), byte(wear[i])], i * 4);
     }
   }
   _cloth = new THREE.DataTexture(data, n, n, THREE.RGBAFormat);
@@ -907,13 +919,31 @@ function personLook(pose, base) {
   };
 }
 
+const foldAt = varyingProperty('float', 'personFold'); // above 0 on the back of a large fold, below between two
+const flesh = property('float', 'personFlesh'); // 1 for skin
+const comesThrough = property('vec3', 'personThrough'); // the share of the sun that comes out again on the side away from it
+/** Daylight as on anything rough, and what of the sun shines through thin cloth from behind, or comes back out of skin beside the lit side */
+class PersonLight extends THREE.PhysicalLightingModel {
+  direct(input, builder) {
+    super.direct(input, builder);
+    const { lightDirection, lightColor, reflectedLight } = input, facing = dot(normalView, lightDirection);
+    reflectedLight.directDiffuse.addAssign(lightColor.mul(comesThrough).mul(mix(smoothstep(0.3, -0.65, facing), smoothstep(-0.45, 0.08, facing).mul(smoothstep(0.5, 0.08, facing)), flesh)).mul(1 / Math.PI));
+  }
+}
+/** Gives a person's material that light. Whether a point on the far side gets any is asked nearer to the sun, outside the person's own shadow */
+function lightThrough(mat) {
+  mat.setupLightingModel = () => new PersonLight();
+  const away = smoothstep(0.12, -0.12, dot(normalWorldGeometry, skyUniforms.uSunDir));
+  mat.receivedShadowPositionNode = positionWorld.add(skyUniforms.uSunDir.mul(away.mul(0.75)));
+}
+
 /**
  * Material for one crowd mesh. `pose` is its storage buffer (STRIDE vec4s per instance). The vertex stage picks the shape each
  * part takes on this person, skins it with two bones and hangs shirts, wizars and cloaks round the legs. The near level
  * (`detail` 1) paints the cut of the clothes, the face and the folds in the fragment stage; the far one shades its colours in
  * the vertex stage and takes only the folds from the texture.
  */
-function createPersonMaterial(pose, detail = 1) {
+function createPersonMaterial(pose, detail = 1, shade = false) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const base = int(instanceIndex).mul(STRIDE);
   const look = personLook(pose, base);
@@ -939,6 +969,7 @@ function createPersonMaterial(pose, detail = 1) {
     const morphA = attribute('morphA', 'vec3'), morphB = attribute('morphB', 'vec3'), bindN = attribute('normal', 'vec3');
     const otherN = attribute('normalA', 'vec3');
     const robed = step(0.02, robe.x).toVar();
+    foldAt.assign(0.0);
 
     If(skin.w.lessThan(PART.AGAL + 0.5), () => {
       // The body and what sits on it closely, on two bones
@@ -947,13 +978,15 @@ function createPersonMaterial(pose, detail = 1) {
         .add(P.SCARF.add(P.TAIL).mul(look.is.head(HEADWEAR.WOUND))).add(P.AGAL.mul(look.is.agal(AGAL.LOBED))).toVar();
       const p = pos.add(morphA.mul(other)).add(morphB.mul(woman)).toVar();
       const n = mix(bindN, otherN, clamp(other, 0.0, 1.0)).toVar();
+      // (over a cloak it lies further out)
+      p.addAssign(vec3(extra.x, 0.35, extra.y).mul(P.SCARF.mul(look.is.head(HEADWEAR.HUNG)).mul(look.flag('cloaked')).mul(smoothstep(1.5, 1.45, pos.y)).mul(0.024)));
       If(skin.w.lessThan(PART.ARM + 0.5), () => {
         // A shirt hangs straight from the chest and the shoulder blades, drawn in where a belt or the wizar holds it. Nobody sees
         // the legs inside a robe: they shrink to a line there
         const held = max(look.flag('belt'), look.flag('wizar')).mul(smoothstep(0.1, 0.015, abs(pos.y.sub(1.035))));
         const hang = loose.mul(smoothstep(1.45, 1.2, pos.y)).mul(float(1.0).sub(held)).add(smoothstep(1.5, 1.47, pos.y).mul(0.035));
         const cloth = P.BODY.mul(float(1.0).sub(bare)).toVar();
-        const seat = P.BODY.mul(robed).mul(smoothstep(1.0, 0.95, pos.y)).mul(loose.add(0.2));
+        const seat = P.BODY.mul(robed).mul(smoothstep(1.035, 0.985, pos.y)).mul(loose.add(0.2));
         const trousers = P.LEG.mul(step(0.01, look.legHem)).mul(smoothstep(look.legHem.sub(0.01), look.legHem.add(0.01), pos.y))
           .mul(smoothstep(0.75, 0.5, pos.y).mul(0.75).add(0.05));
         // (an arm is thinner inside a sleeve; below a cloak's it is the shirt's)
@@ -971,6 +1004,10 @@ function createPersonMaterial(pose, detail = 1) {
       const a = bone(skin.x), b = bone(skin.y);
       outN.assign(normalize(mix(qrot(a[0], n), qrot(b[0], n), skin.z)));
       outP.assign(mix(place(a, p), place(b, p), skin.z));
+      // The corner of a headcloth down the back swings as the hem of the robe does
+      const corner = P.SCARF.mul(look.is.head(HEADWEAR.HUNG)).mul(smoothstep(1.46, 1.2, pos.y)).mul(smoothstep(0.02, -0.1, pos.z));
+      outP.addAssign(vec3(robe.z, 0.0, robe.w).mul(corner).mul(0.55));
+      foldAt.assign(length(extra.xy).sub(1.02).mul(8.0).mul(P.SCARF).mul(look.is.head(HEADWEAR.HUNG)).mul(smoothstep(1.7, 1.55, pos.y)).mul(1.25));
       // What this person does not wear or show lies folded away to a point
       const turban = look.is.head(HEADWEAR.TURBAN), wound = look.is.head(HEADWEAR.WOUND);
       const shown = float(1.0).sub(P.SCARF.mul(float(1.0).sub(look.scarfed))).sub(P.TURBAN.mul(float(1.0).sub(turban)))
@@ -986,8 +1023,14 @@ function createPersonMaterial(pose, detail = 1) {
       const d = mix(float(-0.024), len, t).toVar();
       const way = vec3(side.mul(Math.sin(ARM_BIND_ABDUCTION)), -Math.cos(ARM_BIND_ABDUCTION), 0.0);
       const round = pos.sub(way.mul(t)).toVar();
-      const shoulder = smoothstep(-0.03, 0.03, d).mul(0.031).add(0.031).add(wide.mul(0.006));
-      const radius = mix(shoulder, end, smoothstep(0.06, 0.4, d)).mul(float(1.0).sub(skin.z.mul(0.1))).toVar();
+      const shoulder = smoothstep(-0.03, 0.03, d).mul(0.027).add(0.031).add(wide.mul(0.01));
+      // (it lies in a few folds along the arm, that wind round it, and is pushed up into rolls above the elbow and at its end)
+      const about = extra.w.mul(Math.PI * 2).toVar(), seed = look.fold.mul(29.0).add(side), loose = smoothstep(0.02, 0.2, d).toVar();
+      const a1 = about.mul(3.0).add(d.mul(9.0)).add(seed), a2 = about.mul(5.0).sub(d.mul(14.0)).add(seed.mul(1.7));
+      const ruck = sin(a1).mul(0.6).add(sin(a2).mul(0.45)).toVar(), bend = cos(a1).mul(1.8).add(cos(a2).mul(2.25)).mul(loose).toVar();
+      const rolls = sin(d.mul(52.0).add(about.mul(2.0)).add(seed)).mul(smoothstep(0.17, 0.26, d)).mul(float(1.0).sub(wide)).toVar();
+      const radius = mix(shoulder, end, smoothstep(0.05, 0.36, d)).mul(float(1.0).sub(skin.z.mul(0.1)))
+        .add(ruck.mul(loose).mul(mix(0.0058, 0.012, wide))).add(rolls.mul(0.0026)).toVar();
       const p = vec3(side.mul(SHOULDER[0]), SHOULDER[1], SHOULDER[2]).add(way.mul(d)).add(round.mul(radius)).toVar();
       p.x.subAssign(side.mul(smoothstep(0.05, -0.024, d)).mul(0.024));
       const upper = step(0.15, d).toVar();
@@ -996,7 +1039,12 @@ function createPersonMaterial(pose, detail = 1) {
       outP.assign(mix(place(a, p), place(b, p), w));
       const along = normalize(mix(qrot(a[0], way), qrot(b[0], way), w)).toVar();
       outP.y.subAssign(max(radius.sub(0.044), 0.0).mul(t).mul(float(1.0).sub(abs(along.y))).mul(1.1));
-      outN.assign(normalize(mix(qrot(a[0], round), qrot(b[0], round), w)).mul(mix(1.0, -1.0, skin.z)));
+      const ringN = normalize(mix(qrot(a[0], round), qrot(b[0], round), w)).toVar();
+      foldAt.assign(ruck.mul(loose).mul(0.8));
+      ringN.subAssign(cross(along, ringN).mul(bend).mul(mix(0.1, 0.13, wide)));
+      ringN.subAssign(along.mul(cos(d.mul(52.0).add(about.mul(2.0)).add(seed)).mul(smoothstep(0.17, 0.26, d)).mul(float(1.0).sub(wide)).mul(0.13)));
+      ringN.subAssign(along.mul(smoothstep(0.1, -0.02, d)).mul(1.1)); // (the top of the shoulder looks up)
+      outN.assign(normalize(ringN).mul(mix(1.0, -1.0, skin.z)));
       const none = max(look.is.top(TOP.BARE).mul(float(1.0).sub(wide)), woman);
       outP.assign(mix(outP, pose.element(base.add(1)).xyz, none));
     }).Else(() => {
@@ -1015,8 +1063,9 @@ function createPersonMaterial(pose, detail = 1) {
         // The upper edge: the hips' oval, or the shoulders of a cloak
         const held = max(look.flag('belt'), look.flag('wizar')).mul(float(1.0).sub(cloak)).toVar();
         const width = loose.mul(mix(float(1.0), smoothstep(0.02, 0.16, t), held)).add(girth).toVar();
+        const edge = mix(smoothstep(0.0, 0.1, t).mul(0.055).add(0.99), 1.06, held); // (flush with the shirt above it, or under a belt)
         const oval = vec3(extra.x.mul(0.156), y, extra.y.mul(0.0985))
-          .mul(vec3(width.sub(1.0).mul(0.72).add(1.045), 1.0, width.sub(1.0).mul(1.12).add(1.045)));
+          .mul(vec3(width.sub(1.0).mul(0.72).add(edge), 1.0, width.sub(1.0).mul(1.12).add(edge)));
         const shape = pos.add(morphB.mul(woman)).toVar();
         const lowShape = vec3(dir.x.mul(mix(0.222, 0.23, woman)), y, dir.z.mul(mix(0.15, 0.165, woman)))
           .mul(vec3(float(1.0).sub(inner.mul(0.06)), 1.0, float(1.0).sub(inner.mul(0.06))));
@@ -1035,8 +1084,12 @@ function createPersonMaterial(pose, detail = 1) {
           // Folds, deeper towards the hem; they shift as the cloth swings
           const angle = atan(dir.x, dir.z).toVar();
           const phase = look.fold.mul(37.0).add(cloak.mul(2.0)).add(robe.z.add(robe.w).mul(7.0)).toVar();
-          const fold = sin(angle.mul(5.0).add(phase)).add(sin(angle.mul(8.0).sub(phase.mul(1.7))).mul(0.75)).toVar();
-          const turn = cos(angle.mul(5.0).add(phase)).mul(5.0).add(cos(angle.mul(8.0).sub(phase.mul(1.7))).mul(6.0)).toVar();
+          // (three waves, each stronger on one side than on the other, so that wide pipes stand beside narrow ones and flat stretches)
+          const waves = [[4, 1, 0.8, 0], [7, -1.7, 0.75, 1.9], [11, 2.3, 0.5, 4.1]].map(([n, k, high, at]) => {
+            const a = angle.mul(n).add(phase.mul(k)).add(t.mul(at - 2)), much = sin(angle.add(phase).add(at)).mul(0.45).add(0.62).mul(high);
+            return [sin(a).mul(much), cos(a).mul(much).mul(n)];
+          });
+          const fold = waves[0][0].add(waves[1][0]).add(waves[2][0]).toVar(), turn = waves[0][1].add(waves[1][1]).add(waves[2][1]).toVar();
           const facing = vec3(topN).toVar();
 
           If(lap.x.greaterThan(0.5), () => {
@@ -1050,6 +1103,7 @@ function createPersonMaterial(pose, detail = 1) {
             const sag = left.mul(float(1.0).sub(left)).mul(gap).mul(0.8);
             const front = mix(R, L, left).add(dirP.mul(outwards).mul(s)).toVar();
             front.y.addAssign(float(0.08).sub(falls.mul(falls).mul(0.05)).sub(over).sub(sag).mul(s));
+            foldAt.assign(fold.mul(smoothstep(0.02, 0.3, t)).mul(0.75));
             const spread = t.mul(fold.mul(0.02).add(0.13)).mul(mix(1.0, 0.85, inner));
             const heap = ground.add(cloak.mul(mix(0.016, 0.006, inner))).add(float(1.0).sub(t).mul(0.05)).add(fold.mul(0.007));
             const back = vec3(top.x.add(dirP.x.mul(spread)), max(top.y.sub(t.mul(0.6)), heap), top.z.add(dirP.z.mul(spread)));
@@ -1075,10 +1129,10 @@ function createPersonMaterial(pose, detail = 1) {
             const L = leg(0), R = leg(1), apart = L.c.sub(R.c).toVar(), gap = max(length(apart), 1e-4).toVar();
             const left = clamp(dot(L.dir.add(R.dir), apart).div(gap).mul(0.5).add(0.5), 0.0, 1.0).toVar();
             const tight = mix(0.062, 0.098, smoothstep(0.48, 0.95, y));
-            const round = mix(float(1.04), mix(robe.y, look.cloakWidth, cloak), smoothstep(0.0, 0.85, t));
+            const round = mix(float(1.04), mix(robe.y, look.cloakWidth, cloak), smoothstep(-0.02, 0.82, t));
             const slack = max(round.sub(gap.div(s).mul(2.0)).div(Math.PI * 2).sub(tight), 0.0).toVar();
             const d = normalize(mix(R.dir, L.dir, left)).toVar();
-            const depth = min(slack.mul(0.3).add(0.002), mix(float(0.017), 0.021, cloak)).mul(smoothstep(0.06, 0.65, t)).toVar();
+            const depth = min(slack.mul(0.36).add(0.003), mix(float(0.027), 0.03, cloak)).mul(smoothstep(0.0, 0.42, t)).toVar();
             // (drawn tight by a long step it still hangs a little wider than the legs)
             const wide = abs(dir.x).mul(max(float(0.045).sub(slack), 0.0)).mul(smoothstep(0.1, 0.7, t));
             const over = cloak.mul(mix(0.036, 0.024, inner));
@@ -1086,6 +1140,9 @@ function createPersonMaterial(pose, detail = 1) {
             // Between the knees of who sits or squats it sags into the lap
             const bent = smoothstep(0.25, 0.75, float(1.0).sub(L.rise.add(R.rise).mul(0.5)));
             legs.y.subAssign(left.mul(float(1.0).sub(left)).mul(gap).mul(bent).mul(smoothstep(-0.6, 0.1, d.y)).mul(1.5));
+            foldAt.assign(fold.mul(smoothstep(0.004, 0.018, depth)));
+            // (no hem hangs level: it dips where a fold comes forward and on one side)
+            legs.y.addAssign(fold.mul(-0.007).add(sin(angle.add(phase.mul(2.1))).mul(0.013)).mul(t).mul(t));
             const below = mix(smoothstep(0.99, 0.8, y), smoothstep(0.0, 0.3, t), cloak).toVar();
             outP.assign(mix(top, legs, below));
             // the hem trails behind the body, a cloak's further
@@ -1096,7 +1153,7 @@ function createPersonMaterial(pose, detail = 1) {
             const axis = apart.div(gap), long = gap.mul(0.5);
             const away = d.sub(axis.mul(dot(d, axis)).mul(long.div(long.add(tight.add(slack).mul(s)))));
             facing.assign(normalize(mix(topN, normalize(away), below)));
-            outN.assign(normalize(facing.sub(up.mul(dot(facing, up))).sub(cross(up, facing).mul(turn).mul(depth).mul(4.6))));
+            outN.assign(normalize(facing.sub(up.mul(dot(facing, up))).sub(cross(up, facing).mul(turn).mul(depth).mul(5.2))));
           });
         });
         outN.mulAssign(mix(1.0, -1.0, inner));
@@ -1104,6 +1161,8 @@ function createPersonMaterial(pose, detail = 1) {
         outP.assign(pose.element(base.add(1)).xyz);
       });
     });
+    // (what only casts the shadows stays under the surface of the finer figure, or the light would break along its edges)
+    if (shade) outP.subAssign(outN.mul(smoothstep(PART.HEAD + 0.5, PART.HEAD + 1.5, skin.w).mul(0.012).add(0.004)));
     normalLocal.assign(outN);
     // (the result has to read outN, if only for a test that never passes: three.js takes a variable read by nothing but
     // the assignment to normalLocal for dead code, drops what the branches assign to it and lights the bind pose)
@@ -1120,15 +1179,17 @@ function createPersonMaterial(pose, detail = 1) {
     const round = max(extraAttr.w, 0.0), y = height.div(CLOTH.down);
     const at = vec2(round, y).toVar(), deep = float(0.9).toVar();
     If(yes(P.SLEEVE.add(P.ARM)), () => {
-      const down = select(yes(P.ARM), extraAttr.z, height), side = sign(posAttr.x);
+      const down = select(yes(P.ARM), extraAttr.z, height), side = sign(select(yes(P.SLEEVE), extraAttr.x, posAttr.x)); // (a sleeve's points are only directions)
       at.assign(vec2(down.mul(0.75).add(round.mul(0.16)).add(side.mul(0.21)), round.mul(0.22).add(down.mul(0.5))));
       deep.mulAssign(max(P.SLEEVE, look.flag('cloaked')));
     }).ElseIf(yes(P.TURBAN), () => {
       at.assign(vec2(posAttr.y.mul(2.6).add(round.mul(0.4)), round.mul(0.5)));
       deep.assign(1.3);
     }).ElseIf(yes(P.SCARF.add(P.TAIL)), () => {
-      at.assign(vec2(round.mul(0.45), y.mul(0.9)).add(0.37));
-      deep.assign(0.85);
+      // (hanging it falls in pleats; wound round the head and the neck they run round with it)
+      const wound = look.is.head(HEADWEAR.WOUND).mul(P.SCARF);
+      at.assign(mix(vec2(round, y.mul(0.9)), vec2(posAttr.y.mul(1.7).add(sin(round.mul(Math.PI * 2)).mul(0.06)), round.mul(2.0)), wound).add(0.37));
+      deep.assign(mix(1.05, 0.42, look.is.head(HEADWEAR.HUNG).mul(P.SCARF)));
     }).ElseIf(yes(P.CLOAK), () => {
       at.assign(vec2(round.mul(1.1), y.mul(0.8)).add(vec2(0.13, 0.41)));
       deep.assign(0.8);
@@ -1196,7 +1257,7 @@ function createPersonMaterial(pose, detail = 1) {
       const col = unpackColor(packed).toVar();
       // Chequers, checks and stripes blend into the cloth from here
       col.assign(mix(col, unpackColor(look.second), P.SCARF.add(P.TAIL).mul(flag('chequered')).mul(float(1.0).sub(is.head(HEADWEAR.TURBAN)))
-        .mul(0.6)));
+        .mul(mix(0.53, 0.26, is.head(HEADWEAR.HUNG)))));
       col.assign(mix(col, col.mul(0.7), P.ROBE.mul(is.cloth(PATTERN.CHECKED))));
       col.assign(mix(col, col.mul(vec3(0.86, 0.82, 0.8)), P.BODY.add(P.ROBE).add(P.SLEEVE.mul(float(1.0).sub(flag('cloaked'))))
         .mul(is.cloth(PATTERN.STRIPED)).mul(float(1.0).sub(bare))));
@@ -1204,8 +1265,13 @@ function createPersonMaterial(pose, detail = 1) {
       col.assign(mix(col, unpackColor(look.accent), P.BODY.add(P.ROBE).mul(flag('belt')).mul(smoothstep(0.035, 0.02, abs(height.sub(1.045))))));
       return vec4(col.mul(contactShade.mul(0.5).add(0.5)), mix(float(0.9), 0.6, step(vCloth.z, 0.01)));
     })()), 'vPersonFar');
-    const tone = mix(float(1.0), cloth.z.mul(0.66).add(0.49), min(vCloth.z, 1.0)).toVar();
-    mat.colorNode = vFar.xyz.mul(tone);
+    const tone = mix(float(1.0), cloth.z.mul(0.92).add(0.3), min(vCloth.z, 1.0)).mul(clamp(foldAt.mul(0.24).add(0.96), 0.62, 1.1)).toVar();
+    mat.colorNode = Fn(() => {
+      flesh.assign(step(vCloth.z, 0.01));
+      comesThrough.assign(vFar.xyz.mul(mix(vec3(0.17, 0.06, 0.03), vec3(0.3, 0.26, 0.2), min(vCloth.z, 1.0))));
+      return vFar.xyz.mul(tone);
+    })();
+    lightThrough(mat);
     mat.roughnessNode = vFar.w;
     mat.emissiveNode = glow(vFar.xyz.mul(tone));
     return mat;
@@ -1222,7 +1288,7 @@ function createPersonMaterial(pose, detail = 1) {
   const part = float(vWho.shiftRight(12)).toVar();
   const q = vLocal.xyz, occlusion = vLocal.w, along = vExtra.z, hang = vExtra.w;
   const fPart = (id) => step(abs(part.sub(id)), 0.25);
-  const fSkin = fPart(PART.FOOT).add(fPart(PART.HAND)).add(fPart(PART.HEAD)).add(step(vCloth.z, 0.02).mul(step(part, PART.ARM + 0.5)));
+  const fSkin = clamp(fPart(PART.FOOT).add(fPart(PART.HAND)).add(fPart(PART.HEAD)).add(step(vCloth.z, 0.02).mul(step(part, PART.ARM + 0.5))), 0.0, 1.0);
 
   const albedo = Fn(() => {
     // The branches depend on the part and the outfit, the same for every fragment of a stretch of cloth or skin, so one that
@@ -1279,7 +1345,7 @@ function createPersonMaterial(pose, detail = 1) {
         // A cloth wound round the waist, its folds running round
         const beltAt = q.y.sub(q.x.mul(0.05));
         const belt = smoothstep(0.004, -0.002, abs(beltAt.sub(1.05)).sub(0.03)).mul(flag('belt')).toVar();
-        const winds = wave(beltAt.mul(52.0).add(vRound.mul(3.0))).mul(0.4).add(0.72);
+        const winds = wave(beltAt.mul(38.0).add(sin(vRound.mul(19.0)).mul(0.2)).add(vRound.mul(3.0))).mul(0.4).add(0.72);
         col.assign(mix(col, unpackColor(fLook.accent).mul(winds), belt));
         const bare = max(smoothstep(-0.0015, 0.0015, q.y.sub(collar)), slit).toVar();
         out.assign(mix(col, skin.mul(mix(1.0, 0.72, slit)), bare));
@@ -1291,7 +1357,7 @@ function createPersonMaterial(pose, detail = 1) {
       const shinBone = smoothstep(0.01, 0.0, abs(vExtra.x)).mul(step(0.0, vExtra.y)).mul(smoothstep(0.12, 0.2, q.y))
         .mul(smoothstep(0.46, 0.4, q.y));
       const covered = smoothstep(-0.002, 0.002, q.y.sub(fLook.legHem)).mul(step(0.01, fLook.legHem)).toVar();
-      const dust = smoothstep(0.3, 0.08, q.y).mul(0.3); // of the street
+      const dust = smoothstep(0.36, 0.06, q.y).mul(cloth.w.mul(0.5).add(0.25)); // of the street
       out.assign(mix(mix(skin.mul(float(1.0).sub(knee.mul(0.12)).add(shinBone.mul(0.08))), color(0xa58d6c), dust), unpackColor(fLook.top),
         covered));
       woven.assign(covered);
@@ -1301,7 +1367,7 @@ function createPersonMaterial(pose, detail = 1) {
       const apart = smoothstep(0.32, 0.06, wave(x.div(0.0185).add(0.5))).mul(toes).mul(step(abs(x), 0.04));
       const nail = smoothstep(0.35, 0.2, wave(x.div(0.0185))).mul(smoothstep(0.168, 0.172, q.z)).mul(smoothstep(0.186, 0.182, q.z))
         .mul(step(0.012, q.y));
-      const foot = mix(skin, color(0xa58d6c), smoothstep(0.05, 0.0, q.y).mul(0.4).add(0.14))
+      const foot = mix(skin.mul(cloth.w.mul(0.4).add(0.72)), color(0xa58d6c), smoothstep(0.36, 0.0, q.y).mul(cloth.w.mul(0.5).add(0.25)).add(smoothstep(0.03, 0.0, q.y).mul(0.25)))
         .mul(float(1.0).sub(apart.mul(0.5)).add(nail.mul(0.22))).toVar();
       If(yes(flag('sandals')), () => {
         const strap = max(smoothstep(0.014, 0.011, abs(q.z.sub(0.062))),
@@ -1336,12 +1402,24 @@ function createPersonMaterial(pose, detail = 1) {
       // runs round the head in slanting bands
       const col = unpackColor(fLook.scarf).toVar(), turban = is.head(HEADWEAR.TURBAN).toVar(), end = fPart(PART.TAIL);
       If(yes(flag('chequered').mul(float(1.0).sub(turban))), () => {
-        const x = vRound.mul(mix(76.0, 17.0, end)), y = q.y.mul(120.0), seen = smoothstep(0.009, 0.0035, fwY);
-        const mesh = smoothstep(0.35, 0.65, wave(x)).mul(0.5).add(smoothstep(0.35, 0.65, wave(y)).mul(0.5));
-        const block = smoothstep(0.3, 0.55, wave(x.mul(0.25)).mul(wave(y.mul(0.25))).mul(1.7)).mul(0.4);
-        const border = step(0.93, along).mul(step(0.35, wave(q.y.mul(60.0)))).mul(0.7);
-        col.assign(mix(col, unpackColor(fLook.second), max(mix(float(0.56), smoothstep(0.32, 0.7, mesh.add(block.mul(0.5))), seen)
-          .mul(0.88), border)));
+        // (knots of a few millimetres in a net, drawn askew by the folds; from a few steps away only their mean is left)
+        const x = vRound.mul(mix(104.0, 23.0, end)).add(cloth.x.sub(0.5).mul(4.0)), y = q.y.mul(165.0).add(cloth.x.sub(0.5).mul(5.0)).add(cloth.w.mul(3.0)), seen = smoothstep(0.0034, 0.0012, fwY);
+        const net = min(wave(x), wave(y)), knot = max(wave(x), wave(y));
+        const mark = max(smoothstep(0.62, 0.8, knot).mul(0.85), smoothstep(0.35, 0.55, net)).toVar();
+        const large = smoothstep(0.2, 0.0, min(wave(x.mul(0.125)), wave(y.mul(0.125)))).mul(seen.mul(0.05).add(0.03));
+        const border = smoothstep(0.02, 0.0, abs(along.sub(0.955)).sub(0.012)).mul(0.5);
+        col.assign(mix(col, unpackColor(fLook.second), max(mix(cloth.w.mul(0.3).add(0.46), mark.mul(0.82), seen).add(large), border)));
+      });
+      If(yes(is.head(HEADWEAR.HUNG).mul(float(1.0).sub(end))), () => {
+        // Hanging it shows its pattern: white, checked in lines two or three centimetres apart that hold together over a few metres; each is
+        // drawn as wide as a pixel at least and as much paler, so that nothing flickers. Along the hem two stripes and a pale fringe
+        const s = vRound.mul(Math.PI * 2), about = s.sub(sin(s.sub(FRONT)).mul(HUNG_WARP)).div(Math.PI * 2), down = q.y.sub(length(q.xz)).mul(37.0);
+        const line = (x, wide) => { const w = max(fwidth(x), 0.02), half = max(w, wide); return smoothstep(half.add(w), half.sub(w).max(0.0), abs(fract(x).sub(0.5))).mul(float(wide).div(half)); };
+        const x = about.mul(30.0).toVar(), across = line(x, 0.13), along2 = line(down, 0.15), dot2 = line(x.add(0.5), 0.12).mul(line(down.add(0.5), 0.12));
+        const check = max(across, along2).mul(0.74).add(across.mul(along2).mul(0.2)).add(dot2.mul(0.85)).mul(flag('chequered'));
+        const hem = line(along.mul(15.0).add(0.78), 0.09).mul(step(0.92, along)).add(line(along.mul(15.0).add(0.98), 0.05).mul(step(0.92, along))).mul(0.75);
+        const threads = smoothstep(0.984, 0.99, along).mul(smoothstep(0.35, 0.65, wave(about.mul(150.0)))).mul(0.4);
+        col.assign(mix(unpackColor(fLook.scarf), unpackColor(fLook.second), max(check, hem)).mul(float(1.0).sub(threads)));
       });
       const bands = wave(q.y.mul(31.0).add(vRound.mul(4.0)).add(cloth.w.mul(0.8))).toVar();
       col.mulAssign(float(1.0).sub(smoothstep(0.3, 0.0, bands).mul(0.42).mul(fPart(PART.TURBAN))));
@@ -1357,7 +1435,7 @@ function createPersonMaterial(pose, detail = 1) {
       // Sleeves, their end hemmed or rolled up in a thick band
       const ofCloak = flag('cloaked').toVar(), col = unpackColor(select(yes(ofCloak), fLook.cloak, fLook.top)).toVar();
       If(yes(is.top(TOP.COAT).mul(float(1.0).sub(ofCloak))), () => { patterned(col, vRound, hang, float(9.0)); });
-      const short = step(fLook.sleeve, 0.45).mul(float(1.0).sub(ofCloak));
+      const short = step(fLook.sleeve, 0.415).mul(float(1.0).sub(ofCloak));
       const roll = smoothstep(0.045, 0.04, hang.sub(fLook.sleeve).negate()).mul(short);
       const rolls = wave(fLook.sleeve.sub(hang).mul(46.0)).mul(0.3).add(0.8);
       const edge = smoothstep(0.018, 0.014, float(1.0).sub(along)).mul(0.22);
@@ -1393,12 +1471,12 @@ function createPersonMaterial(pose, detail = 1) {
 
     // Folds and creases darken the cloth, stains and the dust of the street settle on it towards the hem
     const wear = fLook.wear;
-    const tone = mix(float(1.0), cloth.z.mul(0.66).add(0.5), min(vCloth.z, 1.0))
-      .mul(mix(float(1.0), cloth.w.mul(0.9).add(0.55), wear.mul(0.6))).toVar();
+    const tone = mix(float(1.0), cloth.z.mul(0.92).add(0.31), min(vCloth.z, 1.0))
+      .mul(mix(float(1.0), cloth.w.mul(0.9).add(0.55), wear.mul(0.6))).mul(clamp(foldAt.mul(0.24).add(0.96), 0.62, 1.1)).toVar();
     // (it is gathered where a belt or the wizar ties it)
     const tied = max(flag('belt'), flag('wizar')).mul(max(fPart(PART.BODY), fPart(PART.ROBE))).mul(smoothstep(0.2, 0.02, abs(hang.sub(1.045))));
-    tone.mulAssign(float(1.0).sub(tied.mul(smoothstep(0.45, 0.0, wave(vRound.mul(27.0).add(cloth.w.mul(3.0))))).mul(0.24)));
-    const soiled = smoothstep(0.42, 0.75, cloth.w).mul(wear).mul(0.4)
+    tone.mulAssign(float(1.0).sub(tied.mul(smoothstep(0.45, 0.0, wave(vRound.mul(31.0).add(sin(vRound.mul(13.0).add(fLook.fold.mul(9.0))).mul(0.9)).add(cloth.w.mul(1.2))))).mul(0.24)));
+    const soiled = smoothstep(0.42, 0.75, cloth.w).mul(wear).mul(mix(0.4, 0.12, fPart(PART.SCARF)))
       .add(smoothstep(0.75, 0.12, hang).mul(step(PART.SLEEVE + 0.5, part)).mul(wear).mul(0.4));
     out.assign(mix(out, mix(out, out.mul(color(0xb08a5c)).mul(1.5), soiled).mul(tone), woven));
     // Cloth catches light at grazing angles (fibres standing off the surface)
@@ -1419,7 +1497,7 @@ function createPersonMaterial(pose, detail = 1) {
     If(q.z.greaterThan(0.03), () => {
       const front = smoothstep(0.045, 0.07, q.z);
       const ex = u.sub(0.0315), ey = q.y.sub(1.6265);
-      const lid = float(0.0046).sub(ex.mul(ex).mul(26.0)); // half open, against the light
+      const lid = float(0.0037).sub(ex.mul(ex).mul(22.0)); // half shut against the light
       const open = smoothstep(0.0, 0.0012, lid.sub(abs(ey.add(0.0004)))).mul(smoothstep(0.0135, 0.0115, abs(ex))).mul(front);
       const iris = smoothstep(0.0056, 0.0046, length(vec2(ex.add(0.0008), ey.sub(0.0004))));
       const crease = smoothstep(0.0016, 0.0004, abs(ey.sub(0.0072).add(ex.mul(ex).mul(20.0)))).mul(smoothstep(0.016, 0.012, abs(ex))).mul(front);
@@ -1434,7 +1512,7 @@ function createPersonMaterial(pose, detail = 1) {
       const mouth = smoothstep(0.0014, 0.0003, abs(dy.add(mx.mul(mx).mul(0.0012)))).mul(smoothstep(1.05, 0.9, mx)).mul(front);
       const fold = smoothstep(0.004, 0.0, abs(u.sub(0.02).sub(float(1.59).sub(q.y).mul(0.42)))).mul(smoothstep(1.553, 1.565, q.y))
         .mul(smoothstep(1.592, 1.584, q.y)).mul(front);
-      col.assign(mix(col, col.mul(vec3(0.9, 0.66, 0.62)), lips.mul(0.6)));
+      col.assign(mix(col, col.mul(vec3(0.66, 0.45, 0.42)), lips.mul(0.8)));
       col.mulAssign(float(1.0).sub(nostril.mul(0.6)).sub(mouth.mul(0.5)).sub(fold.mul(0.12)).sub(crease.mul(0.2)));
       // Stubble, a full beard over the jaw, the chin and the upper lip, or a moustache
       const jawLine = mix(1.563, 1.597, smoothstep(0.03, 0.068, u)).add(cloth.w.sub(0.5).mul(0.012));
@@ -1446,8 +1524,8 @@ function createPersonMaterial(pose, detail = 1) {
       const amount = max(jaw, moustache).mul(mix(strands.mul(0.14).add(0.76), float(0.3), is.beard(BEARD.STUBBLE)))
         .mul(float(1.0).sub(is.beard(BEARD.NONE)));
       col.assign(mix(col, hair.mul(strands.mul(0.4).add(0.8)), amount));
-      col.assign(mix(col, mix(color(0x9c8f82), color(0x1c120d), iris), open));
-      col.assign(mix(col, color(0x17100c), max(lash.mul(0.75), brow.mul(0.72).mul(strands.mul(0.4).add(0.75)))));
+      col.assign(mix(col, mix(color(0x7a6b5e), color(0x150d09), iris), open));
+      col.assign(mix(col, color(0x17100c), max(lash.mul(0.75), brow.mul(0.62).mul(strands.mul(0.4).add(0.75)))));
     }).Else(() => {
       // The beard up the jaw to the sideburns; ears a little redder
       const ear = smoothstep(0.078, 0.086, u).mul(smoothstep(0.04, 0.02, abs(q.y.sub(1.612))));
@@ -1459,10 +1537,19 @@ function createPersonMaterial(pose, detail = 1) {
     return mix(col, hair, hairy);
   }
 
-  mat.colorNode = albedo;
+  mat.colorNode = Fn(() => {
+    // Through one thickness of cotton (a hem, a sleeve, the headcloth) comes most, through wool next to nothing; skin glows red
+    const thin = fPart(PART.ROBE).mul(smoothstep(0.15, 0.75, along)).mul(0.36).add(fPart(PART.SLEEVE).mul(0.26)).add(fPart(PART.SCARF).mul(smoothstep(1.6, 1.4, q.y)).mul(0.34))
+      .add(fPart(PART.TAIL).mul(0.4)).add(fPart(PART.CLOAK).mul(0.12)).add(0.05);
+    flesh.assign(fSkin);
+    comesThrough.assign(albedo.mul(mix(vec3(0.95, 0.82, 0.62).mul(thin).mul(cloth.z.mul(cloth.z).mul(1.5).add(0.1)), vec3(0.17, 0.06, 0.03), fSkin)));
+    return albedo;
+  })();
+  lightThrough(mat);
   mat.emissiveNode = glow(albedo);
   mat.aoNode = occlusion;
-  mat.roughnessNode = mix(float(0.92), 0.58, fSkin);
+  // (feet and shins are dry and dusty, a face and hands shine a little)
+  mat.roughnessNode = mix(float(0.94), mix(float(0.54), 0.82, fPart(PART.FOOT).add(fPart(PART.LEG))), fSkin);
   // The slopes of the folds turned into a normal: Mikkelsen's surface gradient from the screen's derivatives, as in shading.js,
   // but with the slope known, not differenced
   mat.normalNode = Fn(() => {
@@ -1486,7 +1573,7 @@ class PersonCrowd {
     // The third draws only the shadows of all of them, with the simple figure: layer 1 is seen by the sun's cameras alone (sky.js)
     this.lods = (shadows ? [1, 0, 0] : [1, 0]).map((detail, i) => {
       const pose = attributeArray(maxCount * STRIDE, 'vec4').toReadOnly();
-      const mesh = new THREE.Mesh(buildPersonGeometry(detail), createPersonMaterial(pose, detail));
+      const mesh = new THREE.Mesh(buildPersonGeometry(detail), createPersonMaterial(pose, detail, i === 2));
       mesh.name = ['PeopleNear', 'PeopleFar', 'PeopleShadows'][i];
       mesh.count = 1; // one (folded away) person in the first pictures, so that the pipelines are built up front
       mesh.frustumCulled = false;

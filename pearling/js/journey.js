@@ -58,7 +58,7 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 350], draw: 4500, load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 1500], draw: 4500, load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal and the fleet is home.',
       'In the souq your captain is about to sell what the boat has found.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'

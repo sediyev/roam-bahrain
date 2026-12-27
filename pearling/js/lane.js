@@ -1,19 +1,19 @@
 import * as THREE from 'three/webgpu';
-import { KIND, Masonry, look, meshOf, pt, boxRing, outlineCollider } from './engine/shapes.js';
+import { KIND, Masonry, look, meshOf, pt, boxRing, edgesOf, outlineCollider, ringOf } from './engine/shapes.js';
 import { periodMaterial } from './engine/surfaces.js';
 import { mulberry32 } from './engine/random.js';
 import { house, plainHouse, windTower, LIME } from './houses.js';
 import { heightAt, inland } from './land.js';
 import { PLACES } from './shore-1902.js';
 import { plots } from './plots.js';
+import { createDrifts } from './ground.js';
+import { LANE } from './way.js';
 
 // The lane from the souq by the Siyadi shops down to the boats, and the town around it.
 //
 // Documented: the shops of the Siyadi family stood here in 1912 (built about 1860, in the 1880s and about 1905); the Fakhro
 // storehouses stood on the shore beside them; the shore is that of 1902. Inferred: the course of the lane, from today's.
 // Imagined: every single house front.
-
-const LANE = [[-16, 3], [4, -1.5], [22, -6], [44, -11], [64, -15.5], [76, -20], [84, -30], [88, -44], [95, -58]];
 const WIDTH = 4.1;
 
 /** The lane as a line one can walk along: at(s, side) is the point s metres from its start, `side` metres to the south of it */
@@ -90,7 +90,7 @@ function closing(m, side, s0, s1, depth, front) {
 }
 
 function createLane() {
-  const material = periodMaterial(), centre = { x: 45, z: -15 }, body = new Masonry(centre), detail = new Masonry(centre), colliders = [], shops = [], outlines = [];
+  const material = periodMaterial(), centre = { x: 45, z: -15 }, body = new Masonry(centre), detail = new Masonry(centre), colliders = [], shops = [], outlines = [], feet = [];
   const group = new THREE.Group();
   group.name = 'Lane';
   for (const { side, from, to, depth, front = WIDTH / 2, plan } of HOUSES) {
@@ -109,11 +109,19 @@ function createLane() {
       plan.tower = [c.x, c.z, Math.atan2(dz, dx)];
     }
     const built = house(body, detail, ring, plan, { ground: heightAt, fronts });
+    // Where sand lies against the walls: before the fronts, and a little way into the alleys
+    for (const e of edgesOf(ringOf(ring))) {
+      const line = (from, to) => feet.push([[from.x, from.z], [to.x, to.z]]), into = (p, q) => pt(p.x + (q.x - p.x) * Math.min(1, 5 / e.length), p.z + (q.z - p.z) * Math.min(1, 5 / e.length));
+      const inFront = (p) => lane.nearest(p.x, p.z).off < front + 0.5;
+      if (fronts(e) !== 'side') line(e.a, e.b); else if (inFront(e.a)) line(e.a, into(e.a, e.b)); else if (inFront(e.b)) line(into(e.b, e.a), e.b);
+    }
     colliders.push(...built.colliders);
     for (const q of built.shops) {
       shops.push(q);
       const c = boxRing(q.opening.ledge.x, q.opening.ledge.z, q.w.turn, q.opening.w / 2 + 0.35, 0.36);
       colliders.push(outlineCollider(c, q.y - 0.5, q.y + 0.48));
+      const half = q.opening.w / 2 + 0.34;
+      feet.push([[-half, 0], [-half, 0.6], [-half + 0.12, 0.71], [half - 0.12, 0.71], [half, 0.6], [half, 0]].map(([along, out]) => { const p = q.w.at(q.u + along, out); return [p.x, p.z]; }));
     }
   }
   for (const [side, s0, s1, depth, front] of [[-1, 37, 39.2, 9, 2.05], [-1, 71, 73.2, 13, 2.05], [1, 30.5, 32.6, 8, 2.05], [1, 62.5, 64.8, 9, 2.05], [1, 97, 99, 12, 2.05]]) {
@@ -127,6 +135,7 @@ function createLane() {
   colliders.push(outlineCollider(gate, gy - 1, gy + 4.2));
 
   for (const [name, m] of [['LaneWalls', body], ['LaneDetail', detail]]) group.add(meshOf(m, material, name));
+  group.add(createDrifts(feet, heightAt));
   return { group, colliders, shops, outlines };
 }
 

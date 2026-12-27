@@ -25,6 +25,7 @@ import { SunLight } from 'three/addons/lights/SunLight.js';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { HouseShade } from './shade.js';
 import { skyUniforms } from './shading.js';
+import { sunColor, throughCovers } from '../covers.js';
 import { throughWater } from './underwater.js';
 
 // Atmospheric sky, environment lighting, sunlight and times of day. Taken over from Roam Bahrain (js/lighting.js); the suns
@@ -198,7 +199,7 @@ class Sky {
     this.sunLight.position.copy(TIME_PRESETS.dawn.sunDir);
     this.sunLight.castShadow = shadows;
     this.houseShade = shadows ? null : new HouseShade(); // (phones)
-    if (!shadows) this.sunLight.colorNode = this.houseShade.colorNode;
+    this.sunLight.colorNode = throughCovers(shadows ? sunColor : this.houseShade.colorNode); // (the mats over the souq)
     // Two cascades share a 4096x2048 atlas (2048px tiles), cutting shadow-map texel fill by 56% vs 3072px tiles.
     this.setShadows(2048, SHADOW_REACH);
     this.sunLight.shadow.camera.near = 0.5;
@@ -316,7 +317,7 @@ class Sky {
     // The directional light is the sun by day and the moon once the sun has set
     this.sunLight.color.copy(s.lightColor);
     this.sunLight.intensity = s.lightIntensity;
-    this.houseShade?.color.value.copy(s.lightColor).multiplyScalar(s.lightIntensity);
+    (this.houseShade?.color ?? sunColor).value.copy(s.lightColor).multiplyScalar(s.lightIntensity);
     this.sunLight.position.copy(s.lightDir);
     this.sunLight.updateMatrixWorld();
     this.uHazeSunDir.value.copy(s.lightDir);

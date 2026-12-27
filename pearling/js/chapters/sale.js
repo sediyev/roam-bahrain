@@ -2,8 +2,8 @@ import * as THREE from 'three/webgpu';
 import { heightAt, inland } from '../land.js';
 import { lane } from '../lane.js';
 import { createPeople } from '../people.js';
+import { clearOut, createRoom, lightPeople } from '../room.js';
 import { periodMaterial } from '../engine/surfaces.js';
-import { KIND, Masonry, look, meshOf } from '../engine/shapes.js';
 import { SHARES, reckon, rupees } from '../reckoning.js';
 
 // The last chapter: the captain sells the season's pearls in a merchant's shop while the diver waits in the lane, then the book is
@@ -16,6 +16,7 @@ const LINES = [
   [24.5, 'The hands stop moving. It is done.', 3.5]
 ];
 const DONE = 28;
+const ARM = 0.14; // how far the arms are spread in the posture the bones start from (engine/pedestrians.js)
 const ease = (t) => t * t * (3 - 2 * t);
 
 export async function create(tale) {
@@ -23,7 +24,7 @@ export async function create(tale) {
   const { w, u, y, floor } = souq.sale, h = y + floor, at = (across, out, up = 0) => { const p = w.at(u + across, out); return new THREE.Vector3(p.x, h + up, p.z); };
   // The two who sat here in the morning make room for the sale
   const hidden = souq.crowd.people.filter((p) => Math.hypot(p.x - at(0, 0).x, p.z - at(0, 0).z) < 1.9 && !p.route);
-  const seller = at(0.56, -0.4), buyer = at(-0.42, -1.02), hands = at(0.06, -0.68, 0.36), facing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
+  const seller = at(0.56, -0.4), buyer = at(-0.34, -1.0), hands = at(0.15, -0.66, 0.37), facing = (a, b) => Math.atan2(b.x - a.x, b.z - a.z);
   // Cross-legged, the right hand stretched out to where the other's is
   const reach = (from, turn) => {
     const dx = hands.x - from.x, dz = hands.z - from.z, ahead = dx * Math.sin(turn) + dz * Math.cos(turn), left = dx * Math.cos(turn) - dz * Math.sin(turn);
@@ -44,28 +45,52 @@ export async function create(tale) {
   group.add(crowd.group);
 
   await tale.step('Spreading the cloth');
-  // The cloth over their hands
-  const m = new Masonry({ x: hands.x, z: hands.z }), wide = 0.23, long = 0.19;
-  m.skin(Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (_, j) => [hands.x + (i / 6 - 1) * wide, hands.y, hands.z + (j / 6 - 1) * long])), look(0xe0d3b8, KIND.cloth, { extra: 0.35, glow: 0.5 }), { both: true });
-  const cloth = meshOf(m, material, 'Cloth'), rest = cloth.geometry.attributes.position.array.slice(), shape = cloth.geometry.attributes.position;
-  cloth.geometry.deleteAttribute('normal'); // (the packed one is too coarse to be worked out anew)
-  cloth.frustumCulled = false; // (drawn once with the first pictures, so that its pipeline is ready)
-  group.add(cloth);
-  const drape = (time) => {
-    for (let k = 0; k < shape.count; k++) {
-      const x = rest[k * 3] / wide, z = rest[k * 3 + 2] / long, r = Math.min(1.5, Math.hypot(x, z)), finger = 0.012 * Math.sin(time * 5.1 + x * 4) * Math.max(0, Math.sin(time * 1.3)) + 0.008 * Math.sin(time * 7.7 + z * 5) * Math.max(0, Math.sin(time * 0.9 + 1));
-      shape.setY(k, hands.y + 0.05 - 0.15 * Math.pow(r, 2.2) / (0.75 + 0.35 * r) + 0.012 * Math.sin(Math.atan2(z, x) * 6 + r * 2) * r + finger * Math.max(0, 1 - r));
-    }
-    shape.needsUpdate = true;
-    cloth.geometry.computeVertexNormals();
+  const room = createRoom(souq.sale, tale.sky), { cover } = room;
+  lightPeople(crowd, { sun: tale.sky.sunLight, hemi: tale.sky.hemiLight, lamp: room.lamp });
+  group.add(room.group);
+  const inside = room.group.getObjectByName('Room');
+  let looks = 0;
+  // What stands in this shop on other days, and its bare shelves
+  const wide = souq.sale.opening.w / 2 - 0.02, inShop = (x, y0, z, low, high, back) => { const [a, o] = room.local(x, z); return Math.abs(a) < wide && o < 0.12 && o > back && y0 > h + low && y0 < h + high; };
+  const cleared = [];
+  souq.group.traverse((o) => { if (o.name === 'Goods') cleared.push(clearOut(o, (x, y0, z) => inShop(x, y0, z, -0.05, 2.0, -2.4))); });
+  town.group.traverse((o) => { if (o.name === 'LaneDetail') cleared.push(clearOut(o, (x, y0, z) => { const [a, out] = room.local(x, z); return Math.abs(a) < wide + 0.05 && out < -1.9 && out > -2.45 && y0 > h + 0.6 && y0 < h + 1.45; })); });
+
+  // The two right hands under the cloth: a forearm each, a palm, and fingers that ask and answer
+  const [captain, merchant] = crowd.people, palms = [new THREE.Vector3(), new THREE.Vector3()], bone = new THREE.Quaternion(), along = new THREE.Vector3(), rods = [], under = new THREE.Vector3();
+  for (let i = 0; i < 11; i++) rods.push([0, 0, 0, 0.012, 0, 0, 0]);
+  const feel = (time, still) => {
+    [captain, merchant].forEach(({ rig }, i) => {
+      const palm = rig.handAt(1, palms[i]);
+      bone.fromArray(rig.pose, 48); // (the right forearm)
+      along.set(-Math.sin(ARM), -Math.cos(ARM), 0).applyQuaternion(bone);
+      const arm = rods[i], far = rods[2 + i];
+      arm.splice(0, 7, palm.x - along.x * 0.04, palm.y - along.y * 0.04, palm.z - along.z * 0.04, 0.062, palm.x - along.x * 0.17, palm.y - along.y * 0.17, palm.z - along.z * 0.17);
+      far.splice(0, 7, palm.x - along.x * 0.05, palm.y + 0.02, palm.z - along.z * 0.05, 0.07, palm.x + along.x * 0.06, palm.y + along.y * 0.06 + 0.012, palm.z + along.z * 0.05);
+      // Three fingers in turn: they stretch, press and are drawn back
+      for (let k = 0; k < 3; k++) {
+        const own = still ? 0 : 1, beat = Math.max(0, Math.sin(time * (1.7 + 0.35 * k) + k * 2.1 + i * 2.6)) * Math.max(0, Math.sin(time * 0.55 + i * 3.1)) * own, side = (k - 1) * 0.024, long = 0.09 + 0.03 * beat, lift = 0.02 + 0.05 * beat;
+        rods[4 + i * 3 + k].splice(0, 7, palm.x + along.z * side, palm.y + 0.01, palm.z - along.x * side, 0.031, palm.x + along.z * side * 1.5 + along.x * long, palm.y + along.y * long * 0.4 + lift, palm.z - along.x * side * 1.5 + along.z * long);
+      }
+    });
+    const [p, q] = palms;
+    rods[10].splice(0, 7, p.x, p.y + 0.008, p.z, 0.07, q.x, q.y, q.z);
+    under.copy(palms[0]).add(palms[1]).multiplyScalar(0.5);
   };
-  drape(0);
+  /** The cloth is thrown over their hands */
+  const spread = (time) => {
+    feel(time, false);
+    cover.spread(under.clone().setY(under.y + 0.13), Math.atan2(palms[1].z - palms[0].z, palms[1].x - palms[0].x) + 0.35);
+  };
+  const { mesh: cloth } = cover;
+  cover.spread(hands, 0);
+  cover.show();
 
   const colliders = [...town.colliders, ...souq.colliders], from = lane.at(50, 0.2), door = at(0.12, 1.3), sea = { x: -11, z: 3 };
   const eye0 = new THREE.Vector3(), look0 = new THREE.Vector3(), eye1 = at(0.2, 1.75, 1.02), look1 = at(0.02, -0.75, 0.42), aim = new THREE.Vector3(), eye = new THREE.Vector3();
-  let warm = 4, step = 'come', t = 0, line = 0, back = 0;
+  let warm = 4, step = 'come', t = 0, line = 0, back = 0, still = 0, nearer = 0;
 
-  const shop = at(0.1, -0.6, 1), under = at(0.02, -0.75, 0.42);
+  const shop = at(0.1, -0.6, 1);
   let rubs = 0;
   /** The evening: few voices in the souq, the sea at the end of the lane, and cloth where fingers bargain below it */
   const listen = (dt) => {
@@ -100,6 +125,7 @@ export async function create(tale) {
     if (winter || a.free) tale.sound?.cue('coin', { at: shop });
     record.free = a.free;
     step = 'returns';
+    walker.first = false;
     back = 1;
     t = 0;
     hud.goal('Walk down to the sea');
@@ -124,6 +150,7 @@ export async function create(tale) {
     group, pad: 'walk', route: lane.route,
     enter() {
       for (const p of hidden) p.hidden = true;
+      for (const set of cleared) set(true);
       tale.shade(colliders);
       walker.enter({ colliders, heightAt, may: (x, z) => heightAt(x, z) > -0.65 && Math.abs(z) < 110, start: { x: from.x, z: from.z, facing: Math.atan2(-lane.direction(48)[0], -lane.direction(48)[1]) } });
     },
@@ -149,28 +176,44 @@ export async function create(tale) {
         }
       } else if (step === 'watch') {
         if (line < LINES.length && t > LINES[line][0]) { hud.say(LINES[line][1], LINES[line][2]); line++; }
-        cloth.visible = t > 14.6;
+        if (t > 14.6 && !cloth.visible) { cloth.visible = true; spread(elapsed); }
+        walker.first = t > 1.6; // (his own back is not in the way)
         if (t > 3) hud.offer(t < 14.6 ? 'Go on' : '');
         if (input.acted() && t < 14.6) { t = 14.6; line = 2; }
         if (t > DONE) account();
       } else if (step === 'returns' && t > 1) {
         if (Math.hypot(walker.x - sea.x, walker.z - sea.z) < 4 || inland(walker.x, walker.z) < 4) finish();
       }
-      if (cloth.visible && t < 24.5 && step === 'watch') drape(elapsed);
       souq.update(dt, elapsed, camera, walker);
       crowd.update(dt, elapsed, camera, null);
+      room.update(elapsed);
+      // From further up the lane nobody can see into it (it is drawn with the first pictures all the same, so that nothing needs building later)
+      inside.visible = looks++ < 12 || Math.hypot(camera.position.x - door.x, camera.position.z - door.z) < 14;
+      if (cloth.visible && step !== 'come' && still < 3) {
+        const done = step !== 'watch' || t > 24.5;
+        if (done) still += dt; // (it comes to rest, and then there is nothing more to work out)
+        feel(elapsed, done);
+        cover.step(dt, rods);
+        cover.show();
+      }
       // From the lane into the shop's light, and back
       const k = step === 'watch' ? ease(Math.min(1, t / 1.6)) : step === 'account' ? 1 : back ? 1 - ease(Math.min(1, t / 1.4)) : 0;
+      souq.crowd.sight = k > 0.98 && camera.aspect < 1.2 ? 6 : 1e9; // (nothing of the beach is seen from in the room)
       if (k > 0) {
         eye0.copy(camera.position);
         camera.getWorldDirection(look0).multiplyScalar(2).add(eye0);
         const drift = 0.05 * Math.sin(elapsed * 0.21);
-        camera.position.copy(eye.copy(eye1).lerp(eye0, 1 - k));
+        if (step === 'watch') nearer = 0.12 * ease(Math.min(1, Math.max(0, (t - 13.6) / 11))); // (slowly closer to the cloth)
+        camera.position.copy(eye.copy(eye1).lerp(look1, nearer).lerp(eye0, 1 - k));
         camera.lookAt(aim.copy(look1).lerp(look0, 1 - k).add(eye.set(drift, drift * 0.4, 0)));
       }
     },
     leave() {
       for (const p of hidden) p.hidden = false;
+      for (const set of cleared) set(false);
+      souq.crowd.sight = 1e9;
+      room.material.dispose();
+      walker.first = false;
     }
   };
 }

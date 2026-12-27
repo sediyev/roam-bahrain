@@ -81,8 +81,10 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/loading.js`: the bar one sees while files are fetched and chapters are built, and what is said when that fails
 - `js/input.js` (keys, mouse, thumbs), `js/pad.js` (stick, arrows, pictures on the buttons), `js/walk.js` (walking and riding), `js/hud.js` (text and buttons over the picture)
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
-- `js/lane.js`, `js/houses.js`: the lane and the town; `js/souq.js`: where goods, people and boats are
+- `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
+- `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
+- `js/opening.js`: the two hands and the knife that open a shell, one movement after the other
 - `js/vessel.js` is the boat one sails and dives from, `js/flats.js` the sand at low water, `js/bank.js` the pearl bank
 - `js/sound.js`, `js/engine/synth*.js`: everything one hears; `js/notes.js`: the history cards
 - `js/reckoning.js`: the money. `node tests/reckoning.mjs` checks it over many seasons

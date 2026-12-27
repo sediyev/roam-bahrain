@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  If, cameraPosition, clamp, diffuseColor, dot, exp, float, length, max, min, mix, normalWorld, output, positionView, positionWorld, pow, renderGroup,
+  If, abs, cameraPosition, clamp, diffuseColor, dot, exp, float, length, max, min, mix, normalWorld, normalWorldGeometry, output, positionView, positionWorld, pow, renderGroup,
   screenUV, sin, smoothstep, texture, uniform, vec2, vec3
 } from 'three/tsl';
 import { PHONE } from '../stage.js';
@@ -26,9 +26,9 @@ const water = {
 
 // By channel, per metre: what a ray of sight loses, and what the daylight loses on its way down. Clear water of the open Gulf, a
 // little greener than an ocean's. The eye makes up for part of the red, as a photographer would: the bottom is not all blue
-const loss = shared(new THREE.Vector3(0.24, 0.108, 0.092)), sink = shared(new THREE.Vector3(0.074, 0.037, 0.022));
+const loss = shared(new THREE.Vector3(0.24, 0.108, 0.092)), sink = shared(new THREE.Vector3(0.084, 0.036, 0.024));
 // The water's own light: looking down, straight ahead, up, and towards the sun
-const abyss = shared(new THREE.Color(0.008, 0.11, 0.17)), side = shared(new THREE.Color(0.038, 0.45, 0.62)), above = shared(new THREE.Color(0.1, 0.6, 0.8)), beam = shared(new THREE.Color(0.85, 1.5, 1.45));
+const abyss = shared(new THREE.Color(0.008, 0.11, 0.17)), side = shared(new THREE.Color(0.045, 0.44, 0.56)), above = shared(new THREE.Color(0.11, 0.6, 0.74)), beam = shared(new THREE.Color(0.85, 1.5, 1.45));
 
 let _net = null;
 /**
@@ -132,11 +132,16 @@ function throughWater(air, dist, dir) {
   If(under.greaterThan(0.5), () => {
     const deep = max(water.level.sub(positionWorld.y), 0).toVar(), up = normalWorld.y.toVar(), day = exp(sink.mul(deep).negate()).toVar();
     // The sun's part flickers under the net of light, more on what looks up; the deeper, the softer the net
-    const sharp = clamp(deep.mul(0.11).add(dist.mul(0.045)), 0.0, 3.0);
-    const flicker = mix(float(1), net(entry(positionWorld), sharp), smoothstep(0.05, 1.2, deep).mul(up.mul(0.42).add(0.5)).mul(exp(deep.mul(-0.045))));
-    const lit = output.rgb.mul(day).mul(flicker).mul(smoothstep(-0.9, 0.2, up).mul(0.62).add(0.3)).toVar();
+    const sharp = clamp(deep.mul(0.085).add(dist.mul(0.045)), 0.0, 3.0), sky = smoothstep(-0.55, 0.85, up).toVar();
+    // (close under the surface it also runs over what stands upright: a boat's side, a man at his rope)
+    const shallow = exp(deep.mul(-0.5)).mul(float(1).sub(abs(normalWorldGeometry.y))).toVar(); // (the plain normal: a rough one would tear the net)
+    const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1)).toVar();
+    const lit = output.rgb.mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
     // Light comes from all sides down here, most of it from above, and a little is thrown back by the sand
-    lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(0.8));
+    lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(0.8));
+    // What is near and turns away from the eye takes on the water's own light: the soft rim on an arm, a rope, a shell
+    const rim = pow(float(1).sub(abs(dot(normalWorld, dir))), 2.5).mul(exp(dist.mul(-0.55))).mul(sky);
+    lit.addAssign(mix(side, above, sky).mul(day).mul(flicker.mul(0.5).add(0.5)).mul(rim).mul(0.3));
     out.assign(mix(out, veil(haze(lit, dist, dir)), wet(dir, dist)));
   });
   return out;

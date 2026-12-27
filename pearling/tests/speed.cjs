@@ -13,6 +13,7 @@ async function main() {
   const found = await page.evaluate(async ([play, last, every]) => {
     const { journey, renderer, path, sky } = window.stage, out = [], device = renderer.backend.device;
     renderer.setAnimationLoop(null);
+    renderer.info.autoReset = false;
     let made = [], drawn = null;
     const show = renderer.renderObject;
     renderer.renderObject = function (object, ...rest) { drawn = object; return show.call(this, object, ...rest); };
@@ -22,6 +23,9 @@ async function main() {
     }
     let now = null, since = 0;
     const draw = async () => {
+      // (without the animation loop nobody else begins a new frame: the scene would not be drawn again, and the counts would only grow)
+      renderer.info.reset();
+      renderer._nodes.nodeFrame.update();
       sky.update();
       path.render(1 / 60);
       await new Promise((r) => setTimeout(r));
@@ -39,7 +43,7 @@ async function main() {
       go(dt, time);
       if (!journey.going || !journey.at) return;
       if (begun !== journey.at) { begun = journey.at; first = 0; }
-      if (first++ < 5) { sky.update(); path.render(1 / 60); }
+      if (first++ < 5) { renderer._nodes.nodeFrame.update(); sky.update(); path.render(1 / 60); }
     };
     await new Function(`return ${play}`)()(window.stage, {
       last,

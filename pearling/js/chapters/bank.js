@@ -32,6 +32,8 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t, ease = (t) => { t = clamp(t); return t * t * (3 - 2 * t); };
 const toward = (dt, s) => 1 - Math.exp(-dt / s), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const UP = V(0, 1, 0), HALF = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
+// How an oyster lies in the hand that has picked it up, by the hand's own axes: the way to the fingertips, and its turn
+const TIPS = V(0, -0.34, 0.94).normalize(), FLAT = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(V(-1, 0, 0), TIPS.clone().negate(), V(0, 0.94, 0.34).normalize()));
 
 // Postures of the others (see PersonRig.rest): at a rope in the water, bent over the bottom, and at the rail
 const HANGING = { pelvis: [0.9, 0], tilt: 0.02, chest: 0.05, feet: [[0.07, -0.04, 0.04], [0.09, -0.02, -0.12]], knee: [0.15, 0.2, 1], hands: [[0.03, 1.66, 0.27], [0.02, 1.47, 0.27]], elbow: [0.7, -1, 0.1], head: -0.25 };
@@ -388,7 +390,12 @@ export async function create(tale) {
         if (T < 0.56) { put(right, a, q, toward(dt, 0.075 - 0.05 * reach)); taking.from.copy(right.group.position); right.pose(T < 0.3 ? 'reach' : 'grip', toward(dt, 0.05)); }
         else {
           bag.localToWorld(c.set(0.03, 0.12, 0.0));
-          q2.copy(camera.quaternion).multiply(HALF).multiply(q.setFromEuler(turned(0.8, 1.05, 0, 'YXZ')));
+          // (it goes on in the line of the arm and dips from there, else the wrist would have to break)
+          f.copy(c).sub(inView(0.36, -0.3, 0.02, b)).normalize().addScaledVector(UP, -0.42).normalize();
+          u.copy(UP).addScaledVector(side, 0.25 - 0.5 * twist);
+          u.addScaledVector(f, -u.dot(f)).normalize();
+          r.crossVectors(u, f);
+          q2.setFromRotationMatrix(m4.makeBasis(r, u, f));
           a.set(0.004, -0.05, 0.09).applyQuaternion(q2);
           put(right, c.sub(a), q2, toward(dt, 0.085));
           right.pose(T > 0.93 ? 'open' : 'grip', toward(dt, 0.05));
@@ -422,9 +429,9 @@ export async function create(tale) {
     }
     bag.updateMatrixWorld(true);
     bagged.forEach((o, k) => {
-      if (o.drop < 1) o.drop = Math.min(1, o.drop + dt / 0.35);
+      if (o.drop < 1) o.drop = Math.min(1, o.drop + dt / 0.55);
       inBag(k, a, q);
-      a.y = lerp(0.08, a.y, ease(o.drop));
+      if (o.drop < 1 && o.left) { const { drop } = o, w = ease(drop); a.set(lerp(o.left.p.x, a.x, w), lerp(o.left.p.y, a.y, drop * drop), lerp(o.left.p.z, a.z, w)); q.copy(q2.copy(o.left.q).slerp(q, w)); }
       bag.localToWorld(a);
       oysters.place(o.index, a, q2.copy(bag.quaternion).multiply(q), bag.visible ? o.size : 0);
     });
@@ -696,12 +703,16 @@ export async function create(tale) {
       useHands(dt, elapsed);
       if (taking && taking.t > 0.34 && !taking.done) {
         // The shell goes with the hand
-        const { o } = taking;
-        right.at('palm', a);
-        if (!taking.hold) { taking.hold = right.group.quaternion.clone().invert().multiply(o.q); }
-        q.copy(right.group.quaternion).multiply(taking.hold);
+        const { o } = taking, k = ease((taking.t - 0.34) / 0.14);
+        taking.hold ||= right.group.quaternion.clone().invert().multiply(o.q);
+        // It turns until it lies flat under the palm, its hinge at the fingertips
+        q.copy(right.group.quaternion).multiply(q2.copy(taking.hold).slerp(FLAT, k));
+        right.group.localToWorld(a.set(0.04, -0.05, 0.1).addScaledVector(TIPS, o.size * 0.5));
         b.set(o.x, o.y, o.z).lerp(a, ease((taking.t - 0.34) / 0.12));
-        oysters.place(o.index, taking.t < 0.44 ? b.lerp(c.set(o.x, o.y, o.z), 1 - ease((taking.t - 0.34) / 0.1)) : a, q, o.size);
+        if (taking.t < 0.44) a.copy(b.lerp(c.set(o.x, o.y, o.z), 1 - ease((taking.t - 0.34) / 0.1)));
+        oysters.place(o.index, a, q, o.size);
+        // Where the hand lets go of it, by the bag's own axes
+        o.left = { p: bag.worldToLocal(a.clone()), q: bag.quaternion.clone().invert().multiply(q) };
       }
       tieRopes(elapsed);
     },

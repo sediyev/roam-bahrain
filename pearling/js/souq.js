@@ -5,6 +5,8 @@ import { createFleet } from './boats.js';
 import { createPeople } from './people.js';
 import { heightAt, inland } from './land.js';
 import { WIDTH, lane } from './lane.js';
+import { COVERS, createBeams } from './covers.js';
+import { deepen } from './houses.js';
 import * as goods from './props.js';
 
 // What fills the lane and the shore on the morning the boats go out: goods, mats overhead, people and the fleet. All of it is
@@ -37,6 +39,7 @@ function stock(m, shop, trade, seed, cast) {
   };
   const ledge = (across, out = 0.3) => ({ ...at(across, out), y: h - 0.02 });
   const keeper = (outfit, across, out, pose = 'crossLegged') => cast.push({ outfit, seed: seed * 7 + 3, pose, ...ledge(across, out), facing: turn });
+  const first = m.position.length / 3;
   if (trade === 'dates') {
     goods.basket(m, ledge(-0.75), { r: 0.27, h: 0.22, fill: 'dates', seed });
     goods.basket(m, ledge(0.8), { r: 0.24, h: 0.2, fill: 'dates', seed: seed + 1 });
@@ -80,6 +83,9 @@ function stock(m, shop, trade, seed, cast) {
     keeper('townsman', -0.6, -0.5);
   }
   goods.lantern(m, { ...at(0.75, -0.1), y: h + 1.95 }, { seed });
+  goods.shelves(m, { ...at(0, -2.2), y: h }, { w: wide, trade, seed });
+  goods.front(m, { ...at(0, 0), y: h }, { w: wide, high: shop.opening.spring - h, trade, seed });
+  deepen(m, first, w, w.at(0), { least: 0.32 });
 }
 
 function createSouq(shops) {
@@ -88,9 +94,9 @@ function createSouq(shops) {
   shops.filter((shop) => shop.open !== false).forEach((shop, i) => stock(m, shop, TRADES[i % TRADES.length], 100 + i * 17, cast));
 
   // Palm mats from wall to wall, with gaps where the sun falls through
-  [[39.6, 44], [45, 48.6], [50.6, 55.4], [56, 59.2]].forEach(([s0, s1], i) => {
+  COVERS.forEach(([s0, s1], i) => {
     const reach = WIDTH / 2 + 0.05, corner = (s, side, up) => { const p = lane.at(s, side * reach); return [p.x, heightAt(p.x, p.z) + up, p.z]; };
-    goods.matCover(m, [corner(s0, -1, 3.45), corner(s1, -1, 3.5 + (i % 2) * 0.12), corner(s1, 1, 3.4), corner(s0, 1, 3.52)], { seed: 40 + i, sag: 0.22, age: 0.35 + i * 0.15 });
+    goods.matCover(m, [corner(s0, -1, 3.45), corner(s1, -1, 3.5 + (i % 2) * 0.12), corner(s1, 1, 3.4), corner(s0, 1, 3.52)], { seed: 40 + i, sag: 0.22, age: 0.45 + i * 0.13, shadow: false });
   });
   // An awning before the coffee house, over its benches
   const cafe = shops.filter((q) => q.kind === 'sea');
@@ -200,7 +206,7 @@ function createSouq(shops) {
 
   const fleet = createFleet(boats(), { heightAt, material }), crowd = createPeople(cast, { heightAt, material });
   for (const [name, part] of [['Goods', m], ['Shore', shore]]) group.add(meshOf(part, material, name));
-  group.add(fleet.group, crowd.group);
+  group.add(fleet.group, crowd.group, createBeams());
   return {
     group, colliders: [...colliders, ...fleet.colliders], crowd, desk,
     sale: shops.filter((shop) => shop.open !== false)[7], // the first of the pearl merchants

@@ -248,9 +248,10 @@ function valve(m, P, r, R, open) {
 
 /**
  * Palm-leaf mats over a lane or before a shop, on battens that go the short way across it and are tied up at the corners.
- * That bazaar lanes were shaded so is known from photographs of the Gulf's towns; the lashing is a guess.
+ * That bazaar lanes were shaded so is known from photographs of the Gulf's towns; the lashing is a guess. shadow: false where
+ * covers.js works out their shade.
  */
-export function matCover(m, corners, { seed = 1, sag = 0.25, age = 0.5, poles: props = [] } = {}) {
+export function matCover(m, corners, { seed = 1, sag = 0.25, age = 0.5, poles: props = [], shadow = true } = {}) {
   const R = chance(seed, 1), far = (p, q) => Math.hypot(...p.map((v, i) => v - q[i]));
   const across = far(corners[0], corners[1]) + far(corners[3], corners[2]) <= far(corners[1], corners[2]) + far(corners[0], corners[3]);
   let [a, b, c, d] = across ? corners : [...corners.slice(1), corners[0]];
@@ -273,12 +274,14 @@ export function matCover(m, corners, { seed = 1, sag = 0.25, age = 0.5, poles: p
       const v = lerp(v0, v1, i / nv) + skew * (u - 0.5) + e * 0.045 * Math.sin(j * 2.2 + v0 * 40 + i) / length, p = over(u, v);
       return [p[0], p[1] + lift - e * 0.03 * Math.sin(u * 17 + v * 5), p[2]];
     })), s, { both: true, back: below, at: (i, j) => [lerp(u0, u1, j / nu) * span * WEAVE, lerp(v0, v1, i / nv) * length * WEAVE] });
-  const torn = age > 0.25 ? Math.floor(R() * n) : -1;
+  const torn = age > 0.25 ? Math.floor(R() * n) : -1, casting = m.casting;
+  m.casting = shadow;
   for (let i = 0; i < n; i++) {
-    const old = clamp(age + R.of(-0.3, 0.3)), hex = tone(R.pick([0xb09a6e, 0xbaa679, 0xa08c66]), R);
-    const top = look(hex, KIND.matting, { extra: old, glow: 0.3 }), below = look(hex, KIND.matting, { extra: old, glow: 0.42, shade: 0.8 });
+    const old = clamp(age + R.of(-0.3, 0.3)), hex = tone(R.pick([0xa38d63, 0xb09c70, 0x8f7c5a]), R), sacking = i !== torn && R() < 0.22; // (here and there an old sack or a piece of sail does instead)
+    const top = sacking ? look(tone(R.pick([0xcdbb95, 0xb8a47c]), R), KIND.cloth, { extra: 1, glow: 0.32 }) : look(hex, KIND.matting, { extra: old, glow: 0.3 });
+    const below = sacking ? { ...top, glow: 92, shade: 165 } : look(hex, KIND.matting, { extra: old, glow: 0.42, shade: 0.62 });
     const u0 = R.of(-0.03, 0.05), u1 = 1 - R.of(-0.03, 0.05), v0 = i / n - R.of(0.02, 0.09) / length, v1 = (i + 1) / n + R.of(-0.12, 0.08) / length;
-    const skew = R.of(-0.09, 0.09) / length, lift = 0.028 + (i % 2) * 0.014, put = (...w) => piece(...w, top, below, skew, lift);
+    const from = vertices(m), skew = R.of(-0.09, 0.09) / length, lift = 0.028 + (i % 2) * 0.014, put = (...w) => piece(...w, top, below, skew, lift);
     if (i === torn) {
       // Rotted through beside a batten: three pieces of mat round the hole
       const h0 = R.of(0.25, 0.5), h1 = h0 + R.of(0.12, 0.2), low = lerp(v0, v1, R.of(0.35, 0.6));
@@ -288,6 +291,7 @@ export function matCover(m, corners, { seed = 1, sag = 0.25, age = 0.5, poles: p
       fray(m, over(h0, low), over(h1, low), [outV[0], -0.5, outV[2]], 0.07, [0.03, 0.16], below, R);
       fray(m, over(h1, low), over(h1, v1), [-outU[0], -0.4, -outU[2]], 0.09, [0.03, 0.12], below, R);
     } else put(u0, u1, v0, v1, columns, 3);
+    wear(m, from, R, 0.13, 0.9);
     if (i === (torn + 1) % n) {
       const u = R.of(0.25, 0.6), v = lerp(v0, v1, R.of(0.2, 0.45)), sew = tone(0x9a8d74, R);
       piece(u, u + 0.5 / span, v, v + 0.42 / length, 2, 1, look(sew, KIND.matting, { extra: 1, glow: 0.2 }), look(sew, KIND.matting, { extra: 1, shade: 0.7, glow: 0.2 }), 0.03, lift + 0.02);
@@ -300,7 +304,8 @@ export function matCover(m, corners, { seed = 1, sag = 0.25, age = 0.5, poles: p
     const loose = look(0x9c8762, KIND.matting, { extra: age, glow: 0.3 });
     for (let i = 0; i < 3; i++) fray(m, at(i / 3), at((i + 1) / 3), [outV[0] * sign * 0.45, -1, outV[2] * sign * 0.45], 0.1, [0.02, 0.26], loose, R, { wide: 0.012 });
   }
-  const wood = () => look(tone(0x85786a, R), KIND.pole, { extra: R.of(0.4, 0.9), shade: 0.85 });
+  m.casting = casting;
+  const wood = () => look(tone(0x6f6152, R), KIND.pole, { extra: R.of(0.4, 0.9), shade: 0.7 });
   for (let i = 0; i <= n; i++) {
     const v = lerp(0.012, 0.988, i / n), e0 = R.of(-0.02, 0.02), e1 = 1 + R.of(-0.02, 0.02);
     m.tube([0, 0.33, 0.67, 1].map((t) => { const p = over(lerp(e0, e1, t), v); return [p[0], p[1] - 0.012, p[2]]; }), (t) => lerp(0.028, 0.02, t), 3, wood(), { caps: false });
@@ -721,6 +726,80 @@ export function hanging(m, a, b, { drop = 0.9, kind = 'cloth', seed = 1 } = {}) 
       m.tube(line(P, [[x, Y(x), 0], [x, Y(x) - tie - long * 0.08, 0.004]]), 0.003, 3, string, { caps: false });
       fish(m, P.at(x, Y(x) - tie - long * 0.5, 0.01, R.of(-0.9, 0.9), 0, -Math.PI / 2).at(0, 0, 0, 0, Math.PI / 2 + R.of(-0.2, 0.2)), long, R, 1);
     }
+  }
+}
+
+// What stands on a shop's two shelves: [what, colours, how many]
+const WARES = {
+  cloth: ['bolt', DYES, 8], rope: ['roll', [0x9a7d50, 0x7f6238], 6], gear: ['roll', [0x8a7048, 0x6d5535], 6], jars: ['pot', [0xb07a52, 0x9d6b48, 0xc09468], 7], coffee: ['pot', [0x9a7040, 0x8b6a3f, 0xc7b28a], 7],
+  pearls: ['chest', [0x5b3c25, 0x7a2f28, 0x4a5140], 4], dates: ['roll', [0xa38a5c, 0x8d7549], 6], rice: ['roll', [0xb8a683, 0xa8946c], 6], baskets: ['tub', [0xb49a62, 0xa58b58], 6], mats: ['roll', [0xb49a62, 0x9f8a5e], 6]
+};
+/** Wares on the shelves at the back of a shop, w wide (the shelves are houses.js'): coarse, for nobody sees them close */
+export function shelves(m, at, { w = 2.3, trade = 'dates', seed = 1 } = {}) {
+  const R = chance(seed, 31), P = place(at), [what, hues, count] = WARES[trade] || WARES.dates;
+  for (const up of [0.785, 1.335]) {
+    let x = -w / 2 + R.of(0.08, 0.2);
+    for (let i = 0; i < count && x < w / 2 - 0.16; i++) {
+      const hex = tone(R.pick(hues), R), size = R.of(0.8, 1.15);
+      if (what === 'bolt') {
+        const wide = R.of(0.13, 0.2), high = R.of(0.16, 0.42);
+        block(m, P, [x, x + wide], [up, up + high], [-0.1, 0.16], look(hex, KIND.cloth, { extra: 0.4 }), R, { off: 0.012 });
+        x += wide + 0.012;
+      } else if (what === 'chest') {
+        block(m, P, [x, x + 0.4 * size], [up, up + 0.24 * size], [-0.12, 0.16], look(hex, KIND.wood, { extra: 0.3 }), R, { off: 0.006 });
+        x += 0.4 * size + R.of(0.06, 0.2);
+      } else if (what === 'roll') {
+        const r = 0.09 * size;
+        spun(m, P.at(x + r, up + r, 0, 0, Math.PI / 2), [[r * 0.4, 0.17], [r * 0.95, 0.165], [r, 0.12], [r, -0.12]].reverse(), 7, look(hex, trade === 'rice' ? KIND.cloth : KIND.matting, { extra: 0.5 }));
+        x += r * 2 + 0.03;
+      } else {
+        const r = (what === 'tub' ? 0.15 : 0.1) * size, tall = (what === 'tub' ? 0.18 : 0.3) * size;
+        const shape = what === 'tub' ? [[r * 0.8, 0], [r, tall], [r * 0.9, tall], [r * 0.7, tall * 0.3]] : [[r * 0.55, 0], [r, tall * 0.4], [r * 0.85, tall * 0.68], [r * 0.36, tall * 0.84], [r * 0.5, tall]];
+        spun(m, P.at(x + r, up, R.of(-0.03, 0.05)), shape, 7, look(hex, what === 'tub' ? KIND.basket : trade === 'coffee' && R() < 0.6 ? KIND.metal : KIND.clay, { extra: 0.5 }));
+        x += r * 2 + R.of(0.02, 0.12);
+      }
+    }
+  }
+}
+
+/**
+ * What a shop shows outside, over its bench, `high` metres up to the beam: a strip of sacking against the low sun, on two sticks,
+ * and wares on nails and cords. Bazaars of the time were hung full of them (photographs of Baghdad, 1932, show the same); which hung where is a guess.
+ */
+export function front(m, at, { w = 2.3, high = 2.05, trade = 'dates', seed = 1 } = {}) {
+  const R = chance(seed, 37), P = place(at), cord = look(tone(ROPE, R), KIND.rope, { extra: 0.2 });
+  if (seed % 3 !== 1) {
+    const reach = R.of(0.75, 0.95), drop = R.of(0.24, 0.4), half = w / 2 + R.of(0.05, 0.2), p = R.of(0, TAU), n = 6;
+    const y = (t) => high + 0.27 - drop * t - 0.09 * Math.sin(t * Math.PI), s = look(tone(R.pick([0xb7a98d, 0x9a8a6c, 0x7d5a45, 0x8f8d80]), R), KIND.cloth, { extra: 1, glow: 0.24 });
+    const row = (t, hang = 0) => Array.from({ length: n + 1 }, (_, j) => { const u = j / n * 2 - 1; return P(u * half * (1 + 0.03 * t), y(t) - 0.05 * t * (1 - u * u) * 1.4 - hang * (1 + 0.3 * Math.sin(j * 2.3 + p)) + 0.012 * Math.sin(j * 1.9 + p), 0.05 + reach * t + (hang ? 0.012 * Math.sin(j * 3.1 + p) : 0)); });
+    const first = vertices(m);
+    m.skin([row(1, 0.13), row(1), row(0.5), row(0)], s, { both: true, back: { ...s, shade: 150 } });
+    wear(m, first, R, 0.16, 0.5);
+    const wood = look(tone(0x75654f, R), KIND.pole, { extra: 0.6 });
+    for (const e of [-1, 1]) m.tube([P(e * half * 0.97, high - 0.55, 0.03), P(e * half, y(1) + 0.02, 0.06 + reach)], 0.017, 4, wood, { caps: false });
+    m.tube([P(-half * 1.05, y(1) - 0.01, 0.05 + reach), P(half * 1.05, y(1) + 0.015, 0.05 + reach)], 0.016, 4, wood, { caps: false });
+  }
+  // Wares between the opening and the next shop
+  for (const e of [-1, 1]) {
+    const x = e * (w / 2 + R.of(0.1, 0.32)), top = high - R.of(0.02, 0.2), z = 0.19;
+    if (R() < 0.25) continue;
+    if (trade === 'cloth' || trade === 'rice') {
+      const wide = R.of(0.2, 0.3), long = R.of(0.7, 1.15), s = look(tone(R.pick(DYES), R), KIND.cloth, { extra: 0.5 }), p = R.of(0, TAU);
+      m.skin([1, 0.5, 0].map((t) => Array.from({ length: 6 }, (_, j) => P(x + (j / 5 - 0.5) * wide * 2 * (0.8 + t * 0.25), top - t * long * (1 + 0.05 * Math.sin(j * 2 + p)), z + 0.03 * Math.sin(j * 2.6 + p) * (0.4 + t)))), s, { both: true });
+    } else if (trade === 'baskets' || trade === 'mats' || trade === 'dates') {
+      for (let i = 0; i < 3; i++) {
+        const r = R.of(0.13, 0.19);
+        spun(m, P.at(x + R.of(-0.05, 0.05), top - 0.12 - i * 0.36, z, 0, Math.PI / 2), [[r, 0.05], [r * 0.9, 0.0], [r * 0.6, -0.03], [0.004, -0.035]].reverse(), 9, look(tone(R.pick([0xb49a62, 0xa88f5a]), R), KIND.basket, { extra: 0.7 }), undefined, { fine: WEAVE });
+      }
+    } else if (trade === 'coffee' || trade === 'jars') {
+      for (let i = 0; i < 4; i++) {
+        const r = R.of(0.07, 0.15);
+        spun(m, P.at(x + (i % 2 - 0.5) * 0.24, top - 0.08 - i * 0.24, z, 0, Math.PI / 2), [[r, 0.03], [r * 0.92, 0.0], [r * 0.5, -0.006], [0.004, -0.008]].reverse(), 10, look(tone(R.pick([0xa86f45, 0xb08a4a]), R), KIND.metal, { extra: 0.55 }));
+      }
+    } else {
+      for (let i = 0; i < 2; i++) for (let k = 0; k < 2; k++) m.tube(line(P, ring(x + (i - 0.5) * 0.16, top - 0.3, z + k * 0.025, 0.13 + k * 0.012, 0, 9, 1.9)), 0.014, 3, look(tone(R.pick([0x9a7d50, 0x7f6238]), R), KIND.rope, { extra: 0.3 }), { caps: false });
+    }
+    m.tube([P(x, top + 0.06, z - 0.1), P(x, top - 0.04, z)], 0.006, 3, cord, { caps: false });
   }
 }
 
