@@ -685,7 +685,7 @@ function walls() {
   return list;
 }
 
-/** The mosque, in slices (js/slices.js): { group, colliders, trees, surfaces, update(elapsed, camera) } */
+/** The mosque, in slices (js/slices.js): { group, colliders, trees, bare, surfaces, update(elapsed, camera) } */
 function* buildFateh(scene) {
   const f = new Stonework(CENTRE), near = new Stonework(CENTRE);
   near.casting = false;
@@ -707,7 +707,9 @@ function* buildFateh(scene) {
   yield;
   const { group, update } = assemble('Fateh', CENTRE, { body: f, near }, fatehMaterial(), { detail: 260, far: 9000 });
   scene.add(group);
-  return { group, colliders: walls(), update, trees: fatehGarden(), surfaces: [{ height: fatehHeight, reach: () => 0 }] };
+  // The forecourt has its own lamps and is otherwise empty
+  const bare = [outlineCollider(FORECOURT.map(([x, z]) => ({ x, z })), GROUND, GROUND + 8)];
+  return { group, colliders: walls(), update, trees: fatehGarden(), bare, surfaces: [{ height: fatehHeight, reach: () => 0 }] };
 }
 
 export { buildFateh, fatehHeight, P as fatehPoint };

@@ -179,6 +179,13 @@ test('the mosque is entered over its steps from every side, and its domes and ar
   }
 });
 
+test('the game puts no benches or lamps of its own on the forecourt of the mosque', () => {
+  const [square] = built.fateh.bare, on = (u, v) => pointInPolygon(square.polygon.outer, ...mosque([u, v])[0]);
+  for (const v of [-20, 0, 40]) assert.ok(on(115, v), `before the porch, ${v}`);
+  assert.ok(square.minY < 0.3 && square.maxY > 5);
+  assert.ok(!on(170, 0) && !on(60, 120), 'not beyond it');
+});
+
 test('the palms and hedges of the mosque stand clear of its walls, on the lawn', () => {
   assert.ok(built.fateh.trees.length > 20);
   for (const { x, z } of built.fateh.trees) assert.ok(z < 1599 && !colliders(x, z, 0.22, built.fateh.colliders).some((c) => pointInPolygon(c.polygon.outer, x, z)));
@@ -197,6 +204,15 @@ test('the gates of the mosque, Riffa Fort, Arad Fort and the house of Sheikh Isa
     const r = walk(landmark.colliders, points, ground);
     assert.ok(r.left < 0.5, `${name}: stuck at ${r.at}`);
     assert.ok(walk(landmark.colliders, closed, ground).left > 0.5, `${name}: open where there is a wall`);
+  }
+});
+
+test('all faces have a direction of length one, or they come out black', () => {
+  for (const m of scene.children.flatMap((g) => g.children)) {
+    const { array, itemSize } = m.geometry.attributes.normal, unit = array.constructor.name === 'Int8Array' ? 127 : 1;
+    let worst = 0;
+    for (let i = 0; i < array.length; i += itemSize) worst = Math.max(worst, Math.abs(Math.hypot(array[i], array[i + 1], array[i + 2]) / unit - 1));
+    assert.ok(worst < 0.03, `${m.name}: ${worst}`);
   }
 });
 

@@ -42,15 +42,15 @@ const sharedMaterials = () => (_materials ??= {
 /**
  * Builds the street furniture and the trees of the present area clear of `colliders` (the buildings and what else stands on
  * the ground), in slices (js/slices.js). `trees`: sites the area's own models add to the mapped ones, as for
- * createTreeField(). `streetLights`: from createStreetLights().
+ * createTreeField(); `bare`: like colliders, the squares they furnish themselves. `streetLights`: from createStreetLights().
  * Returns { group, footprints, treeField, update(camera, lit) }; `footprints`: ground rectangles pedestrians keep clear of;
  * `lit`: whether this area has the use of the lights.
  */
-function* layStreetDetails(scene, colliders, { trees = [], streetLights }) {
+function* layStreetDetails(scene, colliders, { trees = [], bare = [], streetLights }) {
   const group = new THREE.Group();
   group.name = 'StreetDetails';
 
-  const clear = createClearance(colliders);
+  const clear = createClearance([...colliders, ...bare]);
   // Is the square of half width r round (x, z) free of buildings up to `height`, `from` just above the ground or higher?
   const room = (x, z, r, height, from = 0.3) => clear({ min: { x: x - r, y: from, z: z - r }, max: { x: x + r, y: height, z: z + r } });
 

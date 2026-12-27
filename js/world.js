@@ -74,7 +74,7 @@ function* layWorld(kit, id, files, modules) {
   const colliders = [...cityBlocks.colliders, ...all('colliders'), ...cityGrid.colliders];
 
   yield 'streetDetails';
-  const streetDetails = yield* layStreetDetails(root, colliders, { trees: all('trees'), streetLights: kit.streetLights });
+  const streetDetails = yield* layStreetDetails(root, colliders, { trees: all('trees'), bare: all('bare'), streetLights: kit.streetLights });
 
   yield 'network';
   // What overhangs the street high enough for a bus to pass doesn't obstruct it

@@ -5,8 +5,9 @@
 //   area   the area it stands in, an id of ZONES (tools/bahrain_common.py)
 //   load   imports its module
 //   build  the name of the function there that builds it: build(scene) returns { group, colliders, update(elapsed, camera) }
-//          and, if it needs them, `trees`: sites for createTreeField() in js/trees.js, planted with the mapped ones, and
-//          `surfaces`: [{ height(x, z), reach(x, z), drivable }], ground it shapes (js/ground.js). It adds its group to `scene` itself.
+//          and, if it needs them, `trees`: sites for createTreeField() in js/trees.js, planted with the mapped ones,
+//          `surfaces`: [{ height(x, z), reach(x, z), drivable }], ground it shapes (js/ground.js), and `bare`: squares on
+//          which the game puts no benches, lamps or bins, given like colliders. It adds its group to `scene` itself.
 //          If it takes more than about 50 ms, it had better be a generator (js/slices.js) that yields in between.
 //
 // A module is loaded once and builds again whenever its area comes back. So its materials and canvases must be made once

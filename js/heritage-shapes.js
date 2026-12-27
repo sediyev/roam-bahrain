@@ -78,8 +78,10 @@ class Masonry {
     if (this.casting) for (const i of [a, b, c]) this.cast.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
   }
 
-  /** A convex face, its corners in order round it, looking along n; at: its coordinates at each corner */
+  /** A convex face, its corners in order round it, looking along n (of any length); at: its coordinates at each corner */
   face3(corners, n, s, at = null) {
+    const size = Math.hypot(...n);
+    if (Math.abs(size - 1) > 1e-6) n = n.map((v) => v / size); // it is packed into bytes, which a longer one overflows
     const [a, b, c] = corners;
     const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const front = (e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2] >= 0;
