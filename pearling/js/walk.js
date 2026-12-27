@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 
 // Where one can walk, and the walker's controls and camera
 
-const RADIUS = 0.3, CELL = 8;
+const RADIUS = 0.3, CELL = 8, REACH = 110;
 
 /** Keeps a walker out of colliders ({ minX .. maxZ, minY, maxY, polygon: { outer } } as shapes.js makes them) */
 class Obstacles {
@@ -130,7 +130,8 @@ class Walker {
     if (this.speed > 0.02) {
       const p = { x: this.x + Math.sin(this.heading) * this.speed * dt, z: this.z + Math.cos(this.heading) * this.speed * dt };
       this.obstacles.push(p, this.y);
-      if (this.heightAt(p.x, p.z) > -0.65) { this.x = p.x; this.z = p.z; } // no deeper than the thighs
+      // No deeper than the thighs, and no farther along the shore than the houses are solid
+      if (this.heightAt(p.x, p.z) > -0.65 && Math.abs(p.z) < REACH) { this.x = p.x; this.z = p.z; }
     }
     this.y += (this.heightAt(this.x, this.z) - this.y) * (1 - Math.exp(-dt / 0.08));
     this.place(dt);

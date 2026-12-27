@@ -66,7 +66,11 @@ function groundMaterial() {
   mat.colorNode = Fn(() => {
     const lane = mix(color(0xb99f78), color(0xcbb48e), broad.x).toVar(), beach = mix(color(0xcdb890), color(0xdccaa6), patch.x);
     const c = vec3(mix(beach, lane, town)).toVar();
-    c.mulAssign(patch.z.sub(0.5).mul(0.2).add(grit.z.sub(0.5).mul(mid).mul(0.22)).add(sand.x.sub(0.5).mul(near).mul(0.3)).add(1.0));
+    // Trodden, damp and swept places, dung and charcoal dust where people and donkeys pass
+    const trod = tableNoise(xz.mul(1.35)).toVar();
+    c.mulAssign(float(1.0).sub(smoothstep(0.52, 0.8, trod.x.mul(0.55).add(broad.z.mul(0.45))).mul(town.mul(0.2).add(0.05))));
+    c.mulAssign(float(1.0).sub(smoothstep(0.62, 0.74, trod.y.mul(0.5).add(grit.w.mul(0.5))).mul(town).mul(mid).mul(0.22)));
+    c.mulAssign(patch.z.sub(0.5).mul(0.26).add(grit.z.sub(0.5).mul(mid).mul(0.22)).add(sand.x.sub(0.5).mul(near).mul(0.3)).add(1.0));
     c.assign(mix(c, mix(color(0xe9e2d4), color(0x8c7a60), bits.y), bits.x.mul(0.75)));
     c.assign(mix(c, color(0x5a4c34), wrack.mul(0.6)));
     c.assign(mix(c, c.mul(color(0xa08c70)).mul(1.05), wet));

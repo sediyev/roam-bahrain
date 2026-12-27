@@ -5,9 +5,13 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--night)
 #cover { position: fixed; inset: 0; display: grid; place-content: center; text-align: center; background: var(--night); transition: opacity 1.2s ease; }
 #cover h1 { margin: 0; font-size: clamp(2.4rem, 8vw, 5rem); font-weight: 400; letter-spacing: 0.02em; }
 #cover h1 span { display: block; font-size: 0.5em; letter-spacing: 0.35em; margin-right: -0.35em; color: #c79f5f; }
+#cover p { margin: 0.6rem 1.5rem 0; }
+#cover .honest { max-width: 34rem; font-size: 14px; opacity: 0.7; margin-top: 2.5rem; }
+#says { color: #c79f5f; }
 .ready #cover { opacity: 0; pointer-events: none; }
 #help { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); margin: 0; padding: 0 16px; text-align: center; font-size: 14px; text-shadow: 0 1px 4px #000; pointer-events: none; opacity: 0; }
 .ready #help { animation: help 9s ease 1s; }
 @keyframes help { 0%, 100% { opacity: 0; } 12%, 80% { opacity: 0.95; } }
-@media (pointer: coarse) { #help { display: none; } }
+.touch { display: none; }
+@media (pointer: coarse) { .touch { display: inline; } .keys { display: none; } }
 @media (prefers-reduced-motion: reduce) { #cover { transition: none; } }

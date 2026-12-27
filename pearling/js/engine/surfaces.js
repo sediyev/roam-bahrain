@@ -46,28 +46,30 @@ function periodMaterial() {
 
     If(is(KIND.stone), () => {
       // Lumps and slabs of coral from the shallows, set in lime mortar; render hides them where it has not come off
-      const bent = at.add(vec2(grain.x, grain.y).sub(0.5).mul(0.16)).toVar();
-      const L = lumps(bent.mul(vec2(3.1, 4.6))).toVar();
-      const joint = smoothstep(0.16, 0.03, L.y).mul(smoothstep(0.12, 0.03, wide)).toVar();
-      const pores = smoothstep(0.56, 0.8, fine.x.mul(0.6).add(fine.y.mul(0.4))).mul(near).toVar();
-      const stone = mix(color(0x9c8768), color(0xc4b394), L.z).mul(grain.z.mul(0.3).add(0.82)).mul(float(1.0).sub(pores.mul(0.45))).toVar();
-      stone.assign(mix(stone, color(0xb3a387), joint.mul(0.75)).mul(float(1.0).sub(joint.mul(extra.mul(kind).mul(0.3)))));
+      const bent = at.add(vec2(grain.x, grain.y).sub(0.5).mul(0.2)).add(vec2(fine.x, fine.y).sub(0.5).mul(0.035)).toVar();
+      const L = lumps(bent.mul(vec2(4.3, 7.4))).toVar();
+      const joint = smoothstep(0.2, 0.05, L.y).mul(smoothstep(0.06, 0.008, wide).mul(0.8).add(0.2)).toVar();
+      const pores = smoothstep(0.52, 0.78, fine.x.mul(0.6).add(fine.y.mul(0.4))).mul(near.mul(0.7).add(0.3)).toVar();
+      const stone = mix(color(0x8d795c), color(0xbba988), L.z).mul(grain.z.mul(0.36).add(0.8)).mul(float(1.0).sub(pores.mul(0.5))).toVar();
+      stone.mulAssign(float(1.0).sub(joint.mul(extra.mul(kind).mul(0.16).add(0.32)))); // the mortar has washed out between them
       const bare = float(1.0).toVar(), coat = vec3(base).toVar(), edge = float(0.0).toVar();
       If(is(KIND.plaster), () => {
         // How far the render has gone: more near the foot, where salt damp rises, and under the parapet
         const worn = blotch.x.mul(0.5).add(blotch.y.mul(0.22)).add(grain.w.mul(0.2)).add(fine.z.mul(0.08)).toVar();
         const damp = smoothstep(1.5, 0.1, up.add(blotch.z.mul(0.9)));
-        const gone = worn.add(damp.mul(0.13)).sub(mix(float(0.92), float(0.52), extra)).toVar();
-        const soft = max(fwidth(worn), 0.004);
+        const gone = worn.add(damp.mul(0.13)).sub(mix(float(0.92), float(0.55), extra)).toVar();
+        const soft = max(fwidth(worn), 0.012);
         bare.assign(smoothstep(soft.negate(), soft, gone));
         edge.assign(smoothstep(0.05, 0.0, abs(gone)));
         const streak = tableNoise(vec2(lie.x.mul(2.1), at.y.mul(0.16))).x.sub(0.5);
         const trowel = grain.x.sub(0.5).mul(0.09).add(fine.y.sub(0.5).mul(near).mul(0.07));
-        coat.mulAssign(blotch.w.sub(0.5).mul(extra.mul(0.22).add(0.1)).add(streak.mul(extra.mul(0.24).add(0.05))).add(trowel).add(1.0));
+        coat.mulAssign(blotch.w.sub(0.5).mul(extra.mul(0.3).add(0.12)).add(streak.mul(extra.mul(0.4).add(0.08))).add(trowel).add(1.0));
+        const soot = smoothstep(0.5, 0.78, blotch.x.mul(0.45).add(tableNoise(vec2(lie.x.mul(0.9), at.y.mul(0.33))).z.mul(0.55))).mul(extra);
+        coat.assign(mix(coat, coat.mul(color(0xbfa27a)).mul(1.25), soot.mul(0.6)));
         coat.assign(mix(coat, coat.mul(color(0xb59a74)).mul(1.55), damp.mul(0.75))); // the colour of the street climbs it
       });
       albedo.assign(mix(coat.mul(float(1.0).sub(edge.mul(0.12))), stone, bare));
-      relief.assign(bare.mul(float(-0.012).sub(joint.mul(0.012)).add(L.x.negate().mul(0.01))).add(grain.x.mul(0.006)).add(fine.x.mul(0.0012)));
+      relief.assign(bare.mul(float(-0.008).sub(joint.mul(0.009)).add(fine.z.mul(0.004))).add(grain.x.mul(0.006)).add(fine.x.mul(0.0014)));
       rough.assign(0.95);
     }).ElseIf(is(KIND.wood), () => {
       const board = floor(at.x), gap = filteredPulse(fract(at.x), 0.0, 0.05, px.x);
