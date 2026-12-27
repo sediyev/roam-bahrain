@@ -167,7 +167,7 @@ function createRenderPath(renderer, scene, camera, { occlusion: withOcclusion = 
 
   // The scene renders at a part of the canvas's resolution (with MSAA) and FidelityFX Super Resolution 1 reconstructs the
   // rest: at 3/4, as on desktops, that cuts the GPU frame time by about a third.
-  const sceneColor = fsr1(scenePass.getTextureNode('output')).getTextureNode();
+  const sceneColor = fsr1(scenePass.getTextureNode('output'), 1.1).getTextureNode();
   const colorGrade = createPostProcessing(renderer, sceneColor, null, occlusionNode);
   const pipeline = new THREE.RenderPipeline(renderer, colorGrade.outputNode);
 

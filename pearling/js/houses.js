@@ -102,6 +102,14 @@ function shop(m, w, u, y, { width = 2.3, floor = 0.5, height = 2.05, deep = 2.4,
     const p = w.at(u0, out);
     m.box(p.x, p.z, w.turn + turn, 0.28, 0.025, y + floor + 0.01, y + floor + tall, wood);
   };
+  // A frame round the opening, and the board on which the shutters stand
+  const frame = look(TEAK[1], KIND.wood, { extra: 0.6, shade: 0.8 });
+  for (const side of [-1, 1]) {
+    const p = w.at(u + side * (width / 2 - 0.02), -0.02);
+    m.box(p.x, p.z, w.turn, 0.065, 0.07, y + floor - 0.01, top + 0.02, frame);
+  }
+  const sill = w.at(u, -0.03);
+  m.box(sill.x, sill.z, w.turn, width / 2 + 0.03, 0.075, y + floor - 0.05, y + floor + 0.03, frame);
   if (open) {
     boards(u - width / 2 - 0.2, 0.12, 0.12, height - 0.05);
     boards(u + width / 2 + 0.2, -0.16, 0.13, height - 0.05);

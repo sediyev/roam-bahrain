@@ -31,7 +31,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   addEventListener('resize', fit);
   fit();
   return {
-    renderer, scene, camera, sky, setHour,
+    renderer, scene, camera, sky, path, setHour,
     /** Calls step(dt, elapsed) before every picture */
     run(step) {
       let last = performance.now(), elapsed = 0;

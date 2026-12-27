@@ -182,6 +182,22 @@ function createSouq(shops) {
   walk('boatman', 506, [beach(26, 6), beach(14, 5), beach(0, 4), beach(-16, 5), beach(-28, 8)].map((p) => [p.x, p.z]), 1.1);
   walk('merchant', 507, path(60, 26, 0.1), 0.85);
 
+  // Loading: water, dates and rice go down to the boat at the water's edge, and those who stay behind look on
+  const line = (z0, up0, z1, up1) => [beach(z0, up0), beach((z0 + z1) / 2, (up0 + up1) / 2), beach(z1, up1)].map((p) => [p.x, p.z]);
+  walk('porter', 510, line(-9.5, 8, -5.4, 1.2), 1.0, { load: 'bundle' });
+  walk('boatman', 511, line(-6.4, 8.4, -4.6, 0.6), 0.95, { load: 'jar' });
+  walk('porter', 512, line(16, 11, 21, 2.5), 1.0, { load: 'basket' });
+  people('boatman', 513, 'stand', beach(-0.6, -0.6), 2.6);
+  people('diver', 514, 'stand', beach(-5.6, -1.4), 0.4);
+  people('captain', 515, 'stand', beach(-1.5, 4.6), -1.9);
+  people('boatman', 516, 'squat', beach(26.5, 5.2), -0.6);
+  people('diver', 517, 'stand', beach(21.4, 5.4), 0.5);
+  talkers(beach(-38, 8), beach(-37, 8.7), 'boatman', 'diver', 520);
+  people('porter', 522, 'stand', beach(-44.5, 7.6), -2.4);
+  people('woman', 523, 'stand', beach(14.5, 16.5), -1.6);
+  people('woman', 524, 'stand', beach(15.6, 16.9), -1.4);
+  people('elder', 525, 'stand', beach(-2, 15), -1.6);
+
   const fleet = createFleet(boats(), { heightAt, material }), crowd = createPeople(cast, { heightAt, material });
   for (const [name, part] of [['Goods', m], ['Shore', shore]]) group.add(meshOf(part, material, name));
   group.add(fleet.group, crowd.group);

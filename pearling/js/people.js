@@ -230,7 +230,7 @@ class Person {
  */
 export function createPeople(cast, { heightAt, material }) {
   const group = new THREE.Group(), made = {};
-  const crowd = new PersonCrowd(cast.length + 1);
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: matchMedia('(pointer: coarse)').matches ? 7 : 12 }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const thing = (name) => {
     if (!made[name]) {
@@ -261,11 +261,15 @@ export function createPeople(cast, { heightAt, material }) {
     update(dt, elapsed, camera, walker) {
       const others = walker ? [...people, walker] : people;
       crowd.begin();
+      camera.getWorldDirection(view).setY(0).normalize();
       for (const p of people) {
         p.update(dt, others, walker);
         const d = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
         if (p.thing) p.thing.visible = d < FAR;
-        if (d < FAR) crowd.add(p.rig, d);
+        if (d < FAR) {
+          const ahead = (p.x - camera.position.x) * view.x + (p.z - camera.position.z) * view.z;
+          crowd.add(p.rig, d, d < 3 || ahead > d * 0.2);
+        }
       }
       if (walker) {
         // (he may stand on a jetty or a step: the ground under his feet is as high above the land as he is)

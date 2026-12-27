@@ -8,7 +8,7 @@ import { Obstacles, Walker } from './walk.js';
 
 // The walk: builds the lane and the shore, then draws them
 
-const START = { x: 46, z: -11, facing: -1.35 }; // in the souq, looking down to the sea
+const START = { x: 41.5, z: -10.2, facing: -1.33 }; // in the souq, looking down to the sea
 
 async function begin() {
   const says = document.getElementById('says');

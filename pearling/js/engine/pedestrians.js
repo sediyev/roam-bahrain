@@ -1483,13 +1483,16 @@ class PersonCrowd {
   constructor(maxCount, { farDistance = 13 } = {}) {
     this.farDistance = farDistance;
     this.updates = 0;
-    this.lods = [1, 0].map((detail) => {
+    // The third draws only the shadows of all of them, with the simple figure: layer 1 is seen by the sun's cameras alone (sky.js)
+    this.lods = [1, 0, 0].map((detail, i) => {
       const pose = attributeArray(maxCount * STRIDE, 'vec4').toReadOnly();
       const mesh = new THREE.Mesh(buildPersonGeometry(detail), createPersonMaterial(pose, detail));
-      mesh.name = detail ? 'PeopleNear' : 'PeopleFar';
+      mesh.name = ['PeopleNear', 'PeopleFar', 'PeopleShadows'][i];
       mesh.count = 1; // one (folded away) person in the first pictures, so that the pipelines are built up front
       mesh.frustumCulled = false;
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.castShadow = i === 2;
+      mesh.receiveShadow = i !== 2;
+      if (i === 2) mesh.layers.set(1);
       mesh.matrixAutoUpdate = false;
       return { pose, mesh, count: 0, max: maxCount };
     });
@@ -1500,11 +1503,13 @@ class PersonCrowd {
     for (const l of this.lods) l.count = 0;
   }
 
-  add(rig, distance = 0) {
-    const l = this.lods[distance > this.farDistance ? 1 : 0];
-    if (l.count >= l.max) return;
-    l.pose.value.array.set(rig.pose, l.count * STRIDE * 4);
-    l.count++;
+  /** seen: false for somebody outside the picture, whose shadow may still fall into it */
+  add(rig, distance = 0, seen = true) {
+    for (const l of [seen && this.lods[distance > this.farDistance ? 1 : 0], distance < 60 && this.lods[2]]) {
+      if (!l || l.count >= l.max) continue;
+      l.pose.value.array.set(rig.pose, l.count * STRIDE * 4);
+      l.count++;
+    }
   }
 
   end() {

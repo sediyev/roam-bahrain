@@ -195,6 +195,7 @@ class Sky {
     // Suppress shadow acne along the surface normal in world units
     // so short casters like jars, ropes and people keep crisp contact shadows
     this.sunLight.shadow.normalBias = 0.05;
+    for (let i = 0; i < this.sunLight.shadow.getViewportCount(); i++) this.sunLight.shadow.getCamera(i).layers.enable(1); // (what only casts shadows)
     // Shift each cascade camera upstream along its local +Z (sun) axis so that everything tall stays in front of its near plane
     const origUpdateMatrices = this.sunLight.shadow.updateMatrices;
     this.sunLight.shadow.updateMatrices = function (light, viewCamera) {
