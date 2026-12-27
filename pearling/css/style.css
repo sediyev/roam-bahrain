@@ -9,6 +9,8 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--night)
 #cover .honest { max-width: 34rem; font-size: 14px; opacity: 0.7; margin-top: 2.5rem; }
 #says { color: #c79f5f; }
 .ready #cover { opacity: 0; pointer-events: none; }
+#credits { position: fixed; right: max(10px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); margin: 0; font-size: 11px; opacity: 0.75; text-shadow: 0 1px 3px #000; }
+#credits a { color: inherit; }
 #help { position: fixed; left: 0; right: 0; bottom: max(14px, env(safe-area-inset-bottom)); margin: 0; padding: 0 16px; text-align: center; font-size: 14px; text-shadow: 0 1px 4px #000; pointer-events: none; opacity: 0; }
 .ready #help { animation: help 9s ease 1s; }
 @keyframes help { 0%, 100% { opacity: 0; } 12%, 80% { opacity: 0.95; } }
