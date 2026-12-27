@@ -44,14 +44,20 @@ const THREE = {
     }
   }
 };
-const loaded = { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': new Proxy({}, { get: () => node, has: () => true }), './city-config.js': { WATER_LEVEL: -2.2 } };
-for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'landmarks-bay-shapes', 'landmarks-lagoon', 'landmarks-bay']) {
+const nodes = new Proxy({}, { get: () => node, has: () => true });
+const loaded = { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': nodes, './photo-surface.js': nodes, './city-config.js': { WATER_LEVEL: -2.2 } };
+for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'landmarks-bay-shapes', 'landmarks-lagoon',
+  'landmarks-arcapita', 'landmarks-bay']) {
   loaded[`./${name}.js`] = loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports: loaded, filename: name });
 }
 const { polygonContact } = loaded['./building-collision.js'];
 const { buildBayLandmarks, HOTEL, TOWER } = loaded['./landmarks-bay.js'];
 const { MUSEUM, THEATRE, COURT } = loaded['./landmarks-lagoon.js'];
-const { group, colliders, update } = buildBayLandmarks({ add() {} });
+const { ARCAPITA, MOSQUE, arcapitaHeight, deckAt } = loaded['./landmarks-arcapita.js'];
+const building = buildBayLandmarks({ add() {} });
+let made;
+do made = building.next(); while (!made.done);
+const { group, colliders, trees, update } = made.value;
 const mesh = (name) => group.children.find((m) => m.name === name);
 const blocked = (x, y, z, radius = 0.4) => colliders.some((c) => y > c.minY && y < c.maxY &&
   x > c.minX - radius && x < c.maxX + radius && z > c.minZ - radius && z < c.maxZ + radius && polygonContact(c.polygon, x, z, { radius }, null));
@@ -59,12 +65,50 @@ const blockedAt = (plan, u, y, v, radius) => { const { x, z } = plan.at(u, v); r
 
 test('a helicopter fits through the gate of the Four Seasons, and nothing else of it stands open', () => {
   for (let u = -60; u <= 60; u += 2) {
-    for (const y of [115, 135, 155, 188]) for (const v of [-9, 0, 9]) assert.ok(!blockedAt(HOTEL, u, y, v, 4.5), `${u} m along, ${y} m up`);
+    for (const y of [130, 145, 164, 192]) for (const v of [-9, 0, 9]) assert.ok(!blockedAt(HOTEL, u, y, v, 4.5), `${u} m along, ${y} m up`);
   }
-  for (const y of [5, 60, 100, 168]) assert.ok(blockedAt(HOTEL, 0, y, 0), `closed at ${y} m`);
+  for (const y of [5, 60, 115, 175]) assert.ok(blockedAt(HOTEL, 0, y, 0), `closed at ${y} m`);
   for (const v of [-HOTEL.slab.v, HOTEL.slab.v]) for (const y of [2, 110, 200]) assert.ok(blockedAt(HOTEL, 0, y, v), 'the slabs run all the way up');
   assert.ok(!blockedAt(HOTEL, 0, HOTEL.height + 3, 0));
-  for (const v of [-6, 0, 6]) assert.ok(!blockedAt(HOTEL, -25, 1.5, v, 1.2), 'cars pull up under the bronze gate');
+  for (const v of [2, 7, 13, 20, 28]) for (let u = -58; u < (v < 14 ? -17 : -29); u += 2) {
+    assert.ok(!blockedAt(HOTEL, u, 1.5, v, 1.2), `cars pull up under the canopy, ${u}, ${v}`);
+  }
+});
+
+test('one walks under the box of Arcapita, over its waves, into its courts and beneath their edges', () => {
+  const { turn, half, wide, tip, court, glass, floor, roof } = ARCAPITA, body = 1.9;
+  const standing = (u, v, from) => {
+    const { x, z } = ARCAPITA.at(u, v), y = arcapitaHeight(x, z, from) ?? 0.22;
+    const hit = colliders.some((c) => y < c.maxY && y + body > c.minY && x > c.minX - 0.4 && x < c.maxX + 0.4 && z > c.minZ - 0.4 && z < c.maxZ + 0.4
+      && polygonContact(c.polygon, x, z, { radius: 0.4 }, null));
+    return hit ? null : y;
+  };
+  assert.ok(Math.abs(Math.sin(turn)) > 0.5);
+  for (let v = -wide - 5; v <= wide + 5; v += 1) assert.equal(standing(0, v, 0.22), 0.22, 'the valley between the waves is open');
+  for (const v of [-16.4, 16.4]) for (const s of [1, -1]) { // beside the cores, from the tip to the valley, without a leap
+    let y = 0.22;
+    for (let a = tip + 2; a > 0; a -= 0.5) {
+      const next = standing(s * a, v, y);
+      assert.notEqual(next, null, `stuck on the wave at ${s * a}, ${v}`);
+      assert.ok(Math.abs(next - y) < 0.5, `a step of ${next - y} m at ${s * a}`);
+      y = next;
+    }
+  }
+  assert.ok(deckAt(38) > 10 && deckAt(38) + 2.5 < floor, 'room to stand between crest and box');
+  for (const s of [1, -1]) {
+    for (let a = tip + 4; a > court.u + 1; a -= 0.5) assert.equal(standing(s * a, 0, 0.22), 0.22, 'the court is level and open');
+    assert.equal(standing(s * (court.u - 1), 0, 0.22), null, 'and ends in a wall');
+    for (const side of [1, -1]) {
+      for (let a = 24; a < 70; a += 2) assert.equal(standing(s * a, side * (glass + 1.2), 0.22), 0.22, 'one passes under the lip of the deck');
+      assert.equal(standing(s * 38, side * (glass - 1), 0.22), null, 'up to the glass behind it');
+    }
+    assert.ok(blockedAt(ARCAPITA, s * 38, 12, 0), 'the box stands on two cores');
+  }
+  for (const u of [-half + 1, 0, half - 1]) for (const y of [floor + 1, roof - 1]) assert.ok(blockedAt(ARCAPITA, u, y, 0));
+  assert.ok(!blockedAt(ARCAPITA, 0, roof + 2, 0) && !blockedAt(ARCAPITA, 0, floor - 3, 0, 1));
+  const { x, z } = ARCAPITA.at(38, 16);
+  assert.equal(arcapitaHeight(x, z, 0.22), null, 'the deck is no ground for who stands below it');
+  assert.ok(blocked(MOSQUE.x, 10, MOSQUE.z) && blocked(MOSQUE.minaret.x, 30, MOSQUE.minaret.z) && !blocked(MOSQUE.x, 23, MOSQUE.z));
 });
 
 test('the United Tower turns half round, counter-clockwise on the way up, and its walls keep to its colliders', () => {
@@ -143,7 +187,7 @@ test('one can walk through the court of the museum, between its piers and under 
 });
 
 test('near and far detail take turns, and the landmarks stay within their budget', () => {
-  const kinds = { FourSeasons: HOTEL, UnitedTower: TOWER, NationalMuseum: MUSEUM, NationalTheatre: THEATRE };
+  const kinds = { FourSeasons: HOTEL, UnitedTower: TOWER, Arcapita: ARCAPITA, NationalMuseum: MUSEUM, NationalTheatre: THEATRE };
   for (const [name, { x, z }] of Object.entries(kinds)) {
     for (const away of [100, 900, 3000]) {
       update(0, { position: { x: x + away, y: 2, z } });
@@ -177,9 +221,17 @@ test('nothing of them stands in the water or on a road one can drive through', a
     const pts = [nodes[a * 2], nodes[a * 2 + 1], ...inner, nodes[b * 2], nodes[b * 2 + 1]];
     for (let i = 0; i + 3 < pts.length; i += 2) {
       const [ax, az, bx, bz] = pts.slice(i, i + 4), n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az)));
-      if (Math.min(...[HOTEL, TOWER, MUSEUM, THEATRE].map(({ x, z }) => Math.hypot(ax - x, az - z))) > 260) continue;
-      for (let k = 0; k <= n; k++) for (const y of [1, 4]) assert.ok(!blocked(ax + (bx - ax) * k / n, y, az + (bz - az) * k / n, width / 2), `road at ${ax}, ${az}`);
+      if (Math.min(...[HOTEL, TOWER, ARCAPITA, MUSEUM, THEATRE].map(({ x, z }) => Math.hypot(ax - x, az - z))) > 260) continue;
+      for (let k = 0; k <= n; k++) for (const y of [1, 4]) {
+        const x = ax + (bx - ax) * k / n, z = az + (bz - az) * k / n;
+        assert.ok(!blocked(x, y, z, width / 2), `road at ${ax}, ${az}`);
+        assert.ok(trees.every((t) => Math.hypot(t.x - x, t.z - z) > width / 2 + 0.5), `a tree on the road at ${x}, ${z}`);
+      }
     }
+  }
+  for (const { x, y, z, potted } of trees) {
+    assert.ok(groundDistance(x, z) > 1.7 && blocked(x, potted ? y - 0.2 : 1, z, potted ? 0 : 0.6) === !!potted, `the tree at ${x}, ${z}`);
+    assert.ok(!potted || !blocked(x, y + 1.3, z, 0.3), 'its crown is out of the pot');
   }
 });
 
@@ -189,7 +241,8 @@ test('every building the map leaves to these models has something standing in it
   globalThis.fetch = async (url) => new Response(readFileSync(new URL(String(url))));
   const { REAL_BUILDINGS } = await import('../js/building-geodata.js');
   globalThis.fetch = fetchURL;
-  const near = ({ cx, cz }) => [HOTEL, TOWER, MUSEUM, THEATRE].some(({ x, z }) => Math.hypot(cx - x, cz - z) < 200);
+  const near = ({ cx, cz }) => [HOTEL, TOWER, ARCAPITA, MUSEUM, THEATRE].some(({ x, z }) => Math.hypot(cx - x, cz - z) < 200) &&
+    Math.hypot(cx - 843, cz + 1715) > 5; // (on the map a tower, in the aerial photograph of 2023 a lawn)
   // (none before their rows are in tools/data/bahrain/building-looks.csv)
   for (const b of REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark && near(b))) {
     for (const { outer } of b.polygons) {

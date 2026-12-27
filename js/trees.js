@@ -1094,7 +1094,7 @@ function foliage() {
   return _foliage;
 }
 
-/** The same in slices (js/slices.js) */
+/** The same in slices (js/slices.js). Sites that are `potted` stand in something solid and are not asked for room. */
 function* layTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
   const group = new THREE.Group();
   group.name = 'Trees';
@@ -1165,7 +1165,7 @@ function* layTreeField(_scene, sites, colliders = [], start = { x: 0, z: 0 }) {
     const fits = [1, 0.7].some((slim) => {
       dummy.scale.set(sx * slim, sy, sz * slim);
       dummy.updateMatrix();
-      return boxes.every((box) => clearOfBuildings(worldBounds.copy(box).applyMatrix4(dummy.matrix).expandByScalar(margin)));
+      return t.potted || boxes.every((box) => clearOfBuildings(worldBounds.copy(box).applyMatrix4(dummy.matrix).expandByScalar(margin)));
     });
     if (!fits) return;
     const i = N++;

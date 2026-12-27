@@ -101,7 +101,8 @@ the area.
 | Landmark | Module | What the model rests on |
 |---|---|---|
 | World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs |
-| Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; a photograph |
+| Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; measured in two aerial photographs and one along the canal. The hotel's garden front and the foot of the United Tower are judgement |
+| Arcapita with its mosque, Al Baraka Tower | `js/landmarks-arcapita.js` | Measured in one aerial photograph of 2023; the sides facing away from it, the cores and all doors are judgement |
 | National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs across the water; the museum's entrance and court by eye from photographs taken there, the court's place and the theatre's city side are judgement |
 | Al Fateh Grand Mosque | `js/landmarks-fateh.js`, `js/fateh-material.js` | Measured in three photographs on its mapped outline; the flanks, the sides of the gateways and the court are judgement, and the panels of lettering only a pattern |
 | Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js`, `js/fort-material.js` | A site plan; heights, broken tops and stone from photographs of the southern and eastern sides; the northern side is judgement |
