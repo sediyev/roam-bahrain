@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { pressed } from './input.js';
 
 // What is written over the picture: what to do next, what is said, a button for the thing at hand, a mark over the place to go to,
 // the breath of the diver, and the pages between the chapters.
@@ -19,7 +20,7 @@ class Hud {
     this.shown = {};
     this.target = null; // { at: Vector3 or () => Vector3, text }
     this.quiet = 0; // s until what is said goes
-    $('act').addEventListener('click', () => { input.acts++; });
+    pressed($('act'), () => { input.acts++; });
   }
 
   write(id, text) {
@@ -105,7 +106,7 @@ class Hud {
       const buttons = choices.map(([label, value]) => {
         const b = element('button', label);
         b.type = 'button';
-        b.addEventListener('click', () => { box.hidden = true; this.input.held.clear(); this.input.settle(); resolve(value); });
+        pressed(b, () => { box.hidden = true; this.input.held.clear(); this.input.settle(); resolve(value); });
         line.append(b);
         return b;
       });

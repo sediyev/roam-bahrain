@@ -420,7 +420,7 @@ export async function create(tale) {
 
   /** What one hears: the boat and its song over the water, one's own heart below it (js/sound.js) */
   const BOAT = { x: 0.8, y: 1.0, z: 1.6 };
-  let headUnder = false, pull = 0, pouring = 0;
+  let headUnder = false, pull = 0, pouring = 0, scarce = 0;
   const listen = (dt) => {
     const { sound } = tale;
     if (!sound) return;
@@ -431,7 +431,7 @@ export async function create(tale) {
     sound.set('wind', 0.12);
     sound.set('song', idle ? 0.22 : 0.1, { at: BOAT });
     // Slow as long as there is air, then faster; it calms down again at the rope
-    sound.set('heart', wet ? 0.2 + 0.8 * clamp((0.6 - breath) / 0.6) * under : stage === 'breathes' ? 0.35 * clamp(1 - t / 6) : 0);
+    sound.set('heart', wet ? 0.2 + 0.8 * clamp((0.6 - breath) / 0.6) * under : stage === 'breathes' ? 0.35 * clamp(1 - t / 6) : 0, { phase: heart % 1, rate: 1.15 + 1.1 * scarce });
     if (under > 0.5 && !headUnder) { headUnder = true; sound.cue('dive'); sound.cue('bubbles', { strength: 0.9 }); }
     if (under < 0.5 && headUnder) { headUnder = false; sound.cue('surface'); }
     // The saib hauls arm over arm
@@ -459,7 +459,7 @@ export async function create(tale) {
     water.gain.value = 1 + 0.55 * sun;
     water.stream.value.x += flow.x * dt;
     water.stream.value.y += flow.z * dt;
-    const low = under || stage === 'bottom' ? clamp((0.3 - breath) / 0.3) : 0;
+    const low = scarce = under || stage === 'bottom' ? clamp((0.3 - breath) / 0.3) : 0;
     water.faint.value += (low - water.faint.value) * toward(dt, 0.4);
     heart += dt * (1.15 + 1.1 * low);
     const beat = heart % 1;

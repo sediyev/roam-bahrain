@@ -305,6 +305,7 @@ export function createPeople(cast, { heightAt, material, frame = null }) {
         }
       }
       if (walker) {
+        walker.body = player; // (his steps are heard in time with his feet)
         // (he may stand on a jetty or a step: the ground under his feet is as high above the land as he is)
         const over = walker.y - heightAt(walker.x, walker.z);
         if (walker.mount) walker.mount.seat(dt, player); // (riding: the animal carries him)

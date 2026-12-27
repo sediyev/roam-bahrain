@@ -87,4 +87,18 @@ class Input {
   }
 }
 
-export { Input };
+/** Runs something when a button is clicked or tapped. A browser makes no click of a tap while another finger is down, and here one often steers */
+function pressed(button, run) {
+  let from = null;
+  button.addEventListener('touchstart', (e) => { from = e.changedTouches[0]; }, { passive: true });
+  button.addEventListener('touchend', (e) => {
+    const to = e.changedTouches[0], far = from ? Math.hypot(to.clientX - from.clientX, to.clientY - from.clientY) : Infinity;
+    from = null;
+    if (far > 14) return; // (a list was moved)
+    if (e.cancelable) e.preventDefault(); // (no click after it)
+    run();
+  });
+  button.addEventListener('click', () => run());
+}
+
+export { Input, pressed };

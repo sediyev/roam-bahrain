@@ -5,9 +5,10 @@ import { heightAt } from './land.js';
 import { createLane, createTown } from './lane.js';
 import { createSouq } from './souq.js';
 import { Walker } from './walk.js';
-import { Input } from './input.js';
+import { Input, pressed } from './input.js';
 import { Hud } from './hud.js';
 import { NOTES, Notes } from './notes.js';
+import { Sound } from './sound.js';
 
 // One pearling season in six chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
@@ -85,9 +86,16 @@ class Journey {
     };
     this.start();
     this.notes = new Notes(hud);
-    input.onKey = (code) => { if (code === 'KeyV') walker.first = !walker.first; if (code === 'KeyH') this.tellMore(); };
-    document.getElementById('menu').addEventListener('click', () => this.choose());
-    document.getElementById('note').addEventListener('click', () => this.tellMore());
+    const sound = this.sound = this.tale.sound = new Sound({ camera });
+    // A browser lets nothing be heard before the first click, tap or key
+    const FIRST = ['click', 'pointerup', 'touchend', 'keydown'], first = () => {
+      sound.start();
+      if (sound.context) for (const type of FIRST) removeEventListener(type, first, true);
+    };
+    for (const type of FIRST) addEventListener(type, first, true);
+    input.onKey = (code) => { if (code === 'KeyV') walker.first = !walker.first; if (code === 'KeyH') this.tellMore(); if (code === 'KeyM') sound.mute(!sound.muted); };
+    pressed(document.getElementById('menu'), () => this.choose());
+    pressed(document.getElementById('note'), () => this.tellMore());
   }
 
   /** A season from its beginning; the diver has owed since long before it. owed: what the last season left in the book */
@@ -123,12 +131,15 @@ class Journey {
       tale.sea.setTide(0);
       tale.sea.setSwell(0);
       tale.sea.setHull(null);
+      tale.sea.setBreeze(0);
+      tale.sea.wakes.clear();
       tale.walker.mount = null;
       tale.shade([]);
       const made = await (await chapter.load()).create(tale);
       if (made.group) scene.add(made.group);
       this.at = { ...chapter, ...made };
       made.enter?.();
+      this.sound.scene({ id: chapter.id, hour: this.hour || chapter.hour });
       this.held = !quiet; // (it stands still behind its page)
       for (let i = 0; i < 4; i++) await new Promise((resolve) => { this.drawn = resolve; });
       ready();
@@ -136,6 +147,7 @@ class Journey {
       this.held = false;
       tale.input.settle();
       if (!quiet || !this.behindCover) made.begin?.();
+      document.body.toggleAttribute('data-foot', ['souq', 'crossing', 'sale'].includes(chapter.id)); // (the line of help is about walking)
       this.notes.enter(chapter.id);
       stage.pace?.reset();
       // What comes next is fetched while there is time
@@ -156,6 +168,7 @@ class Journey {
   leave() {
     const { at, tale } = this;
     if (!at) return;
+    this.sound.clear();
     at.leave?.();
     this.at = null;
     tale.hud.clear();
@@ -202,18 +215,21 @@ class Journey {
   }
 
   async menu() {
+    const { sound } = this, silent = !sound.muted && this.tale.input.touch ? 'If you hear nothing, look at the silent switch of your phone. ' : '';
     const id = await this.tale.hud.page({
-      over: 'One season', title: 'Chapters', list: true, small: this.stage.pace?.says() || '',
-      choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id]), [`What is known (${NOTES.length} pages)`, 'library']]
+      over: 'One season', title: 'Chapters', list: true, small: silent + (this.stage.pace?.says() || ''),
+      choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id]), [`What is known (${NOTES.length} pages)`, 'library'], [sound.muted ? 'Turn the sound on' : 'Turn the sound off', 'sound']]
     });
     if (!id) return;
     if (id === 'library') return this.library();
+    if (id === 'sound') return sound.mute(!sound.muted);
     if (id === 'souq') this.start();
     this.go(id).catch((error) => this.wrong(error));
   }
 
   update(dt, elapsed) {
     const { at, tale, free } = this, { camera, sea, hud, input } = tale;
+    this.sound.update(dt, tale);
     if (this.still && hud.reading) { input.held.clear(); input.stick = null; input.settle(); return; } // (behind a card or the menu nothing moves)
     if (at) {
       const eye = free.on && { p: camera.position.clone(), q: camera.quaternion.clone(), fov: camera.fov };

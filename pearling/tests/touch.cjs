@@ -40,11 +40,31 @@ async function main() {
   await pass(1);
   const end = await state();
   if (Math.hypot(end.x - still.x, end.z - still.z) > 0.3) fault('walks on after the thumb is gone');
+  await page.evaluate(() => { window.seen = []; for (const t of ['touchstart', 'touchend', 'touchcancel', 'click']) addEventListener(t, (e) => window.seen.push(`${t} ${e.target.id || e.target.tagName}`), true); });
+  // The menu opens for a second finger while the first one still steers
+  const at = await page.locator('#menu').boundingBox(), [mx, my] = [at.x + at.width / 2, at.y + at.height / 2];
+  await touch('touchStart', [[lx, ly, 3]]);
+  await touch('touchStart', [[lx, ly, 3], [mx, my, 4]]);
+  await touch('touchEnd', []); // (this way of testing lifts all fingers at once; the browser makes no click of it either)
+  await page.waitForTimeout(300);
+  if (!await visible('#page .choices button')) fault(`a second finger cannot press a button; ${await page.evaluate(() => window.seen.join(', '))}`);
+  await page.locator('#page .choices button').first().tap();
+  await page.waitForTimeout(100);
+  if (await visible('#page .choices button')) fault('the menu does not close');
   await page.locator('#menu').tap();
   await page.waitForTimeout(800);
   const names = await page.locator('#page .choices button').allTextContents();
   say(names.join(' | '));
-  if (names.length !== 8) fault('the menu does not list six chapters and the history cards');
+  if (names.length !== 9) fault('the menu does not list six chapters, the history cards and the sound');
+  // The first tap has started the sound; the last entry of the menu ends it
+  const sound = () => page.evaluate(() => { const { sound: s } = window.stage.journey; return { state: s.context?.state, ready: [...s.buffers.values()].filter((l) => l.some(Boolean)).length, beds: s.beds.size, nodes: s.nodes, muted: s.muted }; });
+  const on = await sound();
+  await page.locator('#page .choices button').last().tap();
+  await page.waitForTimeout(900);
+  const off = await sound();
+  say(`sound ${on.state}, ${on.ready} sounds made, ${on.nodes} nodes; then ${off.state}`);
+  if (on.state !== 'running' || !on.ready || !on.beds) fault('no sound after the first tap');
+  if (!off.muted || off.state !== 'suspended') fault('the sound does not go off');
   await close();
 }
 

@@ -8,13 +8,14 @@ async function main() {
   const [first = 'souq', last = 'sale'] = process.argv.slice(2);
   const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 200, height: 120 });
   page.on('console', (m) => { if (m.type() === 'info') say(m.text()); });
+  await page.mouse.click(5, 60); // (from here on there is sound)
   await page.evaluate(async ([play, last]) => {
     const { journey } = window.stage, NAMES = {
       set: 'sea water wind sail creak souq gulls song oars under heart'.split(' '),
       cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud'.split(' ')
     };
     // What a chapter wants to have heard is written down on its way to the loudspeaker
-    const { sound } = journey.tale, heardOf = {};
+    const { sound } = journey.tale, heardOf = {}, busy = { nodes: 0, memory: 0 };
     const note = (kind, name, level, at) => {
       if (!NAMES[kind].includes(name)) console.error(`no such sound: ${kind} ${name}`);
       if (!Number.isFinite(level) || level < 0 || level > 1.001) console.error(`${name}: loudness ${level}`);
@@ -34,9 +35,14 @@ async function main() {
         console.info(`   sounds: ${sounds.map(([name, v]) => `${name} ${+v.toFixed(2)}`).join(', ')}`);
         if (sounds.length < 4) console.error(`${id} is silent`);
         for (const name in heardOf) delete heardOf[name];
+        busy.nodes = Math.max(busy.nodes, sound.nodes);
+        busy.memory = Math.max(busy.memory, sound.memory);
       },
       wrong: (text) => console.error(text)
     });
+    if (sound.context?.state !== 'running') console.error(`the sound is ${sound.context?.state}`);
+    if (sound.nodes > 80) console.error(`${sound.nodes} sounding nodes`);
+    console.info(`sound: ${sound.context?.state}, up to ${busy.nodes} nodes at the end of a chapter, ${(busy.memory / 1e6).toFixed(0)} MB`);
     console.info(`the book: ${JSON.stringify(journey.tale.record).slice(0, 700)}`);
   }, [play, last]).catch((error) => fault(error.message));
   await close();

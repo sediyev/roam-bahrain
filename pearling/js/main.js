@@ -1,5 +1,6 @@
 import { createStage } from './stage.js';
 import { Journey } from './journey.js';
+import { pressed } from './input.js';
 
 // Opens the stage, builds the first chapter behind the cover and lets the visitor begin
 
@@ -23,7 +24,7 @@ async function begin() {
     $('begin').focus({ preventScroll: true });
   } else document.body.classList.add('begun');
   document.body.classList.add('ready');
-  $('begin').addEventListener('click', () => {
+  pressed($('begin'), () => {
     document.body.classList.add('begun');
     journey.open();
   });
