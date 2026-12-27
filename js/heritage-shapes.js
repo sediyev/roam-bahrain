@@ -11,14 +11,13 @@ import { boxRing, edgesOf, outlineCollider } from './marassi-shapes.js';
 const KIND = {
   plaster: 0, // lime render, gypsum; extra: how weathered
   stone: 1, // courses of cut stone, in metres along and up; extra: how worn
-  dome: 2, // a smooth shell with ribs: ribs round it, metres up; extra: how deep the ribs show
-  wood: 3, // planks: boards across, metres up
-  window: 4, // a latticed window: lattice eyes across and up; extra: how bright inside at night
-  fret: 5, // carved gypsum: pattern repeats across and up; extra: how open
-  paving: 6, // slabs, in metres
-  earth: 7, // trodden ground with grit, in metres; extra: 1 on paths
-  lamp: 8, // shines at night, as bright as extra says
-  plant: 9 // lawn and hedges
+  wood: 2, // planks: boards across, metres up
+  window: 3, // a latticed window: lattice eyes across and up; extra: how bright inside at night
+  fret: 4, // carved gypsum: pattern repeats across and up; extra: how open
+  paving: 5, // slabs, in metres
+  earth: 6, // trodden ground with grit, in metres; extra: 1 on paths
+  lamp: 7, // shines at night, as bright as extra says
+  plant: 8 // lawn and hedges
 };
 
 const _c = new THREE.Color();

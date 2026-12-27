@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, float, vec2, vec3, vec4, color, attribute, uniform, positionWorld, positionLocal, positionGeometry, positionView,
+  Fn, float, vec2, vec3, color, attribute, uniform, positionWorld, positionLocal, positionGeometry, positionView,
   normalWorldGeometry, cameraPosition,
   abs, clamp, cross, dot, floor, fract, fwidth, length, max, mix, normalize, pow, reflect, sin, smoothstep, step
 } from 'three/tsl';

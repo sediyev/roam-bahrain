@@ -96,11 +96,11 @@ found for them.
 ## Landmarks
 
 These are modelled by hand on their mapped outlines. `js/landmark-modules.js` lists them by area, and their code is loaded with
-the area.
+the area. On computers `js/photo-surface.js` adds the grain of real plaster and coral stone (`textures/`); phones do without.
 
 | Landmark | Module | What the model rests on |
 |---|---|---|
-| World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs |
+| World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs; the sides none of them shows are judgement |
 | Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; measured in two aerial photographs and one along the canal. The hotel's garden front and the foot of the United Tower are judgement |
 | Arcapita with its mosque, Al Baraka Tower | `js/landmarks-arcapita.js` | Measured in one aerial photograph of 2023; the sides facing away from it, the cores and all doors are judgement |
 | National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs across the water; the museum's entrance and court by eye from photographs taken there, the court's place and the theatre's city side are judgement |
