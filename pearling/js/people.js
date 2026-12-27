@@ -1,0 +1,327 @@
+import * as THREE from 'three/webgpu';
+import { PersonCrowd, PersonRig } from './engine/pedestrians.js';
+import { prand } from './engine/random.js';
+import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
+
+// The people of Muharraq on the morning the boats go out: who stands, sits, talks and walks where. How they look and move is
+// in engine/pedestrians.js; what they are doing here is a guess from Lorimer's list of the town's trades (merchants, sailors,
+// divers, water carriers, porters) and from Harrison, who has men squatting on their heels everywhere.
+
+const SEAT = 0.45; // m, a coffee-house bench
+const FAR = 160; // m, nobody is drawn beyond
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+const near = (dt, seconds) => 1 - Math.exp(-dt / seconds);
+
+// The ways of sitting (see REST in engine/pedestrians.js)
+const WAYS = { bench: ['bench', 'benchForward', 'benchTucked'], crossLegged: ['crossLegged', 'crossLeggedLap'], squat: ['squat', 'squatReach'] };
+
+/** How tall, how heavy and how upright somebody is, and what their hands do, by what they are and their seed */
+function build({ outfit, seed, pose, load }) {
+  const t = (salt) => prand(seed, salt + 200), pick = (list, salt) => list[Math.floor(t(salt) * list.length) % list.length];
+  const o = {
+    seed, outfit, scale: 0.935 + 0.065 * t(1), girth: 0.95 + 0.08 * t(2), armSwing: 0.8 + 0.3 * t(3), stride: 0.88 + 0.1 * t(4), stoop: 0.02 * t(5)
+  };
+  if (outfit === 'woman') Object.assign(o, { scale: 0.88 + 0.05 * t(1), girth: 0.95 });
+  if (outfit === 'merchant') o.girth = 1.02 + 0.1 * t(2);
+  if (outfit === 'diver' || outfit === 'porter') o.girth = 0.92 + 0.06 * t(2);
+  if (outfit === 'elder') Object.assign(o, { scale: 0.92 + 0.04 * t(1), stoop: 0.09 + 0.1 * t(5), stride: 0.8 });
+  if (outfit === 'player') Object.assign(o, { scale: 0.97, girth: 0.97, armSwing: 1, stride: 1 });
+  if (load) o.stride *= 0.9; // (short steps, so that it does not sway)
+  if (pose === 'talk') o.manner = 'talk';
+  else if (load && pose === 'walk') o.manner = pick(load === 'bundle' ? ['bundle', 'bundles'] : ['head', 'heads'], 6);
+  else if (outfit === 'elder') o.manner = 'staff';
+  else if (pose === 'walk') o.manner = outfit === 'merchant' ? 'hold' : 'hang';
+  else if (outfit === 'merchant') o.manner = pick(['behind', 'hold', 'belt'], 6);
+  else if (outfit !== 'player') o.manner = pick(['behind', 'folded', 'hip', 'belt', 'hang'], 6);
+  return o;
+}
+
+/** A line to walk: there and back, or round if closed */
+class Route {
+  constructor(points, closed = false) {
+    this.points = closed ? [...points, points[0]] : points;
+    this.closed = closed;
+    this.from = [0];
+    for (let i = 1; i < this.points.length; i++) {
+      const [a, b] = [this.points[i - 1], this.points[i]];
+      this.from.push(this.from[i - 1] + Math.hypot(b[0] - a[0], b[1] - a[1]));
+    }
+    this.length = this.from[this.from.length - 1];
+  }
+
+  at(d) {
+    d = this.closed ? ((d % this.length) + this.length) % this.length : clamp(d, 0, this.length);
+    let i = 1;
+    while (i < this.points.length - 1 && this.from[i] < d) i++;
+    const [a, b] = [this.points[i - 1], this.points[i]], t = (d - this.from[i - 1]) / (this.from[i] - this.from[i - 1] || 1);
+    return { x: a[0] + (b[0] - a[0]) * t, z: a[1] + (b[1] - a[1]) * t };
+  }
+}
+
+/** What is carried, its foot at the origin: a basket, a bundle tied up in sacking, a water jar; and an old man's stick */
+const LOADS = {
+  basket(m) {
+    const s = look(0xb2935c, KIND.basket, { extra: 0.35 });
+    m.lathe(0, 0, [[0.02, 0], [0.17, 0.005], [0.215, 0.09], [0.245, 0.2], [0.252, 0.215]], 18, s);
+    m.lathe(0, 0, [[0.235, 0.2], [0.18, 0.16]], 18, s, { inside: true });
+    m.lathe(0, 0, [[0.2, 0.155], [0.12, 0.2], [0.01, 0.215]], 12, look(0x5d4128, KIND.plain, { extra: 0.25 })); // dates
+  },
+  bundle(m) {
+    const s = look(0xa8916b, KIND.cloth, { extra: 0.9 }), rope = look(0x7d6440, KIND.rope), rows = [];
+    for (let i = 0; i <= 10; i++) {
+      const t = i / 10, r = 0.165 * Math.pow(Math.sin(Math.PI * (0.06 + 0.88 * t)), 0.42);
+      rows.push(Array.from({ length: 17 }, (_, j) => {
+        const a = -j / 16 * Math.PI * 2, wob = 1 + 0.07 * Math.sin(a * 3 + t * 9) + 0.05 * Math.sin(a * 5 - t * 14);
+        return [(t - 0.5) * 0.74, 0.15 + Math.sin(a) * r * wob * 0.92, Math.cos(a) * r * wob * 1.06];
+      }));
+    }
+    m.skin(rows, s);
+    for (const x of [-0.17, 0.17]) {
+      const round = Array.from({ length: 17 }, (_, i) => [x, 0.15 + Math.sin(i / 8 * Math.PI) * 0.163, Math.cos(i / 8 * Math.PI) * 0.183]);
+      m.tube(round, 0.009, 5, rope, { caps: false });
+    }
+  },
+  jar(m) {
+    const s = look(0xb07a55, KIND.clay, { extra: 0.45 });
+    m.lathe(0, 0, [[0.03, 0], [0.09, 0.015], [0.155, 0.12], [0.175, 0.21], [0.15, 0.31], [0.08, 0.375], [0.062, 0.41], [0.082, 0.445],
+      [0.07, 0.45], [0.055, 0.42]], 20, s);
+  },
+  staff(m) {
+    m.tube([[0, 0, 0], [0.006, 0.4, 0.004], [-0.004, 0.8, 0], [0.002, 1.2, 0.006]], (t) => 0.011 + 0.004 * t, 7,
+      look(0x6b4f33, KIND.pole, { extra: 0.4 }));
+  }
+};
+
+const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _up = new THREE.Vector3(0, 1, 0);
+
+class Person {
+  constructor(role, ground, meshes) {
+    Object.assign(this, { role, ground });
+    this.o = build(role);
+    this.rig = new PersonRig(this.o);
+    this.x = role.x;
+    this.z = role.z;
+    this.facing = role.facing || 0;
+    this.time = prand(role.seed, 90) * 40;
+    this.other = null; // whom somebody talking talks to
+    const t = prand(role.seed, 91);
+    const ways = WAYS[role.pose];
+    this.way = ways && ways[Math.floor(t * ways.length)]; // of sitting, none for who stands or walks
+    if (role.pose === 'walk') {
+      this.route = new Route(role.path, role.closed);
+      this.done = t * this.route.length;
+      this.sense = role.closed || prand(role.seed, 92) < 0.5 ? 1 : -1;
+      this.pace = 1; // 0 waiting .. 1 walking at their own speed
+      this.aside = this.wait = this.stuck = 0;
+      ({ x: this.x, z: this.z } = this.route.at(this.done));
+      const next = this.route.at(this.done + this.sense * 0.5);
+      this.facing = Math.atan2(next.x - this.x, next.z - this.z);
+    }
+    const thing = role.load || (this.o.manner === 'staff' && !this.way ? 'staff' : null);
+    if (thing) this.thing = meshes(thing);
+    if (this.way) this.sit(0);
+    else this.rig.reset(this.x, this.z, this.facing, ground);
+  }
+
+  /** Ahead or behind (m), and to the left, of another as this one walks */
+  relation(other) {
+    const dx = other.x - this.x, dz = other.z - this.z, s = Math.sin(this.facing), c = Math.cos(this.facing);
+    return { ahead: dx * s + dz * c, left: dx * c - dz * s };
+  }
+
+  walk(dt, others) {
+    const { role, route } = this;
+    let pace = 1, aside = 0;
+    for (const o of others) {
+      if (o === this) continue;
+      const { ahead, left } = this.relation(o);
+      if (ahead < 0.05 || ahead > 2.6 || Math.abs(left) > 0.95) continue;
+      // Make room on the free side; close up behind somebody, slow down, and in front of them wait
+      aside = left > 0 || (left === 0 && role.seed % 2) ? -0.8 : 0.8;
+      if (Math.abs(left) < 0.5) pace = Math.min(pace, clamp((ahead - 0.65) / 1.1, 0, 1));
+    }
+    this.stuck = pace < 0.2 ? this.stuck + dt : 0;
+    if (this.stuck > 2.5) pace = 0.45; // (nobody waits for ever: they squeeze past)
+    if (this.wait > 0) {
+      this.wait -= dt;
+      pace = 0;
+    }
+    this.pace += (pace - this.pace) * near(dt, 0.35);
+    this.aside += (aside - this.aside) * clamp(this.pace * 1.5, 0, 1) * near(dt, 0.8);
+    this.done += this.sense * (role.speed || 1.1) * this.pace * dt;
+    if (!route.closed && (this.done <= 0 || this.done >= route.length)) {
+      this.done = clamp(this.done, 0, route.length);
+      this.sense = this.done > 0 ? -1 : 1;
+      this.wait = 2 + 5 * prand(role.seed, 93 + Math.floor(this.time));
+    }
+    const p = route.at(this.done), q = route.at(this.done + this.sense * 0.9);
+    const d = Math.hypot(q.x - p.x, q.z - p.z);
+    if (d > 0.05 && this.wait <= 0) this.facing = Math.atan2(q.x - p.x, q.z - p.z);
+    const k = near(dt, 0.25), tx = p.x + Math.cos(this.facing) * this.aside, tz = p.z - Math.sin(this.facing) * this.aside;
+    this.x += (tx - this.x) * k;
+    this.z += (tz - this.z) * k;
+    for (const o of others) { // (never into one another)
+      const dx = this.x - o.x, dz = this.z - o.z, far = Math.hypot(dx, dz) || 0.01;
+      if (o === this || far > 0.6) continue;
+      this.x += (dx / far) * (0.6 - far) * k * 2;
+      this.z += (dz / far) * (0.6 - far) * k * 2;
+    }
+    this.rig.update(dt, this.x, this.z, this.facing, this.ground);
+  }
+
+  sit(dt) {
+    const { role, way, x, z } = this, bench = role.pose === 'bench';
+    const s = this.rig.s, ground = bench ? this.ground(x + Math.sin(this.facing) * 0.4 * s, z + Math.cos(this.facing) * 0.4 * s)
+      : this.ground(x, z);
+    this.rig.rest(dt, x, role.y ?? ground + (bench ? SEAT : 0), z, this.facing, way, bench ? ground : undefined);
+  }
+
+  update(dt, others, player) {
+    this.time += dt;
+    const { rig, role, other } = this;
+    // Whom they look at: the one they talk to, or a stranger who comes close
+    let at = null, heed = 0;
+    if (other) {
+      const turn = Math.sin(this.time * 0.55 + role.seed) * 0.5 + Math.sin(this.time * 0.23) * 0.5;
+      const speaks = (this.first ? turn : -other.turn) > 0;
+      this.turn = turn;
+      rig.speaking += ((speaks ? 1 : 0) - rig.speaking) * near(dt, 0.5);
+      at = other;
+      heed = 0.55 + 0.4 * Math.sin(this.time * 0.31 + role.seed) ** 2;
+    }
+    const stranger = player && Math.hypot(player.x - this.x, player.z - this.z) < 4;
+    if (stranger && (!other || Math.sin(this.time * 0.4 + role.seed) > 0.3)) {
+      at = player;
+      heed = 0.8;
+    }
+    if (at) {
+      const turn = wrap(Math.atan2(at.x - this.x, at.z - this.z) - rig.yaw);
+      if (Math.abs(turn) > 1.9) heed = 0;
+      rig.look(dt, turn, Math.atan2((at.rig?.headAt.y ?? at.y + 1.55) - rig.headAt.y, Math.hypot(at.x - this.x, at.z - this.z)), heed);
+    } else rig.look(dt, 0, 0, 0);
+    if (this.route) this.walk(dt, others);
+    else if (this.way) this.sit(dt);
+    else rig.update(dt, this.x, this.z, this.facing, this.ground);
+    if (this.thing) this.carry();
+  }
+
+  /** Puts what they have where they hold it: on the head, in the hand, or on the ground beside them */
+  carry() {
+    const { rig, thing, role } = this, s = rig.s;
+    _q.setFromAxisAngle(_up, rig.yaw);
+    if (thing.name === 'staff') rig.handAt(1, _p).setY(this.ground(rig.x, rig.z));
+    else if (!this.route) {
+      _p.set(-0.55, 0, 0.25).applyQuaternion(_q).add(rig.headAt);
+      _p.y = role.y && this.way !== 'bench' ? role.y : this.ground(_p.x, _p.z);
+    } else {
+      _p.set(0, 0.262 * s, -0.005).applyQuaternion(rig.headQ).add(rig.headAt);
+      _q.copy(rig.headQ);
+    }
+    thing.position.copy(_p);
+    thing.quaternion.copy(_q);
+  }
+}
+
+/**
+ * Everybody in the cast: [{ outfit, seed, pose: 'stand' | 'talk' | 'bench' | 'crossLegged' | 'squat' | 'walk', x, z, facing (radians;
+ * 0 looks along +z, PI / 2 along +x), y (height to sit on, instead of the ground's), path: [[x, z] ...] for who walks (there and
+ * back, or round if `closed`), speed, load: 'basket' | 'bundle' | 'jar' }], and the player, where the walker is
+ */
+export function createPeople(cast, { heightAt, material }) {
+  const group = new THREE.Group(), made = {};
+  const crowd = new PersonCrowd(cast.length + 1);
+  group.add(...crowd.meshes);
+  const thing = (name) => {
+    if (!made[name]) {
+      const m = new Masonry({ x: 0, z: 0 });
+      LOADS[name](m);
+      made[name] = meshOf(m, material, name);
+    }
+    const mesh = made[name].clone();
+    group.add(mesh);
+    return mesh;
+  };
+  const people = cast.map((role) => new Person(role, heightAt, thing));
+  // Who talks, talks to the nearest one who does and has nobody yet
+  const talkers = people.filter((p) => p.role.pose === 'talk');
+  for (const p of talkers) {
+    if (p.other) continue;
+    const free = talkers.filter((q) => q !== p && !q.other), far = (q) => Math.hypot(q.x - p.x, q.z - p.z);
+    const q = free.sort((a, b) => far(a) - far(b))[0] || talkers.filter((r) => r !== p).sort((a, b) => far(a) - far(b))[0];
+    if (!q || far(q) > 3) continue;
+    p.other = q;
+    p.first = true;
+    q.other ||= p;
+  }
+  const player = new PersonRig(build({ outfit: 'player', seed: 1912, pose: 'walk' }));
+
+  return {
+    group,
+    update(dt, elapsed, camera, walker) {
+      const others = walker ? [...people, walker] : people;
+      crowd.begin();
+      for (const p of people) {
+        p.update(dt, others, walker);
+        const d = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
+        if (p.thing) p.thing.visible = d < FAR;
+        if (d < FAR) crowd.add(p.rig, d);
+      }
+      if (walker) {
+        // (he may stand on a jetty or a step: the ground under his feet is as high above the land as he is)
+        const over = walker.y - heightAt(walker.x, walker.z);
+        player.update(dt, walker.x, walker.z, walker.heading, (x, z) => heightAt(x, z) + over);
+        if (!walker.first) crowd.add(player, 0);
+      }
+      crowd.end();
+    }
+  };
+}
+
+/** Everybody in every pose, for tests/studio.html?show=people */
+export function demo({ heightAt, material }) {
+  const cast = [], add = (outfit, seed, pose, x, z, facing, more = {}) => cast.push({ outfit, seed, pose, x, z, facing, ...more });
+  const group = new THREE.Group(), m = new Masonry({ x: 0, z: 0 });
+  // (in a slanting row, so that nobody stands in the shadow of the next)
+  ['townsman', 'merchant', 'captain', 'boatman', 'diver', 'porter', 'elder', 'indianTrader', 'woman', 'player'].forEach((outfit, i) =>
+    add(outfit, 601 + i, 'stand', 6 + i * 0.95, -4 - i * 0.55, 0.45));
+  // A bench by the lane, a mat, and men on their heels
+  const y = heightAt(8, -14.5);
+  m.foot = y;
+  m.box(8, -14.5, 0, 1.5, 0.26, y + SEAT - 0.06, y + SEAT, look(0x8a6a45, KIND.wood, { extra: 0.6 }));
+  for (const x of [6.7, 9.3]) m.box(x, -14.5, 0, 0.05, 0.22, y - 0.1, y + SEAT - 0.06, look(0x7d5f3d, KIND.wood, { extra: 0.6 }));
+  add('townsman', 621, 'bench', 6.9, -14.5, 0, { y: y + SEAT });
+  add('elder', 622, 'bench', 7.75, -14.5, 0.1, { y: y + SEAT });
+  add('merchant', 623, 'bench', 8.9, -14.5, -0.2, { y: y + SEAT });
+  add('captain', 624, 'crossLegged', 11.2, -13.8, 0.3);
+  add('townsman', 625, 'crossLegged', 12.4, -15, -0.4);
+  add('diver', 626, 'squat', 13.9, -13.2, -0.7);
+  add('boatman', 627, 'squat', 15.4, -14.4, -0.4);
+  add('porter', 628, 'squat', 10.4, -12.2, 0.9);
+  add('merchant', 631, 'talk', 18.2, -12.4, 0.5);
+  add('townsman', 632, 'talk', 18.9, -11.4, -2.6);
+  add('diver', 633, 'talk', 4.4, -11.4, 1.1);
+  add('boatman', 634, 'talk', 5.5, -11, -1.9);
+  const line = (x0, x1, z) => ({ path: [[x0, z], [x1, z]], speed: 1.1 });
+  add('porter', 641, 'walk', 4, -4, 0, { ...line(3, 17, 3.8), load: 'bundle' });
+  add('diver', 642, 'walk', 4, -4, 0, { ...line(4, 18, 5), load: 'basket' });
+  add('porter', 643, 'walk', 4, -4, 0, { ...line(2, 16, 6.4), load: 'jar' });
+  add('townsman', 644, 'walk', 4, -4, 0, line(3, 18, 9));
+  add('woman', 645, 'walk', 4, -4, 0, line(5, 20, 10.2));
+  add('elder', 646, 'walk', 4, -4, 0, { ...line(6, 14, 7.6), speed: 0.8 });
+  group.add(meshOf(m, material, 'Bench'));
+  const people = createPeople(cast, { heightAt, material });
+  group.add(people.group);
+  // The player strolls up and down before them
+  const stroll = new Route([[3, 1], [18, 0]]), walker = { x: 3, z: 1, y: 0, heading: 0, speed: 1.55, first: false };
+  let gone = 0;
+  return {
+    group,
+    update(dt, elapsed, camera) {
+      gone += walker.speed * dt;
+      const way = gone % (stroll.length * 2), back = way > stroll.length, p = stroll.at(back ? stroll.length * 2 - way : way);
+      Object.assign(walker, p, { y: heightAt(p.x, p.z), heading: Math.atan2(15, -1) + (back ? Math.PI : 0) });
+      people.update(dt, elapsed, camera, walker);
+    }
+  };
+}

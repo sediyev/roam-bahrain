@@ -3,6 +3,7 @@ import { createGround } from './ground.js';
 import { createSea } from './sea.js';
 import { heightAt } from './land.js';
 import { createLane, createTown } from './lane.js';
+import { createSouq } from './souq.js';
 import { Obstacles, Walker } from './walk.js';
 
 // The walk: builds the lane and the shore, then draws them
@@ -41,7 +42,8 @@ async function sections() {
   let built;
   return [
     ['Building the lane', () => (built = createLane())],
-    ['Building the town', () => createTown(built.outlines)]
+    ['Building the town', () => createTown(built.outlines)],
+    ['Filling the souq and the shore', () => createSouq(built.shops)]
   ];
 }
 
