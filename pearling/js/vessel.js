@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, attribute, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, normalLocal, normalView, normalize, positionGeometry, property,
+  Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, normalLocal, normalView, normalize, positionGeometry, property,
   sin, smoothstep, time, uniform, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { BOATS, HELM, RIGS, RUDDER, YARD_SLING, boatGeometry, deckHeight, hullProfile, railAt, rudderGeometry, wheelGeometry, yardGeometry, yardSag } from './boats.js';
@@ -322,18 +322,20 @@ class Spray {
     geometry.setAttribute('aFlies', new THREE.InterleavedBufferAttribute(this.data, 4, 4));
     geometry.instanceCount = count;
     this.clock = uniform(0);
-    this.right = uniform(new THREE.Vector3(1, 0, 0));
-    this.up = uniform(new THREE.Vector3(0, 1, 0));
-    const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });
-    mat.name = 'Spray';
+    const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    mat.name = 'Spray'; // (light added to what is behind: ordinary blending left dark squares round the drops where edges are smoothed)
     const age = this.clock.sub(from.w), life = flies.w.mul(0.55).add(0.6), t = clamp(age.div(life), 0, 1);
-    const wide = mix(float(0.09), float(0.46), t.sqrt()).mul(flies.w.mul(0.8).add(0.5)).mul(t.lessThan(1).select(1, 0));
-    mat.positionNode = from.xyz.add(flies.xyz.mul(age)).add(vec3(0, -4.4, 0).mul(age.mul(age))).add(this.right.mul(positionGeometry.x).add(this.up.mul(positionGeometry.y)).mul(wide));
+    const wide = mix(float(0.08), float(0.36), t.sqrt()).mul(flies.w.mul(0.8).add(0.5)).mul(t.lessThan(1).select(1, 0));
+    // (turned to whichever camera draws it)
+    const faces = modelWorldMatrixInverse.mul(cameraWorldMatrix.mul(vec4(positionGeometry.xy, 0, 0))).xyz;
+    mat.positionNode = from.xyz.add(flies.xyz.mul(age)).add(vec3(0, -4.4, 0).mul(age.mul(age))).add(faces.mul(wide));
     const at = varying(positionGeometry.xy, 'vSprayAt'), own = varying(vec2(from.w.mul(7.31).add(flies.x.mul(3)), t), 'vSprayOwn');
-    mat.colorNode = skyUniforms.uSunColor.mul(0.2).add(vec3(0.42, 0.46, 0.5));
+    mat.colorNode = skyUniforms.uSunColor.mul(0.3).add(vec3(0.5, 0.52, 0.54));
     mat.opacityNode = Fn(() => {
-      const r = at.length(), n = tableNoise(at.mul(1.6).add(own.x)).x.mul(0.6).add(tableNoise(at.mul(4.6).add(own.x.mul(1.7))).y.mul(0.4));
-      return smoothstep(1.0, 0.25, r.add(n.mul(0.8)).sub(0.25)).mul(smoothstep(own.y.mul(0.62).add(0.12), own.y.mul(0.62).add(0.42), n)).mul(own.y.oneMinus()).mul(0.85);
+      // Drops that thin out as they fall, in a little mist; nothing of it reaches the edge of the square
+      const round = smoothstep(0.98, 0.3, at.length()).toVar(), grain = tableNoise(at.mul(4.3).add(own.x)).x.mul(0.42).add(tableNoise(at.mul(15).add(own.x.mul(1.7))).y.mul(0.58));
+      const low = mix(float(0.3), float(0.62), own.y).add(round.oneMinus().mul(0.3));
+      return smoothstep(low, low.add(0.22), grain).mul(0.8).add(own.y.oneMinus().mul(0.16)).mul(round).mul(own.y.oneMinus().sqrt());
     })();
     this.mesh = new THREE.Mesh(geometry, mat);
     Object.assign(this.mesh, { name: 'Spray', frustumCulled: false, renderOrder: 7 });
@@ -348,11 +350,8 @@ class Spray {
     this.data.needsUpdate = true;
   }
 
-  update(dt, camera, frame) {
+  update(dt) {
     this.clock.value += dt;
-    _m.copy(frame.matrixWorld).invert().multiply(camera.matrixWorld);
-    this.right.value.setFromMatrixColumn(_m, 0).normalize();
-    this.up.value.setFromMatrixColumn(_m, 1).normalize();
   }
 }
 
@@ -464,6 +463,7 @@ function setSail(vessel, part, material) {
     }
   });
 
+  const beamAt = [railAt('sambuk', 5.3)[2], railAt('sambuk', 3.8)[2]]; // (the drops start outside the rail, or they would fly through the hull)
   /** The bow throws up water as it goes along, and much more where it comes down on a swell */
   function splash(dt, sea, c, s) {
     const at = 5.6, under = sea.heightAt(vessel.x + c * at, vessel.z + s * at) - (vessel.heave + Math.sin(vessel.pitch) * at), falls = (under - dip) / Math.max(dt, 1e-3);
@@ -472,7 +472,7 @@ function setSail(vessel, part, material) {
     if (Math.random() > much * dt) return;
     for (let n = 1 + Math.floor(hit * 5); n--;) {
       const e = Math.random() < 0.5 ? 1 : -1, r = Math.random(), k = 0.7 + Math.min(1.3, hit * 1.6);
-      spray.throw(5.3 - r * 1.5, under * 0.6 + 0.12, e * (0.18 + r * 0.42), -v * 0.75 + Math.random() * 1.1, (1.2 + Math.random() * 1.7) * k, e * (0.9 + Math.random() * 1.7) * k, Math.random() * Math.min(1, 0.25 + hit));
+      spray.throw(5.3 - r * 1.5, under * 0.6 + 0.12, e * (beamAt[0] + (beamAt[1] - beamAt[0]) * r + 0.1), -v * 0.5 + Math.random() * 1.1, (1.2 + Math.random() * 1.7) * k, e * (0.9 + Math.random() * 1.7) * k, Math.random() * Math.min(1, 0.25 + hit));
     }
   }
 
@@ -522,7 +522,7 @@ function setSail(vessel, part, material) {
     // The tail of the halyard, which the man there keeps hold of
     ropes.draw(hung.set(-1.86, 1.75, 0.02), slack.set(-2.12, 1.02, 0.03), 0, 0.017);
     ropes.end();
-    if (camera) spray.update(dt, camera, frame);
+    if (camera) spray.update(dt);
   };
 }
 

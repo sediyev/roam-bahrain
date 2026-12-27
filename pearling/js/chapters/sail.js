@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { Fn, attribute, float, instanceIndex, positionGeometry, sin, time } from 'three/tsl';
-import { COTTON, Rig, Sailing, Sails, createVessel } from '../vessel.js';
+import { Rig, Sailing, Sails, createVessel } from '../vessel.js';
 import { HELM, RIGS, createFleet, deckHeight, flagPole, sailingGeometry, yardGeometry } from '../boats.js';
 import { createGround } from '../ground.js';
 import { heightAt, inland, smooth } from '../land.js';
@@ -20,7 +20,7 @@ const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t)
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a)), near = (dt, s) => 1 - Math.exp(-dt / s);
 
 // The way of the fleet: up from Bu Mahir, west into the deep water, north past the town, west to the open sea. The visitor joins at START
-const WAY = [[118, 830], [62, 680], [40, 566], [-60, 524], [-121, 262], [-300, 247], [-760, 208]], BEND = 42;
+const WAY = [[118, 830], [62, 680], [40, 566], [-60, 524], [-121, 262], [-300, 256], [-760, 240]], BEND = 42;
 // A bank of sand under half a metre of water, on the inside of the first turn, with a fish weir on it
 const SHOAL = { x: -14, z: 398, wide: 44, long: 78, top: -0.45 };
 // The two winds: where they come from and how strong they blow
@@ -198,7 +198,7 @@ class Fleet {
       const push = d < room ? (room - d) * Math.sign(-Math.sin(b.turn) * dx + Math.cos(b.turn) * dz || 1) : 0;
       b.off += (clamp(b.off + push, -30, 30) - b.off) * near(dt, 2.5) - (d > room + 12 ? b.off * near(dt, 14) : 0);
       // (the admiral keeps where the sail of who follows him does not hide him)
-      const seen = b.i ? 0 : lerp(lerp(-17, 17, smooth(this.north - 10, this.north + 70, b.s)), 13, smooth(this.west - 20, this.west + 50, b.s));
+      const seen = b.i ? 0 : lerp(lerp(-17, 17, smooth(this.north - 10, this.north + 70, b.s)), 5, smooth(this.west - 20, this.west + 50, b.s));
       course.at(b.s, b.aside + b.off + seen + 3 * Math.sin(t * 0.07 + b.phase * 2), _at);
       const turn = Math.atan2(_at.z - b.z, _at.x - b.x), rate = wrap((Math.hypot(_at.x - b.x, _at.z - b.z) > 0.02 ? turn : b.turn) - b.turn);
       b.turn = wrap(b.turn + rate * near(dt, 1.4));
@@ -331,7 +331,7 @@ export async function create(tale) {
 
   const home = { x0: -640, z0: -60, size: 900, n: 300, sample: bed };
   const at = { x: 0, z: 0, turn: 0 }, wind = { from: LAND.from, speed: LAND.speed }, view = { yaw: 0, pitch: 0, rest: 9, side: 1 };
-  let s = S0, since = 0, front = null, lost = 0, mate = false, handed = 0, begun = false, ended = false, shaking = 0, beat = 0, swung = 0, sunk = 0, swell = 0;
+  let s = S0, since = 0, front = null, lost = 0, mate = false, handed = 0, begun = false, ended = false, dark = 0, shaking = 0, beat = 0, swung = 0, sunk = 0, swell = 0, hauled = 0, taken = 0, stroke = 0, gybing = 0, leant = 0;
 
   /** The wind at (x, z): the breeze off the land; a lull before the dark line, and the shamal behind it */
   const windAt = (x, z, out) => {
@@ -344,11 +344,12 @@ export async function create(tale) {
   // What is said on the way, once each: how far along, or when; the next one waits until the last has been read
   const said = new Map(), queue = [];
   let free = 0;
-  const tell = (id, text, { urgent = false, again = 0 } = {}) => {
+  const tell = (id, text, { urgent = false, again = 0, call = null } = {}) => {
     if (since < said.get(id)) return;
     said.set(id, again ? since + again : Infinity);
     if (urgent) { queue.length = 0; free = 0; }
     queue.push(text);
+    if (call) tale.sound?.cue('call', { at: call });
   };
   const talk = (dt) => {
     free -= dt;
@@ -360,7 +361,7 @@ export async function create(tale) {
   const story = () => {
     if (since > 0.6) tell('wheel', input.touch ? 'The wheel is yours. Push your left thumb left or right to turn it.' : 'The wheel is yours. Turn it with A and D.');
     if (since > 9) tell('astern', 'The breeze from the land is behind you. The sails stand far out and pull.');
-    if (s > NORTH - 34) tell('gybe', 'Follow him to the right. The wind will come over the other side, and the yards swing across.');
+    if (s > NORTH - 34) tell('gybe', 'Follow him to the right. The wind will come over the other side, and the yards swing across.', { call: fleet.top });
     if (s > NORTH + 34) tell('shoal', 'Pale water means sand close under the keel. Leave the shoal and its fish weir on your right.');
     if (s > NORTH + 92) tell('admiral', 'The boat with the great red flag is the admiral’s. Nobody may turn for home before he does.');
     if (s > NORTH + 132) tell('song', 'The man who claps his hands is the nahham, the singer. The others pull in time with him.');
@@ -386,15 +387,16 @@ export async function create(tale) {
     const astray = aside > 40 || (wrong > 1.05 && aside > 12) || boat.speed < 0.9;
     lost = astray && begun ? lost + dt : Math.max(0, lost - dt * 2);
     if (!mate && lost > 8) tell('lost', side > 0 ? 'The admiral is over there, to the right. Turn the wheel after him.' : 'The admiral is over there, to the left. Turn the wheel after him.', { urgent: true, again: 16 });
-    if (!mate && (lost > 19 || since > 420)) {
+    if (!mate && (lost > 19 || since > 270)) {
       mate = true;
+      taken++;
       handed = 0;
       tell('mate', 'The helmsman’s mate puts his hand on the wheel and brings her back.', { urgent: true, again: 20 });
     }
     if (!mate) return read.side;
-    // Back on course he lets go, once somebody wants the wheel
+    // Back on course he lets go, once somebody wants the wheel; but not a third time, or they would never get out to sea
     handed += dt;
-    if (aside < 14 && wrong < 0.35 && handed > 4 && Math.abs(read.side) > 0.1 && since < 420) {
+    if (aside < 14 && wrong < 0.35 && handed > 4 && Math.abs(read.side) > 0.1 && taken < 3 && since < 270) {
       mate = false;
       lost = 0;
       tell('yours', 'She is yours again.', { urgent: true, again: 20 });
@@ -429,7 +431,9 @@ export async function create(tale) {
   const step = (dt, read, sailing) => {
     windAt(boat.x, boat.z, wind);
     const helm = sailing ? steering(dt, read) : 0, depth = -bed(boat.x, boat.z)[0];
-    boat.steer(sailing ? dt : 1e-4, { helm, sheet: mate ? 0 : Math.abs(read.ahead) > 0.3 ? read.ahead : 0, wind, sea, depth });
+    // Who keeps pushing ahead means to go faster: they haul for a moment, and then the crew trims the sail as it should be
+    hauled = Math.abs(read.ahead) > 0.3 ? Math.min(3, hauled + dt) : Math.max(0, hauled - dt * 2);
+    boat.steer(sailing ? dt : 1e-4, { helm, sheet: mate || hauled > 1.6 ? 0 : Math.abs(read.ahead) > 0.3 ? read.ahead : 0, wind, sea, depth });
     if (!sailing) boat.ride(dt, sea, boat.sailing.heel);
     s = course.nearest(boat.x, boat.z, s, 60);
     // The shamal comes up from the north-west and meets the fleet where it turns out to sea
@@ -449,13 +453,46 @@ export async function create(tale) {
       boat.x -= dx / l * push;
       boat.z -= dz / l * push;
     }
-    if (depth < 1.3 && !mate) tell('shallow', wrap(Math.atan2(SHOAL.z - boat.z, SHOAL.x - boat.x) - boat.turn) > 0 ? 'The lookout calls out: sand under the bow. Turn left, to the dark water.' : 'The lookout calls out: sand under the bow. Turn right, to the dark water.', { urgent: true, again: 12 });
+    if (depth < 1.3 && !mate) tell('shallow', wrap(Math.atan2(SHOAL.z - boat.z, SHOAL.x - boat.x) - boat.turn) > 0 ? 'The lookout calls out: sand under the bow. Turn left, to the dark water.' : 'The lookout calls out: sand under the bow. Turn right, to the dark water.', { urgent: true, again: 12, call: bow.at });
     shaking = boat.sailing.shake > 0.35 && !mate ? shaking + dt : 0;
     if (shaking > 1.1 && boat.sailing.gybing < 0.05) tell('shake', boat.sailing.off > 0 ? 'The sail shakes: the bow points too close to the wind. Turn left until it is full again.' : 'The sail shakes: the bow points too close to the wind. Turn right until it is full again.', { urgent: true, again: 15 });
   };
 
+  // What one hears: places aboard and away, moved with the boat
+  const spot = (x, y, z) => ({ from: new THREE.Vector3(x, y, z), at: new THREE.Vector3() });
+  const singer = spot(-0.13, 1.6, -0.55), haulers = spot(-3.2, 1.4, 0), mast = spot(0.4, 4.5, 0), bow = spot(6, 2.4, 0), places = [singer, haulers, mast, bow], birds = new THREE.Vector3(FISH.x, 5, FISH.z);
+  const listen = (dt, t) => {
+    const { sound } = tale;
+    if (!sound) return;
+    for (const p of places) p.at.copy(p.from).applyMatrix4(boat.frame.matrixWorld);
+    const { sailing, speed, roll, pitch } = boat, works = Math.abs(roll - leant) / Math.max(dt, 1e-3), out = clamp(sea.strength);
+    leant = roll;
+    // The wind one feels: little of it before the wind, much close to it
+    const felt = Math.hypot(Math.cos(wind.from) * wind.speed * 6.5 + Math.cos(boat.turn) * speed, Math.sin(wind.from) * wind.speed * 6.5 + Math.sin(boat.turn) * speed);
+    sound.set('water', clamp(speed / 4.5));
+    sound.set('wind', clamp(0.08 + felt / 13 + out * 0.15));
+    sound.set('sail', clamp(sailing.shake * 0.9 + sailing.gybing * 0.45 + 0.04), { at: mast.at });
+    sound.set('creak', clamp(0.14 + works * 2.2 + Math.abs(pitch) * 1.2 + sailing.gybing * 0.3 + out * 0.12), { at: mast.at });
+    sound.set('gulls', 0.55 * (1 - 0.8 * smooth(WEST, WEST + 90, s)), { at: birds });
+    sound.set('song', begun ? 0.22 + 0.78 * smooth(0.25, 0.7, beat) : 0, { at: singer.at });
+    if (!begun || ended) return;
+    // Every pull at the sheet is heard as it begins (the song itself brings its drum and claps, by the same clock: js/sound.js)
+    const pull = Math.floor(t * 2.6 / (2 * PI) - 0.04);
+    if (pull !== stroke && beat > 0.4) sound.cue('rope', { at: haulers.at, strength: clamp(beat) });
+    stroke = pull;
+    // The yards swing across: the cloth cracks, and the yard comes against its ropes
+    if (sailing.gybing > 0.9 && gybing <= 0.9) sound.cue('cloth', { at: mast.at });
+    if (sailing.gybing < 0.25 && gybing >= 0.25) sound.cue('thud', { at: mast.at, strength: 0.7 });
+    gybing = sailing.gybing;
+  };
+
   return {
     group, boat, fleet,
+    /** Turns the wheel so that the bow comes round to the target; for the test that plays the season by itself */
+    pilot(target, { held }) {
+      const off = wrap(Math.atan2(target.z - boat.z, target.x - boat.x) - boat.turn);
+      if (Math.abs(off) > 0.07) held.add(off > 0 ? 'KeyD' : 'KeyA');
+    },
     enter() {
       sea.setBed(home);
       course.at(S0, 0, at);
@@ -472,6 +509,7 @@ export async function create(tale) {
       begun = true;
       hud.goal('Follow the admiral’s boat');
       hud.mark(() => fleet.top, 'The admiral');
+      tale.sound?.cue('call', { at: fleet.top });
     },
     update(dt, elapsed) {
       const read = input.read(), sailing = begun && !hud.reading, t = sea.time;
@@ -493,6 +531,7 @@ export async function create(tale) {
       camera.updateMatrixWorld();
       boat.update(dt, elapsed, camera, sea);
       work(boat, mouth, beat, t);
+      listen(dt, t);
       if (!begun) return;
       story();
       talk(dt);
@@ -500,11 +539,14 @@ export async function create(tale) {
         ended = true;
         hud.mark(null);
         hud.goal('');
-        hud.dim(1, 3).then(() => { if (ended) tale.next(); });
+        hud.dim(1, 3);
       }
+      // Days go by in the dark, until the anchor falls over the bank
+      if (ended && dark < 3.2 && (dark += dt) >= 3.2) { tale.sound?.cue('anchor'); tale.next(); }
     },
     leave() {
       ended = false;
+      dark = 0;
       sea.wakes.clear();
       sea.setBreeze(0);
       town.group.position.y = 0;

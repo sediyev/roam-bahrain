@@ -79,25 +79,25 @@ const NOTES = [
     source: 'Lorimer, 1908 and 1915; Harrison, 1924.'
   },
   {
-    id: 'sambuk', chapter: 'sail', title: 'The sambuk', when: between(14, 55),
+    id: 'sambuk', chapter: 'sail', title: 'The sambuk', when: between(10, 38),
     text: ['The planks are fastened with iron nails, but there are no drawings. The builder sees the boat in his head and shapes the ribs to fit the planks. The wood is teak from Malabar in India.',
       'The sail is one great slanting piece of cotton. To change sides the whole yard is carried round the mast.'],
     source: 'After accounts of Gulf boat building; the types of boats are in Lorimer, 1908.'
   },
   {
-    id: 'fleet', chapter: 'sail', title: 'The fleet', when: between(62, 105),
+    id: 'fleet', chapter: 'sail', title: 'The fleet', when: between(42, 70),
     text: ['From all of Bahrain 917 boats and more than 17,500 men go to the banks. The islands have about 100,000 people.',
       'The ruler names one captain as admiral. He decides on which day the season ends. A boat that comes home before him is punished, because no crew would stay out if one were allowed to leave.'],
     source: LORIMER
   },
   {
-    id: 'song', chapter: 'sail', title: 'The singer', when: between(112, 150),
+    id: 'song', chapter: 'sail', title: 'The singer', when: between(74, 104),
     text: ['A good boat pays a singer, the nahham. He leads the songs for raising the anchor, for rowing and for the sail, and sings for the crew at night, with clapping hands, a small drum and a clay jar struck with the palm. The others answer in a very deep hum.',
       'This music is called fjiri, and it comes from Muharraq. UNESCO added it to its list of living heritage in 2021. What you hear in this story is only an imitation, without words.'],
     source: 'UNESCO, Representative List of the Intangible Cultural Heritage, no. 01747.'
   },
   {
-    id: 'stars', chapter: 'sail', title: 'Finding a bank', when: between(158, 400),
+    id: 'stars', chapter: 'sail', title: 'Finding a bank', when: between(108, 400),
     text: ['The banks lie out of sight of land and carry no marks. A captain finds them by the sun and the stars, by the colour and depth of the water, and by what the sea bed is made of.',
       'The banks belong to nobody. Any Arab boat may dive on any of them, and boats of tribes at war lie side by side in peace.'],
     source: LORIMER
