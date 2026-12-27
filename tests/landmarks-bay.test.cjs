@@ -57,7 +57,7 @@ const { ARCAPITA, MOSQUE, arcapitaHeight, deckAt } = loaded['./landmarks-arcapit
 const building = buildBayLandmarks({ add() {} });
 let made;
 do made = building.next(); while (!made.done);
-const { group, colliders, trees, update } = made.value;
+const { group, colliders, trees, bare, update } = made.value;
 const mesh = (name) => group.children.find((m) => m.name === name);
 const blocked = (x, y, z, radius = 0.4) => colliders.some((c) => y > c.minY && y < c.maxY &&
   x > c.minX - radius && x < c.maxX + radius && z > c.minZ - radius && z < c.maxZ + radius && polygonContact(c.polygon, x, z, { radius }, null));
@@ -184,6 +184,13 @@ test('one can walk through the court of the museum, between its piers and under 
   for (const row of [v - 0.5, v + side + 0.5]) assert.ok(blockedAt(MUSEUM, u + bay, 1, row), 'a pier');
   assert.ok(blockedAt(MUSEUM, door, 3, v - deep) && blockedAt(MUSEUM, door, 5, v - deep / 2), 'screens and canopy overhead');
   assert.ok(!blockedAt(MUSEUM, door, pier[2] + 0.5, v - deep / 2));
+});
+
+test('the game puts no benches or lamps of its own in the court of the museum', () => {
+  for (const [u, v] of [[-44, 24], [-44, 60], [-20, 40]]) {
+    const { x, z } = MUSEUM.at(u, v);
+    assert.ok(bare.some((b) => polygonContact(b.polygon, x, z, { radius: 0.1 }, null)), `${u}, ${v}`);
+  }
 });
 
 test('near and far detail take turns, and the landmarks stay within their budget', () => {

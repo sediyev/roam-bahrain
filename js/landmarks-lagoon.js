@@ -270,6 +270,9 @@ function buildCourt(f, colliders) {
   }
 }
 
+/** The paved court, on which the game puts no benches or lamps of its own (js/landmark-modules.js) */
+const courtFloor = () => { const [u0, v0, u1, v1] = COURT.paved; return outlineCollider(MUSEUM.ring([u0, v0, u1, v0, u1, v1, u0, v1]), 0, 6); };
+
 /** The little trees in the pots of the court, as sites for createTreeField() (js/trees.js) */
 const courtTrees = () => POTS.map(({ u, v, top }, i) => ({ ...MUSEUM.at(u, v), y: top - 0.1, scale: 0.62 + 0.14 * prand(i, 1),
   tier: 1, species: 3, variant: 0, potted: true }));
@@ -462,4 +465,4 @@ function roofColliders() {
     outlineCollider(THEATRE.ring([u0, v0, u1, v0, u1, v1, u0, v1]), y - half, y + half));
 }
 
-export { buildMuseum, buildTheatre, courtTrees, MUSEUM, THEATRE, COURT };
+export { buildMuseum, buildTheatre, courtFloor, courtTrees, MUSEUM, THEATRE, COURT };

@@ -3,7 +3,7 @@ import { look, edgesOf, boxRing, outlineCollider, inset } from './marassi-shapes
 import { polygonArea } from './polygon.js';
 import { SURFACE, BayFaces, bayMaterial, frame } from './landmarks-bay-shapes.js';
 import { buildArcapita, arcapitaHeight } from './landmarks-arcapita.js';
-import { buildMuseum, buildTheatre, courtTrees } from './landmarks-lagoon.js';
+import { buildMuseum, buildTheatre, courtFloor, courtTrees } from './landmarks-lagoon.js';
 
 // Five landmarks of the waterfront, modelled by hand on their mapped places: here the Four Seasons Hotel and the United
 // Tower at Bahrain Bay, in js/landmarks-arcapita.js the headquarters of Arcapita beside them, in js/landmarks-lagoon.js
@@ -500,6 +500,7 @@ function* buildBayLandmarks(scene) {
     group,
     colliders,
     trees: [...hotelTrees(), ...courtTrees()],
+    bare: [courtFloor()],
     surfaces: [{ height: arcapitaHeight, reach: () => 0 }],
     update(_elapsed, { position: eye }) {
       for (const { near, far, x, z, reach } of parts) {

@@ -4,6 +4,8 @@ import {
   cameraViewMatrix,
   float,
   Fn,
+  fwidth,
+  max,
   mix,
   normalize,
   normalWorldGeometry,
@@ -63,12 +65,14 @@ function photoSurface(name, strength = 1, place = null) {
     const along = mix(normalize(vec3(n.z.negate(), 0, n.x).add(vec3(1e-4, 0, 0))), vec3(1, 0, 0), lying).toVar();
     const up = mix(vec3(0, 1, 0), vec3(0, 0, -1), lying).toVar();
     const at = (place ? place.mul(vec2(1, lying.mul(-2).add(1))) : vec2(p.dot(along), p.dot(up))).toVar();
+    // Where the picture is only a few pixels wide it would show as a weave: there the wall is plain
+    const wide = fwidth(at).div(size), seen = smoothstep(0.12, 0.03, max(wide.x, wide.y));
     const a = map.sample(at.div(size)), b = map.sample(vec2(at.y.negate(), at.x).div(size * 1.37).add(0.31));
     const other = smoothstep(0.35, 0.65, tableNoise(at.mul(0.23)).z);
     // The second lies on its side: its slope along is up here, its slope up points back
     const s = mix(a.xyz, vec3(b.y.oneMinus(), b.x, b.z), other).toVar();
-    const slope = s.xy.sub(0.5).mul(-2 * strength);
-    return vec4(along.mul(slope.x).add(up.mul(slope.y)), s.z.mul(2).sub(1).mul(strength).add(1));
+    const slope = s.xy.sub(0.5).mul(seen).mul(-2 * strength);
+    return vec4(along.mul(slope.x).add(up.mul(slope.y)), s.z.mul(2).sub(1).mul(seen).mul(strength).add(1));
   })();
 }
 
