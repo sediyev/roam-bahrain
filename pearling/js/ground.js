@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, cameraViewMatrix, color, float, floor, fract, fwidth, length, max, mix, normalWorldGeometry, normalize, positionWorld, smoothstep, vec2, vec3
+  cameraViewMatrix, color, dFdx, dFdy, float, floor, Fn, fract, If, length, max, mix, normalize, normalWorldGeometry,
+  positionWorld, smoothstep, vec2, vec3
 } from 'three/tsl';
-import { hash2D, noise2D, skyUniforms, tableNoise } from './engine/shading.js';
+import { hash2D, noise2D, skyUniforms, tableNoise, tableNoiseFiltered } from './engine/shading.js';
 import { heightAt, inland } from './land.js';
 
 // The ground: lanes of trodden sand and crushed shell, the beach, and the sand under the shallows
@@ -46,12 +47,13 @@ function groundMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   mat.name = 'Ground';
   const xz = positionWorld.xz, y = positionWorld.y;
-  const wide = max(fwidth(xz.x), fwidth(xz.y)).toVar();
+  const gx = dFdx(xz).toVar(), gy = dFdy(xz).toVar(), wide = length(gx).mul(length(gy)).sqrt().mul(1.4).toVar(); // (between the long and the short side of the pixel)
   const near = smoothstep(0.03, 0.004, wide).toVar(), mid = smoothstep(0.25, 0.03, wide).toVar();
-  const broad = tableNoise(xz.mul(0.05)).toVar(), patch = tableNoise(xz.mul(0.43)).toVar(), grit = tableNoise(xz.mul(5.3)).toVar(), sand = tableNoise(xz.mul(38.0)).toVar();
+  const broad = tableNoise(xz.mul(0.05)).toVar(), patch = tableNoise(xz.mul(0.43)).toVar(), grit = tableNoiseFiltered(xz.mul(5.3), gx.mul(5.3), gy.mul(5.3)).toVar();
+  const crumb = tableNoiseFiltered(xz.mul(15.0), gx.mul(15.0), gy.mul(15.0)).toVar(), sand = tableNoiseFiltered(xz.mul(46.0), gx.mul(46.0), gy.mul(46.0)).toVar();
   // The sea comes up this far and leaves the sand dark; higher up lies the line of weed and broken shell of the last spring tide
   const wet = smoothstep(0.34, 0.06, y.add(patch.x.sub(0.5).mul(0.12)).add(broad.y.sub(0.5).mul(0.16))).toVar();
-  const wrack = smoothstep(0.12, 0.0, y.sub(0.52).add(patch.y.sub(0.5).mul(0.3)).add(grit.x.sub(0.5).mul(0.14)).abs()).mul(smoothstep(0.42, 0.62, grit.y)).toVar();
+  const wrack = smoothstep(0.12, 0.0, y.sub(0.52).add(patch.y.sub(0.5).mul(0.3)).add(grit.x.sub(0.5).mul(0.14)).abs()).mul(smoothstep(0.47, 0.6, grit.y.mul(0.4).add(crumb.y.mul(0.35)).add(sand.y.mul(0.25)))).toVar();
   const town = smoothstep(1.35, 1.8, y).toVar();
   // Bits of shell and small stones, trodden in
   const bits = Fn(() => {
@@ -70,7 +72,7 @@ function groundMaterial() {
     const trod = tableNoise(xz.mul(1.35)).toVar();
     c.mulAssign(float(1.0).sub(smoothstep(0.52, 0.8, trod.x.mul(0.55).add(broad.z.mul(0.45))).mul(town.mul(0.2).add(0.05))));
     c.mulAssign(float(1.0).sub(smoothstep(0.5, 0.95, trod.y.mul(0.6).add(grit.w.mul(0.4))).mul(town).mul(0.3)));
-    c.mulAssign(patch.z.sub(0.5).mul(0.26).add(grit.z.sub(0.5).mul(mid).mul(0.22)).add(sand.x.sub(0.5).mul(near).mul(0.3)).add(1.0));
+    c.mulAssign(patch.z.sub(0.5).mul(0.26).add(grit.z.sub(0.5).mul(0.16)).add(crumb.x.sub(0.5).mul(0.24)).add(sand.x.sub(0.5).mul(0.34)).add(1.0));
     c.assign(mix(c, mix(color(0xe9e2d4), color(0x8c7a60), bits.y), bits.x.mul(0.75)));
     c.assign(mix(c, color(0x5a4c34), wrack.mul(0.6)));
     c.assign(mix(c, c.mul(color(0xa08c70)).mul(1.05), wet));
