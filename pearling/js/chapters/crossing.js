@@ -166,11 +166,13 @@ export async function create(tale) {
   const { walker, sky, sea, camera, hud, input } = tale, group = new THREE.Group(), material = periodMaterial(), town = await tale.town();
   group.name = 'Crossing';
   const sand = sandMesh(sky.envRenderTarget.texture), beds = seaBeds();
+  await tale.step('Building the fort of Bu Mahir');
   const parts = { Fort: new Masonry({ x: 388, z: 953 }), Trap: new Masonry({ x: 262, z: 528 }), Spring: new Masonry({ x: SPRING.x, z: SPRING.z }), Landing: new Masonry({ x: 396, z: 905 }) };
   const colliders = [...fort(parts.Fort), ...trap(parts.Trap), ...things(parts.Landing, parts.Spring)];
   spring(parts.Spring);
   const solid = Object.entries(parts).map(([name, m]) => meshOf(m, material, name));
   group.add(...solid);
+  await tale.step('Raising the huts on the spit');
   const huts = village(material), { afloat, aground } = boats(material);
   group.add(huts.group);
   colliders.push(...huts.colliders);
@@ -183,6 +185,7 @@ export async function create(tale) {
   dry.rotation.set(-0.58, 0.75, 0.02, 'YXZ');
   colliders.push(roundCollider(350.4, 577.6, 1.5, -2, 1), outlineCollider(boxRing(BOAT.x, BOAT.z, BOAT.turn, 2.3, 0.75), -2, 1));
 
+  await tale.step('Sending people out on the sand');
   const roles = cast(), people = createPeople(roles, { heightAt: bed, material });
   roles.forEach((role, i) => {
     const p = people.people[i];
@@ -190,6 +193,7 @@ export async function create(tale) {
     if (role.from !== undefined) { Object.assign(p, p.route.at(role.from), { done: role.from, sense: 1 }); p.facing = Math.PI; p.rig.reset(p.x, p.z, p.facing, bed); }
   });
 
+  await tale.step('Waking the birds');
   const birds = new Birds([
     { kind: 'wader', n: 14, spots: [[312, 384], [352, 398], [268, 440], [336, 470]], spread: 6, seed: 1 }, { kind: 'wader', n: 11, spots: [[322, 553], [282, 566], [368, 540], [300, 598]], spread: 5, seed: 2 },
     { kind: 'wader', n: 16, spots: [[343, 706], [392, 688], [300, 724], [384, 752]], spread: 7, seed: 3 }, { kind: 'wader', n: 9, spots: [[374, 836], [345, 842], [398, 806], [340, 790]], spread: 4, seed: 4 },
@@ -199,6 +203,7 @@ export async function create(tale) {
   const litter = new Litter(material), splashes = new Splashes();
   group.add(sand, afloat.group, aground.group, people.group, birds.group, litter.group, splashes.group);
 
+  await tale.step('Saddling the donkeys');
   const { mount, animals } = beasts();
   mount.stand(way(OUT), OUT, 0.13);
   group.add(mount.group, animals.group);

@@ -8,6 +8,7 @@ import { Walker } from './walk.js';
 import { Input, pressed } from './input.js';
 import { Hud } from './hud.js';
 import { NOTES, Notes } from './notes.js';
+import { Bar, FETCHED, Steps, breathe, cover } from './loading.js';
 import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 
@@ -26,42 +27,48 @@ import { Sound } from './sound.js';
 //   record                       what the season has brought so far, for the reckoning at the end
 //   shade(colliders, centre)     phones: the shade of what stands still (engine/shade.js), after building and with the sun in place
 //   next()                       on to the next chapter
+//   step(words)                  while building: await it before every longer piece, for the bar (as many times as `make` has numbers)
 
 const CHAPTERS = [
   {
-    id: 'souq', hour: 'dawn', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/souq.js'), over: 'The middle of May 1912', title: 'The day the fleet sails',
+    id: 'souq', hour: 'dawn', parts: ['ground', 'town', 'souq'], words: 'Saddling the donkey', make: [2100, 3000, 450], draw: 6000, load: () => import('./chapters/souq.js'), over: 'The middle of May 1912', title: 'The day the fleet sails',
     text: ['Muharraq lives by what lies on the sea bed. In the hot months its boats stay out over the pearl banks, and today they go.',
       'You are a diver, a ghais. You have a donkey for the morning, a bundle with a change of clothes, and a debt in your captain’s book.']
   },
   {
-    id: 'crossing', hour: 'dawn', parts: ['town'], load: () => import('./chapters/crossing.js'), over: 'The same morning', title: 'Low water',
+    id: 'crossing', hour: 'dawn', parts: ['town'], words: 'Letting the water run out', make: [3500, 1000, 5000, 350, 300, 3900], draw: 12000, load: () => import('./chapters/crossing.js'), over: 'The same morning', title: 'Low water',
     text: ['At low tide the sea draws back from the south of the town, and one can ride over its bed to the spit of Bu Mahir, where the water is deep enough for the big boats.',
       'The tide has turned already. Your captain waits on the far side.']
   },
   {
-    id: 'sail', hour: 'morning', parts: ['town'], load: () => import('./chapters/sail.js'), over: 'Two hours later', title: 'Under sail',
+    id: 'sail', hour: 'morning', parts: ['town'], words: 'Rigging the boat', make: [1300, 1800, 1400, 1900], draw: 5500, load: () => import('./chapters/sail.js'), over: 'Two hours later', title: 'Under sail',
     text: ['The boats leave together. One captain is the admiral of the fleet, and nobody may turn for home before he does.',
       'The helmsman gives you the wheel until the open sea.']
   },
   {
-    id: 'bank', hour: 'noon', parts: [], load: () => import('./chapters/bank.js'), over: 'July, on the pearl bank', title: 'Eight fathoms',
+    id: 'bank', hour: 'noon', parts: [], words: 'Dropping the anchor', make: [1300, 1400, 300, 1000], draw: 6000, load: () => import('./chapters/bank.js'), over: 'July, on the pearl bank', title: 'Eight fathoms',
     text: ['The boat has lain at anchor for weeks, out of sight of land. You dive from an hour after sunrise to an hour before sunset, on a few dates and coffee.',
       'A stone takes you down. Your partner, the saib, holds the other rope and never takes his eyes off it.'],
     small: 'Eight fathoms, about 15 metres, was an ordinary depth. Most dives lasted 40 to 75 seconds, up to fifty of them a day.'
   },
   {
-    id: 'shells', hour: 'dawn', parts: [], load: () => import('./chapters/shells.js'), over: 'The next morning', title: 'Opening the shells',
+    id: 'shells', hour: 'dawn', parts: [], words: 'Spreading the mat', make: [250, 450, 200], draw: 4500, load: () => import('./chapters/shells.js'), over: 'The next morning', title: 'Opening the shells',
     text: ['The shells have lain on deck overnight. Before the diving starts everybody opens a share of them, in two rows, with a crooked knife.',
       'The captain sits high at the stern and watches every hand.'],
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 350], draw: 4500, load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal and the fleet is home.',
       'In the souq your captain is about to sell what the boat has found.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
   }
 ];
+
+// How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
+// have to be right against each other: the bar goes by them
+const PARTS = { ground: [900], town: [900, 2100], souq: [4000] };
+const PICTURES = [0.6, 0.2, 0.1, 0.1]; // the first ones take long: the graphics card gets to know every material
 
 class Journey {
   constructor(stage) {
@@ -77,13 +84,16 @@ class Journey {
       scene, camera, renderer, sky, sea, walker, input, hud, record: null,
       ground: () => this.part('ground', async () => ({ group: createGround() })),
       town: () => this.part('town', async () => {
-        const lane = createLane(), town = createTown(lane.outlines), group = new THREE.Group();
+        const lane = createLane();
+        await this.step('Building the houses');
+        const town = createTown(lane.outlines), group = new THREE.Group();
         group.add(lane.group, town.group);
         return { group, shops: lane.shops, colliders: [...lane.colliders, ...town.colliders] };
       }),
       souq: () => this.part('souq', async () => createSouq((await this.tale.town()).shops)),
       shade: (colliders, centre) => sky.houseShade?.build(colliders, sky.sunLight.position, centre),
-      next: () => this.next()
+      next: () => this.next(),
+      step: (words) => this.step(words)
     };
     this.start();
     this.notes = new Notes(hud);
@@ -115,20 +125,32 @@ class Journey {
     }));
   }
 
+  /** The next step of what is being built begins: shown on the bar before the work goes on */
+  async step(words) {
+    this.steps?.next(words);
+    await breathe();
+  }
+
   /** Builds a chapter and goes there. quiet: without the page before it (for the first one behind the cover, and for tests) */
   async go(id, { quiet = false } = {}) {
     if (this.going) return;
     this.going = true;
-    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0];
+    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0], bar = quiet ? cover : new Bar();
+    this.wanted = chapter.id;
     try {
       await hud.dim(1, this.at ? 0.8 : 0);
       this.leave();
       let ready;
       const wait = new Promise((resolve, reject) => { ready = resolve; this.failed = reject; });
-      const read = quiet ? null : hud.page({ ...chapter, choices: [['Go on', true]], wait, solid: true });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      const read = quiet ? null : hud.page({ ...chapter, choices: [['Go on', true]], wait, bar, solid: true });
+      this.steps = new Steps(bar, [...chapter.parts.flatMap((name) => (this.built[name] ? [] : PARTS[name])), ...chapter.make, ...PICTURES.map((k) => k * chapter.draw)], quiet && !this.begun ? FETCHED + 0.04 : 0);
+      this.begun = true;
       const parts = {};
-      for (const name of chapter.parts) parts[name] = await tale[name]();
+      for (const name of chapter.parts) {
+        if (!this.built[name]) await this.step({ ground: 'Laying out the shore', town: 'Drawing the lanes', souq: 'Filling the shops' }[name]);
+        parts[name] = await tale[name]();
+      }
+      await this.step(chapter.words);
       for (const [name, part] of Object.entries(this.built)) (await part).group.visible = name in parts;
       stage.setHour(this.hour || chapter.hour);
       tale.sea.setBed();
@@ -146,7 +168,11 @@ class Journey {
       made.enter?.();
       this.sound.scene({ id: chapter.id, hour: this.hour || chapter.hour });
       this.held = !quiet; // (it stands still behind its page)
-      for (let i = 0; i < 4; i++) await new Promise((resolve) => { this.drawn = resolve; });
+      for (let i = 0; i < PICTURES.length; i++) {
+        await this.step('Drawing the first picture');
+        await new Promise((resolve) => { this.drawn = resolve; });
+      }
+      await bar?.done();
       ready();
       await read;
       this.held = false;
@@ -158,7 +184,7 @@ class Journey {
       // What comes next is fetched while there is time
       setTimeout(() => CHAPTERS[CHAPTERS.indexOf(chapter) + 1]?.load().catch(() => {}), 4000);
       await hud.dim(0, 1);
-    } finally { this.going = false; }
+    } finally { this.going = false; this.steps = null; }
   }
 
   /** The first chapter's page, once the visitor begins */

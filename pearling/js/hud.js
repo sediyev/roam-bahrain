@@ -108,10 +108,10 @@ class Hud {
 
   /**
    * A page over the picture: { over: small words above, title, text: [paragraph ...], rows: [[what, how much, 'sum'] ...] (an
-   * account), small: a source or a doubt, choices: [[label, value] ...], wait: a promise until which one cannot go on, list: the choices one below the other }.
+   * account), small: a source or a doubt, choices: [[label, value] ...], wait: a promise until which one cannot go on, bar: how far it is until then (js/loading.js), list: the choices one below the other }.
    * Resolves with the value chosen. The world goes on behind it unless `solid`.
    */
-  page({ over = '', title = '', text = [], rows = null, small = '', choices = [['Go on', true]], wait = null, solid = false, list = false }) {
+  page({ over = '', title = '', text = [], rows = null, small = '', choices = [['Go on', true]], wait = null, bar = null, solid = false, list = false }) {
     const box = $('page'), inner = element('div', '', list ? 'leaf list' : 'leaf');
     if (over) inner.append(element('p', over, 'over'));
     if (title) inner.append(element('h2', title));
@@ -129,6 +129,7 @@ class Hud {
     }
     if (small) inner.append(element('p', small, 'small'));
     const line = element('div', '', 'choices');
+    if (bar) inner.append(bar.box);
     inner.append(line);
     box.replaceChildren(inner);
     box.classList.toggle('solid', solid);
@@ -142,7 +143,7 @@ class Hud {
         line.append(b);
         return b;
       });
-      const free = () => { for (const b of buttons) b.disabled = false; line.classList.remove('waits'); buttons[0]?.focus({ preventScroll: true }); };
+      const free = () => { for (const b of buttons) b.disabled = false; line.classList.remove('waits'); bar?.box.remove(); buttons[0]?.focus({ preventScroll: true }); };
       if (!wait) return free();
       for (const b of buttons) b.disabled = true;
       line.classList.add('waits');

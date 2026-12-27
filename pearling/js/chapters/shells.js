@@ -46,6 +46,7 @@ export async function create(tale) {
   vessel.turn = -2.75; // so that the sun, low in the east, shines past one's left shoulder into the shells
   const deck = vessel.deckAt(HERE.x, HERE.z), low = vessel.deckAt(HERE.x - 0.75, 0);
 
+  await tale.step('Bringing the shells');
   // Before one's knees: a mat, a basket of closed shells, a heap of opened ones
   const m = new Masonry({ x: 0, z: 0 }), still = periodMaterial({ moving: true });
   const matY = low + 0.035;
@@ -67,6 +68,7 @@ export async function create(tale) {
   frame.add(held);
   const flesh = meat();
   // The left hand lies under the shell, the right one has the knife
+  await tale.step('Sharpening the knives');
   const left = createHand(1, { caps: false, upper: true }), right = createHand(-1, { caps: false, upper: true }), knife = crookedKnife(), palm = new THREE.Group(), tool = new THREE.Group();
   for (const g of [palm, tool]) { g.rotation.set(TILT, Math.PI / 2, 0, 'YXZ'); frame.add(g); }
   left.group.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, -1, 0), new THREE.Vector3(1, 0, 0)));

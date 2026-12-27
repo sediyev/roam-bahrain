@@ -311,7 +311,10 @@ export async function create(tale) {
   const { sea, camera, input, hud, walker } = tale, group = new THREE.Group(), moving = periodMaterial({ moving: true });
   const town = await tale.town(), course = new Course(WAY, BEND);
   const S0 = course.nearest(17, 556, 0, 1e4), NORTH = course.nearest(-60, 524, S0, 300), WEST = course.nearest(-121, 262, NORTH, 500), END = WEST + 156;
-  const boat = createVessel({ sail: 'set', crew: crew.map((r) => ({ ...r, way: r.way && structuredClone(r.way) })) }), fleet = new Fleet(course, NORTH, WEST, moving), gulls = new Gulls(PHONE ? 11 : 17);
+  const boat = createVessel({ sail: 'set', crew: crew.map((r) => ({ ...r, way: r.way && structuredClone(r.way) })) });
+  await tale.step('Gathering the fleet');
+  const fleet = new Fleet(course, NORTH, WEST, moving), gulls = new Gulls(PHONE ? 11 : 17);
+  await tale.step('Weighing the anchors');
   // Two that have not weighed anchor yet, and two men fishing from a small boat
   const lying = createFleet([
     { type: 'sambuk', x: 62, z: 628, turn: 0.75, sail: 'furled', seed: 6 }, { type: 'jalbut', x: -8, z: 588, turn: 0.95, sail: 'furled', seed: 3 }, { type: 'batil', x: -92, z: 92, turn: 0.9, sail: 'furled', seed: 9 }
@@ -320,6 +323,7 @@ export async function create(tale) {
   fishing.castShadow = fishing.receiveShadow = true;
   const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.0165, 10, 8).applyMatrix4(new THREE.Matrix4().makeScale(1, 1.05, 0.62)), new THREE.MeshStandardNodeMaterial({ color: 0x1c0b08, roughness: 0.8 }));
   boat.frame.add(mouth);
+  await tale.step('Sounding the shoals');
   // The shoal under the water, and far off the beach of the town
   const ground = createGround({ centre: { x: SHOAL.x, z: SHOAL.z - 40 }, heights: (x, z) => bed(x, z)[0], reach: 1100 });
   group.add(boat.frame, fleet.group, lying.group, fishing, gulls.mesh, weir(moving), ground);

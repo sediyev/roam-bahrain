@@ -41,6 +41,10 @@ history card, M for the sound.
 The crossing is about 500 m and takes a good minute at a gallop, with something new at least every 20 seconds. It was 590 m, which took 150 seconds
 at a trot and several minutes for somebody who pushed gently.
 
+While something loads there is a bar with a percentage and a word on what is being made (`js/loading.js`). It goes by the files that have arrived and the
+steps that are done; between two of them it moves on by what the step is expected to take. A chapter calls `await tale.step('What comes now')`
+before each longer piece of work, so that the page can be drawn in between.
+
 Every push to this branch also makes a Vercel preview of the whole repository; the walk is under `/pearling/` there.
 
 ## What is known and what is not
@@ -74,6 +78,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 
 - `js/main.js` starts it, `js/stage.js` holds renderer, sky and camera, `js/journey.js` the chapters and what they share
 - `js/chapters/`: one file for each chapter, `create(tale)` returning `{ group, enter(), begin(), update(dt, elapsed), leave() }`
+- `js/loading.js`: the bar one sees while files are fetched and chapters are built, and what is said when that fails
 - `js/input.js` (keys, mouse, thumbs), `js/pad.js` (stick, arrows, pictures on the buttons), `js/walk.js` (walking and riding), `js/hud.js` (text and buttons over the picture)
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/lane.js`, `js/houses.js`: the lane and the town; `js/souq.js`: where goods, people and boats are
@@ -93,6 +98,8 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `node tests/files.mjs [--write]` checks the list of files in `index.html` that are fetched ahead
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
+- `node tests/loading.cjs [cover | broken | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
+  `--measure souq` shows how long each step takes; `make` and `draw` in `js/journey.js` are set by it
 - `node tests/walk.cjs` walks into walls and into the sea
 - `node tests/look.cjs <folder> walker --chapter bank` takes pictures without a screen; `tests/studio.html?show=boats` shows one part by itself
 

@@ -59,8 +59,8 @@ function prepare() {
   };
 }
 
-/** Opens an address of this folder and waits until it is built. three: a folder with three.js in it, instead of the network */
-async function open(address, { width = 1280, height = 720, scale = 1, device = null, three = process.env.THREE_DIR } = {}) {
+/** Opens an address of this folder and waits until it is built. three: a folder with three.js in it, instead of the network; before: (page) => what to set up first; quiet: errors are expected */
+async function open(address, { width = 1280, height = 720, scale = 1, device = null, three = process.env.THREE_DIR, before = null, quiet = false } = {}) {
   const server = createServer(async (request, response) => {
     const path = normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname));
     try {
@@ -81,9 +81,10 @@ async function open(address, { width = 1280, height = 720, scale = 1, device = n
   }
   const wrong = [], started = Date.now(), say = (text) => console.log(`${((Date.now() - started) / 1000).toFixed(1)} s  ${text}`);
   const fault = (text) => { wrong.push(text); say(`WRONG: ${text}`); };
-  page.on('pageerror', (error) => fault(error.stack || error.message));
-  page.on('console', (m) => { if (m.type() === 'error') fault(m.text().slice(0, 1500)); else if (m.type() === 'warning') say(`warning: ${m.text().slice(0, 400)}`); });
+  if (!quiet) page.on('pageerror', (error) => fault(error.stack || error.message));
+  if (!quiet) page.on('console', (m) => { if (m.type() === 'error') fault(m.text().slice(0, 1500)); else if (m.type() === 'warning') say(`warning: ${m.text().slice(0, 400)}`); });
   await page.addInitScript(prepare);
+  await before?.(page);
   await page.goto(`http://127.0.0.1:${server.address().port}/${address}`, { waitUntil: 'commit' });
   await page.waitForFunction(() => document.body?.matches('.ready, .failed'), null, { timeout: 120000 });
   say('built');

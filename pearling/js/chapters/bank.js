@@ -86,13 +86,16 @@ export async function create(tale) {
   const { sea, sky, camera, input, hud, record } = tale, group = new THREE.Group();
   const cast = crewOf([OARS[0] + 0.5, OARS[1] + 0.45, REST.x + 0.05]), vessel = createVessel({ sail: 'hoisted', crew: cast, anchored: true }), { frame } = vessel;
   frame.add(oars(periodMaterial({ moving: true })));
+  await tale.step('Anchoring the other boats');
   const others = createFleet([
     { type: 'sambuk', x: -210, z: -150, turn: 0.12, state: 'anchored', sail: 'furled', seed: 6 },
     { type: 'batil', x: 60, z: -330, turn: -0.08, state: 'anchored', sail: 'furled', seed: 9 },
     { type: 'jalbut', x: -150, z: 210, turn: 0.2, state: 'anchored', sail: 'furled', seed: 3 }
   ], { heightAt: () => -14, material: periodMaterial({ moving: true }) });
+  await tale.step('Growing the pearl bank');
   const bank = createBank({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, oysters, bubbles, swimmers, bag } = bank;
   group.add(frame, others.group, bank.group);
+  await tale.step('Letting down the ropes');
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
   for (const h of hands) {
     group.add(h.group);

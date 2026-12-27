@@ -39,9 +39,11 @@ export async function create(tale) {
   pair(30.5, -0.9, 'diver', 'boatman', 930);
   pair(26, 0.75, 'diver', 'townsman', 936);
   for (const [s, side, outfit] of [[43.6, 1.0, 'diver'], [44.3, 0.7, 'boatman']]) { const p = lane.at(s, side); more(outfit, 940 + Math.round(s), 'stand', p, facing(p, at(0, 0))); }
+  await tale.step('Gathering the crowd');
   const crowd = createPeople(cast, { heightAt, material });
   group.add(crowd.group);
 
+  await tale.step('Spreading the cloth');
   // The cloth over their hands
   const m = new Masonry({ x: hands.x, z: hands.z }), wide = 0.23, long = 0.19;
   m.skin(Array.from({ length: 13 }, (_, i) => Array.from({ length: 13 }, (_, j) => [hands.x + (i / 6 - 1) * wide, hands.y, hands.z + (j / 6 - 1) * long])), look(0xe0d3b8, KIND.cloth, { extra: 0.35, glow: 0.5 }), { both: true });

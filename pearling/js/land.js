@@ -4,28 +4,57 @@ import { ARAD, HALAH, NORTH, TOWN_SHORE } from './shore-1902.js';
 // The lie of the land and of the sea bed in 1902, worked out from how far a point is from the shore. The mean sea is at
 // height 0; the town stands about 2 m over it.
 
+// Each ring in stretches of a few sides with a box around them: most of them need not be looked at
 const ISLANDS = [[...TOWN_SHORE, ...NORTH], HALAH, ARAD].map((ring) => {
-  const xs = ring.map((p) => p[0]), zs = ring.map((p) => p[1]);
-  return { ring, minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+  const parts = [], LONG = 10;
+  for (let from = 0; from < ring.length; from += LONG) {
+    const sides = [], points = [];
+    for (let i = from; i < Math.min(from + LONG, ring.length); i++) {
+      const [ax, az] = ring[(i || ring.length) - 1], [cx, cz] = ring[i], dx = cx - ax, dz = cz - az;
+      sides.push(ax, az, cz, dx, dz, dx * dx + dz * dz);
+      points.push(ring[(i || ring.length) - 1], ring[i]);
+    }
+    parts.push({ sides: Float64Array.from(sides), ...around(points) });
+  }
+  return { parts, last: parts[0], ...around(ring) };
 });
+function around(points) {
+  const xs = points.map((p) => p[0]), zs = points.map((p) => p[1]);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minZ: Math.min(...zs), maxZ: Math.max(...zs) };
+}
 const smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
 
+/** How far (x, z) is from a box, squared */
+const off = (box, x, z) => { const bx = Math.max(box.minX - x, 0, x - box.maxX), bz = Math.max(box.minZ - z, 0, z - box.maxZ); return bx * bx + bz * bz; };
+/** How far it is from the nearest of some sides, squared, or `best` if that is less */
+function nearest(sides, x, z, best) {
+  for (let i = 0; i < sides.length; i += 6) {
+    const ax = sides[i], az = sides[i + 1], dx = sides[i + 3], dz = sides[i + 4];
+    const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / sides[i + 5])), ex = ax + dx * t - x, ez = az + dz * t - z;
+    best = Math.min(best, ex * ex + ez * ez);
+  }
+  return best;
+}
+
 /** Metres to the shore: above 0 on land, below it at sea */
 function inland(x, z) {
   let best = Infinity, land = false;
-  for (const { ring, minX, maxX, minZ, maxZ } of ISLANDS) {
-    const bx = Math.max(minX - x, 0, x - maxX), bz = Math.max(minZ - z, 0, z - maxZ);
-    if (bx * bx + bz * bz > best) continue;
+  for (const island of ISLANDS) {
+    if (off(island, x, z) > best) continue;
+    // The stretch that was nearest last time is so again more often than not
+    best = nearest(island.last.sides, x, z, best);
     let inside = false;
-    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-      const [ax, az] = ring[j], [cx, cz] = ring[i], dx = cx - ax, dz = cz - az;
-      const t = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
-      const ex = ax + dx * t - x, ez = az + dz * t - z;
-      best = Math.min(best, ex * ex + ez * ez);
-      if ((az > z) !== (cz > z) && x < dx * (z - az) / dz + ax) inside = !inside;
+    for (const part of island.parts) {
+      if (part !== island.last && off(part, x, z) < best) {
+        const d = nearest(part.sides, x, z, best);
+        if (d < best) { best = d; island.last = part; }
+      }
+      if (z < part.minZ || z > part.maxZ) continue;
+      const { sides } = part;
+      for (let i = 0; i < sides.length; i += 6) if ((sides[i + 1] > z) !== (sides[i + 2] > z) && x < sides[i + 3] * (z - sides[i + 1]) / sides[i + 4] + sides[i]) inside = !inside;
     }
     land ||= inside;
   }

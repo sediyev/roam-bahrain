@@ -49,6 +49,7 @@
   <link rel="modulepreload" href="./js/hud.js" />
   <link rel="modulepreload" href="./js/pad.js" />
   <link rel="modulepreload" href="./js/notes.js" />
+  <link rel="modulepreload" href="./js/loading.js" />
   <link rel="modulepreload" href="./js/sound.js" />
   <link rel="modulepreload" href="./js/engine/synth-catalogue.js" />
   <link rel="modulepreload" href="./js/engine/synth.js" />
@@ -82,12 +83,19 @@
   <section id="cover">
     <h1>Muharraq <span>1912</span></h1>
     <p>One season of pearls, from the souq to the banks and back</p>
-    <p id="progress" role="status">Loading</p>
-    <button id="begin" type="button" hidden>Begin</button>
+    <div class="start">
+      <div class="loading">
+        <div class="track" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+        <p><span class="words" role="status">Loading</span> <b class="number" aria-hidden="true"></b></p>
+      </div>
+      <button id="begin" type="button" hidden>Begin</button>
+      <button id="again" type="button" hidden>Try again</button>
+    </div>
     <p class="honest">The shore is drawn from a survey of 1901 and 1902. The houses, people and goods are imagined after accounts of the time.</p>
     <p id="credits">House plots © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and Microsoft</p>
   </section>
   <p id="help">Move: W A S D or arrows. Look: drag. Do or go on: E. Hurry: Shift. Own eyes: V. Read more: H. Sound: M</p>
+  <script type="module" src="./js/loading.js"></script>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

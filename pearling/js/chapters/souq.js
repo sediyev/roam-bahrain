@@ -17,6 +17,7 @@ export async function create(tale) {
   const { walker, camera, hud, input, record } = tale, town = await tale.town(), souq = await tale.souq(), group = new THREE.Group();
   const stand = lane.at(54.6, -(WIDTH / 2 - 0.72)), way = lane.direction(54.6), donkey = createMount('donkey', { heightAt, trot: 3.8, run: 6 });
   donkey.stand(stand.x, stand.z, Math.atan2(-way[0], -way[1]) + 0.06);
+  await tale.step('Loading the other donkeys');
   const south = (from, to, up) => { const n = Math.ceil(Math.abs(to - from) / 9); return Array.from({ length: n + 1 }, (_, i) => beach(from + (to - from) * i / n, up)); };
   const across = lane.at(72.5, -(WIDTH / 2 - 0.75)), others = createAnimals([
     { kind: 'pack', load: 'skins', seed: 3, x: across.x, z: across.z, facing: 1.9 },
@@ -25,6 +26,7 @@ export async function create(tale) {
     { kind: 'horse', seed: 2, x: beach(-19.5, 14)[0], z: -19.5, facing: -1.2 },
     { kind: 'donkey', seed: 6, x: beach(-16.8, 15.5)[0], z: -16.8, facing: -0.9 }
   ], { heightAt });
+  await tale.step('Laying out the captain’s mat');
   group.add(donkey.group, others.group);
   const colliders = [...town.colliders, ...souq.colliders, ...others.colliders], desk = { x: souq.desk.x, z: souq.desk.z };
   const heard = [27, 45, 62].map((s) => { const p = lane.at(s); return new THREE.Vector3(p.x, heightAt(p.x, p.z) + 1.5, p.z); }); // (the souq is heard from its middle parts)

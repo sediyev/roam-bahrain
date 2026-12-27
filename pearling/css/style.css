@@ -14,7 +14,19 @@ button:disabled { opacity: 0.45; cursor: default; }
 #cover p { margin: 0.6rem 1.5rem 0; }
 #cover button { margin-top: 1.4rem; min-width: 11rem; }
 #cover .honest { max-width: 34rem; font-size: 14px; opacity: 0.7; margin-top: 2.2rem; }
-#progress { color: var(--brass); }
+#cover .start { display: grid; justify-items: center; align-content: start; min-height: 8rem; margin-top: 1.4rem; }
+#cover .start button { margin-top: 0.9rem; }
+.loading { width: min(20rem, 76vw); color: var(--brass); }
+.loading .track { position: relative; height: 12px; border-radius: 6px; overflow: hidden; background: rgb(239 226 198 / 0.16); box-shadow: inset 0 0 0 1px rgb(239 226 198 / 0.3); }
+.loading .track i { position: absolute; inset: 0; overflow: hidden; background: var(--brass); transform-origin: left; transform: scaleX(0); will-change: transform; }
+.loading .track i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgb(255 244 214 / 0.55), transparent) no-repeat 0 / 40% 100%; transform: translateX(-45%); animation: shine 1.7s linear infinite; will-change: transform; }
+@keyframes shine { to { transform: translateX(105%); } }
+#cover .loading p, #page .loading p { margin: 0.5rem 0 0; display: flex; justify-content: space-between; gap: 1rem; font-size: 16px; text-align: left; }
+.loading .number { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#page .loading { margin-top: 1.2rem; height: 48px; }
+.ready #cover .track, .ready #cover .number, .failed #cover .track, .failed #cover .number { display: none; }
+.ready #cover .loading, .failed #cover .loading { width: auto; max-width: 30rem; }
+.ready #cover .loading p, .failed #cover .loading p { justify-content: center; text-align: center; }
 #credits { font-size: 12px; opacity: 0.7; }
 #credits a { color: inherit; }
 .begun #cover { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 1.2s ease, visibility 0s 1.2s; }
@@ -82,6 +94,7 @@ body:not(.thumbs) #side::after { content: 'Q'; font-size: 12px; opacity: 0.65; }
 #page tr.sum { border-top: 1px solid var(--brass); }
 #page tr.sum th, #page tr.sum td { color: #ffe9bd; font-size: 20px; padding-top: 0.5rem; }
 #page .choices { display: flex; flex-wrap: wrap; gap: 0.7rem; margin-top: 1.2rem; }
+#page .choices.waits { display: none; }
 #page .choices button + button { background: transparent; color: var(--sand); box-shadow: inset 0 0 0 1px rgb(239 226 198 / 0.5); }
 #page .choices button + button:hover { background: rgb(239 226 198 / 0.12); }
 #page .list .choices { flex-direction: column; align-items: stretch; }
@@ -96,9 +109,12 @@ body.thumbs #help { display: none; }
 #says { bottom: calc(150px + var(--safe-b)); }
 body.thumbs #says { bottom: calc(222px + var(--safe-b)); font-size: 17px; }
 @media (max-height: 460px) {
+  #cover h1 { font-size: 2rem; }
+  #cover .start { min-height: 6.4rem; margin-top: 0.7rem; }
+  #cover .honest { margin-top: 0.6rem; }
   #says, body.thumbs #says { bottom: calc(18px + var(--safe-b)); max-width: calc(100vw - 370px); }
   #act { min-height: 84px; bottom: calc(16px + var(--safe-b)); }
   #side { bottom: calc(110px + var(--safe-b)); min-height: 62px; }
 }
-@media (prefers-reduced-motion: reduce) { #act.ready, #side.urgent, #left.glow, #right.glow, #stick.hint i { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #act.ready, #side.urgent, #left.glow, #right.glow, #stick.hint i, .loading .track i::after { animation: none; } }
 @media (prefers-reduced-motion: reduce) { #cover, #over, .begun #cover { transition: none; } }
