@@ -684,26 +684,28 @@ function rotorMaterial() {
   return (_rotorMaterial = mat);
 }
 
-function buildWorldTradeCenter(group, colliders) {
+function* buildWorldTradeCenter(group, colliders) {
   const towers = wtcTowers();
   const material = landmarkMaterial();
-  const mesh = (build, name) => {
+  const mesh = function* (parts, name) { // a slice for each part (js/slices.js)
     const f = new Faces();
     f.beam = wtcBeam;
-    build(f);
+    for (const part of parts) {
+      part(f);
+      yield;
+    }
     const m = new THREE.Mesh(f.geometry(), material);
     m.name = name;
     m.receiveShadow = true;
     group.add(m);
     return m;
   };
-  const body = mesh((f) => {
-    for (const t of towers) wtcBody(f, t);
+  const body = yield* mesh([...towers.map((t) => (f) => wtcBody(f, t)), (f) => {
     for (const y of WTC.bridges) wtcBridge(f, y);
     wtcHall(f);
-  }, 'WorldTradeCenter');
-  const near = mesh((f) => { for (const t of towers) wtcSteps(f, t); }, 'WorldTradeCenterNear');
-  const far = mesh((f) => { for (const t of towers) wtcSlopes(f, t); }, 'WorldTradeCenterFar');
+  }], 'WorldTradeCenter');
+  const near = yield* mesh(towers.map((t) => (f) => wtcSteps(f, t)), 'WorldTradeCenterNear');
+  const far = yield* mesh(towers.map((t) => (f) => wtcSlopes(f, t)), 'WorldTradeCenterFar');
   far.visible = false;
   near.userData.ownVisibility = far.userData.ownVisibility = true; // (scene-culling.js)
 
@@ -810,7 +812,7 @@ const BAB_LOOKS = {
 const babAt = (x, y, d) => [BAB.x + BAB.along[0] * x + BAB.out[0] * d, y, BAB.z + BAB.along[1] * x + BAB.out[1] * d];
 const babDir = (x, y, d) => ({ dir: [BAB.along[0] * x + BAB.out[0] * d, y, BAB.along[1] * x + BAB.out[1] * d] });
 
-function babGate(f) {
+function* babGate(f) {
   const L = BAB_LOOKS;
   let windows = 0;
   const UP = { dir: [0, 1, 0] }, DOWN = { dir: [0, -1, 0] };
@@ -973,9 +975,12 @@ function babGate(f) {
     }
   };
   elevation(1);
+  yield;
   elevation(-1);
+  yield;
   babDate(f);
 
+  yield;
   // Court: side walls with a row of openings
   const [c0, c1] = BAB.court;
   for (const s of [-1, 1]) {
@@ -1003,6 +1008,7 @@ function babGate(f) {
     f.add([q(c0, top, t), q(c1, top, t), q(c1, 11.1, t), q(c0, 11.1, t)], facing, L.wall);
   }
 
+  yield;
   // Cornices: a profile [out, up] led round a block { x0, x1, d0, d1 }, with the flat roof inside
   const cornice = ({ x0, x1, d0, d1 }, y, profile, roof = true) => {
     const ring = ([o, h]) => [[x0 - o, d0 - o], [x1 + o, d0 - o], [x1 + o, d1 + o],
@@ -1049,6 +1055,7 @@ function babGate(f) {
   });
   cornice(attic, 13.15, COVE);
 
+  yield;
   babEmblem(f);
 
   // Flagpole
@@ -1237,10 +1244,11 @@ function babGarden() {
   return sites;
 }
 
-function buildBab(group, colliders) {
+function* buildBab(group, colliders) {
   const f = new Faces();
   f.beam = ([, y]) => 0.38 + 0.62 * Math.exp(-Math.max(0, y - 1) / 5); // floodlit from the pavement
-  babGate(f);
+  yield* babGate(f);
+  yield;
   const gate = new THREE.Mesh(f.geometry(), landmarkMaterial());
   gate.name = 'BabAlBahrain';
   gate.castShadow = gate.receiveShadow = true;
@@ -1461,12 +1469,13 @@ function bfhOffice(f) {
   slab(height + 4.2, height + 4.8, -1, L.edge);
 }
 
-function buildFinancialHarbour(group, colliders) {
+function* buildFinancialHarbour(group, colliders) {
   const f = new Faces();
   f.beam = ([, y]) => Math.max(0.12, Math.exp(-y / 40), y > 190 ? 0.9 : 0);
-  BFH.towers.forEach((tower, i) => {
+  for (const [i, tower] of BFH.towers.entries()) {
     tower.side = i ? -1 : 1;
     bfhTower(f, tower);
+    yield;
     const at = (u, v) => [tower.x + tower.dir[0] * u - tower.dir[1] * v, tower.z + tower.dir[1] * u + tower.dir[0] * v];
     const half = tower.width / 2;
     for (const [y0, y1] of pairs([0, BFH.foot, 51, 71, 112, 171, BFH.roof, BFH.horn - 6])) {
@@ -1476,7 +1485,7 @@ function buildFinancialHarbour(group, colliders) {
     const s = tower.side;
     colliders.push(prismCollider([at(BFH.post, s * half), at(tower.length, s * half), at(tower.length, s * (half + 3)),
       at(BFH.post, s * (half + 3))], 0, 32.6));
-  });
+  }
   bfhOffice(f);
   colliders.push(prismCollider(BFH_OFFICE.outline, 0, BFH_OFFICE.height));
   const mesh = new THREE.Mesh(f.geometry(), landmarkMaterial());
@@ -1496,11 +1505,11 @@ function* buildLandmarks(scene) {
   const group = new THREE.Group();
   group.name = 'Landmarks';
   const colliders = [];
-  const updates = [buildWorldTradeCenter(group, colliders)];
+  const updates = [yield* buildWorldTradeCenter(group, colliders)];
   yield; // (js/slices.js)
-  buildBab(group, colliders);
+  yield* buildBab(group, colliders);
   yield;
-  buildFinancialHarbour(group, colliders);
+  yield* buildFinancialHarbour(group, colliders);
   scene.add(group);
   return {
     group,
