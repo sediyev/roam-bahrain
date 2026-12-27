@@ -47,7 +47,7 @@ const THREE = {
 };
 const loaded = { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': new Proxy({}, { get: () => node, has: () => true }),
   './photo-surface.js': { photoSurface: () => null, photoNormal: () => node } };
-for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'heritage-shapes', 'heritage-materials', 'fort-map', 'fateh-material', 'landmarks-fateh', 'landmarks-fort', 'landmarks-riffa', 'landmarks-muharraq']) {
+for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'heritage-shapes', 'heritage-materials', 'fort-material', 'fort-map', 'fateh-material', 'landmarks-fateh', 'landmarks-fort', 'landmarks-riffa', 'landmarks-muharraq']) {
   loaded[`./${name}.js`] = loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports: loaded, filename: name });
 }
 const { FORT, FLOOR, ringOf, hillAt, fortHeight } = loaded['./fort-map.js'];
@@ -57,7 +57,7 @@ const { fatehPoint, fatehHeight } = loaded['./landmarks-fateh.js'];
 const { finish } = loadModule(readFileSync(join(__dirname, '../js/slices.js'), 'utf8'), { globals: { performance }, filename: 'slices' });
 const scene = { children: [], add(o) { this.children.push(o); } };
 const built = {
-  fateh: finish(loaded['./landmarks-fateh.js'].buildFateh(scene)), fort: loaded['./landmarks-fort.js'].buildFort(scene),
+  fateh: finish(loaded['./landmarks-fateh.js'].buildFateh(scene)), fort: finish(loaded['./landmarks-fort.js'].buildFort(scene)),
   riffa: loaded['./landmarks-riffa.js'].buildRiffa(scene), muharraq: loaded['./landmarks-muharraq.js'].buildMuharraq(scene)
 };
 
@@ -141,6 +141,19 @@ test('one can walk all round the walls, over the three bastions, and down again'
   for (const { y } of FORT.platforms) assert.ok(r.heights.includes(y), `the bastion at ${y} m`);
 });
 
+test('the door on the eastern walk and the arches along the eastern wall are open, the walls beside them are not', () => {
+  const { from, to, at, depth } = FORT.door, l = Math.hypot(to[0] - from[0], to[1] - from[1]), dx = (to[0] - from[0]) / l, dz = (to[1] - from[1]) / l;
+  const door = (u, d) => [from[0] + dx * u - dz * d, from[1] + dz * u + dx * d];
+  const through = (u) => walk(built.fort.colliders, [door(u, 1.5), door(u, -depth - 1.5)], fortHeight).left;
+  assert.ok(through(at) < 0.5);
+  assert.ok(through(at - 2) > 0.5);
+  const { x, arches } = FORT.passage, [north, south] = [arches[0] - 2.5, arches.at(-1) + 2.5];
+  // (the passage grows wider towards the south)
+  const middle = (z) => { const [a, b] = ringOf(FORT.inner).slice(15, 17); return (x + a.x + (b.x - a.x) * (z - a.z) / (b.z - a.z) - 1.2) / 2; };
+  assert.ok(walk(built.fort.colliders, [south, ...arches.toReversed(), north].map((z) => [middle(z), z]), fortHeight).left < 0.5);
+  assert.ok(walk(built.fort.colliders, [[x + 0.6, south], [x + 0.6, north]], fortHeight).left > 0.5);
+});
+
 test('nobody falls off the walls, into the moat or up a wall, wherever they wander', () => {
   let seed = 7;
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
@@ -217,9 +230,9 @@ test('all faces have a direction of length one, or they come out black', () => {
 });
 
 test('every landmark is a few meshes of one material, with its small things near by only', () => {
-  const groups = scene.children, materials = (list) => new Set(list.flatMap((g) => g.children.map((m) => m.material))).size;
-  assert.equal(materials(groups), 2); // the mosque's, and one for the others
-  assert.ok(groups.every((g) => materials([g]) === 1));
+  const groups = scene.children, materials = groups.map((g) => new Set(g.children.map((m) => m.material)));
+  assert.ok(materials.every((m) => m.size === 1));
+  assert.equal(new Set(materials.flatMap((m) => [...m])).size, 3, 'the fort and the great mosque have their own, the others share one');
   for (const group of groups) {
     assert.ok(group.children.length <= 3, group.name);
     const triangles = group.children.reduce((sum, m) => sum + m.geometry.index.array.length / 3, 0);

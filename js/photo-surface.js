@@ -51,8 +51,10 @@ function picture(name) {
 /**
  * What the photograph adds at this point of a wall or floor: vec4(slope in world space, lightness around 1), or null
  * where the device is spared it. Two samples of different size and turn, so that no repeat shows. `strength` scales both.
+ * place: the point's own coordinates in metres, along the wall and up it (or x and z where it lies). Curved walls need
+ * them: this far from the origin the smallest turn of the normal would move the picture by metres.
  */
-function photoSurface(name, strength = 1) {
+function photoSurface(name, strength = 1, place = null) {
   if (!thrift.smallThings) return null;
   const map = picture(name), size = SURFACES[name];
   return Fn(() => {
@@ -60,7 +62,7 @@ function photoSurface(name, strength = 1) {
     const lying = step(0.75, abs(n.y)).toVar();
     const along = mix(normalize(vec3(n.z.negate(), 0, n.x).add(vec3(1e-4, 0, 0))), vec3(1, 0, 0), lying).toVar();
     const up = mix(vec3(0, 1, 0), vec3(0, 0, -1), lying).toVar();
-    const at = vec2(p.dot(along), p.dot(up)).toVar();
+    const at = (place ? place.mul(vec2(1, lying.mul(-2).add(1))) : vec2(p.dot(along), p.dot(up))).toVar();
     const a = map.sample(at.div(size)), b = map.sample(vec2(at.y.negate(), at.x).div(size * 1.37).add(0.31));
     const other = smoothstep(0.35, 0.65, tableNoise(at.mul(0.23)).z);
     // The second lies on its side: its slope along is up here, its slope up points back

@@ -37,8 +37,9 @@ function archLine(w, sill, spring, rise, kind = 'round', steps = 8) {
   if (rise > 0) {
     for (let i = 1; i < steps; i++) {
       const t = i / steps, a = Math.PI * t;
-      // Pointed: two arcs that meet in the middle; round: half an ellipse
-      const y = kind === 'pointed' ? Math.pow(Math.sin(Math.min(t, 1 - t) * Math.PI), 0.78) : Math.sin(a);
+      // Pointed: two arcs that meet in the middle; round: half an ellipse; keel: curved below, straight up to the point
+      let y = kind === 'pointed' ? Math.pow(Math.sin(Math.min(t, 1 - t) * Math.PI), 0.78) : Math.sin(a);
+      if (kind === 'keel') y = 1 - 0.62 * Math.abs(Math.cos(a)) - 0.38 * Math.cos(a) ** 6;
       line.push([-Math.cos(a) * w / 2, spring + rise * y]);
     }
   }
@@ -160,7 +161,7 @@ class Masonry {
 
   /**
    * The wall a .. b with openings cut into it: { at: metres from a to its middle, w, sill, spring, rise, kind: 'round' |
-   * 'pointed', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
+   * 'pointed' | 'keel', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
    * eyes: lattice eyes across the fill }. Openings that reach down to y0 have no sill.
    */
   facade(a, b, y0, y1, openings, s, { out = 0, back = false } = {}) {

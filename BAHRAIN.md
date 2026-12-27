@@ -102,9 +102,9 @@ the area.
 |---|---|---|
 | World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs |
 | Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; a photograph |
-| National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs; the sides facing the city are judgement |
+| National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs across the water; the museum's entrance and court by eye from photographs taken there, the court's place and the theatre's city side are judgement |
 | Al Fateh Grand Mosque | `js/landmarks-fateh.js`, `js/fateh-material.js` | Measured in three photographs on its mapped outline; the flanks, the sides of the gateways and the court are judgement, and the panels of lettering only a pattern |
-| Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js` | A site plan and photographs |
+| Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js`, `js/fort-material.js` | A site plan; heights, broken tops and stone from photographs of the southern and eastern sides; the northern side is judgement |
 | Riffa Fort | `js/landmarks-riffa.js` | One photograph; the courts are judgement |
 | Arad Fort, Shaikh Isa bin Ali House | `js/landmarks-muharraq.js` | No photograph; heights, gate and fronts are judgement |
 | Marassi: mall, hotels, apartment blocks, promenade, beach | `js/marassi*.js` | A photograph, a drawing by the developer and listings; some heights are judgement |

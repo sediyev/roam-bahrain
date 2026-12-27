@@ -50,7 +50,7 @@ for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes',
 }
 const { polygonContact } = loaded['./building-collision.js'];
 const { buildBayLandmarks, HOTEL, TOWER } = loaded['./landmarks-bay.js'];
-const { MUSEUM, THEATRE } = loaded['./landmarks-lagoon.js'];
+const { MUSEUM, THEATRE, COURT } = loaded['./landmarks-lagoon.js'];
 const { group, colliders, update } = buildBayLandmarks({ add() {} });
 const mesh = (name) => group.children.find((m) => m.name === name);
 const blocked = (x, y, z, radius = 0.4) => colliders.some((c) => y > c.minY && y < c.maxY &&
@@ -129,6 +129,17 @@ test('the museum keeps to its outline on the map and stands open nowhere', async
     assert.ok(blockedAt(MUSEUM, u, MUSEUM.hall - 0.2, v) && !blockedAt(MUSEUM, u, MUSEUM.hall + 0.2, v));
   }
   assert.ok(!blockedAt(MUSEUM, -70, MUSEUM.wing + 0.2, 9));
+});
+
+test('one can walk through the court of the museum, between its piers and under its screens, up to the entrance', () => {
+  const { door, u, v, bay, bays, deep, pier } = COURT, side = bay * bays;
+  for (let at = v + side + deep + 3; at > 20.4; at -= 0.25) for (const y of [0.3, 1.8]) {
+    assert.ok(!blockedAt(MUSEUM, door, y, at), `blocked ${at} m out, ${y} m up`);
+  }
+  assert.ok(blockedAt(MUSEUM, door, 1, 19.4), 'the glass itself is closed');
+  for (const row of [v - 0.5, v + side + 0.5]) assert.ok(blockedAt(MUSEUM, u + bay, 1, row), 'a pier');
+  assert.ok(blockedAt(MUSEUM, door, 3, v - deep) && blockedAt(MUSEUM, door, 5, v - deep / 2), 'screens and canopy overhead');
+  assert.ok(!blockedAt(MUSEUM, door, pier[2] + 0.5, v - deep / 2));
 });
 
 test('near and far detail take turns, and the landmarks stay within their budget', () => {
