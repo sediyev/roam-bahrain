@@ -7,6 +7,8 @@ lat,lon,style,tint,name
 26.234108,50.575800,landmark,0,"Bab Al Bahrain, east of the street"
 26.237473,50.572798,landmark,0,"Financial Harbour, west tower"
 26.238066,50.574101,landmark,0,"Financial Harbour, east tower"
+26.238059,50.574968,landmark,0,"Financial Harbour, the office tower beside it"
+26.238812,50.575172,office,2,"Financial Harbour, the parking house with its beige bands"
 26.236187,50.577161,silver,2,NBB Tower
 26.236796,50.580894,silver,3,Zamil Tower
 26.238303,50.581801,glass,8,Hotel tower on the World Trade Center podium

@@ -300,11 +300,13 @@ const WTC_LOOKS = {
   course: { color: linear(0xcdd3d6), surface: SURFACE.panel, flood: 0.4 },
   gap: { color: linear(0x8b969b), surface: SURFACE.glass },
   soffit: { color: linear(0x8b9296), surface: SURFACE.panel },
-  sail: { color: linear(0x8ba0a9), surface: SURFACE.lattice, flood: 1.1 },
+  sail: { color: linear(0x55809f), surface: SURFACE.lattice, flood: 1.1 },
+  crest: { color: linear(0xaebac0), surface: SURFACE.lattice, flood: 1.1 }, // the front of the tip: open, white bracing
   side: { color: linear(0x3d6663), surface: SURFACE.glass },
-  front: { color: linear(0x47768f), surface: SURFACE.glass },
+  front: { color: linear(0x346488), surface: SURFACE.glass },
+  drum: { color: linear(0x2c4250), surface: SURFACE.glass },
   slot: { color: linear(0x353e44), surface: SURFACE.panel },
-  bands: { color: linear(0x47768f), surface: SURFACE.bands, flood: 0.6 },
+  bands: { color: linear(0x346488), surface: SURFACE.bands, flood: 0.6 },
   shell: { color: linear(0xcdd3d6), surface: SURFACE.shell, flood: 0.4 },
   steel: { color: linear(0x8f979b), surface: SURFACE.panel, flood: 0.35 },
   beacon: { color: linear(0xff2a18), surface: SURFACE.light, flood: 3 }
@@ -397,7 +399,8 @@ function wtcBody(f, tower) {
 
   // The front above the terraces: glass with a bar on each floor, then only lattice
   const corner = (s) => (h) => [wtcFrontU(h), s * wtcFrontV(h)];
-  strip([wtcFloor(WTC.terraces), ...levels(160, WTC.height, 10)], corner(-1), corner(1), L.sail, 2.3);
+  strip([wtcFloor(WTC.terraces), 160, 170, WTC.apex], corner(-1), corner(1), L.sail, 2.3);
+  strip(levels(WTC.apex, WTC.height, 10), corner(-1), corner(1), L.crest, 2.3);
   strip([190, 191.7], (h) => [wtcFrontU(h) + 0.25, -wtcFrontV(h)], (h) => [wtcFrontU(h) + 0.25, wtcFrontV(h)], L.slot, 1);
   wtcPeaks(f, tower);
   // Beacon on the tip
@@ -408,6 +411,8 @@ function wtcBody(f, tower) {
     f.add([p, q, [tip[0], tip[1] - 0.7, tip[2]]], tip, L.beacon);
   }
 }
+
+const FLANK_WINDOWS = [0.12, 0.2, 0.47, 0.55]; // across a flank, from the keel's side
 
 // Near: each storey of the front and the flanks is a step of its own, so the slopes are terraces and their edges saw
 // teeth against the sky
@@ -448,6 +453,13 @@ function wtcSteps(f, tower) {
         f.add([p(a, y1, top, 0.75), p(b, y1, top, 0.75), p(b, top, top, 0.75), p(a, top, top, 0.75)], heart(y), L.gap,
           [[q(a) * 2, n + 0.25], [q(b) * 2, n + 0.25], [q(b) * 2, n + 0.95], [q(a) * 2, n + 0.95]]);
         f.add([p(a, top, top, 0.75), p(b, top, top, 0.75), p(b, top, top, 0), p(a, top, top, 0)], DOWN, L.soffit);
+      }
+      // Small windows in two pairs of columns
+      for (const [i, t] of FLANK_WINDOWS.entries()) {
+        if (n < 1 || wtcFloor(n + 2) > WTC.peak * (i < 2 ? 1 : 0.86)) continue;
+        const half = 0.62 / Math.hypot(...lerp2(wtcFlank(y, 1), wtcFlank(y, 0).map((v) => -v), 0.5).map((v) => 2 * v));
+        f.add([p(t - half, y + 0.9, y, -0.1), p(t + half, y + 0.9, y, -0.1), p(t + half, y + 2.3, y, -0.1),
+          p(t - half, y + 2.3, y, -0.1)], heart(y), L.slot);
       }
       // The saw tooth at the front: the course ends in a blade where the smooth band leans away behind it
       const [eu, ev] = wtcFlank(y, 1), [tu, tv] = wtcFlank(y1, 1);
@@ -552,7 +564,7 @@ function wtcBridge(f, y) {
 }
 
 // The entrance hall in the gap: a glass drum under two oval roofs, and the link from it to the mall behind
-const WTC_HALL = { b: 13, drum: [10, 14.5], height: 9.5, roofs: [[13.8, 18.5, 10.4], [9.5, 13, 11.9]] };
+const WTC_HALL = { b: 13, drum: [10, 14.5], height: 9.5, roofs: [[14.6, 19.5, 10.4], [11, 14.8, 12.1]] };
 const oval = (ra, rb, n = 40) => Array.from({ length: n }, (_, i) => {
   const t = (i / n) * Math.PI * 2;
   return [Math.cos(t) * ra, WTC_HALL.b + Math.sin(t) * rb];
@@ -567,26 +579,26 @@ function wtcHall(f) {
   wall.forEach((a, i) => {
     const b = wall[(i + 1) % wall.length], k = i * 1.2;
     f.add([at(a[0], 0, a[1]), at(b[0], 0, b[1]), at(b[0], H.height + 0.6, b[1]), at(a[0], H.height + 0.6, a[1])], heart,
-      L.front,
+      L.drum,
       [[k, 0], [k + 1.2, 0], [k + 1.2, 2.2], [k, 2.2]]);
   });
   for (const [ra, rb, y] of H.roofs) {
     const rim = oval(ra, rb), brow = oval(ra - 1.4, rb - 1.4);
     rim.forEach((a, i) => {
       const j = (i + 1) % rim.length, b = rim[j], c = brow[i], d = brow[j];
-      f.add([at(a[0], y, a[1]), at(b[0], y, b[1]), at(b[0], y + 0.45, b[1]), at(a[0], y + 0.45, a[1])], heart, L.frame);
+      f.add([at(a[0], y, a[1]), at(b[0], y, b[1]), at(b[0], y + 0.45, b[1]), at(a[0], y + 0.45, a[1])], heart, L.course);
       f.add([at(a[0], y + 0.45, a[1]), at(b[0], y + 0.45, b[1]), at(d[0], y + 0.9, d[1]), at(c[0], y + 0.9, c[1])], UP,
-        L.frame);
+        L.course);
       f.add([at(c[0], y + 0.9, c[1]), at(d[0], y + 0.9, d[1]), at(0, y + 1.1, H.b)], UP, L.steel);
       f.add([at(a[0], y, a[1]), at(b[0], y, b[1]), at(0, y, H.b)], DOWN, L.soffit);
     });
   }
   // The link
   for (const s of [1, -1]) {
-    f.add([at(s * 8, 0, 6), at(s * 8, 0, -15), at(s * 8, H.height, -15), at(s * 8, H.height, 6)], at(0, 5, -5), L.front,
+    f.add([at(s * 8, 0, 6), at(s * 8, 0, -15), at(s * 8, H.height, -15), at(s * 8, H.height, 6)], at(0, 5, -5), L.drum,
       [[0, 0], [9, 0], [9, 2.2], [0, 2.2]]);
   }
-  f.add([at(-8, 0, -15), at(8, 0, -15), at(8, H.height, -15), at(-8, H.height, -15)], at(0, 5, -5), L.front,
+  f.add([at(-8, 0, -15), at(8, 0, -15), at(8, H.height, -15), at(-8, H.height, -15)], at(0, 5, -5), L.drum,
     [[0, 0], [7, 0], [7, 2.2], [0, 2.2]]);
   f.add([at(-8.4, H.height, -15.4), at(8.4, H.height, -15.4), at(8.4, H.height, 4), at(-8.4, H.height, 4)], UP, L.steel);
 }
@@ -1264,14 +1276,19 @@ const BFH = {
     { x: -296, z: -415.6, dir: [0.4613, 0.8872], length: 69.3, width: 26.7 },
     { x: -132.2, z: -418, dir: [-0.4613, -0.8872], length: 73.3, width: 32.4 }
   ],
-  roof: 214, horn: 231, mast: 260, storey: 4, foot: 33,
-  ladder: [8, 16], post: 17.8 // the strip of white bands on each broad side and the post beside it
+  crown: 199.4, roof: 211, horn: 232, mast: 260, storey: 4, foot: 33,
+  ladder: [8, 16], post: 18.2, // the strip of white bands on each broad side and the post beside it
+  slit: 19.3, // a dark joint between the post and the sail
+  corner: 4.8, bay: 0.36, // the upright end's corners are cut back below the crown; share of its breadth that is not
+  notch: [171, 176.8], ridge: 222.6 // the gap below the sail's tip, and the fin over it
 };
-// Share of the length still there at each height
+// Share of the length still there at each height: the sail, and the tip above the gap
 const bfhReach = curve([[33, 1], [41, 0.928], [51, 0.842], [61, 0.772], [71, 0.717], [92, 0.626], [112, 0.564],
-  [133, 0.526], [153, 0.504], [173, 0.482], [184, 0.468], [194, 0.443], [204, 0.398], [214, 0.342]]);
+  [133, 0.532], [153, 0.516], [171, 0.51]]);
+const bfhTip = curve([[176.8, 0.482], [184, 0.468], [194, 0.443], [204, 0.398], [214.6, 0.336], [222.6, 0.276]]);
 const BFH_LOOKS = {
   glass: { color: linear(0x6da38d), surface: SURFACE.glass },
+  slot: { color: linear(0x24332f), surface: SURFACE.render },
   bands: { color: linear(0x4c7d6d), surface: SURFACE.bands, flood: 0.35 },
   white: { color: linear(0xe4e8e6), surface: SURFACE.panel, flood: 0.45 },
   edge: { color: linear(0xc9d0ce), surface: SURFACE.panel, flood: 0.7 },
@@ -1286,65 +1303,111 @@ function bfhTower(f, tower) {
   const at = (u, y, v) => [tower.x + ux * u - uz * v, y, tower.z + uz * u + ux * v];
   const way = (u, y, v) => ({ dir: [ux * u - uz * v, y, uz * u + ux * v] });
   const UP = way(0, 1, 0), DOWN = way(0, -1, 0);
-  const reach = (y) => tower.length * (y < BFH.foot ? 1 : bfhReach(y));
+  const [n0, n1] = BFH.notch;
+  const reach = (y) => tower.length * (y < BFH.foot ? 1 : y < n1 ? bfhReach(Math.min(y, n0)) : bfhTip(y));
   const cells = (list) => list.map(([a, y]) => [a / 2.1, y / BFH.storey]);
   // A box standing on a wall or free: u, y and v ranges
   const box = (u0, u1, y0, y1, v0, v1, look) => {
     const c = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
     f.bar(c.map(([u, v]) => at(u, y0, v)), c.map(([u, v]) => at(u, y1, v)), look);
   };
-  const levels = [0, 16, BFH.foot, 37, 41, 46, 51, 56, 61, 66, 71, 81, 92, 102, 112, 122, 133, 153, 167, 173, 179, 184,
-    189, 194, 199, 204, 209, BFH.roof];
-  const [l0, l1] = BFH.ladder;
+  // An upright wall between two points [u, v] of the plan; `shade` for what the crown keeps in the dark
+  const wall = (a, b, y0, y1, dir, look, shade = null) => {
+    const w = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    f.add([at(a[0], y0, a[1]), at(b[0], y0, b[1]), at(b[0], y1, b[1]), at(a[0], y1, a[1])], way(...dir), look,
+      cells([[0, y0], [w, y0], [w, y1], [0, y1]]), shade && [shade[0], shade[0], shade[1], shade[1]]);
+  };
+  const body = [0, 16, BFH.foot, 37, 41, 46, 51, 56, 61, 66, 71, 81, 92, 102, 112, 122, 133, 153, n0];
+  const tip = [n1, 180, 184, 189, 194, 199, 204, 209, 214.6];
+  const [l0, l1] = BFH.ladder, { crown, roof, corner, post, slit } = BFH, bay = half * BFH.bay;
   for (const s of [1, -1]) {
     const v = s * half, out = way(0, 0, s);
-    const sheet = (u0, u1, y0, y1, look, d = 0) => f.add([at(u0, y0, v + s * d), at(u1, y0, v + s * d),
-      at(u1, y1, v + s * d), at(u0, y1, v + s * d)], out, look, cells([[u0, y0], [u1, y0], [u1, y1], [u0, y1]]));
-    sheet(0, l0, 0, 194, L.glass);
-    sheet(0, l0, 194, BFH.roof, L.bands, 0.25);
-    sheet(l0, l1, 0, BFH.roof, L.bands, 0.25);
-    box(l1, BFH.post, 0, BFH.roof + 1.5, v - s * 0.3, v + s * 0.8, L.white);
-    box(l0 - 0.35, l0 + 0.1, 0, BFH.roof, v - s * 0.3, v + s * 0.4, L.white);
-    for (const [y0, y1] of pairs(levels)) {
-      f.add([at(l1, y0, v), at(reach(y0), y0, v), at(reach(y1), y1, v), at(l1, y1, v)], out, L.glass,
-        cells([[l1, y0], [reach(y0), y0], [reach(y1), y1], [l1, y1]]));
-      // A slim edge along the sail
-      if (y0 >= BFH.foot) {
-        const section = (y) => [[-0.6, -0.4], [0.35, -0.4], [0.35, 0.35],
-          [-0.6, 0.35]].map(([du, dv]) => at(reach(y) + du, y, v + s * dv));
-        f.bar(section(y0), section(y1), L.edge, false);
-      }
+    const side = (u0, u1, y0, y1, look, d = 0) => wall([u0, v + s * d], [u1, v + s * d], y0, y1, [0, 0, s], look);
+    side(corner, l0, 0, crown, L.glass);
+    side(l0, l1, 0, crown, L.bands, 0.25);
+    box(l1, post, 0, roof + 1.5, v - s * 0.3, v + s * 0.8, L.white);
+    box(l0 - 0.35, l0 + 0.1, 0, crown, v - s * 0.3, v + s * 0.4, L.white);
+    side(post, slit, 0, roof, L.slot);
+    // The cut corner: in the shade, darkest under the crown
+    const deep = [0.62, 0.62], under = [0.62, 0.22];
+    for (const [y0, y1, shade] of [[0, crown - 22, deep], [crown - 22, crown, under]]) {
+      wall([corner, s * bay], [corner, v], y0, y1, [-1, 0, 0], L.glass, shade);
+      wall([-1.4, s * bay], [corner, s * bay], y0, y1, [0, 0, s], L.glass, shade);
     }
-    // Two beams mark the sky lobby below the sail's tip
-    for (const y of [166, 173.5]) box(BFH.post, reach(y) + 0.5, y, y + 1.6, v - s * 0.3, v + s * 0.5, L.white);
+    f.add([at(0, crown, s * bay), at(corner, crown, s * bay), at(corner, crown, v), at(0, crown, v)], DOWN, L.slot);
+    // The sail, its slim bright edge along the broad side's rim
+    const rim = (y) => [[-0.6, -0.4], [0.35, -0.4], [0.35, 0.35], [-0.6, 0.35]]
+      .map(([du, dv]) => at(reach(y) + du, y, v + s * dv));
+    for (const levels of [body, tip]) for (const [y0, y1] of pairs(levels)) {
+      f.add([at(slit, y0, v), at(reach(y0), y0, v), at(reach(y1), y1, v), at(slit, y1, v)], out, L.glass,
+        cells([[slit, y0], [reach(y0), y0], [reach(y1), y1], [slit, y1]]));
+      if (y0 >= BFH.foot) f.bar(rim(y0), rim(y1), L.edge, false);
+    }
+    // Glass goes on across the gap below the tip, set back at the sail's end
+    side(slit, reach(n0) - 5, n0, n1, L.glass);
+    for (const [y, u] of [[n0 - 0.4, reach(n0)], [n1 - 0.6, reach(n1)]]) {
+      box(slit, u + 0.5, y, y + 1.5, v - s * 0.3, v + s * 0.5, L.white);
+    }
   }
-  // The upright end: glass between two ladders
-  const w = half * 2 / 3;
-  const end = (v0, v1, look, d) => f.add([at(-d, 0, v0), at(-d, 0, v1), at(-d, BFH.roof, v1), at(-d, BFH.roof, v0)],
-    way(-1, 0, 0), look, cells([[v0, 0], [v1, 0], [v1, BFH.roof], [v0, BFH.roof]]));
-  end(-half, -w, L.glass, 0); end(-w, -w / 3, L.bands, 0.25); end(-w / 3, w / 3, L.glass, 0); end(w / 3, w, L.bands,
-    0.25); end(w, half, L.glass, 0);
-  for (const v of [-w, -w / 3, w / 3, w]) box(-0.7, 0.2, 0, BFH.roof, v - 0.3, v + 0.3, L.white);
-  // The sail's face
-  for (const [y0, y1] of pairs(levels)) {
-    f.add([at(reach(y0), y0, -half), at(reach(y0), y0, half), at(reach(y1), y1, half), at(reach(y1), y1, -half)],
-      at(0, y0, 0), L.glass, cells([[0, y0], [tower.width, y0], [tower.width, y1], [0, y1]]));
+  // The upright end: a bay of glass between the cut corners
+  wall([-1.4, -bay], [-1.4, bay], 0, roof, [-1, 0, 0], L.glass);
+  // The crown closes over the corners: three storeys of green glass between white rings, the bay a step before it
+  for (const s of [1, -1]) {
+    wall([0, s * (half + 0.3)], [l1, s * (half + 0.3)], crown, roof, [0, 0, s], L.glass);
+    wall([0, s * bay], [0, s * (half + 0.3)], crown, roof, [-1, 0, 0], L.glass);
+    wall([-1.4, s * bay], [0, s * bay], crown, roof, [0, 0, s], L.glass);
+    for (let i = 0; i < 4; i++) {
+      const y = crown + i * 3.7, h = i ? 1 : 1.3;
+      box(-0.4, l1, y, y + h, s * (half - 0.2), s * (half + 0.8), L.white);
+      box(-0.5, 0.2, y, y + h, s * bay, s * (half + 0.8), L.white);
+    }
   }
-  // Roof: a parapet, and the horn, four hollow curved faces that run together into the mast
-  const top = reach(BFH.roof);
-  f.add([at(0, BFH.roof, -half), at(top, BFH.roof, -half), at(top, BFH.roof, half), at(0, BFH.roof, half)], UP, L.roof);
-  for (const s of [1, -1]) box(0, top, BFH.roof - 0.4, BFH.roof + 2.2, s * half - 0.35, s * half + 0.35, L.crown);
-  box(-0.35, 0.35, BFH.roof - 0.4, BFH.roof + 2.2, -half, half, L.crown);
+  for (let i = 0; i < 4; i++) box(-1.9, 0.2, crown + i * 3.7, crown + i * 3.7 + 1, -bay - 0.4, bay + 0.4, L.white);
+  // The sail's face, with two ribs up it
+  const face = (y0, y1, back = 0) => f.add([at(reach(y0) - back, y0, -half), at(reach(y0) - back, y0, half),
+    at(reach(y1) - back, y1, half), at(reach(y1) - back, y1, -half)], at(0, y0, 0), L.glass,
+    cells([[0, y0], [tower.width, y0], [tower.width, y1], [0, y1]]), back ? [0.5, 0.5, 0.2, 0.2] : null);
+  for (const levels of [body, tip]) for (const [y0, y1] of pairs(levels)) {
+    face(y0, y1);
+    if (y0 < BFH.foot) continue;
+    for (const v of [-half / 2, half / 2]) {
+      const rib = (y) => [[-0.2, -0.3], [0.45, -0.3], [0.45, 0.3], [-0.2, 0.3]]
+        .map(([du, dv]) => at(reach(y) + du, y, v + dv));
+      f.bar(rib(y0), rib(y1), L.edge, false);
+    }
+  }
+  f.add([[n0, -half], [n0, half], [n1, half], [n1, -half]].map(([y, v]) => at(reach(n0) - 5, y, v)), way(1, 0, 0), L.glass,
+    cells([[0, n0], [tower.width, n0], [tower.width, n1], [0, n1]]), [0.5, 0.5, 0.2, 0.2]);
+  for (const [y, u, dir] of [[n0, reach(n0), UP], [n1, reach(n1), DOWN]]) {
+    f.add([at(reach(n0) - 5.2, y, -half), at(u, y, -half), at(u, y, half), at(reach(n0) - 5.2, y, half)], dir,
+      dir === UP ? L.roof : L.slot);
+    box(u - 0.4, u + 0.6, y - 0.5, y + 1, -half - 0.4, half + 0.4, L.edge);
+  }
+  // The fin that carries the tip up over the roof, white
+  const [ridge, fin] = [BFH.ridge, tip.at(-1)], back = 19.4;
+  f.add([at(reach(fin), fin, -half), at(reach(fin), fin, half), at(back + 0.6, ridge, half), at(back + 0.6, ridge, -half)],
+    at(0, fin, 0), L.crown);
+  f.add([at(back, roof, -half), at(back, roof, half), at(back, ridge, half), at(back, ridge, -half)], way(-1, 0, 0), L.roof);
+  f.add([at(back, ridge, -half), at(back + 0.6, ridge, -half), at(back + 0.6, ridge, half), at(back, ridge, half)], UP, L.crown);
+  for (const s of [1, -1]) {
+    f.add([at(back, fin, s * half), at(reach(fin), fin, s * half), at(back + 0.6, ridge, s * half), at(back, ridge, s * half)],
+      way(0, 0, s), L.crown);
+    f.add([at(slit, roof, s * half), at(back, roof, s * half), at(back, fin, s * half), at(slit, fin, s * half)],
+      way(0, 0, s), L.crown);
+  }
+  // The roof: a white plinth with sloping sides, and the horn, four hollow curved faces that run together into the mast
+  const plinth = (y, a, b) => [[-1 + a, -half + b], [back, -half + b], [back, half - b], [-1 + a, half - b]].map(([u, v]) => at(u, y, v));
+  f.add([at(-1.4, roof, -half - 0.3), at(back, roof, -half - 0.3), at(back, roof, half + 0.3), at(-1.4, roof, half + 0.3)], UP, L.roof);
+  f.bar(plinth(roof, 0.6, 1), plinth(roof + 5.6, 2.6, 3), L.crown);
   const hornSize = curve([[0, 1], [0.15, 0.68], [0.4, 0.36], [0.7, 0.14], [1, 0.03]]);
   const horn = (t) => {
-    const k = hornSize(t), y = lerp(BFH.roof, BFH.horn, t), c = 5.5;
-    return [[-5.5, -9], [7, -9], [7, 9], [-5.5, 9]].map(([a, b]) => at(c + a * k, y, b * k));
+    const k = hornSize(t), y = lerp(roof + 5, BFH.horn, t), c = 5.5;
+    return [[-4.5, -8], [7, -8], [7, 8], [-4.5, 8]].map(([a, b]) => at(c + a * k, y, b * k));
   };
   for (const [a, b] of pairs([0, 0.1, 0.2, 0.32, 0.46, 0.62, 0.8, 1])) f.bar(horn(a), horn(b), L.crown, false);
   box(5.1, 5.9, BFH.horn - 1, BFH.mast - 9, -0.4, 0.4, L.crown);
   box(5.3, 5.7, BFH.mast - 9, BFH.mast, -0.2, 0.2, L.crown);
   box(5.1, 5.9, BFH.mast, BFH.mast + 0.8, -0.4, 0.4, L.beacon);
-  box(12, 19, BFH.roof, BFH.roof + 4, -5, 5, L.roof); // plant
 
   // The entrance on the outer side: a white portal round a glass hall
   const p0 = half - 0.5, p1 = half + 3, u0 = BFH.post + 1, u1 = tower.length - 1;
@@ -1364,6 +1427,40 @@ function bfhTower(f, tower) {
   portal(u0 + 12, u1 - 12, 4.6, 5, L.white, p1, p1 + 3.4); // canopy over the doors
 }
 
+// The office tower beside them, of the same white bands and green glass; its outline is the map's, clockwise from above
+const BFH_OFFICE = {
+  outline: [[-33.4, -435.7], [-53.6, -474.1], [-89.8, -454.6], [-81.3, -444.7], [-64.7, -435.3], [-46, -432]], height: 68
+};
+
+function bfhOffice(f) {
+  const L = BFH_LOOKS, { outline, height } = BFH_OFFICE;
+  const mid = [0, 1].map((k) => outline.reduce((sum, p) => sum + p[k], 0) / outline.length);
+  const heart = [mid[0], height / 2, mid[1]];
+  const slab = (y0, y1, grow, look) => {
+    const ring = (y) => outline.map(([x, z]) => {
+      const k = 1 + grow / Math.hypot(x - mid[0], z - mid[1]);
+      return [mid[0] + (x - mid[0]) * k, y, mid[1] + (z - mid[1]) * k];
+    });
+    const low = ring(y0), high = ring(y1), n = low.length;
+    for (let i = 0; i < n; i++) f.add([low[i], low[(i + 1) % n], high[(i + 1) % n], high[i]], heart, look);
+    for (let i = 1; i < n - 1; i++) f.add([high[0], high[i], high[i + 1]], { dir: [0, 1, 0] }, look);
+  };
+  outline.forEach((a, i) => {
+    const b = outline[(i + 1) % outline.length], w = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    // The side to the town is a ladder of white bands with a strip of glass up its middle, the one to the water all glass
+    const parts = i === 0 ? [[0, 0.14, L.white], [0.14, 0.42, L.bands], [0.42, 0.56, L.glass], [0.56, 1, L.bands]]
+      : [[0, 1, i === 1 ? L.glass : L.bands]];
+    for (const [from, to, look] of parts) {
+      const p = (t, y) => [lerp(a[0], b[0], t), y, lerp(a[1], b[1], t)], u = w * (to - from) / 2.1, up = height / BFH.storey;
+      f.add([p(from, 0), p(to, 0), p(to, height), p(from, height)], heart, look, [[0, 0], [u, 0], [u, up], [0, up]]);
+    }
+  });
+  slab(0, 6, 0.3, L.white);
+  slab(height - 0.4, height + 0.8, 0.4, L.white);
+  slab(height + 0.8, height + 4.2, -3, L.bands);
+  slab(height + 4.2, height + 4.8, -1, L.edge);
+}
+
 function buildFinancialHarbour(group, colliders) {
   const f = new Faces();
   f.beam = ([, y]) => Math.max(0.12, Math.exp(-y / 40), y > 190 ? 0.9 : 0);
@@ -1372,7 +1469,7 @@ function buildFinancialHarbour(group, colliders) {
     bfhTower(f, tower);
     const at = (u, v) => [tower.x + tower.dir[0] * u - tower.dir[1] * v, tower.z + tower.dir[1] * u + tower.dir[0] * v];
     const half = tower.width / 2;
-    for (const [y0, y1] of pairs([0, BFH.foot, 51, 71, 112, 173, BFH.roof, BFH.horn - 6])) {
+    for (const [y0, y1] of pairs([0, BFH.foot, 51, 71, 112, 171, BFH.roof, BFH.horn - 6])) {
       const u = y0 >= BFH.roof ? 9 : tower.length * (y0 < BFH.foot ? 1 : bfhReach(y0)), v = y0 >= BFH.roof ? 5 : half;
       colliders.push(prismCollider([at(0, -v), at(u, -v), at(u, v), at(0, v)], y0, y1));
     }
@@ -1380,6 +1477,8 @@ function buildFinancialHarbour(group, colliders) {
     colliders.push(prismCollider([at(BFH.post, s * half), at(tower.length, s * half), at(tower.length, s * (half + 3)),
       at(BFH.post, s * (half + 3))], 0, 32.6));
   });
+  bfhOffice(f);
+  colliders.push(prismCollider(BFH_OFFICE.outline, 0, BFH_OFFICE.height));
   const mesh = new THREE.Mesh(f.geometry(), landmarkMaterial());
   mesh.name = 'FinancialHarbour';
   mesh.castShadow = mesh.receiveShadow = true;
