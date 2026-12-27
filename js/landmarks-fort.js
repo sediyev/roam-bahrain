@@ -23,7 +23,7 @@ const L = {
   coping: look(0xbda78f, KIND.plaster, { extra: 0.8, flood: 0.5 }),
   ruin: look(0xae967e, KIND.stone, { extra: 0.4, flood: 0.35 }),
   rubble: look(0xae947b, KIND.earth, { flood: 0.2 }),
-  crumbled: look(0xb8a088, KIND.stone, { extra: 0, flood: 0.2 }),
+  crumbled: look(0xac957b, KIND.stone, { extra: 0, flood: 0.2 }),
   render: look(0xbea288, KIND.plaster, { extra: 0.9, flood: 0.4 }),
   bank: look(0xad957c, KIND.earth, { flood: 0.25 }),
   earth: look(0xb0987e, KIND.earth),
@@ -386,7 +386,7 @@ function ruin(f, colliders, line, height, y, thick, s, broken = 0.45,
       return { m, x: a.x + dx * m, z: a.z + dz * m,
         half: [0, 1].map((e) => thick / 2 * (0.82 + 0.36 * prand(a.x + k, a.z, 2 + e))),
         rim: near ? 0.5 + 0.35 * prand(a.x + k, a.z, 9) : 1, chip: near ? 0.08 + 0.24 * prand(a.x + k, a.z, 8) : 0,
-        lift: [0, 1].map((e) => (near ? (prand(a.x + k, a.z, 11 + e) - 0.5) * 0.2 : 0)) };
+        lift: [0, 1].map((e) => (near ? (prand(a.x + k, a.z, 11 + e) - 0.5) * 0.1 : 0)) };
     });
     // A point beside the middle line, d times as far out as the wall is thick there
     const P = (p, side, d, h) => [p.x + dz * side * p.half[(1 - side) / 2] * d, h,
@@ -743,7 +743,7 @@ function* buildRuins(f, near, colliders) {
   for (const [k, [h, ...line]] of pit.entries()) {
     if (k === pit.length >> 1) yield;
     ruin(near, colliders, ringOf(line), h, FLOOR.pit, 0.6 + 0.4 * prand(line[1], 3),
-      prand(line[0], line[1]) < 0.2 ? L.render : L.ruin, 0.7, { near, step: 1.05 });
+      prand(line[0], line[1]) < 0.2 ? L.render : L.ruin, 0.7, { near, step: 0.95, course: 0.29, rag: 0.07, slopes: 0.05 });
   }
   for (const [h, ...line] of dressed) ruin(near, colliders, ringOf(line), h, FLOOR.pit, 0.85, L.ruin, 0.4,
     { near, step: 1.9, course: 0.5, rag: 0.05,

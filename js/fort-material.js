@@ -61,24 +61,25 @@ function fortMaterial() {
         0.0).toVar();
       const away = max(length(edge), 1e-4).toVar();
       const block = smoothstep(gap.mul(0.5), gap.add(soft), float(round).sub(away)).toVar();
-      const joint = mix(float(0.42), block.oneMinus(), seen).toVar();
+      const heap = smoothstep(0.52, 0.4, fine.y.mul(0.65).add(mid.y.mul(0.35))); // no courses on top, but a heap
+      const joint = mix(float(0.42), mix(block.oneMinus(), heap, top), seen).toVar();
       // The render that is left: whole fields of it, its edge frayed along the stones
       const left = broad.x.mul(0.62).add(mid.z.mul(0.24)).add(fine.w.mul(0.14)).add(extra.sub(0.5).mul(0.5));
       const render = smoothstep(0.5, 0.64, left).mul(top.oneMinus()).toVar(), bare = render.oneMinus().toVar();
-      const tone = stone.x.sub(0.5).mul(0.58).mul(seen).add(broad.y.sub(0.5).mul(0.42)).add(mid.w.sub(0.5).mul(0.24)).toVar();
+      const tone = mix(stone.x, fine.x, top).sub(0.5).mul(0.58).mul(seen).add(broad.y.sub(0.5).mul(0.42)).add(mid.w.sub(0.5).mul(0.24)).toVar();
       // (one stone in four is a darker, browner one)
       const stones = base.mul(mix(vec3(1.0), vec3(0.74, 0.66, 0.58),
-        smoothstep(0.68, 0.9, stone.y).mul(seen.mul(0.75).add(0.25))))
+        smoothstep(0.68, 0.9, stone.y).mul(top.oneMinus()).mul(seen.mul(0.75).add(0.25))))
         .mul(tone.add(1.0));
       // Pale mortar, washed out in places: there the joints are dark, as where a stone is gone
       const washed = max(smoothstep(0.5, 0.68, broad.z.mul(0.55).add(mid.x.mul(0.45))), top).toVar();
       const mortar = base.mul(mix(vec3(1.2, 1.2, 1.19), vec3(0.6, 0.55, 0.5), washed));
-      const lost = smoothstep(0.955, 0.965, stone.w).mul(seen).mul(block);
+      const lost = smoothstep(0.955, 0.965, stone.w).mul(seen).mul(block).mul(top.oneMinus());
       const wall = mix(mix(stones, mortar, joint.mul(near.mul(0.3).add(0.65))), base.mul(0.3), lost.mul(0.85));
       const lime = base.mul(vec3(1.13, 1.06, 0.99)).mul(tone.mul(0.6).add(1.0)).mul(joint.mul(-0.1).add(1.0));
       albedo.assign(mix(wall, lime, render));
       relief.assign(edge.div(away).mul(vec2(sign(u.sub(0.5)), sign(v.sub(0.5)))).mul(smoothstep(0.02, 0.08, away))
-        .mul(bare.mul(0.8).add(0.1)).mul(seen).mul(0.45));
+        .mul(bare.mul(0.8).add(0.1)).mul(seen).mul(top.oneMinus()).mul(0.45));
       grain.assign(bare.mul(0.45).add(0.4));
     }).ElseIf(kind.lessThan(KIND.wood + 0.5), () => {
       const plank = filteredPulse(fract(at.x), 0.0, 0.07, px.x);
@@ -103,9 +104,9 @@ function fortMaterial() {
       light.assign(base.mul(mix(float(0.1), float(2.6), night)).mul(extra));
       rough.assign(0.4);
     });
-    // (far away the photograph is only unrest)
-    grain.mulAssign(smoothstep(0.1, 0.015, wide).mul(0.7).add(0.3));
-    if (photo) albedo.mulAssign(mix(float(1.0), photo.w, grain));
+    // (a few steps away the photograph is only unrest, which would hide the stones)
+    grain.mulAssign(smoothstep(0.024, 0.003, wide).mul(0.7).add(0.2));
+    if (photo) albedo.mulAssign(mix(float(1.0), photo.w, grain.mul(0.7)));
     // Walls in the shade glow with the light off the sunlit ground, less where little daylight gets to
     albedo.mulAssign(shade.mul(0.8).add(0.2));
     light.addAssign(albedo.mul(color(0xffdcae)).mul(cityUniforms.uCanyonBounce).mul(0.3).mul(shade)

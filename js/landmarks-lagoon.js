@@ -35,6 +35,10 @@ const BAYS = [{ u: -13.7, v: -29.6, pier: [-21, -28.4] }, { u: 22.5, v: -29.6, p
 const COURT = { door: -44, u: -54.5, v: 47, bay: 4.2, bays: 5, deep: 3, pier: [0.36, 1.15, 5.7],
   paved: [-60, 19.9, -9, 72.5] };
 
+// The pots in it: where they stand, their radius and height
+const POTS = [[-52.6, 23.9], [-52.8, 30.2], [-52.4, 36.3], [-48.4, 38.7], [-40, 38.9], [-35.8, 38.3], [-39.6, 21.7], [-48.6, 21.9],
+  [-27.5, 31], [-19, 33.5], [-54, 30.5]].map(([u, v], i) => ({ u, v, r: 0.5 + 0.12 * (i % 3), top: 1 + 0.12 * (i % 3) }));
+
 const M = {
   stone: look(0xe2d3bf, SURFACE.stone, 0.8, 0.22),
   roof: look(0xbdb09c),
@@ -49,8 +53,6 @@ const M = {
   line: look(0xd6cdbd, 0, 0, 0.1),
   pot: look(0x2438b8, 0, 0, 0.25),
   soil: look(0x5b4a3a),
-  trunk: look(0x6d5b49),
-  leaves: look(0x4a5a33, SURFACE.green),
   eave: look(0x2f3436)
 };
 const COURSE = [1.05, 0.63]; // m, the breadth and the height of a stone
@@ -252,13 +254,9 @@ function buildCourt(f, colliders) {
   box(-31.2, -30.7, V + 12, V + 16.4, 0, 4.9, M.stone, { at: 0.95 });
   solid(-31.2, -30.7, V + 12, V + 16.4, 0, 4.9);
 
-  // Blue pots with little trees, before the piers and along the way to the entrance. (The street trees of js/trees.js
-  // keep away from everything solid, pots too, so these are drawn here.)
-  const inside = [[-52.6, 4.2], [-52.8, 10.5], [-52.4, 16.6], [-48.4, 19], [-40, 19.2], [-35.8, 18.6], [-39.6, 2],
-    [-48.6, 2.2]];
-  const pots = [...inside.map(([u, v]) => [u, V + v]), [-27.5, 31], [-19, 33.5], [-54, 30.5]];
-  pots.forEach(([u, v], i) => {
-    const { x, z } = at(u, v), r = 0.5 + 0.12 * (i % 3), top = 1 + 0.12 * (i % 3), sides = 10;
+  // Blue pots, before the piers and along the way to the entrance, for the trees of courtTrees()
+  for (const { u, v, r, top } of POTS) {
+    const { x, z } = at(u, v), sides = 10;
     const turned = (j) => [Math.cos(j / sides * Math.PI * 2), Math.sin(j / sides * Math.PI * 2)];
     const ring = (k, y) => Array.from({ length: sides }, (_, j) => [x + turned(j)[0] * k, y, z + turned(j)[1] * k]);
     const [low, rim, soil] = [ring(r * 0.78, 0), ring(r, top), ring(r * 0.9, top - 0.05)];
@@ -269,21 +267,12 @@ function buildCourt(f, colliders) {
     }
     f.add(soil, [0, 1, 0], M.soil);
     colliders.push(outlineCollider(boxRing(x, z, turn, r * 0.85, r * 0.85), 0, top));
-    // The crown: rings of points on a ball, each pushed in or out a little
-    const high = 0.62 + 0.14 * prand(i, 1), wide = 0.72 + 0.22 * prand(i, 2), middle = top + 0.75 + high, rows = 6;
-    f.post(x, z, 0.05, top - 0.1, middle, M.trunk, 5);
-    const leaf = (j, k) => {
-      const a = k / rows * Math.PI, [c, d] = turned(j % sides), bump = 0.74 + 0.5 * prand(j % sides, k, i);
-      const n = [c * Math.sin(a), -Math.cos(a), d * Math.sin(a)], m = [wide, high, wide];
-      return { n, p: n.map((v, e) => [x, middle, z][e] + v * m[e] * (k % rows ? bump : 1)) };
-    };
-    for (let k = 0; k < rows; k++) for (let j = 0; j < sides; j++) {
-      const ring = [leaf(j, k), leaf(j + 1, k), leaf(j + 1, k + 1), leaf(j, k + 1)];
-      const face = k === 0 ? ring.slice(1) : k === rows - 1 ? ring.slice(0, 3) : ring;
-      f.patch(face.map(({ p }) => p), face.map(({ n }) => n), M.leaves, face.map(({ p }) => [p[0] + p[2], p[1]]));
-    }
-  });
+  }
 }
+
+/** The little trees in the pots of the court, as sites for createTreeField() (js/trees.js) */
+const courtTrees = () => POTS.map(({ u, v, top }, i) => ({ ...MUSEUM.at(u, v), y: top - 0.1, scale: 0.62 + 0.14 * prand(i, 1),
+  tier: 1, species: 3, variant: 0, potted: true }));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // BAHRAIN NATIONAL THEATRE
@@ -473,4 +462,4 @@ function roofColliders() {
     outlineCollider(THEATRE.ring([u0, v0, u1, v0, u1, v1, u0, v1]), y - half, y + half));
 }
 
-export { buildMuseum, buildTheatre, MUSEUM, THEATRE, COURT };
+export { buildMuseum, buildTheatre, courtTrees, MUSEUM, THEATRE, COURT };
