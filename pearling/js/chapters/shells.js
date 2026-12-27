@@ -93,6 +93,8 @@ export async function create(tale) {
     right.elbow(frame.localToWorld(elbow.set(HERE.x + 0.04, deck + 0.3, -0.36)));
   };
   let oyster = null, stage = 'next', t = 0, done = 0, dry = 0, found = null, gem = null, yaw = 0, pitch = 0, silent = 0, last = 0, seen = 0;
+  let others = 1, gave = false;
+  const beside = new THREE.Vector3(), neighbour = () => { const p = cast[1 + Math.floor(Math.random() * (cast.length - 1))]; return frame.localToWorld(beside.set(p.x, deck + 0.3, p.z)); };
   const tell = {}, offer = (text) => hud.offer(text);
 
   /** The next closed shell out of the heap */
@@ -145,6 +147,13 @@ export async function create(tale) {
         way.head = 0.42 - 0.3 * Math.max(0, Math.sin(elapsed * 0.31 + i * 1.9)) ** 6;
       });
       t += dt;
+      tale.sound?.set('water', 0.22);
+      tale.sound?.set('creak', 0.4);
+      tale.sound?.set('wind', 0.1);
+      tale.sound?.set('gulls', 0.3);
+      // The others work and talk, and now and then a shell falls on the heap
+      tale.sound?.set('souq', 0.12);
+      if ((others -= dt) < 0) { others = 0.7 + Math.random() * 2.2; tale.sound?.cue(Math.random() < 0.6 ? 'shell' : 'knife', { at: neighbour(), strength: 0.3 }); }
       const { right, down } = input.read(), act = input.acted() || input.taps.length > 0;
       if (Math.abs(right) + Math.abs(down) > 0.0005) silent = 0; else silent += dt;
       yaw = Math.min(1.5, Math.max(-1.5, yaw - right));
@@ -159,11 +168,14 @@ export async function create(tale) {
       } else if (stage === 'closed' && act) {
         stage = 'opens';
         t = 0;
+        tale.sound?.cue('knife');
+        gave = false;
         offer('');
       } else if (stage === 'opens') {
         // The knife first finds no way in, then the muscle gives
         const k = t < 0.35 ? 0.03 * Math.sin(t * 40) ** 2 : ease(Math.min(1, (t - 0.35) / 0.5)) * 0.92;
         oyster.open(k);
+        if (!gave && t > 0.37) { gave = true; tale.sound?.cue('open'); }
         flesh.visible = k > 0.02;
         if (gem) gem.visible = flesh.visible;
         if (t > 0.95) {
@@ -172,6 +184,7 @@ export async function create(tale) {
           t = 0;
           if (found) {
             record.pearls.push(found);
+            tale.sound?.cue('pearl', { strength: found.kind === 'great' ? 1 : found.kind === 'round' ? 0.7 : 0.4 });
             const lines = FOUND[found.kind], n = (tell[found.kind] = (tell[found.kind] ?? -1) + 1);
             hud.say(lines[n % lines.length], found.kind === 'great' ? 9 : 5);
             offer(found.kind === 'great' || found.kind === 'round' ? 'Show it to the captain' : 'Take the pearl');
@@ -194,6 +207,7 @@ export async function create(tale) {
         hands(dt, 1 - ease(Math.min(1, Math.max(0, t - 0.12) / 0.28)), 0, false);
         if (gem) gem.visible = false;
         if (t > 0.4) {
+          tale.sound?.cue('shell');
           if (done < total) take();
           else {
             stage = 'over';

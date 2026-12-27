@@ -9,10 +9,32 @@ async function main() {
   const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 200, height: 120 });
   page.on('console', (m) => { if (m.type() === 'info') say(m.text()); });
   await page.evaluate(async ([play, last]) => {
-    const { journey } = window.stage;
+    const { journey } = window.stage, NAMES = {
+      set: 'sea water wind sail creak souq gulls song oars under heart'.split(' '),
+      cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud'.split(' ')
+    };
+    // What a chapter wants to have heard is written down on its way to the loudspeaker
+    const { sound } = journey.tale, heardOf = {};
+    const note = (kind, name, level, at) => {
+      if (!NAMES[kind].includes(name)) console.error(`no such sound: ${kind} ${name}`);
+      if (!Number.isFinite(level) || level < 0 || level > 1.001) console.error(`${name}: loudness ${level}`);
+      if (at && !Number.isFinite(at.x + at.y + at.z)) console.error(`${name}: comes from nowhere`);
+      heardOf[name] = kind === 'set' ? Math.max(heardOf[name] || 0, level) : (heardOf[name] || 0) + 1;
+    };
+    journey.tale.sound = new Proxy(sound || {}, {
+      get: (o, key) => (key === 'set' ? (name, level, { at } = {}) => { note('set', name, level, at); o.set?.(name, level, { at }); }
+        : key === 'cue' ? (name, { at, strength = 1 } = {}) => { note('cue', name, strength, at); o.cue?.(name, { at, strength }); }
+          : typeof o[key] === 'function' ? o[key].bind(o) : sound ? o[key] : () => {})
+    });
     await new Function(`return ${play}`)()(window.stage, {
       last,
-      leave: (id, { time, asked, pages, heard }) => console.info(`${id}: ${time.toFixed(0)} s of story, ${asked} things done, ${pages} pages, ${heard.length} lines said`),
+      leave: (id, { time, asked, pages, heard }) => {
+        console.info(`${id}: ${time.toFixed(0)} s of story, ${asked} things done, ${pages} pages, ${heard.length} lines said`);
+        const sounds = Object.entries(heardOf).filter(([, v]) => v > 0);
+        console.info(`   sounds: ${sounds.map(([name, v]) => `${name} ${+v.toFixed(2)}`).join(', ')}`);
+        if (sounds.length < 4) console.error(`${id} is silent`);
+        for (const name in heardOf) delete heardOf[name];
+      },
       wrong: (text) => console.error(text)
     });
     console.info(`the book: ${JSON.stringify(journey.tale.record).slice(0, 700)}`);

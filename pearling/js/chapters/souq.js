@@ -27,7 +27,14 @@ export async function create(tale) {
   ], { heightAt });
   group.add(donkey.group, others.group);
   const colliders = [...town.colliders, ...souq.colliders, ...others.colliders], desk = { x: souq.desk.x, z: souq.desk.z };
+  const heard = [27, 45, 62].map((s) => { const p = lane.at(s); return new THREE.Vector3(p.x, heightAt(p.x, p.z) + 1.5, p.z); }); // (the souq is heard from its middle parts)
+  /** Voices from the nearest stalls and from around the captain's mat; louder where more people are */
+  const listen = () => {
+    const at = heard.reduce((a, b) => (near(walker, a) < near(walker, b) ? a : b)), inLane = near(walker, at), onBeach = near(walker, desk);
+    if (onBeach < inLane) tale.sound?.set('souq', 0.5 / (1 + (onBeach / 16) ** 2), { at: matVoice }); else tale.sound?.set('souq', 0.75 / (1 + (inLane / 26) ** 2), { at });
+  };
   const over = (p, up) => new THREE.Vector3(p.x, heightAt(p.x, p.z) + up, p.z), end = { x: beach(SOUTH, 10)[0], z: SOUTH };
+  const matVoice = over(desk, 1);
   let step = 'start', signed = false, told = 0, since = 0;
 
   const toCaptain = () => {
@@ -36,6 +43,7 @@ export async function create(tale) {
   };
   const sign = async () => {
     step = 'signs';
+    tale.sound?.cue('page', { at: matVoice });
     hud.mark(null);
     hud.offer('');
     const advance = await hud.page({
@@ -46,6 +54,8 @@ export async function create(tale) {
       choices: [['Borrow Rs 60 for the family', 60], ['Borrow Rs 120', 120], ['Borrow nothing more', 0]]
     });
     record.advance = advance;
+    tale.sound?.cue('thumb');
+    if (advance) tale.sound?.cue('coin', { at: matVoice });
     record.signed = true;
     signed = true;
     step = 'south';
@@ -71,12 +81,14 @@ export async function create(tale) {
       others.update(dt, elapsed, camera, walker);
       souq.update(dt, elapsed, camera, walker);
       since += dt;
+      listen();
       if (step === 'start' && begun(hud)) {
         const close = near(walker, stand) < 2.6;
         hud.offer(close ? 'Get on the donkey' : '');
         if (close && input.acted()) {
           step = 'ride';
           walker.mount = donkey;
+          tale.sound?.cue('snort', { at: over(stand, 1.2) });
           Object.assign(walker, { x: stand.x, z: stand.z, heading: donkey.heading, yaw: donkey.heading, speed: 0 });
           hud.offer('');
           hud.say('A good white donkey from Hasa. They carry a man faster than most horses do in these lanes.', 6);

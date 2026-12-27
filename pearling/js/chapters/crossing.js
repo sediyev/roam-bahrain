@@ -224,7 +224,8 @@ export async function create(tale) {
     s.push(round.boundingSphere.clone().applyMatrix4(s[0].matrixWorld));
   }
 
-  let level = TIDE.low, clock = 0, stage = 'wait', best = Infinity, idle = 0, blocked = 0, held = 0, turn = 0, strides = 0, hoof = 0, fog = null;
+  let level = TIDE.low, clock = 0, stage = 'wait', best = Infinity, idle = 0, blocked = 0, held = 0, turn = 0, strides = 0, hoof = 0, bray = 24, fog = null;
+  const crews = new THREE.Vector3(CAPTAIN.x, 3, CAPTAIN.z);
   const said = new Set(), target = new THREE.Vector3(), trod = new Float32Array(roles.length * 2);
   const say = (id) => { if (!said.has(id) && !(hud.quiet > 0)) { said.add(id); hud.say(TEXTS[id]); } };
   const tide = (t) => { sea.setTide(t); setTide(t); };
@@ -244,6 +245,7 @@ export async function create(tale) {
       strides = 0;
       hoof = (hoof + 1) % 4;
       const across = (hoof % 2 ? 0.13 : -0.13), fore = walker.mount ? (hoof < 2 ? 0.45 : -0.42) : 0, s = Math.sin(walker.heading), c = Math.cos(walker.heading), much = Math.min(1, walker.speed / 5);
+      if (level - bed(walker.x, walker.z) > 0.02) tale.sound?.cue('splash', { strength: 0.25 + much * 0.6 });
       splashes.step(walker.x + s * fore + c * across, walker.z + c * fore - s * across, s * walker.speed, c * walker.speed, much, 2 + much * 8);
     }
     people.people.forEach((p, i) => {
@@ -252,6 +254,19 @@ export async function create(tale) {
       trod[i * 2 + 1] = p.z;
       splashes.step(p.x, p.z, 0, 0, 0.12, 1);
     });
+  }
+
+  /** The wide wet sand: wind, the water creeping in, the crews by their boats, now and then the donkey */
+  function listen(dt) {
+    const { sound } = tale;
+    if (!sound) return;
+    const depth = level - bed(walker.x, walker.z), boats = Math.hypot(walker.x - CAPTAIN.x, walker.z - CAPTAIN.z);
+    sound.set('wind', 0.3);
+    sound.set('gulls', 0.45);
+    sound.set('water', Math.min(0.5, 0.1 + Math.max(0, depth) * 0.9));
+    sound.set('song', 0.45 * Math.max(0, 1 - boats / 260), { at: crews });
+    bray -= dt;
+    if (bray < 0) { bray = 45 + 40 * Math.random(); if (walker.mount) sound.cue('bray', { strength: 0.6 }); else sound.cue('snort', { at: crews }); }
   }
 
   function guide(dt) {
@@ -313,6 +328,7 @@ export async function create(tale) {
       birds.update(dt, elapsed, walker, camera);
       litter.update(camera);
       splash(dt);
+      listen(dt);
       splashes.update(dt);
       if (stage === 'ride') {
         guide(dt);
@@ -325,6 +341,7 @@ export async function create(tale) {
         hud.offer(here ? 'Climb into the boat' : '');
         if (here && input.acted()) {
           stage = 'over';
+          tale.sound?.cue('thud', { at: crews });
           hud.offer('');
           tale.next();
         }
@@ -346,6 +363,7 @@ export async function create(tale) {
     walker.x += Math.cos(walker.heading) * 0.75;
     walker.z -= Math.sin(walker.heading) * 0.75;
     hud.offer('');
+    tale.sound?.cue('call', { at: crews, strength: 0.7 });
     hud.goal('Climb into the small boat');
     hud.mark(target.set(BOAT.x, 1.7, BOAT.z), 'The small boat');
     hud.say('Leave the donkey here. A boy from the huts will ride it home when the sand is dry again.');

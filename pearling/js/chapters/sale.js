@@ -63,8 +63,19 @@ export async function create(tale) {
   const eye0 = new THREE.Vector3(), look0 = new THREE.Vector3(), eye1 = at(0.2, 1.75, 1.02), look1 = at(0.02, -0.75, 0.42), aim = new THREE.Vector3(), eye = new THREE.Vector3();
   let warm = 4, step = 'come', t = 0, line = 0, back = 0;
 
+  const shop = at(0.1, -0.6, 1), under = at(0.02, -0.75, 0.42);
+  let rubs = 0;
+  /** The evening: few voices in the souq, the sea at the end of the lane, and cloth where fingers bargain below it */
+  const listen = (dt) => {
+    const { sound } = tale;
+    if (!sound) return;
+    sound.set('souq', step === 'watch' ? 0.16 : 0.34);
+    if (cloth.visible && step === 'watch' && t < 24.5 && (rubs -= dt) < 0) { rubs = 0.9 + 1.3 * Math.random(); sound.cue('cloth', { at: under, strength: 0.5 }); }
+  };
+
   const account = async () => {
     step = 'account';
+    tale.sound?.cue('coin', { at: shop });
     const a = reckon(record);
     await hud.page({
       over: 'Your captain comes out and names a price', title: 'The season',
@@ -74,6 +85,7 @@ export async function create(tale) {
       small: 'The rules of the division are those of the time. The sums are made up. No diver saw the sale itself, and it was said that captains often kept some of the price for themselves.',
       choices: [['Open the book', true]]
     });
+    tale.sound?.cue('page', { at: shop });
     const winter = await hud.page({
       over: 'The account book', title: a.free ? 'Nothing is left to pay' : 'What you owe',
       rows: [['Owed from the years before', rupees(a.owed)], ...(a.advance ? [['Borrowed in May', rupees(a.advance)]] : []), ['Rice for your family', rupees(a.rice)], ['Your share', `− ${rupees(a.share)}`],
@@ -82,6 +94,8 @@ export async function create(tale) {
       choices: a.free ? [['Take the money', 0]] : [[`Borrow ${rupees(a.winter)} to live on until May`, a.winter], [`Borrow ${rupees(a.lean)} and eat little`, a.lean]]
     });
     record.after = a.after + winter;
+    tale.sound?.cue('thumb');
+    if (winter || a.free) tale.sound?.cue('coin', { at: shop });
     record.free = a.free;
     step = 'returns';
     back = 1;
@@ -118,6 +132,7 @@ export async function create(tale) {
     update(dt, elapsed) {
       walker.update(dt);
       t += dt;
+      listen(dt);
       if (warm > 0 && --warm === 0) cloth.visible = false;
       if (step === 'come') {
         const close = Math.hypot(walker.x - door.x, walker.z - door.z) < 2.6;
