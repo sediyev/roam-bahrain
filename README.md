@@ -38,3 +38,4 @@ The project code is available under the [MIT License](LICENSE). The map data has
 - The colour of the land, and the shores of the areas round the centre, which were checked against satellite images: contains modified Copernicus Sentinel data 2026.
 - The course of the race track: [f1-circuits](https://github.com/bacinger/f1-circuits) (MIT), checked against the published length.
 - Shop names: places of the [Overture Maps Foundation](https://overturemaps.org/), from Meta, Microsoft and others (CDLA-Permissive-2.0), Foursquare (Apache-2.0) and AllThePlaces (CC0-1.0), chosen and shortened. Signs on the other shops are made up.
+- The grain of the landmarks' walls (`textures/`): photographs of plaster and coral stone from [Poly Haven](https://polyhaven.com/) (CC0), reworked. Other photographs served as reference only.

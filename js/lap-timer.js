@@ -6,6 +6,9 @@ import { START_LINE, circuitSurface, course, onCourse } from './south-map.js';
 
 const GATES = 12; // stretches of the course that have to be passed in order
 const LEAP = 60; // m along the course in one step beyond which it was a teleport
+const ASIDE = 30; // m beside the track; who gets further away has given up the lap
+const RACING = new Set(['track', 'kerb', 'pit']); // the ground on which the times show...
+const LINGER = 3; // s ...and for how long they stay when the car runs wide
 
 /** The sums alone: step(x, z, dt) -> { lap (seconds under way, or null), last, best, laps, done (a lap ended in this step) } */
 class LapClock {
@@ -24,7 +27,7 @@ class LapClock {
   // Metres since the start line, 0 .. length
   place(x, z) {
     const at = onCourse(x, z), { length } = course();
-    if (!at || Math.abs(at.d) > at.half + 30) return null;
+    if (!at || Math.abs(at.d) > at.half + ASIDE) return null;
     return (((at.s - START_LINE) % length) + length) % length;
   }
 
@@ -32,6 +35,7 @@ class LapClock {
     const { length } = course(), at = this.place(x, z), before = this.before;
     this.before = at;
     let done = false;
+    if (at === null) this.lap = null;
     if (this.lap !== null) this.lap += dt;
     if (at !== null && before !== null) {
       const moved = ((at - before + length * 1.5) % length) - length / 2;
@@ -61,23 +65,32 @@ function lapTime(seconds) {
   return `${Math.floor(hundredths / 6000)}:${String(Math.floor(rest / 100)).padStart(2, '0')}.${String(rest % 100).padStart(2, '0')}`;
 }
 
-/** The clock with its element, which shows while the player drives on the circuit's ground. `parent`: where it goes. */
+/**
+ * The clock with its element, which shows while the player drives on the track, its kerbs or the pit lane, and not on the
+ * rest of the circuit's ground: its car parks, service roads and sand. `parent`: where it goes.
+ */
 function createLapTimer(parent = document.body) {
   const clock = new LapClock(), element = document.createElement('output');
   element.id = 'lap-timer';
   element.hidden = true;
   element.setAttribute('aria-label', 'Lap time');
   parent.append(element);
-  let text = '', rest = 0;
+  let text = '', rest = 0, off = 0;
   return {
     element,
     clock,
     /** position: { x, z } of the car or bicycle, or null when walking or flying; dt: seconds of the game's own clock */
     update(position, dt) {
-      const here = position && circuitSurface(position.x, position.z) !== null;
-      if (element.hidden === here) element.hidden = !here;
-      if (!here) { clock.reset(); return; }
-      const { lap, last, best, done } = clock.step(position.x, position.z, dt);
+      const surface = position ? circuitSurface(position.x, position.z) : null;
+      off = RACING.has(surface) ? 0 : off + dt;
+      const show = surface !== null && (off === 0 || (!element.hidden && off < LINGER));
+      if (element.hidden === show) {
+        element.hidden = !show;
+        rest = 0;
+      }
+      if (surface === null) { clock.reset(); return; }
+      const { lap, last, best, done } = clock.step(position.x, position.z, dt); // (also while it doesn't show: the lap goes on)
+      if (!show) return;
       rest -= dt;
       if (rest > 0 && !done) return;
       rest = 0.09; // (ten times a second is enough to read)

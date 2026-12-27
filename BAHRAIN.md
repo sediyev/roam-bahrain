@@ -96,19 +96,20 @@ found for them.
 ## Landmarks
 
 These are modelled by hand on their mapped outlines. `js/landmark-modules.js` lists them by area, and their code is loaded with
-the area.
+the area. On computers `js/photo-surface.js` adds the grain of real plaster and coral stone (`textures/`); phones do without.
 
 | Landmark | Module | What the model rests on |
 |---|---|---|
-| World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs |
-| Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; a photograph |
-| National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs; the sides facing the city are judgement |
-| Al Fateh Grand Mosque | `js/landmarks-fateh.js` | One photograph; the sides, back and court are partly judgement |
-| Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js` | A site plan and photographs |
+| World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs; the sides none of them shows are judgement |
+| Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; measured in two aerial photographs and one along the canal. The hotel's garden front and the foot of the United Tower are judgement |
+| Arcapita with its mosque, Al Baraka Tower | `js/landmarks-arcapita.js` | Measured in one aerial photograph of 2023; the sides facing away from it, the cores and all doors are judgement |
+| National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs across the water; the museum's entrance and court by eye from photographs taken there, the court's place and the theatre's city side are judgement |
+| Al Fateh Grand Mosque | `js/landmarks-fateh.js`, `js/fateh-material.js` | Measured in three photographs on its mapped outline; the flanks, the sides of the gateways and the court are judgement, and the panels of lettering only a pattern |
+| Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js`, `js/fort-material.js` | A site plan; heights, broken tops and stone from photographs of the southern and eastern sides; the northern side is judgement |
 | Riffa Fort | `js/landmarks-riffa.js` | One photograph; the courts are judgement |
 | Arad Fort, Shaikh Isa bin Ali House | `js/landmarks-muharraq.js` | No photograph; heights, gate and fronts are judgement |
 | Marassi: mall, hotels, apartment blocks, promenade, beach | `js/marassi*.js` | A photograph, a drawing by the developer and listings; some heights are judgement |
-| Bahrain International Circuit, Sakhir Tower | `js/landmarks-circuit.js` | The real course of 5.4 km, a photograph each of tower and grandstand. `js/lap-timer.js` times the laps |
+| Bahrain International Circuit, Sakhir Tower | `js/landmarks-circuit.js` | The real course of 5.4 km, a photograph each of tower and grandstand. `js/lap-timer.js` times the laps and shows them on the track only |
 | Tree of Life | `js/landmarks-tree.js` | The published height of 9.75 m; its shape is judgement |
 | King Fahd Causeway, border island | `js/landmarks-causeway.js` | Published lengths and heights, a photograph of the towers |
 | Bahrain International Airport | `js/landmarks-airport.js` | One photograph of the terminal; the heights are judgement |

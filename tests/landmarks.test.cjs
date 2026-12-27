@@ -38,10 +38,13 @@ const THREE = {
   MeshStandardNodeMaterial: class {}
 };
 const collision = loadModule(readFileSync(join(__dirname, '../js/building-collision.js'), 'utf8'));
+const materials = { cityUniforms: node, filteredPulse: node, shopNightFactor: node, tableNoise: () => node };
 const { buildLandmarks } = loadModule(readFileSync(join(__dirname, '../js/landmarks.js'), 'utf8'), {
-  imports: { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': { cityUniforms: node, filteredPulse: node, shopNightFactor: node } }
+  imports: {
+    'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': materials, './photo-surface.js': { photoSurface: () => null, photoNormal: () => node }
+  }
 });
-const { group, colliders, update } = finish(buildLandmarks({ add() {} }));
+const { group, colliders, trees, update } = finish(buildLandmarks({ add() {} }));
 const mesh = (name) => group.children.find((m) => m.name === name);
 
 const blocked = (x, y, z, r = 0.5) => colliders.some((c) => y > c.minY && y < c.maxY && collision.polygonContact(c.polygon, x, z, { radius: r }, null));
@@ -58,6 +61,52 @@ test('one can drive and walk through Bab Al Bahrain but not through its walls', 
   for (const x of [-20, -9.9, -6.2, 6.2, 9.9, 20]) { const [a, b] = gate(x, 5); assert.ok(blocked(a, 1, b), `wall at ${x}`); }
   const [a, b] = gate(0, 5);
   assert.ok(blocked(a, 8, b), 'the loggia hangs over the street');
+});
+
+test('the garden before Bab Al Bahrain grows on its island, off the roads and clear of the walls', async () => {
+  const { blockAt } = await import('../js/city-config.js');
+  assert.ok(trees.length > 20 && trees.length < 60, `${trees.length} plants`);
+  for (const { x, z, species, variant } of trees) {
+    const hedge = species === 3 && variant === 1;
+    assert.ok(blockAt(x, z), `plant at ${x}, ${z}`);
+    assert.ok(!blocked(x, 1, z, hedge ? 2.2 : 0.6), `in a wall at ${x}, ${z}`);
+    // The view and the way through the middle stay open: the gate's axis crosses the garden between the hedges
+    const across = (x - 3.7) * 0.8829 - (z + 1.65) * 0.4696;
+    if (hedge) assert.ok(Math.abs(across) > 1.2, `hedge on the axis at ${x}, ${z}`);
+  }
+});
+
+test('the Harbour towers lean back like sails, with a gap below the tip and the crown over cut corners', () => {
+  const p = mesh('FinancialHarbour').geometry.attributes.position.array;
+  // Along the west tower, from its upright end: how far the farthest point between two heights is
+  const reach = (y0, y1) => {
+    let far = 0, near = 0;
+    for (let i = 0; i < p.length; i += 3) {
+      if (p[i + 1] < y0 || p[i + 1] > y1) continue;
+      const dx = p[i] + 296, dz = p[i + 2] + 415.6, along = dx * 0.4613 + dz * 0.8872, off = Math.abs(dz * 0.4613 - dx * 0.8872);
+      if (off < 20) { far = Math.max(far, along); near = Math.min(near, along); }
+    }
+    return [near, far];
+  };
+  assert.ok(reach(0, 34)[1] > 68, 'the whole plan at the foot');
+  assert.ok(reach(111, 113)[1] < 41 && reach(203, 205)[1] < 30, 'half of it and less higher up');
+  assert.ok(Math.max(...p.filter((_, i) => i % 3 === 1)) > 259, 'the published height at the mast');
+});
+
+test('phones and tablets are spared the photographs of the walls', () => {
+  const source = readFileSync(join(__dirname, '../js/photo-surface.js'), 'utf8').replaceAll('import.meta.url', "'https://example.org/js/photo-surface.js'");
+  const asked = [];
+  class TextureLoader { load(url) { asked.push(url); } }
+  const three = { DataTexture: class {}, TextureLoader, RepeatWrapping: 1, NoColorSpace: '' };
+  for (const [smallThings, pictures] of [[false, 0], [true, 1]]) {
+    const { photoSurface } = loadModule(source, {
+      globals: { URL }, imports: { 'three/webgpu': three, 'three/tsl': tsl, './thrift.js': { thrift: { smallThings } }, './tsl-materials.js': materials }
+    });
+    const detail = [photoSurface('plaster'), photoSurface('plaster')];
+    assert.equal(detail.every((d) => d === null), !smallThings);
+    assert.equal(asked.length, pictures, 'fetched once at most');
+  }
+  assert.match(asked[0], /textures\/plaster\.jpg$/);
 });
 
 test('a helicopter fits between the towers above and below each bridge', () => {
@@ -141,7 +190,7 @@ test('every building the map leaves to this module has something standing in its
   const { zoneAt } = await import('../js/city-config.js');
   // (those of Marassi are modelled in marassi.js)
   const mapped = REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark && [[0, 0], [583, -619], [-215, -420]].some(([x, z]) => Math.hypot(b.cx - x, b.cz - z) < 260));
-  assert.equal(mapped.length, 6);
+  assert.equal(mapped.length, 7);
   for (const b of mapped) {
     for (const { outer } of b.polygons) {
       const x = outer.reduce((s, p) => s + p.x, 0) / outer.length, z = outer.reduce((s, p) => s + p.z, 0) / outer.length;

@@ -7,6 +7,8 @@ lat,lon,style,tint,name
 26.234108,50.575800,landmark,0,"Bab Al Bahrain, east of the street"
 26.237473,50.572798,landmark,0,"Financial Harbour, west tower"
 26.238066,50.574101,landmark,0,"Financial Harbour, east tower"
+26.238059,50.574968,landmark,0,"Financial Harbour, the office tower beside it"
+26.238812,50.575172,office,2,"Financial Harbour, the parking house with its beige bands"
 26.236187,50.577161,silver,2,NBB Tower
 26.236796,50.580894,silver,3,Zamil Tower
 26.238303,50.581801,glass,8,Hotel tower on the World Trade Center podium
@@ -136,6 +138,16 @@ lat,lon,style,tint,name
 26.246463,50.581375,landmark,0,"Four Seasons Hotel, cabana"
 26.246783,50.577029,landmark,0,"United Tower"
 26.246997,50.576726,landmark,0,"United Tower, car park"
+26.249856,50.583287,landmark,0,"Arcapita, the box"
+26.249486,50.582496,landmark,0,"Arcapita, plinth, south-west leg"
+26.249283,50.582661,landmark,0,"Arcapita, plinth, south-west leg towards the garden"
+26.249474,50.582716,landmark,0,"Arcapita, plinth, south-west end"
+26.250407,50.583881,landmark,0,"Arcapita, plinth, north-east leg"
+26.250204,50.584047,landmark,0,"Arcapita, plinth, north-east leg towards the garden"
+26.248792,50.583580,landmark,0,"Arcapita Mosque"
+26.249053,50.583769,landmark,0,"Arcapita Mosque, minaret"
+26.249483,50.584039,landmark,0,"tower on the lawn north of Arcapita, not there in 2023"
+26.251124,50.583175,landmark,0,"Al Baraka Tower"
 26.240995,50.598359,landmark,0,"Bahrain National Museum"
 26.242669,50.598677,landmark,0,"Bahrain National Theatre"
 26.219013,50.598322,landmark,0,"Al Fateh Grand Mosque"

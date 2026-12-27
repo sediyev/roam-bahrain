@@ -4,9 +4,10 @@ import {
   abs, clamp, dot, floor, fract, fwidth, max, min, mix, mod, normalize, pow, reflect, smoothstep, step
 } from 'three/tsl';
 import { cityUniforms, filteredPulse, hash2D, shopNightFactor, tableNoise } from './tsl-materials.js';
+import { photoSurface, photoNormal } from './photo-surface.js';
 import { Faces } from './marassi-shapes.js';
 
-// What the landmarks of the waterfront (js/landmarks-bay.js, js/landmarks-lagoon.js) are drawn with: a frame to place a
+// What the landmarks of the waterfront (js/landmarks-bay.js, -arcapita.js, -lagoon.js) are drawn with: a frame to place a
 // plan in, flat and smooth faces in one geometry, and the one material they all share.
 //
 // The material tells its surfaces apart by a vertex attribute, like the one of Marassi:
@@ -20,6 +21,7 @@ const SURFACE = {
   stone: 1, // slabs of stone; w: how much they differ from each other
   gold: 2, // sheets of coloured metal; w: how much they differ
   glass: 3, // storeys of panes behind a floor edge; w: share of the rooms lit at night, above 2.5 all of them
+  curtain: 3.3, // the same as one smooth sheet, its panes parted by thin dark lines only; the bluer, the better a mirror
   foyer: 4, // a tall glass wall with a timber one behind it: panes across, 0 .. 1 up; w: how bright inside
   weave: 5, // bands woven over and under each other, one band per unit; w: their width as a share of it
   water: 6, // pools, in metres
@@ -58,6 +60,16 @@ class BayFaces extends Faces {
     super.add(corners, n, surface, at, extras);
     if (!this.beam) return;
     for (let i = from; i < this.position.length / 3; i++) this.tint[i * 4 + 3] *= this.beam(this.position[i * 3 + 1]);
+  }
+
+  /** How many corners there are by now, for shade() */
+  get corners() { return this.position.length / 3; }
+
+  /** Takes light off the faces added since there were `from` corners; `left`: the share left at each corner, in turn */
+  shade(from, left) {
+    for (let i = from; i < this.corners; i++) {
+      for (let k = 0; k < 3; k++) this.tint[i * 4 + k] *= left[(i - from) % left.length];
+    }
   }
 
   /** A piece of a curved face, with a normal of its own at each corner */
@@ -116,7 +128,8 @@ function bayMaterial() {
     // Glass mirrors the sky or, where it leans over, the ground (the environment adds its share through the metalness)
     const toEye = normalize(cameraPosition.sub(p)).toVar();
     const fresnel = pow(float(1.0).sub(clamp(abs(dot(toEye, normal)), 0.0, 1.0)), 4.0).toVar();
-    const up = reflect(toEye.negate(), normal).y.toVar();
+    const sheer = step(abs(kind.sub(SURFACE.curtain)), 0.1).toVar(); // (its panes hang a little differently each)
+    const up = reflect(toEye.negate(), normal).y.add(dice.sub(0.5).mul(single).mul(sheer).mul(0.09)).toVar();
     const sky = mix(mix(cityUniforms.uSkyHorizonColor.mul(0.42), cityUniforms.uSkyHorizonColor, smoothstep(-0.12, 0.02, up)),
       cityUniforms.uSkyTopColor, clamp(up.mul(1.4), 0.0, 1.0)).toVar();
     const warm = color(0xffc987);
@@ -143,18 +156,21 @@ function bayMaterial() {
       rough.assign(tone.mul(0.25).add(0.4));
       metal.assign(0.72);
     }).ElseIf(kind.lessThan(SURFACE.glass + 0.5), () => {
-      const edge = filteredPulse(q.y, 0.0, 0.17, px.y).toVar(), mullion = filteredPulse(q.x, 0.0, 0.06, px.x).toVar();
+      const edge = filteredPulse(q.y, 0.0, mix(float(0.17), float(0.06), sheer), px.y).toVar();
+      const mullion = filteredPulse(q.x, 0.0, 0.06, px.x).toVar();
       const deep = base.mul(mix(float(0.5), dice, single).mul(0.3).add(0.85));
-      const pane = mix(deep, sky, fresnel.mul(0.7).add(0.2));
-      albedo.assign(mix(mix(pane, base.mul(0.5), mullion.mul(0.6)), base.mul(1.25).add(0.05), edge.mul(0.75)));
+      const mirror = mix(float(0.2), min(base.z.add(0.14), 0.55), sheer);
+      const pane = mix(deep, sky, fresnel.mul(mix(float(0.7), float(0.45), sheer)).add(mirror));
+      const line = mix(base.mul(1.25).add(0.05), base.mul(0.3), sheer);
+      albedo.assign(mix(mix(pane, base.mul(0.5), mullion.mul(0.6)), line, edge.mul(0.75)));
       // Some floors work late; rooms merge into their mean
       const share = extra.mul(hash2D(vec2(cell.y, 7.1)).mul(1.2).add(0.4));
       const lit = mix(min(extra, 1.0), step(hash2D(vec2(floor(at.x.mul(0.5)), cell.y.add(41.3))), share), single);
       light.assign(mix(warm, color(0xe4ecff), hash2D(vec2(cell.y, 19.4)).mul(0.7)).mul(lit).mul(dice.mul(0.4).add(0.5))
         .mul(float(1.0).sub(max(edge, mullion))).mul(night));
       rough.assign(mix(float(0.13), float(0.5), edge));
-      metal.assign(float(0.55).mul(float(1.0).sub(edge)));
-      flood.assign(edge);
+      metal.assign(mix(float(0.55), float(0.7), sheer).mul(float(1.0).sub(edge)));
+      flood.assign(edge.mul(float(1.0).sub(sheer)));
     }).ElseIf(kind.lessThan(SURFACE.foyer + 0.5), () => {
       // Clear glass on glass fins, with two joints across. Behind it a timber wall that curves back and forth, so its
       // lamps light it unevenly; more lamps in the ceiling
@@ -205,7 +221,10 @@ function bayMaterial() {
     return mat4(vec4(albedo, rough), vec4(light, metal), vec4(0.0), vec4(0.0));
   })().toVar();
 
-  mat.colorNode = surface.element(0).xyz;
+  // The grain of concrete and stone, where the device is given it
+  const grain = photoSurface('plaster', 0.5)?.toVar(), grained = step(face.z, SURFACE.stone + 0.5);
+  if (grain) mat.normalNode = photoNormal(grain, grained);
+  mat.colorNode = grain ? surface.element(0).xyz.mul(mix(float(1.0), grain.w, grained)) : surface.element(0).xyz;
   mat.roughnessNode = surface.element(0).w;
   mat.emissiveNode = surface.element(1).xyz;
   mat.metalnessNode = surface.element(1).w;

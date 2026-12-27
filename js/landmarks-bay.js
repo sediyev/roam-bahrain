@@ -2,19 +2,22 @@ import * as THREE from 'three/webgpu';
 import { look, edgesOf, boxRing, outlineCollider, inset } from './marassi-shapes.js';
 import { polygonArea } from './polygon.js';
 import { SURFACE, BayFaces, bayMaterial, frame } from './landmarks-bay-shapes.js';
-import { buildMuseum, buildTheatre } from './landmarks-lagoon.js';
+import { buildArcapita, arcapitaHeight } from './landmarks-arcapita.js';
+import { buildMuseum, buildTheatre, courtFloor, courtTrees } from './landmarks-lagoon.js';
 
-// Four landmarks of the waterfront, modelled by hand on their mapped places: here the Four Seasons Hotel and the United
-// Tower at Bahrain Bay, in js/landmarks-lagoon.js the National Museum and the National Theatre. Their entries in the
-// building data have the style `landmark` (tools/data/bahrain/building-looks.csv), like those of js/landmarks.js.
+// Five landmarks of the waterfront, modelled by hand on their mapped places: here the Four Seasons Hotel and the United
+// Tower at Bahrain Bay, in js/landmarks-arcapita.js the headquarters of Arcapita beside them, in js/landmarks-lagoon.js
+// the National Museum and the National Theatre. Their entries in the building data have the style `landmark`
+// (tools/data/bahrain/building-looks.csv), like those of js/landmarks.js.
 //
 // Each has a mesh that is always drawn and one with what only shows from near; the theatre also has a woven roof painted
 // on a plane for the distance. All share one material (js/landmarks-bay-shapes.js).
 //
-// What the two towers rest on: a photograph of the bay taken from the top of the Financial Harbour. Its camera was worked
-// out from the quays on the map, and gives the hotel 197 m, give or take 5: that fits the 201.5 m of its architects (SOM)
-// and rules out the 269.7 m of the map. The same photograph gives the United Tower's plan and half a turn between the
-// ground and the roof, to within a pixel, as the lists of twisted towers have it.
+// What the two towers rest on: the 201.5 m of the hotel's architects (SOM) and four photographs. Two are aerial views
+// whose cameras were worked out from the map: one from the top of the Financial Harbour, which gives the hotel 197 m,
+// give or take 5, and rules out the 269.7 m of the map, and the United Tower half a turn between the ground and the
+// roof; one of 2023 from the north-east, for the hotel's gate, halls and planting. A view along the canal shows how
+// high the rooms and the restaurants hang between the slabs, and that the slabs' narrow ends are of glass.
 
 const pairs = (list) => list.slice(1).map((b, i) => [list[i], b]);
 const steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) * i / n);
@@ -23,37 +26,40 @@ const steps = (a, b, n) => Array.from({ length: n + 1 }, (_, i) => a + (b - a) *
 // FOUR SEASONS HOTEL BAHRAIN BAY
 // ---------------------------------------------------------------------------------------------------------------------
 
-// Two blank slabs clad in pale stone stand 32 m apart. Between them hang the 17 floors of rooms, with nothing under them
-// but the lobby and nothing over them but the sky, up to the two floors of restaurants that join the slabs near the top.
-// From the architects: the height, the number of floors, the void between. The storeys' levels are scaled from the parts
-// on the map. Local frame: u across the slabs' faces towards the city, v from one slab to the other.
+// Two slabs clad in pale stone stand 32 m apart, blank but for their narrow ends, which are of glass. Between them, set
+// far back, hang the floors of rooms, with nothing under them but the lobby and nothing over them but the sky, up to
+// the two floors of restaurants that join the slabs near the top. Every third floor a dark gap parts the glass. Local
+// frame: u across the slabs' faces towards the city, v from one slab to the other.
 const HOTEL = {
   ...frame(617.9, -1458.7, 0.643),
   height: 201.5, slab: { v: 21.9, half: 5.65, depth: 21.45 }, inner: 16.25,
-  lobby: 17, rooms: [37, 105], floors: 17, sky: [164, 174.5]
+  lobby: 17, deep: 13, rooms: [42, 123.4], floors: 21, sky: [170, 181.4],
+  gate: { u: [-50.8, -21.45], v: [-2, 32], y: [11.7, 14.3] } // the canopy over the drive
 };
 
 const H = {
-  slab: look(0xd3bd9f, SURFACE.stone, 0.45, 1),
+  slab: look(0xdac9b3, SURFACE.stone, 0.34, 1),
   roof: look(0xb9ae9b),
-  glass: look(0x3c545e, SURFACE.glass, 0.34),
-  sky: look(0x46606a, SURFACE.glass, 2.5),
+  end: look(0x2b3844, SURFACE.curtain, 0.05),
+  rooms: look(0x2e3a45, SURFACE.curtain, 0.16),
+  sky: look(0x2e3a45, SURFACE.curtain, 0.6),
   shop: look(0x3a4a4e, SURFACE.glass, 1.4),
+  gap: look(0x14181a),
   band: look(0xe4dfd2, 0, 0, 0.28),
-  soffit: look(0xcdb692, 0, 0, 0.7),
-  bronze: look(0x7a5532, SURFACE.gold, 0.5, 0.4),
-  white: look(0xe8e3d8, 0, 0, 0.3),
-  wall: look(0xdccfb8, SURFACE.stone, 0.4, 0.3),
+  soffit: look(0x9a8c78, 0, 0, 0.2),
+  gate: look(0xd8c8ac, SURFACE.stone, 0.2, 0.45),
+  white: look(0xddd3c0, 0, 0, 0.3),
+  wall: look(0xdfd4bf, SURFACE.stone, 0.12, 0.3),
+  tan: look(0xc9baa0),
   timber: look(0x8a6440, 0, 0, 0.25),
   deck: look(0xd3c4a8, SURFACE.stone, 0.4, 0.12),
-  lawn: look(0x647a3c, SURFACE.green),
   pool: look(0x3fa3a8, SURFACE.water, 1),
   beacon: look(0xff2a18, SURFACE.lamp, 3),
   lamp: look(0xffd9a0, SURFACE.lamp, 1.6)
 };
 
 function buildHotel(colliders) {
-  const { at, turn, slab, inner, height, rooms, floors, sky, lobby } = HOTEL;
+  const { at, turn, slab, inner, height, deep, rooms, floors, sky, lobby, gate } = HOTEL;
   const body = new BayFaces(HOTEL), near = new BayFaces(HOTEL);
   const box = (f, u0, u1, v0, v1, y0, y1, surface, options) => {
     const { x, z } = at((u0 + u1) / 2, (v0 + v1) / 2);
@@ -68,20 +74,35 @@ function buildHotel(colliders) {
     }
   };
 
-  // The slabs. At night lamps at their foot send cones of light up the stone, which run into each other higher up
+  // The slabs. At night lamps at their foot send cones of light up the stone, which run into each other higher up; more
+  // of them line the sides that look at each other, all the way up
   const cone = (t, y) => 0.03 + 0.4 * Math.exp(-y / 62) * (1 + 0.8 * Math.exp(-y / 34) * Math.cos(t * Math.PI * 2));
+  const levels = [0, 5, 12, 22, 36, 54, 78, 108, 140, 170, height], trim = 0.55, crown = 0.7;
   for (const s of [1, -1]) {
     const middle = at(0, s * slab.v), ring = boxRing(middle.x, middle.z, turn, slab.depth, slab.half);
-    for (const { a, dx, dz, length } of edgesOf(ring)) {
-      const p = (t) => ({ x: a.x + dx * length * t, z: a.z + dz * length * t });
-      const cones = Math.round(length / 10.7), parts = cones * 4;
-      const levels = [0, 5, 12, 22, 36, 54, 78, 108, 140, 170, height];
+    for (const { a, dx, dz, length, nx, nz } of edgesOf(ring)) {
+      const p = (t, out = 0) => ({ x: a.x + dx * length * t + nx * out, z: a.z + dz * length * t + nz * out });
+      const stone = (t0, t1, y0, y1, light) => {
+        const from = body.corners;
+        body.wall(p(t0), p(t1), y0, y1, H.slab, { at: [t0 * length / 3.6, t1 * length / 3.6, y0 / 2.4, y1 / 2.4] });
+        [[t0, y0], [t1, y0], [t1, y1], [t0, y1]].forEach(([t, y], k) => { body.tint[(from + k) * 4 + 3] *= light(t, y); });
+      };
+      if (length < 2 * slab.half + 1) {
+        // An end: glass from top to bottom, a little behind its stone edges
+        const e = trim / length, back = -0.35, top = height - crown;
+        for (const [t0, t1] of [[0, e], [1 - e, 1]]) for (const [y0, y1] of pairs(levels)) stone(t0, t1, y0, y1, () => 0.2);
+        stone(e, 1 - e, top, height, () => 0.2);
+        body.wall(p(e, back), p(1 - e, back), 0, top, H.end, { at: [0, 7, 0, 51] });
+        body.wall(p(e, back), p(e), 0, top, H.slab);
+        body.wall(p(1 - e), p(1 - e, back), 0, top, H.slab);
+        continue;
+      }
+      const facing = (nx * (HOTEL.x - middle.x) + nz * (HOTEL.z - middle.z)) > 0;
+      const cones = Math.round(length / 10.7), parts = facing ? 6 : cones * 4;
       for (let i = 0; i < parts; i++) for (const [y0, y1] of pairs(levels)) {
-        const t = [i / parts, (i + 1) / parts], from = body.tint.length;
-        body.wall(p(t[0]), p(t[1]), y0, y1, H.slab, { at: [t[0] * length / 3.6, t[1] * length / 3.6, y0 / 2.4, y1 / 2.4] });
-        [[0, y0], [1, y0], [1, y1], [0, y1]].forEach(([c, y], k) => {
-          body.tint[from + k * 4 + 3] *= cone(t[c] * cones + 0.5, y);
-        });
+        stone(i / parts, (i + 1) / parts, y0, y1, facing
+          ? (t, y) => 0.3 + 0.35 * Math.abs(t * 2 - 1) - 0.1 * y / height
+          : (t, y) => cone(t * cones + 0.5, y));
       }
     }
     const top = inset(ring, 0.5);
@@ -93,55 +114,52 @@ function buildHotel(colliders) {
     body.box(x, z, turn, 0.35, 0.35, height, height + 0.9, H.beacon);
   }
 
-  // The rooms: 17 floors behind glass, their edges and the walls between them standing out
-  const deep = 17.2, storey = (rooms[1] - rooms[0]) / floors;
-  fronts(deep, rooms[0], rooms[1], H.glass, floors);
-  box(body, -deep - 0.7, deep + 0.7, -inner, inner, rooms[0] - 1.1, rooms[0], H.soffit, { bottom: true, top: null });
-  box(body, -deep - 0.7, deep + 0.7, -inner, inner, rooms[1], rooms[1] + 1.4, H.band, { top: H.roof });
-  block(-deep - 0.7, deep + 0.7, -inner, inner, rooms[0] - 1.1, rooms[1] + 1.4);
-  for (const s of [1, -1]) {
-    for (let i = 1; i < floors; i++) {
-      const y = rooms[0] + i * storey, u = s * (deep + 0.35);
-      box(near, u - 0.35, u + 0.35, -inner, inner, y - 0.25, y + 0.2, H.band, { bottom: true });
-    }
-    for (let i = 0; i <= 10; i++) {
-      const v = (-1 + i / 5) * (inner - 0.12), u = s * (deep + 0.3);
-      box(near, u - 0.3, u + 0.3, v - 0.12, v + 0.12, rooms[0], rooms[1], H.band, { top: null });
-    }
-  }
-
-  // The restaurants that join the slabs: a deep glass box, wider than the rooms below, with a terrace on it
-  const wide = 19.6;
-  fronts(wide, sky[0], sky[1], H.sky, 2);
-  box(body, -wide - 1, wide + 1, -inner, inner, sky[0] - 1.6, sky[0], H.soffit, { bottom: true, top: null });
-  box(body, -wide - 1, wide + 1, -inner, inner, sky[1], sky[1] + 1.5, H.band, { top: H.deck });
-  box(body, -7, 7, -9, 9, sky[1] + 1.5, sky[1] + 5, H.sky, { top: H.roof });
-  block(-wide - 1, wide + 1, -inner, inner, sky[0] - 1.6, sky[1] + 1.5);
-  block(-7, 7, -9, 9, sky[1] + 1.5, sky[1] + 5);
-  for (const s of [1, -1]) {
-    const middle = (sky[0] + sky[1]) / 2, u = s * (wide + 0.5);
-    box(near, u - 0.5, u + 0.5, -inner, inner, middle - 0.35, middle + 0.35, H.band, { bottom: true });
-    for (let i = 0; i <= 8; i++) {
-      const v = (-1 + i / 4) * (inner - 0.15);
-      box(near, u - 0.45, u + 0.45, v - 0.15, v + 0.15, sky[0], sky[1], H.band, { top: null });
+  // The rooms, and above the gap the restaurants: boxes of dark glass, a dark line after every third floor
+  const storey = (rooms[1] - rooms[0]) / floors;
+  for (const [[y0, y1], surface, storeys] of [[rooms, H.rooms, floors], [sky, H.sky, 2]]) {
+    fronts(deep, y0, y1, surface, storeys);
+    box(body, -deep, deep, -inner, inner, y0 - 1.1, y0, H.soffit, { bottom: true, top: null });
+    box(body, -deep, deep, -inner, inner, y1, y1 + 1.2, H.gap, { top: H.roof });
+    block(-deep, deep, -inner, inner, y0 - 1.1, y1 + 1.2);
+    for (const s of [1, -1]) {
+      for (let i = 3; i < storeys; i += 3) {
+        const y = y0 + i * storey, u = s * (deep + 0.05);
+        box(body, u - 0.05, u + 0.05, -inner, inner, y - 0.3, y + 0.3, H.gap, { top: null });
+      }
+      // Near: a thin fin on every other joint of the glass
+      for (let i = 1; i < 20; i += 2) {
+        const v = (-1 + i / 10) * inner, u = s * (deep + 0.1);
+        box(near, u - 0.12, u + 0.12, v - 0.035, v + 0.035, y0, y1, H.gap, { top: null });
+      }
     }
   }
+  box(body, -7, 7, -9, 9, sky[1] + 1.2, sky[1] + 4.6, H.sky, { top: H.roof });
+  block(-7, 7, -9, 9, sky[1] + 1.2, sky[1] + 4.6);
 
-  // The lobby at their foot. Its bronze gate reaches out over the drive, where the cars pull up
+  // The lobby at their foot, with piers along its glass
   fronts(15, 0, lobby, H.shop, 3);
-  box(body, -15.6, 15.6, -inner, inner, lobby, lobby + 1.2, H.band, { top: H.lawn, bottom: true });
+  box(body, -15.6, 15.6, -inner, inner, lobby, lobby + 1.2, H.band, { top: H.roof, bottom: true });
   block(-15.6, 15.6, -inner, inner, 0, lobby + 1.2);
-  box(body, -28, -15, -10, 10, 11, 12.4, H.bronze, { bottom: true });
-  block(-28, -15, -10, 10, 11, 12.4);
-  for (const s of [1, -1]) {
-    box(body, -22.5, -15, s * 10 - 0.6, s * 10 + 0.6, 0, 11, H.bronze, { top: null });
-    block(-22.5, -15, s * 10 - 0.6, s * 10 + 0.6, 0, 11);
-    for (let i = 0; i < 5; i++) {
-      box(near, -26.5 + i * 2.6, -26.3 + i * 2.6, s * 5 - 2.6, s * 5 + 2.6, 10.86, 11, H.lamp, { bottom: true });
+  for (const s of [1, -1]) for (let i = s > 0 ? 0 : 1; i <= 6; i++) for (const side of [1, -1]) {
+    const u = side * 15.35, v = s * i * 2.7;
+    box(near, u - 0.35, u + 0.35, v - 0.2, v + 0.2, 0, lobby, H.gate, { top: null });
+  }
+  // Before it the canopy under which the cars pull up: a deep stone frame on two posts, its ceiling of timber, with a
+  // skylight
+  {
+    const { u: [u0, u1], v: [v0, v1], y: [y0, y1] } = gate, post = 1.9;
+    box(body, u0, u1, v0, v1, y0, y1, H.gate, { top: H.tan });
+    const from = body.corners;
+    box(body, u0 + 0.8, u1, v0 + 0.8, v1 - 0.8, y0 - 0.02, y0, H.timber, { top: null, bottom: true });
+    body.shade(from, [0.7]);
+    box(body, u0 + 8, u1 - 6, v1 - 10, v1 - 6.5, y1, y1 + 0.03, H.gap);
+    block(u0, u1, v0, v1, y0, y1);
+    for (const v of [v0, v1 - post]) {
+      box(body, u0, u0 + post, v, v + post, 0, y0, H.gate, { top: null });
+      block(u0, u0 + post, v, v + post, 0, y0);
     }
-    const u = 15.35; // piers along the glass
-    for (let i = s > 0 ? 0 : 1; i <= 6; i++) for (const side of [1, -1]) {
-      box(near, side * u - 0.35, side * u + 0.35, s * i * 2.7 - 0.2, s * i * 2.7 + 0.2, 0, lobby, H.bronze, { top: null });
+    for (let i = 0; i < 5; i++) for (const v of [v0 + 8, v1 - 8]) {
+      box(near, u0 + 4 + i * 5, u0 + 4.2 + i * 5, v - 5, v + 5, y0 - 0.06, y0 - 0.03, H.lamp, { bottom: true });
     }
   }
 
@@ -149,13 +167,13 @@ function buildHotel(colliders) {
   return { name: 'FourSeasons', centre: HOTEL, body, near, reach: 750 };
 }
 
-// The low buildings and the pools on the hotel's island. Their outlines are the map's but for the pools; their heights are
-// judgement, after the photograph, in which nothing but the slabs rises above the palms.
-const PODIUM = [ // outline, height
-  [[554, -1414.5, 581.5, -1450, 606.5, -1431, 579, -1395.5], 9],
-  [[612, -1499, 625.5, -1516.5, 615, -1525, 650.5, -1570.5, 661, -1562.5, 692.5, -1538, 643, -1475], 8.5],
-  [[620, -1505.5, 655.5, -1551.5, 682.5, -1530.5, 646.5, -1485], 13],
-  [[598.5, -1560, 627.5, -1597.5, 654.5, -1577, 625, -1539.5], 8],
+// The low buildings and the pools on the hotel's island. Their outlines are the map's but for the pools; how high the
+// halls are, their blank walls and the ribbon of windows in the lower one are in the aerial photograph.
+const PODIUM = [ // outline, height, and the heights between which it has windows, if any
+  [[554, -1414.5, 581.5, -1450, 606.5, -1431, 579, -1395.5], 9, [0.4, 4.4]],
+  [[612, -1499, 625.5, -1516.5, 615, -1525, 650.5, -1570.5, 661, -1562.5, 692.5, -1538, 643, -1475], 8.5, [4.6, 7.4]],
+  [[620, -1505.5, 655.5, -1551.5, 682.5, -1530.5, 646.5, -1485], 14],
+  [[598.5, -1560, 627.5, -1597.5, 654.5, -1577, 625, -1539.5], 11],
   [[637, -1598, 644, -1606, 654, -1597, 646.5, -1589.5], 6.5], [[499.5, -1346, 503, -1354.5, 517.5, -1349.5, 514.5, -1341], 4.8]
 ];
 const VILLAS = [
@@ -176,23 +194,35 @@ const POOLS = [ // round: a radius; long: a turn, half the length and half the b
 
 function hotelGrounds(body, near, colliders) {
   const flatRing = (flat) => frame(0, 0, 0).ring(flat);
-  for (const [flat, height] of PODIUM) {
-    const ring = flatRing(flat), glass = inset(ring, 0.9), low = Math.min(4.6, height - 1.4);
-    // Glass between stone piers under a deep stone band, planted on top
-    body.walls(glass, [0, low], H.shop, 1.8, low);
-    body.walls(ring, [low, height], H.wall, 2.4, 1.2);
-    body.flat(ring, low, H.soffit, { below: true });
+  for (const [flat, height, windows] of PODIUM) {
+    // Blank stone with a joint half way up; the windows lie deep in it, in the shade of their lintel
+    const ring = flatRing(flat), glass = inset(ring, 0.7);
+    if (windows) {
+      const [y0, y1] = windows;
+      body.walls(ring, [0, y0], H.wall, 2.4, 1.2);
+      body.walls(ring, [y1, height], H.wall, 2.4, 1.2);
+      const from = body.corners;
+      body.walls(glass, [y0, y1], H.shop, 1.8, y1);
+      body.shade(from, [1, 1, 0.4, 0.4]);
+      body.strip(ring, glass, y0, H.wall);
+      body.flat(ring, y1, H.soffit, { below: true });
+      for (const { a, dx, dz, length, nx, nz } of edgesOf(ring)) {
+        const n = Math.max(1, Math.round(length / 5.4));
+        for (let i = 0; i <= n; i++) {
+          const t = 0.5 + (length - 1) * i / n;
+          const x = a.x + dx * t - nx * 0.45, z = a.z + dz * t - nz * 0.45;
+          near.box(x, z, Math.atan2(dz, dx), 0.18, 0.4, y0, y1, H.wall, { top: null });
+        }
+      }
+    } else {
+      body.walls(ring, [0, height * 0.52], H.wall, 2.4, 1.2);
+      body.walls(ring, [height * 0.52 + 0.12, height], H.wall, 2.4, 1.2);
+      body.walls(inset(ring, 0.12), [height * 0.52, height * 0.52 + 0.12], H.gap);
+    }
     const top = inset(ring, 0.6);
     body.strip(ring, top, height, H.band);
     for (const { a, b } of edgesOf(top)) body.wall(a, b, height - 0.8, height, H.band, { back: true });
-    body.flat(top, height - 0.8, H.lawn);
-    for (const { a, dx, dz, length, nx, nz } of edgesOf(ring)) {
-      const n = Math.max(1, Math.round(length / 5.4));
-      for (let i = 0; i <= n; i++) {
-        const t = 0.5 + (length - 1) * i / n;
-        near.box(a.x + dx * t - nx * 0.45, a.z + dz * t - nz * 0.45, Math.atan2(dz, dx), 0.5, 0.45, 0, low, H.wall, { top: null });
-      }
-    }
+    body.flat(top, height - 0.8, H.tan);
     colliders.push(outlineCollider(ring, 0, height));
   }
   for (const flat of VILLAS) {
@@ -243,32 +273,101 @@ function hotelGrounds(body, near, colliders) {
   }
 }
 
+// The island's shore from the pier in the north-east round to the beach, as on the map, in stretches: between them the
+// bridge comes ashore and piers begin
+const SHORE = [
+  [677.5, -1427, 688, -1441, 698.6, -1460.8, 705, -1480.7, 708.8, -1501.2, 711.2, -1530.3, 709, -1548.9, 703.3, -1566.7, 694.6,
+    -1583.8, 683, -1598.1, 668, -1610.8, 652.9, -1619.5, 638.6, -1625.1, 626, -1628],
+  [604, -1628.9, 583.4, -1625.7, 559.5, -1617.6, 537.1, -1606.1, 516.5, -1591.6, 499, -1575.5],
+  [487, -1561, 480, -1551],
+  [472.5, -1541, 462.3, -1527.3, 453.9, -1512.8, 448.2, -1497, 444.6, -1478.8, 443, -1458.5, 444.4, -1438.3, 448.9, -1418.5, 456.2,
+    -1399.5, 461.1, -1390.5, 467, -1383]
+];
+/** Along each stretch of the shore, about every `step` metres: [x, z, inland (dx, dz)] */
+const alongShore = (step) => SHORE.map((flat) => {
+  const line = [];
+  for (let i = 0; i < flat.length; i += 2) line.push({ x: flat[i], z: flat[i + 1] });
+  const edges = edgesOf(line, false), total = edges.reduce((sum, e) => sum + e.length, 0);
+  const n = Math.max(1, Math.round(total / step));
+  return steps(0, total, n).map((s) => {
+    let k = 0;
+    while (k < edges.length - 1 && s > edges[k].length) s -= edges[k++].length;
+    const { a, dx, dz, nx, nz } = edges[k];
+    return [a.x + dx * s, a.z + dz * s, nx, nz];
+  });
+});
+
+// Where the trees of the island's beds stand (x, z, ...): scattered over what the map leaves free between the drives,
+// the halls, the pools and its own trees, close together towards the shore as in the aerial photograph
+const GROVE = [
+  450, -1465, 450, -1456, 451, -1471, 451, -1451, 452, -1477, 452, -1445, 453, -1483, 453, -1436, 456, -1493, 458,
+  -1460, 459, -1506, 460, -1497, 461, -1437, 462, -1468, 463, -1511, 463, -1447, 463, -1404, 464, -1486, 465, -1520,
+  466, -1414, 467, -1475, 468, -1398, 469, -1432, 470, -1525, 470, -1454, 471, -1441, 473, -1464, 474, -1530, 474,
+  -1419, 474, -1385, 475, -1392, 477, -1502, 479, -1541, 481, -1480, 482, -1371, 483, -1520, 483, -1509, 483, -1384,
+  484, -1536, 486, -1548, 488, -1454, 489, -1553, 489, -1528, 492, -1376, 492, -1366, 493, -1513, 494, -1476, 495,
+  -1553, 495, -1495, 495, -1361, 496, -1558, 497, -1565, 500, -1462, 501, -1542, 502, -1531, 504, -1554, 507, -1569,
+  507, -1521, 507, -1489, 508, -1501, 511, -1366, 513, -1454, 516, -1582, 516, -1512, 518, -1494, 519, -1430, 521,
+  -1587, 523, -1475, 523, -1445, 525, -1563, 525, -1550, 528, -1486, 528, -1456, 532, -1569, 532, -1536, 534, -1577,
+  534, -1500, 536, -1557, 538, -1439, 540, -1358, 543, -1548, 546, -1525, 546, -1473, 547, -1581, 547, -1513, 547,
+  -1375, 548, -1487, 549, -1353, 551, -1586, 551, -1444, 552, -1544, 552, -1534, 552, -1382, 556, -1573, 556, -1497,
+  557, -1354, 558, -1589, 561, -1563, 561, -1441, 562, -1531, 562, -1510, 563, -1454, 567, -1614, 567, -1595, 568,
+  -1580, 569, -1557, 569, -1503, 569, -1392, 572, -1601, 572, -1524, 575, -1574, 577, -1595, 581, -1580, 581, -1530,
+  582, -1519, 583, -1598, 583, -1570, 584, -1550, 585, -1620, 588, -1602, 588, -1375, 589, -1559, 590, -1592, 591,
+  -1618, 593, -1598, 596, -1551, 596, -1539, 596, -1517, 597, -1621, 599, -1591, 599, -1382, 604, -1599, 605, -1622,
+  607, -1536, 608, -1585, 614, -1607, 615, -1384, 621, -1380, 622, -1606, 622, -1386, 627, -1393, 630, -1408, 631,
+  -1401, 632, -1388, 633, -1415, 634, -1422, 637, -1619, 639, -1431, 639, -1408, 639, -1397, 641, -1443, 645, -1427,
+  645, -1403, 646, -1616, 648, -1433, 649, -1439, 649, -1419, 652, -1449, 652, -1406, 656, -1425, 656, -1419, 657,
+  -1437, 659, -1461, 659, -1444, 662, -1588, 662, -1432, 663, -1449, 664, -1424, 665, -1574, 665, -1487, 665, -1418,
+  667, -1584, 667, -1476, 668, -1456, 668, -1441, 668, -1430, 671, -1577, 673, -1585, 673, -1472, 674, -1444, 675,
+  -1502, 676, -1478, 676, -1463, 677, -1432, 678, -1487, 679, -1454, 679, -1437, 681, -1468, 682, -1568, 682, -1492,
+  682, -1462, 682, -1446, 683, -1481, 684, -1503, 685, -1584, 686, -1562, 686, -1451, 687, -1576, 687, -1509, 687,
+  -1476, 687, -1469, 688, -1515, 689, -1457, 690, -1486, 691, -1493, 692, -1573, 692, -1520, 692, -1463, 693, -1554,
+  694, -1567, 694, -1501, 694, -1469, 697, -1507, 697, -1481, 698, -1562, 698, -1486, 699, -1518, 700, -1553, 701,
+  -1501, 702, -1513, 702, -1495, 704, -1542, 704, -1535, 704, -1528, 705, -1519
+];
+
+/** The island's planting, as sites for createTreeField() (js/trees.js): a tall hedge over the sea wall and dark round trees */
+function hotelTrees() {
+  const FICUS = 2, CLIPPED = 3, GHAF = 4, sites = [];
+  const plant = (x, z, form) => {
+    const own = Math.abs(Math.sin(x * 12.9 + z * 78.2));
+    sites.push({ x, y: 0.22, z, tier: 1, scale: 0.92 + own * 0.36, yaw: own * 6, ...form(own) });
+  };
+  for (const line of alongShore(7)) for (const [x, z, ix, iz] of line.slice(0, -1)) {
+    plant(x + ix * 2.2 - iz * 3.5, z + iz * 2.2 + ix * 3.5, (own) =>
+      ({ species: CLIPPED, variant: 1, scale: 1.75 + own * 0.35, sx: 1.25, yaw: Math.atan2(-iz, ix) }));
+  }
+  for (let i = 0; i < GROVE.length; i += 2) {
+    plant(GROVE[i], GROVE[i + 1], (own) => (own > 0.85 ? { species: GHAF } : { species: FICUS, sx: 1.25, sz: 1.25 }));
+  }
+  return sites;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // UNITED TOWER
 // ---------------------------------------------------------------------------------------------------------------------
 
 // An octagon of four broad and four narrow sides, which turns half round from the ground to the roof, counter-clockwise
-// on the way up: from the map, the lists of twisted towers and the photograph above. The bright lines along its corners and
-// the blank box of the car park are in the photograph too; the car park's foot and the canopy are judgement. The narrow
-// sides are `narrow` metres from the axis; `start` is the bearing of one at the ground, where the plan falls on the
-// outline of the map.
+// on the way up: from the map, the lists of twisted towers and the photographs above. They show it as one smooth sheet of
+// sky-blue glass: only the light on the sides tells its corners, and thin dark joints the floors. The blank box of the car
+// park is in them too; its foot and the canopy are judgement. The narrow sides are `narrow` metres from the axis; `start`
+// is the bearing of one at the ground, where the plan falls on the outline of the map.
 const TOWER = {
   x: 142.9, z: -1416.2, height: 189.2, floors: 48, twist: Math.PI, start: 58.4 * Math.PI / 180,
   narrow: 24.6, half: 5.3, // half the breadth of a narrow side
   podium: 30
 };
-const BREADTH = [2 * TOWER.half, Math.SQRT2 * (TOWER.narrow - TOWER.half)]; // m, of a narrow side and of a broad one
 
 const T = {
-  glass: look(0x4d6a80, SURFACE.glass, 0.3),
-  narrow: look(0x6d8391, SURFACE.glass, 0.18),
-  trim: look(0xd9dee0, 0, 0, 0.85),
-  fin: look(0x9fb0ba, 0, 0, 0.12),
+  glass: look(0x4a80b4, SURFACE.curtain, 0.3),
+  pale: look(0x83a8c4, SURFACE.curtain, 0.2), // the narrow sides, which take on more of the bright haze
+  cap: look(0x9fb3c2),
+  back: look(0x8c989f),
   roof: look(0x8f979b),
-  wall: look(0xd2cabb, SURFACE.stone, 0.25, 0.22),
+  wall: look(0xc9c7c1, SURFACE.stone, 0.12, 0.22),
   panel: look(0x33485c, SURFACE.glass, 0.12),
   base: look(0x3a4347, SURFACE.glass, 1.2),
-  band: look(0xe2ddd2, 0, 0, 0.3),
+  band: look(0xd9d6cf, 0, 0, 0.3),
   shutter: look(0x4a4f52)
 };
 
@@ -287,7 +386,7 @@ function buildUnitedTower(colliders) {
   const lean = twist / height; // the walls turn this much a metre, so away from their middle they lean
 
   for (let i = 0; i < 8; i++) {
-    const broad = i % 2 === 1, parts = broad ? 4 : 2, surface = broad ? T.glass : T.narrow, panes = broad ? 16 : 6;
+    const broad = i % 2 === 1, parts = broad ? 4 : 2, panes = broad ? 18 : 7;
     for (let k = 0; k < floors; k++) {
       const y = [k * storey, (k + 1) * storey], a = y.map((h) => corner(i, h)), b = y.map((h) => corner((i + 1) % 8, h));
       // Outwards, and up or down with how far the wall leans at t along it
@@ -300,39 +399,16 @@ function buildUnitedTower(colliders) {
       for (let j = 0; j < parts; j++) {
         const t = [j / parts, (j + 1) / parts], order = [[0, 0], [0, 1], [1, 1], [1, 0]]; // row, end
         const points = order.map(([row, c]) => { const [x, z] = mix(a[row], b[row], t[c]); return [x, y[row], z]; });
-        body.patch(points, order.map(([row, c]) => normal(row, t[c])), surface, order.map(([row, c]) => [t[c] * panes, k + row]));
-      }
-      // Near: the edge of each floor stands out as a fin
-      if (k) {
-        const o = [0.05, 0.42].map((d) => [corner(i, y[0], d), corner((i + 1) % 8, y[0], d)]), n = normal(0, 0.5);
-        const q = (r, c, h) => [o[r][c][0], y[0] + h, o[r][c][1]];
-        near.casting = false;
-        near.add([q(1, 0, 0), q(1, 1, 0), q(1, 1, 0.3), q(1, 0, 0.3)], n, T.fin);
-        near.add([q(0, 0, 0.3), q(0, 1, 0.3), q(1, 1, 0.3), q(1, 0, 0.3)], [0, 1, 0], T.fin);
-        near.add([q(0, 0, 0), q(0, 1, 0), q(1, 1, 0), q(1, 0, 0)], [0, -1, 0], T.fin);
-      }
-      // The bright line that winds up along each corner
-      const e = y.map((h, row) => {
-        const c = corner(i, h, 0.5);
-        const [l, r] = [mix(a[row], corner((i + 7) % 8, h), 0.55 / BREADTH[+!broad]), mix(a[row], b[row], 0.55 / BREADTH[+broad])]
-          .map(([px, pz]) => {
-            const dx = px - TOWER.x, dz = pz - TOWER.z, k = 1 + 0.45 / Math.hypot(dx, dz); // a little proud of the glass
-            return [TOWER.x + dx * k, h, TOWER.z + dz * k];
-          });
-        return [l, [c[0], h, c[1]], r];
-      });
-      for (const c of [0, 1]) {
-        const m = [(e[0][c][0] + e[0][c + 1][0]) / 2 - TOWER.x, 0, (e[0][c][2] + e[0][c + 1][2]) / 2 - TOWER.z];
-        body.add([e[0][c], e[0][c + 1], e[1][c + 1], e[1][c]], m.map((v) => v / Math.hypot(...m)), T.trim);
+        body.patch(points, order.map(([row, c]) => normal(row, t[c])), broad ? T.glass : T.pale,
+          order.map(([row, c]) => [t[c] * panes, k + row]));
       }
     }
   }
   // The roof lies behind a parapet
   const ringAt = (y, out = 0) => oriented(steps(0, 7, 7).map((i) => { const [x, z] = corner(i, y, out); return { x, z }; }));
-  const rim = ringAt(height, 0.45), inner = ringAt(height, -0.8);
-  body.strip(rim, inner, height, T.trim);
-  for (const { a, b } of edgesOf(rim)) body.wall(a, b, height - 1.2, height, T.trim);
-  for (const { a, b } of edgesOf(inner)) body.wall(a, b, height - 3, height, T.fin, { back: true });
+  const rim = ringAt(height), inner = ringAt(height, -0.8);
+  body.strip(rim, inner, height, T.cap);
+  for (const { a, b } of edgesOf(inner)) body.wall(a, b, height - 3, height, T.back, { back: true });
   body.flat(inner, height - 3, T.roof);
   body.box(TOWER.x, TOWER.z, TOWER.start, 9, 9, height - 3, height - 0.4, T.roof);
   // Slabs of the turning plan, each round what its floors sweep
@@ -390,15 +466,16 @@ const oriented = (ring) => (polygonArea(ring) < 0 ? [...ring].reverse() : ring);
 // ---------------------------------------------------------------------------------------------------------------------
 
 /**
- * Builds the four landmarks. `update(elapsed, camera)` picks the detail; the colliders have the shape of buildings.js:
- * outlines with a bottom and a top.
+ * Builds the landmarks, in slices (js/slices.js). `update(elapsed, camera)` picks the detail; the colliders have the shape of
+ * buildings.js: outlines with a bottom and a top; for `trees` and `surfaces` see landmark-modules.js.
  */
-function buildBayLandmarks(scene) {
+function* buildBayLandmarks(scene) {
   const group = new THREE.Group();
   group.name = 'LandmarksBay';
-  const colliders = [], material = bayMaterial();
-  const built = [buildHotel, buildUnitedTower, buildMuseum, buildTheatre].map((build) => build(colliders));
-  const parts = built.map(({ name, centre, reach, ...faces }) => {
+  const colliders = [], material = bayMaterial(), parts = [];
+  yield;
+  for (const build of [buildHotel, buildUnitedTower, buildArcapita, buildMuseum, buildTheatre]) {
+    const { name, centre, reach, ...faces } = build(colliders);
     const meshes = {};
     for (const kind of ['body', 'near', 'far']) {
       if (!faces[kind]) continue;
@@ -415,12 +492,16 @@ function buildBayLandmarks(scene) {
     body.castShadow = true;
     body.userData.shadowStandIn = cast;
     if (far) far.visible = false;
-    return { near, far, x: centre.x, z: centre.z, reach };
-  });
+    parts.push({ near, far, x: centre.x, z: centre.z, reach });
+    yield;
+  }
   scene.add(group);
   return {
     group,
     colliders,
+    trees: [...hotelTrees(), ...courtTrees()],
+    bare: [courtFloor()],
+    surfaces: [{ height: arcapitaHeight, reach: () => 0 }],
     update(_elapsed, { position: eye }) {
       for (const { near, far, x, z, reach } of parts) {
         near.visible = Math.hypot(eye.x - x, eye.z - z) < reach;

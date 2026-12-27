@@ -11,14 +11,13 @@ import { boxRing, edgesOf, outlineCollider } from './marassi-shapes.js';
 const KIND = {
   plaster: 0, // lime render, gypsum; extra: how weathered
   stone: 1, // courses of cut stone, in metres along and up; extra: how worn
-  dome: 2, // a smooth shell with ribs: ribs round it, metres up; extra: how deep the ribs show
-  wood: 3, // planks: boards across, metres up
-  window: 4, // a latticed window: lattice eyes across and up; extra: how bright inside at night
-  fret: 5, // carved gypsum: pattern repeats across and up; extra: how open
-  paving: 6, // slabs, in metres
-  earth: 7, // trodden ground with grit, in metres; extra: 1 on paths
-  lamp: 8, // shines at night, as bright as extra says
-  plant: 9 // lawn and hedges
+  wood: 2, // planks: boards across, metres up
+  window: 3, // a latticed window: lattice eyes across and up; extra: how bright inside at night
+  fret: 4, // carved gypsum: pattern repeats across and up; extra: how open
+  paving: 5, // slabs, in metres
+  earth: 6, // trodden ground with grit, in metres; extra: 1 on paths
+  lamp: 7, // shines at night, as bright as extra says
+  plant: 8 // lawn and hedges
 };
 
 const _c = new THREE.Color();
@@ -37,8 +36,9 @@ function archLine(w, sill, spring, rise, kind = 'round', steps = 8) {
   if (rise > 0) {
     for (let i = 1; i < steps; i++) {
       const t = i / steps, a = Math.PI * t;
-      // Pointed: two arcs that meet in the middle; round: half an ellipse
-      const y = kind === 'pointed' ? Math.pow(Math.sin(Math.min(t, 1 - t) * Math.PI), 0.78) : Math.sin(a);
+      // Pointed: two arcs that meet in the middle; round: half an ellipse; keel: curved below, straight up to the point
+      let y = kind === 'pointed' ? Math.pow(Math.sin(Math.min(t, 1 - t) * Math.PI), 0.78) : Math.sin(a);
+      if (kind === 'keel') y = 1 - 0.62 * Math.abs(Math.cos(a)) - 0.38 * Math.cos(a) ** 6;
       line.push([-Math.cos(a) * w / 2, spring + rise * y]);
     }
   }
@@ -78,8 +78,10 @@ class Masonry {
     if (this.casting) for (const i of [a, b, c]) this.cast.push(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]);
   }
 
-  /** A convex face, its corners in order round it, looking along n; at: its coordinates at each corner */
+  /** A convex face, its corners in order round it, looking along n (of any length); at: its coordinates at each corner */
   face3(corners, n, s, at = null) {
+    const size = Math.hypot(...n);
+    if (Math.abs(size - 1) > 1e-6) n = n.map((v) => v / size); // it is packed into bytes, which a longer one overflows
     const [a, b, c] = corners;
     const e = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], f = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
     const front = (e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2] >= 0;
@@ -158,7 +160,7 @@ class Masonry {
 
   /**
    * The wall a .. b with openings cut into it: { at: metres from a to its middle, w, sill, spring, rise, kind: 'round' |
-   * 'pointed', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
+   * 'pointed' | 'keel', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
    * eyes: lattice eyes across the fill }. Openings that reach down to y0 have no sill.
    */
   facade(a, b, y0, y1, openings, s, { out = 0, back = false } = {}) {

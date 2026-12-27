@@ -1760,6 +1760,7 @@ body.hud-minimized .touch-hint { opacity: 0; }
 }
 #lap-timer[hidden] { display: none; }
 body.touch-enabled #lap-timer { top: calc(var(--pad-t) + var(--hud-h) + 6px); font-size: 13px; }
+body:has(.touch-hint.is-shown) #lap-timer { visibility: hidden; } /* (they share a place) */
 
 /* Popovers become sheets at the bottom of the screen */
 body.touch-enabled .popover {

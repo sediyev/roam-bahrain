@@ -58,11 +58,6 @@ function heritageMaterial() {
       albedo.assign(base.mul(tone.add(cloud).add(1.0)).mul(float(1.0).sub(joint.mul(float(0.24).mul(float(1.0).sub(lime.mul(0.8))))))
         .mul(float(1.0).sub(worn.mul(0.2))).mul(lime.mul(0.14).add(1.0)));
       rough.assign(0.95);
-    }).ElseIf(kind.lessThan(KIND.dome + 0.5), () => {
-      const rib = abs(fract(at.x).sub(0.5)).mul(2.0).toVar(); // 1 in the groove between two ribs
-      const groove = mix(float(0.12), smoothstep(0.62, 1.0, rib), smoothstep(0.7, 0.2, px.x));
-      albedo.assign(base.mul(float(1.0).sub(groove.mul(extra).mul(0.4))).mul(blotch.x.mul(0.07).add(0.965)));
-      rough.assign(0.55);
     }).ElseIf(kind.lessThan(KIND.wood + 0.5), () => {
       const board = floor(at.x), gap = filteredPulse(fract(at.x), 0.0, 0.07, px.x);
       const rail = filteredPulse(fract(at.y.mul(1.1)), 0.0, 0.13, px.y.mul(1.1));
