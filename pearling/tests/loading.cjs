@@ -84,7 +84,10 @@ async function main() {
     await page.evaluate(() => { window.stage.journey.go('bank').catch(window.stage.journey.wrong); });
     await page.waitForSelector('body.failed', { timeout: 30000 });
     say(`later: "${await page.locator('#cover .words').textContent()}"`);
-    await page.screenshot({ path: process.env.PICTURE || '/dev/null', type: 'png' }).catch(() => {});
+    await slow(1500);
+    const covered = await page.evaluate(() => getComputedStyle(document.getElementById('cover')).opacity === '1' && document.elementFromPoint(20, 20).closest('#cover') !== null);
+    if (!covered) fault('later: the message does not cover the chapter');
+    if (process.env.PICTURE) await page.screenshot({ path: process.env.PICTURE });
     await page.unroute(/chapters\/bank\.js/);
     await page.locator('#again').click({ timeout: 5000 });
     await page.waitForFunction(() => document.body?.matches('.ready') && window.stage?.journey.at, null, { timeout: 60000 });

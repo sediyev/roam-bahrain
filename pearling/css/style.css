@@ -25,7 +25,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .loading .number { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #page .loading { margin-top: 1.2rem; height: 48px; }
 .ready #cover .track, .ready #cover .number, .failed #cover .track, .failed #cover .number { display: none; }
-.ready #cover .loading, .failed #cover .loading { width: auto; max-width: 30rem; }
+.ready #cover .loading, .failed #cover .loading { width: auto; max-width: min(30rem, 88vw); }
 .ready #cover .loading p, .failed #cover .loading p { justify-content: center; text-align: center; }
 #credits { font-size: 12px; opacity: 0.7; }
 #credits a { color: inherit; }
