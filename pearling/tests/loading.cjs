@@ -1,7 +1,7 @@
 // Whether one sees that something goes on while one waits: the bar on the cover with files that come slowly, the bar before a chapter, and what
 // is said when a file does not come, or when the browser cannot draw this at all.
 //
-//     node pearling/tests/loading.cjs [cover | broken | nogpu | a chapter]
+//     node pearling/tests/loading.cjs [cover | broken | later | nogpu | a chapter]
 //     node pearling/tests/loading.cjs --measure souq       how long each step takes on a processor slowed down four times
 const { open } = require('./browser.cjs');
 
@@ -76,6 +76,21 @@ async function main() {
       await page.waitForFunction(() => document.body?.matches('.ready'), null, { timeout: 60000 });
       say('and the second time it comes');
     }
+    return close();
+  }
+  if (what === 'later') {
+    // The connection is gone when the next chapter is to come
+    const { page, say, fault, close } = await open('index.html?chapter=shells&light', { ...shape, quiet: true, before: (page) => page.route(/chapters\/bank\.js/, (route) => route.abort()) });
+    await page.evaluate(() => { window.stage.journey.go('bank').catch(window.stage.journey.wrong); });
+    await page.waitForSelector('body.failed', { timeout: 30000 });
+    say(`later: "${await page.locator('#cover .words').textContent()}"`);
+    await page.screenshot({ path: process.env.PICTURE || '/dev/null', type: 'png' }).catch(() => {});
+    await page.unroute(/chapters\/bank\.js/);
+    await page.locator('#again').click({ timeout: 5000 });
+    await page.waitForFunction(() => document.body?.matches('.ready') && window.stage?.journey.at, null, { timeout: 60000 });
+    const at = await page.evaluate(() => window.stage.journey.at.id);
+    say(`and the second time it goes on at: ${at}`);
+    if (at !== 'bank') fault('later: does not go on where it stopped');
     return close();
   }
   // From another chapter to this one, as one who plays does

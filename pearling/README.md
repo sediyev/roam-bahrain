@@ -98,7 +98,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `node tests/files.mjs [--write]` checks the list of files in `index.html` that are fetched ahead
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
-- `node tests/loading.cjs [cover | broken | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
+- `node tests/loading.cjs [cover | broken | later | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
   `--measure souq` shows how long each step takes; `make` and `draw` in `js/journey.js` are set by it
 - `node tests/walk.cjs` walks into walls and into the sea
 - `node tests/look.cjs <folder> walker --chapter bank` takes pictures without a screen; `tests/studio.html?show=boats` shows one part by itself
