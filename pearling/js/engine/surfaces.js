@@ -79,7 +79,7 @@ function periodMaterial() {
       const own = hash2D(vec2(board, 5.0)).sub(0.5).mul(0.24);
       const silver = mix(base, color(0x9a9182), extra.mul(grain.y.mul(0.5).add(0.5)).mul(0.8));
       albedo.assign(silver.mul(own.add(veins.mul(0.42)).add(1.0)).mul(float(1.0).sub(gap.mul(0.62))));
-      relief.assign(gap.mul(-0.006).add(veins.mul(0.0014)));
+      relief.assign(gap.mul(near).mul(-0.0012).add(veins.mul(0.0014)));
       rough.assign(mix(float(0.55), float(0.9), extra));
     }).ElseIf(is(KIND.pole), () => {
       const ring = tableNoise(vec2(at.x.mul(5.0).add(p.x), at.y.mul(3.1))).toVar(), knots = smoothstep(0.7, 0.85, tableNoise(vec2(at.x.mul(3.0), at.y.mul(1.4).add(p.z))).x);

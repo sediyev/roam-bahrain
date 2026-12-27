@@ -77,7 +77,15 @@ function createSea(environment) {
     specularF90.assign(1);
   };
 
-  const geometry = new THREE.PlaneGeometry(24000, 24000, 1, 1).rotateX(-Math.PI / 2);
+  // Rings that widen outwards: on one huge triangle the depth is so coarse that hulls stand half a metre out of the water
+  const radii = [0], sides = 48;
+  for (let r = 6; r < 14000; r *= 1.32) radii.push(r);
+  const geometry = new THREE.RingGeometry(0, 1, sides, radii.length - 1).rotateX(-Math.PI / 2), at = geometry.attributes.position;
+  for (let i = 0; i < at.count; i++) {
+    const ring = Math.floor(i / (sides + 1)), turn = (i % (sides + 1)) / sides * Math.PI * 2;
+    at.setXYZ(i, Math.cos(turn) * radii[ring], 0, -Math.sin(turn) * radii[ring]);
+  }
+  geometry.computeBoundingSphere();
   const mesh = new THREE.Mesh(geometry, mat);
   mesh.name = 'Sea';
   mesh.receiveShadow = true;
