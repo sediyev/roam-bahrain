@@ -69,7 +69,7 @@ function groundMaterial() {
     // Trodden, damp and swept places, dung and charcoal dust where people and donkeys pass
     const trod = tableNoise(xz.mul(1.35)).toVar();
     c.mulAssign(float(1.0).sub(smoothstep(0.52, 0.8, trod.x.mul(0.55).add(broad.z.mul(0.45))).mul(town.mul(0.2).add(0.05))));
-    c.mulAssign(float(1.0).sub(smoothstep(0.62, 0.74, trod.y.mul(0.5).add(grit.w.mul(0.5))).mul(town).mul(mid).mul(0.22)));
+    c.mulAssign(float(1.0).sub(smoothstep(0.5, 0.95, trod.y.mul(0.6).add(grit.w.mul(0.4))).mul(town).mul(0.3)));
     c.mulAssign(patch.z.sub(0.5).mul(0.26).add(grit.z.sub(0.5).mul(mid).mul(0.22)).add(sand.x.sub(0.5).mul(near).mul(0.3)).add(1.0));
     c.assign(mix(c, mix(color(0xe9e2d4), color(0x8c7a60), bits.y), bits.x.mul(0.75)));
     c.assign(mix(c, color(0x5a4c34), wrack.mul(0.6)));
@@ -77,7 +77,7 @@ function groundMaterial() {
     return c;
   })();
   mat.roughnessNode = mix(float(0.96), float(0.34), wet);
-  mat.emissiveNode = mat.colorNode.mul(color(0xffdcae)).mul(skyUniforms.uBounce).mul(town).mul(0.06); // off the walls of the lane
+  mat.emissiveNode = mat.colorNode.mul(color(0xffdcae)).mul(skyUniforms.uBounce).mul(town).mul(0.2); // off the walls of the lane
   // Footprints and hoof marks near by. The slope is worked out from three heights: screen derivatives would show their pixels
   mat.normalNode = Fn(() => {
     const n = normalWorldGeometry.toVar();
