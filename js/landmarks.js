@@ -1513,4 +1513,4 @@ function* buildLandmarks(scene) {
   };
 }
 
-export { buildLandmarks, babGarden };
+export { buildLandmarks };
