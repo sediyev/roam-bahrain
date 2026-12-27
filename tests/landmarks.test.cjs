@@ -190,7 +190,7 @@ test('every building the map leaves to this module has something standing in its
   const { zoneAt } = await import('../js/city-config.js');
   // (those of Marassi are modelled in marassi.js)
   const mapped = REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark && [[0, 0], [583, -619], [-215, -420]].some(([x, z]) => Math.hypot(b.cx - x, b.cz - z) < 260));
-  assert.equal(mapped.length, 6);
+  assert.equal(mapped.length, 7);
   for (const b of mapped) {
     for (const { outer } of b.polygons) {
       const x = outer.reduce((s, p) => s + p.x, 0) / outer.length, z = outer.reduce((s, p) => s + p.z, 0) / outer.length;

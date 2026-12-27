@@ -243,11 +243,12 @@ test('every building the map leaves to these models has something standing in it
   globalThis.fetch = fetchURL;
   const near = ({ cx, cz }) => [HOTEL, TOWER, ARCAPITA, MUSEUM, THEATRE].some(({ x, z }) => Math.hypot(cx - x, cz - z) < 200) &&
     Math.hypot(cx - 843, cz + 1715) > 5; // (on the map a tower, in the aerial photograph of 2023 a lawn)
-  // (none before their rows are in tools/data/bahrain/building-looks.csv)
   for (const b of REAL_BUILDINGS.filter((b) => b.style === STYLE.landmark && near(b))) {
     for (const { outer } of b.polygons) {
       const x = outer.reduce((s, p) => s + p.x, 0) / outer.length, z = outer.reduce((s, p) => s + p.z, 0) / outer.length;
-      assert.ok(blocked(x, 1, z, 5) || blocked(x, 2.9, z, 5), `${b.height} m at ${x}, ${z}`); // (of a cabana only roof and back)
+      // (of a cabana only roof and back; Arcapita's box is high up, round an open court)
+      const inside = [{ x, z }, ...outer.map((p) => ({ x: x + (p.x - x) * 0.9, z: z + (p.z - z) * 0.9 }))];
+      assert.ok(blocked(x, 1, z, 5) || blocked(x, 2.9, z, 5) || inside.some((p) => blocked(p.x, 20, p.z, 1)), `${b.height} m at ${x}, ${z}`);
     }
   }
 });
