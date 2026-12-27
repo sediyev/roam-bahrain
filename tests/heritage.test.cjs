@@ -45,16 +45,19 @@ const THREE = {
   MeshStandardNodeMaterial: class {},
   ShapeUtils: { triangulateShape: (ring) => ring.slice(2).map((_, i) => [0, i + 1, i + 2]) }
 };
-const loaded = { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': new Proxy({}, { get: () => node, has: () => true }) };
-for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'heritage-shapes', 'heritage-materials', 'fort-map', 'landmarks-fateh', 'landmarks-fort', 'landmarks-riffa', 'landmarks-muharraq']) {
+const loaded = { 'three/webgpu': THREE, 'three/tsl': tsl, './tsl-materials.js': new Proxy({}, { get: () => node, has: () => true }),
+  './photo-surface.js': { photoSurface: () => null, photoNormal: () => node } };
+for (const name of ['random', 'polygon', 'building-collision', 'marassi-shapes', 'heritage-shapes', 'heritage-materials', 'fort-map', 'fateh-material', 'landmarks-fateh', 'landmarks-fort', 'landmarks-riffa', 'landmarks-muharraq']) {
   loaded[`./${name}.js`] = loadModule(readFileSync(join(__dirname, `../js/${name}.js`), 'utf8'), { imports: loaded, filename: name });
 }
 const { FORT, FLOOR, ringOf, hillAt, fortHeight } = loaded['./fort-map.js'];
 const { polygonArea, pointInPolygon } = loaded['./polygon.js'];
 const { polygonContact } = loaded['./building-collision.js'];
+const { fatehPoint, fatehHeight } = loaded['./landmarks-fateh.js'];
+const { finish } = loadModule(readFileSync(join(__dirname, '../js/slices.js'), 'utf8'), { globals: { performance }, filename: 'slices' });
 const scene = { children: [], add(o) { this.children.push(o); } };
 const built = {
-  fateh: loaded['./landmarks-fateh.js'].buildFateh(scene), fort: loaded['./landmarks-fort.js'].buildFort(scene),
+  fateh: finish(loaded['./landmarks-fateh.js'].buildFateh(scene)), fort: loaded['./landmarks-fort.js'].buildFort(scene),
   riffa: loaded['./landmarks-riffa.js'].buildRiffa(scene), muharraq: loaded['./landmarks-muharraq.js'].buildMuharraq(scene)
 };
 
@@ -89,6 +92,10 @@ function push(list, x, z, y) {
   }
   return [x, z];
 }
+
+// In the mosque's own frame: metres from the qibla wall, and across
+const mosque = (...points) => points.map(([u, v]) => Object.values(fatehPoint(u, v)));
+const mosqueGround = (x, z) => fatehHeight(x, z) ?? 0.22;
 
 test('the outlines of the fort run with their outside on the left', () => {
   for (const ring of [FORT.outline, FORT.inner, FORT.terrace, FORT.moat, FORT.pit, FORT.site, ...FORT.ramps.map((r) => r.ring), ...FORT.platforms.map((p) => p.ring), ...FORT.towers.map((t) => t.ring)]) {
@@ -137,13 +144,15 @@ test('one can walk all round the walls, over the three bastions, and down again'
 test('nobody falls off the walls, into the moat or up a wall, wherever they wander', () => {
   let seed = 7;
   const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  for (const [sx, sz] of [[-5484.4, 51.8], [-5545, 60], [-5550.2, 128.3], [-5628.9, 124.6], [-5611.4, 18.3], [-5570, 14.5], [-5461.9, 80], [-5480, 200], [-5520, 100]]) {
+  const starts = [[-5484.4, 51.8], [-5545, 60], [-5550.2, 128.3], [-5628.9, 124.6], [-5611.4, 18.3], [-5570, 14.5], [-5461.9, 80], [-5480, 200], [-5520, 100]]
+    .map((at) => [at, built.fort, fortHeight]).concat(mosque([92.8, 0], [75, 0], [61.4, 20], [54, 36], [54, -36], [106, 6]).map((at) => [at, built.fateh, mosqueGround]));
+  for (const [[sx, sz], { colliders: list }, height] of starts) {
     for (let w = 0; w < 6; w++) {
-      let x = sx, z = sz, y = fortHeight(x, z), a = random() * 7;
+      let x = sx, z = sz, y = height(x, z), a = random() * 7;
       for (let k = 0; k < 2000; k++) {
         if (random() < 0.02) a = random() * 7;
-        [x, z] = push(built.fort.colliders, x + Math.cos(a) * 0.13, z + Math.sin(a) * 0.13, y);
-        const h = fortHeight(x, z);
+        [x, z] = push(list, x + Math.cos(a) * 0.13, z + Math.sin(a) * 0.13, y);
+        const h = height(x, z);
         if (h === null) break; // wandered off the hill
         assert.ok(Math.abs(h - y) < 0.4, `from ${y} to ${h} at ${x.toFixed(1)}, ${z.toFixed(1)}`);
         y = h;
@@ -152,26 +161,49 @@ test('nobody falls off the walls, into the moat or up a wall, wherever they wand
   }
 });
 
+test('the mosque is entered over its steps from every side, and its domes and arches bar nobody below', () => {
+  const inside = [[92.8, 0], [100, 60], [54, 36]];
+  assert.deepEqual(inside.map(([u, v]) => fatehHeight(...mosque([u, v])[0])), [1.12, null, 1.12]);
+  for (const s of [1, -1]) {
+    // Up into the porch from the side and down in front; through the gateway beside the hall; along the lane into the court
+    for (const way of [[[92.8, 14], [92.8, 0], [106, 0]], [[54, 48], [54, 36.2], [66, 36.2]], [[61.4, 40], [61.4, 20], [61.4, 0], [75, 0]]]) {
+      const r = walk(built.fateh.colliders, mosque(...way.map(([u, v]) => [u, v * s])), mosqueGround);
+      assert.ok(r.left < 0.5, `stuck at ${r.at}`);
+      assert.ok(r.climb < 0.1, `a jump of ${r.climb}`);
+      assert.equal(Math.max(...r.heights), 1.12);
+    }
+    // Not through its piers, the lattices of the windows or the hall
+    for (const line of [[[104, 4.5], [92, 4.5]], [[90, 27.5], [80, 27.5]], [[66, 39], [54, 39]], [[70, 0], [40, 0]], [[-8, 12.5], [8, 12.5]], [[-8, 36], [8, 36]]]) {
+      assert.ok(walk(built.fateh.colliders, mosque(...line.map(([u, v]) => [u, v * s])), mosqueGround).left > 0.5, `open at ${line}`);
+    }
+  }
+});
+
+test('the palms and hedges of the mosque stand clear of its walls, on the lawn', () => {
+  assert.ok(built.fateh.trees.length > 20);
+  for (const { x, z } of built.fateh.trees) assert.ok(z < 1599 && !colliders(x, z, 0.22, built.fateh.colliders).some((c) => pointInPolygon(c.polygon.outer, x, z)));
+});
+
 test('the gates of the mosque, Riffa Fort, Arad Fort and the house of Sheikh Isa are open', () => {
-  const { fatehPoint } = loaded['./landmarks-fateh.js'], mosque = (...points) => points.map(([u, v]) => Object.values(fatehPoint(u, v)));
   // The way in, and a line across a wall beside it
   const ways = {
-    mosque: [built.fateh, mosque([112, 0], [80, 0], [62, 0], [62, 25]), mosque([112, 20], [80, 20])],
+    mosque: [built.fateh, mosque([112, 0], [80, 0], [61.4, 0], [61.4, 25]), mosque([112, 20], [80, 20]), mosqueGround],
     riffa: [built.riffa, [[-1241, 12860], [-1249.8, 12856.9], [-1251.9, 12853.7], [-1253.3, 12852.1], [-1256.4, 12854.2], [-1258.5, 12858.5], [-1258.5, 12864], [-1262, 12873]],
       [[-1238.5, 12869.6], [-1246, 12874.7]]],
     arad: [built.muharraq, [[5170, -2012], [5164.2, -2025], [5160, -2040]], [[5180, -2015], [5170, -2042]]],
     house: [built.muharraq, [[3724, -2178], [3721.3, -2184.5], [3719.8, -2190.5], [3719, -2196]], [[3735, -2176], [3729, -2198]]]
   };
-  for (const [name, [landmark, points, closed]] of Object.entries(ways)) {
-    const r = walk(landmark.colliders, points);
+  for (const [name, [landmark, points, closed, ground]] of Object.entries(ways)) {
+    const r = walk(landmark.colliders, points, ground);
     assert.ok(r.left < 0.5, `${name}: stuck at ${r.at}`);
-    assert.ok(walk(landmark.colliders, closed).left > 0.5, `${name}: open where there is a wall`);
+    assert.ok(walk(landmark.colliders, closed, ground).left > 0.5, `${name}: open where there is a wall`);
   }
 });
 
 test('every landmark is a few meshes of one material, with its small things near by only', () => {
-  const groups = scene.children, materials = new Set(groups.flatMap((g) => g.children.map((m) => m.material)));
-  assert.equal(materials.size, 1);
+  const groups = scene.children, materials = (list) => new Set(list.flatMap((g) => g.children.map((m) => m.material))).size;
+  assert.equal(materials(groups), 2); // the mosque's, and one for the others
+  assert.ok(groups.every((g) => materials([g]) === 1));
   for (const group of groups) {
     assert.ok(group.children.length <= 3, group.name);
     const triangles = group.children.reduce((sum, m) => sum + m.geometry.index.array.length / 3, 0);

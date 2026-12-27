@@ -103,7 +103,7 @@ the area.
 | World Trade Center, Bab Al Bahrain, Financial Harbour | `js/landmarks.js` | Photographs |
 | Four Seasons, United Tower | `js/landmarks-bay.js` | The published height of 201.5 m and twist of 180°; a photograph |
 | National Museum, National Theatre | `js/landmarks-lagoon.js` | Measured in two photographs; the sides facing the city are judgement |
-| Al Fateh Grand Mosque | `js/landmarks-fateh.js` | One photograph; the sides, back and court are partly judgement |
+| Al Fateh Grand Mosque | `js/landmarks-fateh.js`, `js/fateh-material.js` | Measured in three photographs on its mapped outline; the flanks, the sides of the gateways and the court are judgement, and the panels of lettering only a pattern |
 | Bahrain Fort | `js/landmarks-fort.js`, `js/fort-map.js` | A site plan and photographs |
 | Riffa Fort | `js/landmarks-riffa.js` | One photograph; the courts are judgement |
 | Arad Fort, Shaikh Isa bin Ali House | `js/landmarks-muharraq.js` | No photograph; heights, gate and fronts are judgement |
