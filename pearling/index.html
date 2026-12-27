@@ -47,6 +47,7 @@
   <link rel="modulepreload" href="./js/walk.js" />
   <link rel="modulepreload" href="./js/input.js" />
   <link rel="modulepreload" href="./js/hud.js" />
+  <link rel="modulepreload" href="./js/pad.js" />
   <link rel="modulepreload" href="./js/notes.js" />
   <link rel="modulepreload" href="./js/sound.js" />
   <link rel="modulepreload" href="./js/engine/synth-catalogue.js" />
@@ -68,6 +69,10 @@
     <div id="mark" hidden><i></i><span id="mark-text"></span></div>
     <div id="breath" role="img" aria-label="Breath left" hidden><i></i></div>
     <p id="says" role="status" hidden></p>
+    <div id="stick" aria-hidden="true" hidden><i></i></div>
+    <button id="left" type="button" aria-label="Turn left" hidden></button>
+    <button id="right" type="button" aria-label="Turn right" hidden></button>
+    <button id="side" type="button" hidden></button>
     <button id="act" type="button" hidden></button>
     <button id="menu" type="button">Chapters</button>
     <button id="note" type="button" hidden></button>
@@ -82,7 +87,7 @@
     <p class="honest">The shore is drawn from a survey of 1901 and 1902. The houses, people and goods are imagined after accounts of the time.</p>
     <p id="credits">House plots © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> and Microsoft</p>
   </section>
-  <p id="help"><span class="keys">Move: W A S D or arrows. Look: drag. Hurry: Shift. Do: E. Own eyes: V. Read more: H. Sound: M</span><span class="touch">Left thumb moves, right thumb looks. Push farther to hurry</span></p>
+  <p id="help">Move: W A S D or arrows. Look: drag. Do or go on: E. Hurry: Shift. Own eyes: V. Read more: H. Sound: M</p>
   <script type="module" src="./js/main.js"></script>
 </body>
 </html>

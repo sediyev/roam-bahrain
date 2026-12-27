@@ -95,7 +95,7 @@ export async function create(tale) {
   let oyster = null, stage = 'next', t = 0, done = 0, dry = 0, found = null, gem = null, yaw = 0, pitch = 0, silent = 0, last = 0, seen = 0;
   let others = 1, gave = false;
   const beside = new THREE.Vector3(), neighbour = () => { const p = cast[1 + Math.floor(Math.random() * (cast.length - 1))]; return frame.localToWorld(beside.set(p.x, deck + 0.3, p.z)); };
-  const tell = {}, offer = (text) => hud.offer(text);
+  const tell = {}, offer = (text, picture) => hud.offer(text, picture);
 
   /** The next closed shell out of the heap */
   const take = () => {
@@ -164,7 +164,7 @@ export async function create(tale) {
         const k = ease(Math.min(1, t / 0.45));
         held.position.lerpVectors(heap, home, k);
         hands(dt, k, 0, true);
-        if (t > 0.45) { stage = 'closed'; offer('Open it'); hud.count(`${total - done} to open`); }
+        if (t > 0.45) { stage = 'closed'; offer('Open', 'knife'); hud.count(`${total - done} to open`); }
       } else if (stage === 'closed' && act) {
         stage = 'opens';
         t = 0;
@@ -187,11 +187,11 @@ export async function create(tale) {
             tale.sound?.cue('pearl', { strength: found.kind === 'great' ? 1 : found.kind === 'round' ? 0.7 : 0.4 });
             const lines = FOUND[found.kind], n = (tell[found.kind] = (tell[found.kind] ?? -1) + 1);
             hud.say(lines[n % lines.length], found.kind === 'great' ? 9 : 5);
-            offer(found.kind === 'great' || found.kind === 'round' ? 'Show it to the captain' : 'Take the pearl');
+            offer(found.kind === 'great' || found.kind === 'round' ? 'Show it' : 'Take it', 'pearl');
           } else {
             const line = EMPTY[(last = (last + 1 + Math.floor(rand() * 3)) % EMPTY.length)];
             if (line) hud.say(line, 1.6);
-            offer(done < total ? 'The next one' : 'The last one is done');
+            offer(done < total ? 'Next' : 'Done', 'shell');
           }
         }
       } else if ((stage === 'empty' && (act || t > 2.6)) || (stage === 'pearl' && act)) {

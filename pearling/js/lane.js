@@ -45,7 +45,19 @@ const lane = (() => {
     const bends = lengths.filter((s) => s > s0 + 0.5 && s < s1 - 0.5), line = [s0, ...bends, s1];
     return [...line.map((s) => at(s, side * front)), ...line.reverse().map((s) => at(s, side * (front + depth)))];
   };
-  return { at, direction, plot, length: lengths.at(-1) };
+  /** How far along the lane (x, z) is, and how far beside it */
+  const nearest = (x, z) => {
+    let s = 0, off = Infinity;
+    for (let t = 0; t <= lengths.at(-1); t += 1.5) { const p = at(t), d = Math.hypot(p.x - x, p.z - z); if (d < off) { off = d; s = t; } }
+    return { s, off };
+  };
+  /** The next point to go to from (x, z) for whoever wants to get to `to`: along the lane as long as one is in it, or it leads there */
+  const route = (x, z, to) => {
+    const here = nearest(x, z), there = nearest(to.x, to.z), goal = there.off < 6 ? there.s : 0;
+    if (here.off > 6 || Math.abs(here.s - goal) < 5) return to;
+    return at(here.s + Math.sign(goal - here.s) * Math.min(7, Math.abs(goal - here.s)));
+  };
+  return { at, direction, plot, nearest, route, length: lengths.at(-1) };
 })();
 
 // The houses along the lane, from the sea inwards: from and to (m along it), how deep, and what stands there. The gaps are alleys

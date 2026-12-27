@@ -119,7 +119,7 @@ export async function create(tale) {
   };
 
   return {
-    group,
+    group, pad: 'walk', route: lane.route,
     enter() {
       for (const p of hidden) p.hidden = true;
       tale.shade(colliders);
@@ -136,7 +136,7 @@ export async function create(tale) {
       if (warm > 0 && --warm === 0) cloth.visible = false;
       if (step === 'come') {
         const close = Math.hypot(walker.x - door.x, walker.z - door.z) < 2.6;
-        hud.offer(close ? 'Wait at the door' : '');
+        hud.offer(close ? 'Wait here' : '', 'wait');
         if (close && input.acted()) {
           step = 'watch';
           t = 0;

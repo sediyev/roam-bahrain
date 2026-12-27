@@ -70,6 +70,9 @@ class Obstacles {
   }
 }
 
+/** How much a push to the side turns the view: a thumb that goes up a little crookedly means straight ahead */
+const bend = (side) => Math.sign(side) * Math.max(0, Math.abs(side) - 0.25) / 0.75;
+
 /**
  * Walking or riding, seen from behind the shoulder or out of one's own eyes. heightAt(x, z): the ground; may(x, z): whether one can
  * go there at all (deep water, the end of what is built).
@@ -80,29 +83,48 @@ class Obstacles {
 class Walker {
   constructor(camera) {
     Object.assign(this, { camera, input: null, obstacles: new Obstacles([]), heightAt: () => 0, may: () => true, x: 0, z: 0, y: 0, yaw: 0, heading: 0, pitch: -0.04, speed: 0, first: false, boom: 2.6, mount: null });
+    this.own = null; // the animal that waits for him, or that he sits on
+    this.auto = null; // () => { x, z }: goes there by itself until somebody steers
+    this.open = true; // room for a gallop
+    this.calm = 9; // s since the view was turned by hand
     this.eye = new THREE.Vector3();
   }
 
   /** Puts the walker into a place: { colliders, heightAt, may, start: { x, z, facing } } */
   enter({ colliders = [], heightAt, may = () => true, start }) {
     this.obstacles = new Obstacles(colliders);
-    Object.assign(this, { heightAt, may, x: start.x, z: start.z, yaw: start.facing, heading: start.facing, pitch: -0.04, y: heightAt(start.x, start.z), speed: 0 });
+    Object.assign(this, { heightAt, may, x: start.x, z: start.z, yaw: start.facing, heading: start.facing, pitch: -0.04, y: heightAt(start.x, start.z), speed: 0, auto: null, open: true, calm: 9 });
   }
 
   update(dt) {
-    const { side, ahead, hurry, right, down } = this.input.read(), { mount } = this, l = Math.min(1, Math.hypot(side, ahead));
+    const { side, ahead, hurry, right, down } = this.input.read(), { mount } = this;
+    let l = Math.min(1, Math.hypot(side, ahead)), aim = null;
     this.yaw -= right;
     this.pitch = Math.min(0.9, Math.max(-1.1, this.pitch - down));
-    const pace = l * (mount ? (hurry ? mount.run : l > 0.6 ? mount.trot : mount.walk) : hurry ? 3.4 : 1.55);
-    this.speed += (pace - this.speed) * (1 - Math.exp(-dt / (mount ? 0.7 : 0.12)));
+    this.calm = right || down || this.input.finger ? 0 : this.calm + dt;
+    if (l > 0.15) this.auto = null;
+    if (this.auto) {
+      const p = this.auto(), far = p ? Math.hypot(p.x - this.x, p.z - this.z) : 0;
+      this.stuck = this.speed < 0.3 ? this.stuck + dt : 0;
+      if (far < 1 || this.stuck > 3) this.auto = null; else { l = 1; aim = Math.atan2(p.x - this.x, p.z - this.z); }
+    } else this.stuck = 0;
+    // An animal walks, trots, and gallops where there is room. Half a push is enough: nobody should creep because he pushes gently
+    const pace = mount ? (l < 0.12 ? 0 : hurry || (l > 0.45 && this.open) ? mount.run : l > 0.3 ? mount.trot : mount.walk) : l * (hurry ? 3.6 : 2.3);
+    this.speed += (pace - this.speed) * (1 - Math.exp(-dt / (mount ? (pace < this.speed ? 0.4 : 0.7) : 0.12)));
     if (l > 0.05) {
-      const to = this.yaw + Math.atan2(-side, ahead);
+      const to = aim ?? this.yaw + Math.atan2(-side, ahead);
       if (mount) {
         // An animal comes round in a bend, and the rider's view follows it
         const off = Math.atan2(Math.sin(to - this.heading), Math.cos(to - this.heading)), step = Math.sign(off) * Math.min(Math.abs(off), mount.turn * dt);
         this.heading += step;
         this.speed *= 1 - Math.min(1, Math.abs(off) / 2.5) * Math.min(1, dt * 2.2);
-      } else this.heading = to;
+      } else this.heading = aim === null ? to : this.heading + Math.atan2(Math.sin(to - this.heading), Math.cos(to - this.heading)) * (1 - Math.exp(-dt / 0.15));
+      // The view comes round by itself, so that one thumb is enough; whoever turns it with the other has it for himself
+      if (this.calm > 0.6) {
+        if (aim !== null) this.yaw += Math.atan2(Math.sin(this.heading - this.yaw), Math.cos(this.heading - this.yaw)) * (1 - Math.exp(-dt / 0.7));
+        else if (ahead > -0.4) this.yaw -= bend(side) * 1.35 * dt;
+        if (this.calm > 1.5) this.pitch += (-0.06 - this.pitch) * (1 - Math.exp(-dt / 1.6));
+      }
     }
     if (this.speed > 0.02) {
       const p = { x: this.x + Math.sin(this.heading) * this.speed * dt, z: this.z + Math.cos(this.heading) * this.speed * dt };
@@ -112,6 +134,20 @@ class Walker {
     this.y += (this.heightAt(this.x, this.z) - this.y) * (1 - Math.exp(-dt / 0.08));
     mount?.place(dt, this);
     this.place(dt);
+  }
+
+  /** Onto the animal, and off it on the left, as one does; it stays where it is */
+  getOn(animal = this.own) {
+    this.mount = this.own = animal;
+    Object.assign(this, { x: animal.x, z: animal.z, heading: animal.heading, yaw: animal.heading, speed: 0, auto: null });
+  }
+
+  getDown() {
+    this.mount = null;
+    this.speed = 0;
+    this.auto = null;
+    this.x += Math.cos(this.heading) * 0.75;
+    this.z -= Math.sin(this.heading) * 0.75;
   }
 
   /** Behind the shoulder, or out of the walker's own eyes; closer where a wall is in the way */

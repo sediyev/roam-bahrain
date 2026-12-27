@@ -3,7 +3,7 @@
 
 const KEYS = { KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1], KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0] };
 const DO = new Set(['KeyE', 'Space', 'Enter']);
-const STICK = 55; // px from the middle of the stick to a full push; half as much again hurries
+const STICK = 46; // px from the middle of the stick to a full push; half as much again hurries
 const clamp1 = (v) => Math.min(1, Math.max(-1, v));
 
 class Input {
@@ -12,15 +12,19 @@ class Input {
     this.stick = null; // { id, x0, y0, x, y }
     this.finger = null; // the one that looks: { id, x, y, from: where and when it came down }
     this.right = this.down = 0; // rad the view has been turned since the last read()
+    this.sticks = true; // whether the left thumb is a stick now (see pad.js); else every finger looks round
+    this.seconds = 0; // how often the other button was pressed, or Q
     this.acts = 0; // how often the action was asked for (E, space, enter or the button on the screen)
     this.taps = []; // short touches or clicks since the last picture: { x, y } from -1 to 1, y up, as a Raycaster takes them
     this.touch = matchMedia('(pointer: coarse)').matches;
+    document.body.classList.toggle('thumbs', this.touch);
     this.onKey = null; // (code) => void, for single keys
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.('button, a')) return;
       if (KEYS[e.code] || DO.has(e.code)) e.preventDefault();
       if (!e.repeat) {
         if (DO.has(e.code)) this.acts++;
+        if (e.code === 'KeyQ') this.seconds++;
         this.onKey?.(e.code);
       }
       this.held.add(e.code);
@@ -29,9 +33,10 @@ class Input {
     addEventListener('blur', () => this.held.clear());
     element.style.touchAction = 'none';
     element.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch' && !document.body.classList.contains('thumbs')) { this.touch = true; document.body.classList.add('thumbs'); }
       element.setPointerCapture(e.pointerId);
       const at = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, since: performance.now(), far: 0 };
-      if (e.pointerType !== 'mouse' && e.clientX < innerWidth * 0.45 && !this.stick) this.stick = at;
+      if (e.pointerType !== 'mouse' && this.sticks && e.clientX < innerWidth * 0.45 && !this.stick) this.stick = at;
       else if (!this.finger) this.finger = at;
     });
     element.addEventListener('pointermove', (e) => {
@@ -80,9 +85,17 @@ class Input {
     return yes;
   }
 
+  /** The same for the other button */
+  second() {
+    const yes = this.seconds > 0;
+    this.seconds = 0;
+    return yes;
+  }
+
   /** After every picture: what nobody took is gone */
   settle() {
     this.taps.length = 0;
+    this.seconds = 0;
     this.acts = 0;
   }
 }

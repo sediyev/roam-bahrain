@@ -1,15 +1,15 @@
 // Plays the season by itself, without drawing. Fails if a chapter does not come to its end, throws, or leaves somebody in deep water.
 //
-//     node pearling/tests/season.cjs [first chapter] [last chapter]
+//     node pearling/tests/season.cjs [first chapter] [last chapter] [thumbs: only with the buttons one sees]
 const { open } = require('./browser.cjs');
 const { play } = require('./player.cjs');
 
 async function main() {
-  const [first = 'souq', last = 'sale'] = process.argv.slice(2);
+  const [first = 'souq', last = 'sale', how] = process.argv.slice(2);
   const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 200, height: 120 });
   page.on('console', (m) => { if (m.type() === 'info') say(m.text()); });
   await page.mouse.click(5, 60); // (from here on there is sound)
-  await page.evaluate(async ([play, last]) => {
+  await page.evaluate(async ([play, last, thumbs]) => {
     const { journey } = window.stage, NAMES = {
       set: 'sea water wind sail creak souq gulls song oars under heart'.split(' '),
       cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud'.split(' ')
@@ -28,7 +28,7 @@ async function main() {
           : typeof o[key] === 'function' ? o[key].bind(o) : sound ? o[key] : () => {})
     });
     await new Function(`return ${play}`)()(window.stage, {
-      last,
+      last, thumbs,
       leave: (id, { time, asked, pages, heard }) => {
         console.info(`${id}: ${time.toFixed(0)} s of story, ${asked} things done, ${pages} pages, ${heard.length} lines said`);
         const sounds = Object.entries(heardOf).filter(([, v]) => v > 0);
@@ -44,7 +44,7 @@ async function main() {
     if (sound.nodes > 80) console.error(`${sound.nodes} sounding nodes`);
     console.info(`sound: ${sound.context?.state}, up to ${busy.nodes} nodes at the end of a chapter, ${(busy.memory / 1e6).toFixed(0)} MB`);
     console.info(`the book: ${JSON.stringify(journey.tale.record).slice(0, 700)}`);
-  }, [play, last]).catch((error) => fault(error.message));
+  }, [play, last, how === 'thumbs']).catch((error) => fault(error.message));
   await close();
 }
 

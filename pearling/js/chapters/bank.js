@@ -103,7 +103,7 @@ export async function create(tale) {
 
   // --- The state of things
   const eye = REST.clone(), before = REST.clone(), speed = V(), stone = V(REST.x, -1.4, REST.z - 0.3), waist = V(), saibHands = V(), foot = V();
-  let stage = 'rest', t = 0, dive = 0, n = 0, bagged = [], breath = 1, down = 0, yaw = 0.12, pitch = 0.42, body = 0, roll = 0, silent = 9, spilled = false, heart = 0, target = null, lately = 9, taking = null, step = 0, stoneUp = 0, said = 0, told = 0, warm = 3, asked = false, sun = 0, puff = 3, lean = 0, bagUp = 0, total = 0, dives = 0;
+  let stage = 'rest', t = 0, dive = 0, n = 0, bagged = [], breath = 1, down = 0, yaw = 0.12, pitch = 0.42, body = 0, roll = 0, silent = 9, spilled = false, heart = 0, target = null, seek = null, lately = 9, taking = null, step = 0, stoneUp = 0, said = 0, told = 0, warm = 3, asked = false, sun = 0, puff = 3, lean = 0, bagUp = 0, total = 0, dives = 0;
   const flow = V(), falling = [];
   const to = (name) => { stage = name; t = 0; };
   const place = () => DIVES[Math.min(dive, DIVES.length - 1)];
@@ -150,8 +150,9 @@ export async function create(tale) {
     breath = 1;
     hud.count('');
     hud.breath(null);
-    hud.goal(dive ? 'Get your breath back, then go down again' : 'Rest at your rope, then go down');
-    hud.offer('Take a breath and go down');
+    hud.goal(dive ? 'Dive again' : 'Dive for oysters');
+    hud.offer('Dive', 'dive');
+    tale.pad(null);
     hud.say('');
   };
 
@@ -170,6 +171,9 @@ export async function create(tale) {
 
   const rise = (forced) => {
     to('rises');
+    tale.pad(null);
+    hud.other('');
+    seek = null;
     pull = 0;
     tale.sound?.cue('rope', { strength: forced ? 1 : 0.8 });
     hud.offer('');
@@ -202,6 +206,17 @@ export async function create(tale) {
     hud.offer('Go on');
   };
 
+  /** The shell to swim to: near, rather ahead than behind, and not beyond the rope */
+  const nearest = () => {
+    let best = null, least = Infinity;
+    for (const o of oysters.list) {
+      if (o.taken || Math.hypot(o.x - foot.x, o.z - foot.z) > ROPE - 1) continue;
+      const x = o.x - eye.x, z = o.z - eye.z, far = Math.hypot(x, z), cost = far + 0.9 * Math.abs(wrap(Math.atan2(-x, -z) - yaw));
+      if (cost < least) { least = cost; best = o; }
+    }
+    return best;
+  };
+
   /** The nearest shell in the middle of the view, or near a touch */
   const inReach = (tap = null) => {
     let best = null, least = tap ? 0.3 : 0.46;
@@ -229,7 +244,7 @@ export async function create(tale) {
     taking.yaw = far > 0.12 ? Math.atan2(-a.x, -a.z) : yaw;
     taking.pitch = -Math.atan2(taking.eye.y - o.y, near) + 0.16;
     hud.offer('');
-    target = null;
+    target = seek = null;
   };
 
   /** How high the eyes may go down at (x, z): over the bed, and over the larger rocks on it */
@@ -517,8 +532,9 @@ export async function create(tale) {
           stoneUp = 0;
           speed.set(0, 0, 0);
           lately = 0;
-          hud.goal('Gather oysters, and listen to your breath');
-          hud.say(dive === 0 ? (input.touch ? 'Move with your left thumb. Touch a shell that lies close to take it.' : 'Move with W A S D or the arrows, look round with the mouse. E takes the shell that shines.')
+          tale.pad('swim');
+          hud.goal('Gather oysters');
+          hud.say(dive === 0 ? 'Shells lie all around you.'
             : dive === 1 ? 'There is a current here. It pushes you along the bank.' : 'It is deeper here, and darker. The shells lie close together.', 6);
           if (dive === 1) said = -14; else said = -9;
         }
@@ -541,10 +557,19 @@ export async function create(tale) {
             n++;
             hud.count(countOf(n));
             tale.sound?.cue('shell', { strength: 0.6 });
-            if (n === FULL) hud.say('The bag is full. Pull the rope.');
+            if (n === FULL) hud.say('The bag is full.');
           }
           if (T > 1.02) { taking = null; lately = 0; }
         } else {
+          // Whoever asks for a shell while none is near swims to one by himself, until he steers
+          if (Math.hypot(go.side, go.ahead) > 0.15) seek = null;
+          if (seek) {
+            const x = seek.x - eye.x, z = seek.z - eye.z, far = Math.hypot(x, z), turn = wrap(Math.atan2(-x, -z) - yaw);
+            if (far > 0.12) yaw += turn * toward(dt, 0.3);
+            pitch += (-Math.atan2(eye.y - seek.y, Math.max(0.5, far)) - pitch) * toward(dt, 0.5);
+            go.ahead = Math.abs(turn) < 0.7 ? 1 : 0.2;
+            silent = 0;
+          } else if (silent > 0.6 && go.ahead > -0.4) yaw -= Math.sign(go.side) * Math.max(0, Math.abs(go.side) - 0.25) * 1.6 * dt; // (one thumb is enough)
           // Hands on the bottom, one draws oneself along and glides
           const s = Math.sin(yaw), co = Math.cos(yaw), pace = 0.95, k = toward(dt, 0.42);
           a.set((-s * go.ahead + co * go.side) * pace, 0, (-co * go.ahead - s * go.side) * pace);
@@ -558,12 +583,16 @@ export async function create(tale) {
           if (far > ROPE) { eye.x = foot.x + dx / far * ROPE; eye.z = foot.z + dz / far * ROPE; if (told < dives) { told = dives; hud.say('The rope lets you go no further.', 3); } }
           eye.y += (bottom(eye.x, eye.z) + 0.02 * Math.sin(elapsed * 0.9) - eye.y) * toward(dt, 0.4);
           target = n < FULL ? inReach() : null;
+          if (seek && (target === seek || Math.hypot(seek.x - eye.x, seek.y - eye.y, seek.z - eye.z) < REACH * 1.02)) target = seek;
           if (target) lately = 0;
           const tapped = taps.length && n < FULL ? inReach(taps[0]) : null;
-          hud.offer(target ? 'Take the shell' : lately > 0.7 ? 'Pull the rope' : '');
+          const full = n >= FULL, up = input.second();
+          hud.offer(full ? 'Go up' : seek ? '' : 'Take', full ? 'up' : 'shell');
+          hud.other(full ? '' : 'Go up', 'up', breath < 0.3);
           if (tapped) take(tapped);
-          else if (act && target) take(target);
-          else if ((act && lately > 0.7) || (input.held.has('KeyQ') && t > 0.6)) rise(false);
+          else if (target && (act || seek === target)) take(target);
+          else if (up || (full && act)) rise(false);
+          else if (act) seek = nearest();
           if (swimmers.passing) guide(null, -0.14, 1.2, 1.5); else guide(null, -0.4, 1.6, 4);
         }
         if (stage === 'bottom' && breath <= 0) rise(true);

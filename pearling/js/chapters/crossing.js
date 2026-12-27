@@ -20,6 +20,8 @@ import * as goods from '../props.js';
 // east of it; lesser ones were scattered over the flats. Who is on the way this morning, and the landing, are imagined.
 
 const TIDE = { low: -0.515, high: -0.39 }; // m; the flat lies at about -0.5
+// One is well out on the sand already when the chapter begins: about 500 m to go, a good minute at a gallop, with something to see every quarter of it
+const OUT = 398; // z
 const CAPTAIN = { x: 383.6, z: 906.2 }, BOAT = { x: 374.6, z: 909.6, turn: 0.32 };
 const TEXTS = {
   tide: 'The tide has turned. Within the hour the sea will cover all of this again.',
@@ -143,7 +145,7 @@ function beasts() {
   if (!_beasts) {
     const path = caravan(), S = SPRING;
     _beasts = {
-      mount: createMount('donkey', { heightAt: bed, trot: 3.9, run: 6 }),
+      mount: createMount('donkey', { heightAt: bed, trot: 4, run: 7.2 }), // (a good donkey at full gallop)
       animals: createAnimals([
         ...[0, 1, 2, 3].map((i) => ({ kind: 'pack', load: i === 2 ? 'jars' : 'skins', seed: 31 + i, path, speed: 1.15 })),
         { kind: 'pack', load: 'skins', seed: 41, x: S.x + 5.4, z: S.z + 1.6, facing: -1.9 }, { kind: 'pack', load: 'skins', seed: 42, x: S.x + 5.9, z: S.z - 1.2, facing: -1.2 },
@@ -198,7 +200,7 @@ export async function create(tale) {
   group.add(sand, afloat.group, aground.group, people.group, birds.group, litter.group, splashes.group);
 
   const { mount, animals } = beasts();
-  mount.stand(START.x, START.z, 0.13);
+  mount.stand(way(OUT), OUT, 0.13);
   group.add(mount.group, animals.group);
   colliders.push(...animals.colliders);
 
@@ -290,7 +292,7 @@ export async function create(tale) {
   }
 
   return {
-    group,
+    group, pad: 'walk', route: (x, z, to) => (z < LANDING.z - 40 ? { x: way(z + 16), z: z + 16 } : to),
     enter() {
       sea.setBed(beds.near, beds.wide);
       tide(level);
@@ -301,7 +303,8 @@ export async function create(tale) {
       sky.uFogDensity.value = 0.00115;
       sky.uFogHeight.value = 38;
       walker.mount = mount;
-      walker.enter({ colliders, heightAt: bed, may, start: { ...START, facing: 0.13 } });
+      walker.enter({ colliders, heightAt: bed, may, start: { x: way(OUT), z: OUT, facing: 0.13 } });
+      walker.own = mount;
     },
     begin() {
       stage = 'ride';
@@ -333,12 +336,12 @@ export async function create(tale) {
       if (stage === 'ride') {
         guide(dt);
         if (near(CAPTAIN, 9) || near(BOAT, 9)) {
-          hud.offer('Get down');
-          if (input.acted()) getDown();
+          if (walker.mount) hud.offer('Get off', 'off');
+          if (!walker.mount || input.acted()) getDown();
         } else hud.offer('');
       } else if (stage === 'walk') {
         const here = near(BOAT, 3.4);
-        hud.offer(here ? 'Climb into the boat' : '');
+        hud.offer(here ? 'Climb in' : '', 'boat');
         if (here && input.acted()) {
           stage = 'over';
           tale.sound?.cue('thud', { at: crews });
@@ -358,14 +361,13 @@ export async function create(tale) {
   /** Off on the left, as one does; the donkey stays where it is */
   function getDown() {
     stage = 'walk';
-    walker.mount = null;
-    walker.speed = 0;
-    walker.x += Math.cos(walker.heading) * 0.75;
-    walker.z -= Math.sin(walker.heading) * 0.75;
+    if (walker.mount) walker.getDown();
+    walker.own = null;
     hud.offer('');
     tale.sound?.cue('call', { at: crews, strength: 0.7 });
     hud.goal('Climb into the small boat');
     hud.mark(target.set(BOAT.x, 1.7, BOAT.z), 'The small boat');
     hud.say('Leave the donkey here. A boy from the huts will ride it home when the sand is dry again.');
+    tale.lead(); // (he walks over to the boat, unless somebody steers)
   }
 }

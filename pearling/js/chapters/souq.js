@@ -15,7 +15,7 @@ const beach = (z, up) => [shoreX(z) + up, z];
 
 export async function create(tale) {
   const { walker, camera, hud, input, record } = tale, town = await tale.town(), souq = await tale.souq(), group = new THREE.Group();
-  const stand = lane.at(54.6, -(WIDTH / 2 - 0.72)), way = lane.direction(54.6), donkey = createMount('donkey', { heightAt });
+  const stand = lane.at(54.6, -(WIDTH / 2 - 0.72)), way = lane.direction(54.6), donkey = createMount('donkey', { heightAt, trot: 3.8, run: 6 });
   donkey.stand(stand.x, stand.z, Math.atan2(-way[0], -way[1]) + 0.06);
   const south = (from, to, up) => { const n = Math.ceil(Math.abs(to - from) / 9); return Array.from({ length: n + 1 }, (_, i) => beach(from + (to - from) * i / n, up)); };
   const across = lane.at(72.5, -(WIDTH / 2 - 0.75)), others = createAnimals([
@@ -38,7 +38,7 @@ export async function create(tale) {
   let step = 'start', signed = false, told = 0, since = 0;
 
   const toCaptain = () => {
-    hud.goal(walker.mount ? 'Ride down to the captain on the beach' : 'Go down to the captain on the beach');
+    hud.goal(walker.mount ? 'Ride to the captain' : 'Walk to the captain');
     hud.mark(over(desk, 1.9), 'Your captain');
   };
   const sign = async () => {
@@ -59,17 +59,18 @@ export async function create(tale) {
     record.signed = true;
     signed = true;
     step = 'south';
-    hud.goal(walker.mount ? 'Ride south along the shore' : 'Go south along the shore');
+    hud.goal(walker.mount ? 'Ride south along the shore' : 'Walk south along the shore');
     hud.mark(over(end, 1.6), 'To the crossing');
     hud.say(advance ? 'You press your thumb on the page. Now you may not dive for any other captain until it is paid.' : record.owed ? 'You press your thumb on the page. Even so you may not dive for any other captain until the old debt is paid.' : 'You press your thumb on the page. This year you came because you wanted to.', 7);
   };
 
   return {
-    group,
+    group, pad: 'walk', route: lane.route,
     enter() {
       tale.shade(colliders);
       const deepest = () => (walker.mount ? -0.5 : -0.65);
       walker.enter({ colliders, heightAt, may: (x, z) => heightAt(x, z) > deepest() && z > -110 && z < 106, start: START });
+      walker.own = donkey;
     },
     begin() {
       hud.goal('Get on the donkey');
@@ -82,14 +83,14 @@ export async function create(tale) {
       souq.update(dt, elapsed, camera, walker);
       since += dt;
       listen();
+      walker.open = walker.x < 2; // (no gallop among the people in the lane)
       if (step === 'start' && begun(hud)) {
         const close = near(walker, stand) < 2.6;
-        hud.offer(close ? 'Get on the donkey' : '');
-        if (close && input.acted()) {
+        hud.offer(close && !walker.mount ? 'Get on' : '', 'ride');
+        if (walker.mount || (close && input.acted())) {
           step = 'ride';
-          walker.mount = donkey;
+          if (!walker.mount) walker.getOn();
           tale.sound?.cue('snort', { at: over(stand, 1.2) });
-          Object.assign(walker, { x: stand.x, z: stand.z, heading: donkey.heading, yaw: donkey.heading, speed: 0 });
           hud.offer('');
           hud.say('A good white donkey from Hasa. They carry a man faster than most horses do in these lanes.', 6);
           toCaptain();
@@ -99,7 +100,7 @@ export async function create(tale) {
         if (told === 0 && since > 9 && walker.x < 30) { told = 1; hud.say('Pearl merchants, rope for the boats, dates and rice. The souq opened before sunrise today, for the men who sail.', 6); }
         if (told < 2 && walker.x < 2) { told = 2; hud.say('Some three hundred pearling boats belong to Muharraq alone.', 5); }
         const close = near(walker, desk) < (walker.mount ? 4.6 : 3.4);
-        hud.offer(close ? 'Sign on for the season' : '');
+        hud.offer(close ? 'Sign on' : '', 'sign');
         if (close && input.acted()) sign();
       } else if (step === 'south' && walker.z > SOUTH - 6 && signed) {
         step = 'gone';

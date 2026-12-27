@@ -30,8 +30,16 @@ Phones and tablets do without shadow maps, which an iPhone 17 did not survive in
 instead (`js/engine/shade.js`). `?light` shows a computer the same. Where a device cannot keep up, the picture gets less sharp by steps
 (`Pace` in `js/stage.js`); the menu shows the pictures a second and the sharpness.
 
-Keys: W A S D or arrows to move, drag to look, Shift to hurry, E to do what is offered, V for one's own eyes, H for a history card,
-M for the sound. On a phone the left thumb moves and the right one looks.
+On a phone everything is on a button with a picture (`js/pad.js`), and nobody has to read how it is done. The large button at the right
+does what is at hand (get on, sign on, dive, take, open), and when nothing is, it goes on by itself to the next place (Walk, Ride, Stop). A smaller one above
+it gets on or off the donkey or goes up from the sea bed. The stick at the left moves, and also turns the view, so that one thumb is
+enough; at the wheel two arrows take its place, and the one that beats is the way to turn. The whole season can be played with these buttons alone.
+
+Keys: W A S D or arrows to move, drag to look, Shift to hurry, E for the large button, Q for the smaller one, V for one's own eyes, H for a
+history card, M for the sound.
+
+The crossing is about 500 m and takes a good minute at a gallop, with something new at least every 20 seconds. It was 590 m, which took 150 seconds
+at a trot and several minutes for somebody who pushed gently.
 
 Every push to this branch also makes a Vercel preview of the whole repository; the walk is under `/pearling/` there.
 
@@ -66,7 +74,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 
 - `js/main.js` starts it, `js/stage.js` holds renderer, sky and camera, `js/journey.js` the chapters and what they share
 - `js/chapters/`: one file for each chapter, `create(tale)` returning `{ group, enter(), begin(), update(dt, elapsed), leave() }`
-- `js/input.js` (keys, mouse, thumbs), `js/walk.js` (walking and riding), `js/hud.js` (the text over the picture)
+- `js/input.js` (keys, mouse, thumbs), `js/pad.js` (stick, arrows, pictures on the buttons), `js/walk.js` (walking and riding), `js/hud.js` (text and buttons over the picture)
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/lane.js`, `js/houses.js`: the lane and the town; `js/souq.js`: where goods, people and boats are
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
@@ -77,13 +85,14 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 
 ## Tests
 
-- `node tests/season.cjs [first] [last]` plays the chapters by itself, without drawing, and fails if one does not come to its end
-  or is silent
+- `node tests/season.cjs [first] [last] [thumbs]` plays the chapters by itself, without drawing, and fails if one does not come to its end
+  or is silent; with `thumbs` it presses nothing but the buttons one sees
 - `node tests/notes.cjs [first] [last]` does the same and checks that every history card is offered, then tries the speed keeper
 - `node tests/speed.cjs [first] [last]` counts draw calls, triangles and late pipelines as on a phone
 - `node tests/sound.cjs` renders the sounds and measures them
 - `node tests/files.mjs [--write]` checks the list of files in `index.html` that are fetched ahead
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
+- `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
 - `node tests/walk.cjs` walks into walls and into the sea
 - `node tests/look.cjs <folder> walker --chapter bank` takes pictures without a screen; `tests/studio.html?show=boats` shows one part by itself
 

@@ -8,6 +8,7 @@ import { Walker } from './walk.js';
 import { Input, pressed } from './input.js';
 import { Hud } from './hud.js';
 import { NOTES, Notes } from './notes.js';
+import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 
 // One pearling season in six chapters. This file leads from one to the next; what happens in them is in js/chapters/.
@@ -86,6 +87,9 @@ class Journey {
     };
     this.start();
     this.notes = new Notes(hud);
+    this.pad = new Pad(input);
+    this.tale.pad = (mode) => this.pad.show(mode);
+    this.tale.lead = () => this.lead();
     const sound = this.sound = this.tale.sound = new Sound({ camera });
     // A browser lets nothing be heard before the first click, tap or key
     const FIRST = ['click', 'pointerup', 'touchend', 'keydown'], first = () => {
@@ -133,11 +137,12 @@ class Journey {
       tale.sea.setHull(null);
       tale.sea.setBreeze(0);
       tale.sea.wakes.clear();
-      tale.walker.mount = null;
+      Object.assign(tale.walker, { mount: null, own: null, auto: null });
       tale.shade([]);
       const made = await (await chapter.load()).create(tale);
       if (made.group) scene.add(made.group);
       this.at = { ...chapter, ...made };
+      this.pad.show(made.pad ?? null);
       made.enter?.();
       this.sound.scene({ id: chapter.id, hour: this.hour || chapter.hour });
       this.held = !quiet; // (it stands still behind its page)
@@ -183,6 +188,29 @@ class Journey {
     const i = CHAPTERS.findIndex((c) => c.id === this.at?.id);
     if (i === CHAPTERS.length - 1) this.start(this.tale.record.free ? 0 : this.tale.record.after);
     this.go(CHAPTERS[(i + 1) % CHAPTERS.length].id).catch((error) => this.wrong(error));
+  }
+
+  /** The one who walks or rides goes to the mark by himself */
+  lead() {
+    const { hud, walker } = this.tale, { at } = this, { target } = hud;
+    if (!target) return;
+    walker.auto = () => {
+      if (hud.target !== target || this.at !== at) return null;
+      const to = typeof target.at === 'function' ? target.at() : target.at;
+      return Math.hypot(to.x - walker.x, to.z - walker.z) < 9 ? to : at.route?.(walker.x, walker.z, to) || to;
+    };
+  }
+
+  /** On foot or on an animal: getting on and off, and the large button, which goes on as long as there is nothing else to do */
+  onFoot(dt) {
+    const { hud, walker, input } = this.tale, { own, mount } = walker, offered = Boolean(hud.shown.act);
+    const close = own && !mount && Math.hypot(own.x - walker.x, own.z - walker.z) < 3.2;
+    if (input.second() && !offered) { if (mount) walker.getDown(); else if (close) walker.getOn(); }
+    if (offered) { hud.other(''); walker.auto = null; } else hud.other(walker.mount ? 'Get off' : close ? 'Get on' : '', walker.mount ? 'off' : 'ride');
+    this.idle = walker.speed < 0.1 && !offered ? (this.idle || 0) + dt : 0;
+    if (offered || !hud.target) return void hud.go('');
+    if (input.acted()) { if (walker.auto) walker.auto = null; else this.lead(); }
+    if (walker.auto) hud.go('Stop', 'stop'); else hud.go(walker.mount ? 'Ride' : 'Walk', walker.mount ? 'ride' : 'walk', this.idle > 2.5);
   }
 
   /** Shows the history card that is offered; the story stands still meanwhile */
@@ -236,6 +264,9 @@ class Journey {
       // Behind a page one can read through, the world goes on but nobody steers
       if (this.held || hud.reading) { input.held.clear(); input.stick = null; input.settle(); }
       at.update(this.held ? Math.min(dt, 0.02) : dt, elapsed);
+      if (this.pad.mode === 'walk' && !this.held && !this.going) this.onFoot(dt);
+      if (this.pad.mode === 'steer') this.pad.glow(this.held ? 0 : at.wish?.() || 0);
+      this.pad.update(Boolean(tale.walker.auto));
       if (eye) {
         camera.position.copy(eye.p);
         camera.quaternion.copy(eye.q);

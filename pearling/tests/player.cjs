@@ -1,6 +1,7 @@
 // A visitor who plays the season by himself: goes where the mark is, does what is offered, reads every page. Runs in the page, so its
-// text is handed over (see season.cjs and speed.cjs) and it may use nothing from outside.
-async function play({ journey, renderer }, { last, limit = 420, enter = () => {}, step = () => {}, leave = () => {}, wrong = () => {} }) {
+// text is handed over (see season.cjs and speed.cjs) and it may use nothing from outside. thumbs: he knows nothing of a stick or of keys
+// and presses only the large buttons he sees, the one that beats first.
+async function play({ journey, renderer }, { last, thumbs = false, limit = 420, enter = () => {}, step = () => {}, leave = () => {}, wrong = () => {} }) {
   const { input, hud, walker, camera } = journey.tale, STEP = 1 / 20, dir = camera.position.clone(), to = camera.position.clone();
   renderer.setAnimationLoop(null);
   const rest = (ms = 0) => new Promise((r) => setTimeout(r, ms)), hear = hud.say;
@@ -28,6 +29,18 @@ async function play({ journey, renderer }, { last, limit = 420, enter = () => {}
     }
     time += STEP;
     if (time > limit) { wrong(`${id} does not end; goal "${hud.shown.goal}", offered "${hud.shown.act}", last said "${heard.at(-1)}", stands at ${walker.x.toFixed(1)}, ${walker.z.toFixed(1)}`); break; }
+    if (thumbs) {
+      const $ = (name) => document.getElementById(name), [act, side] = [$('act'), $('side')];
+      const up = !side.hidden && side.classList.contains('urgent') ? side : null, ready = up || (!act.hidden && !/^Stop/.test(act.textContent) ? act : null);
+      input.held.clear();
+      if ($('left').classList.contains('glow') && !$('left').hidden) input.held.add('KeyA');
+      if ($('right').classList.contains('glow') && !$('right').hidden) input.held.add('KeyD');
+      offered = ready ? offered + STEP : 0;
+      if (offered > 1.2 && n % 14 === 0) { ready.click(); asked++; }
+      journey.update(STEP, time);
+      await step(id, time);
+      continue;
+    }
     // Do what is offered, but not before having read it
     offered = hud.shown.act ? offered + STEP : 0;
     if (offered > 1.2 && n % 14 === 0) { input.acts++; asked++; }
@@ -42,7 +55,7 @@ async function play({ journey, renderer }, { last, limit = 420, enter = () => {}
         input.held.add('KeyW');
         if (walker.mount) input.held.add('ShiftLeft');
       }
-    } else if (id === 'bank') { input.held.add('KeyW'); input.right += Math.sin(time * 0.7) * 0.03; if (time % 40 > 34) input.held.add('KeyQ'); }
+    } else if (id === 'bank') { input.held.add('KeyW'); input.right += Math.sin(time * 0.7) * 0.03; if (time % 40 > 34) input.seconds++; }
     journey.update(STEP, time);
     if (!Number.isFinite(camera.position.x + camera.position.y + camera.position.z)) { wrong(`${id}: the camera is lost`); break; }
     if (['souq', 'crossing', 'sale'].includes(id) && walker.heightAt(walker.x, walker.z) < -1.3) { wrong(`${id}: too deep at ${walker.x.toFixed(0)}, ${walker.z.toFixed(0)}`); break; }

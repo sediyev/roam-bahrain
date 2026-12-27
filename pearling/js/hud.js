@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { pressed } from './input.js';
+import { icon } from './pad.js';
 
 // What is written over the picture: what to do next, what is said, a button for the thing at hand, a mark over the place to go to,
 // the breath of the diver, and the pages between the chapters.
@@ -20,7 +21,9 @@ class Hud {
     this.shown = {};
     this.target = null; // { at: Vector3 or () => Vector3, text }
     this.quiet = 0; // s until what is said goes
+    this.next = ['', '']; // what the large button does while nothing is at hand: goes there by itself (see go)
     pressed($('act'), () => { input.acts++; });
+    pressed($('side'), () => { input.seconds++; });
   }
 
   write(id, text) {
@@ -40,8 +43,37 @@ class Hud {
   }
 
   /** What E, space or a tap on the button does here ('Get on the donkey'); '' or null: nothing. Ask input.acted() whether it was done */
-  offer(text) {
-    this.write('act', text || '');
+  offer(text, picture = 'next') {
+    this.shown.act = text || '';
+    this.picture = picture;
+    this.face();
+  }
+
+  /** What the large button does as long as there is no offer; '' for nothing */
+  go(text, picture = 'next', wanted = false) {
+    this.next = [text, picture];
+    this.wanted = wanted; // (it beats, for somebody who has stood still for a while)
+    this.face();
+  }
+
+  /** The smaller button above it: another thing one can do here (input.second()). urgent: it beats */
+  other(text, picture = 'next', urgent = false) {
+    this.button('side', text, picture);
+    $('side').classList.toggle('urgent', urgent);
+  }
+
+  face() {
+    if (this.shown.act) this.button('act', this.shown.act, this.picture); else this.button('act', ...this.next);
+    $('act').classList.toggle('ready', Boolean(this.shown.act || this.wanted));
+  }
+
+  /** A button with a picture and a word or two */
+  button(id, text, picture) {
+    const key = `${text} ${picture}`, e = $(id);
+    if (e.dataset.key === key) return;
+    e.dataset.key = key;
+    e.hidden = !text;
+    if (text) e.replaceChildren(icon(picture), element('span', text));
   }
 
   /** The title of a history card one may read here; '' for none */
@@ -124,6 +156,8 @@ class Hud {
   clear() {
     this.goal('');
     this.offer('');
+    this.go('');
+    this.other('');
     this.note('');
     this.count('');
     this.write('says', '');
@@ -144,6 +178,10 @@ class Hud {
     x = Math.min(0.92, Math.max(-0.92, x));
     y = Math.min(0.72, Math.max(-0.6, y));
     e.hidden = false;
+    // An arrow that points to where one has to turn
+    const out = behind || Math.abs(_v.x) > 0.95;
+    e.classList.toggle('out', out);
+    e.classList.toggle('left', out && x < 0);
     const px = (x + 1) / 2 * innerWidth;
     e.style.transform = `translate(${px.toFixed(1)}px, ${((1 - y) / 2 * innerHeight).toFixed(1)}px)`;
     const far = away > 15 ? `${Math.round(away / 5) * 5} m` : '';

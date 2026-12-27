@@ -359,7 +359,7 @@ export async function create(tale) {
     free = seconds + 0.6;
   };
   const story = () => {
-    if (since > 0.6) tell('wheel', input.touch ? 'The wheel is yours. Push your left thumb left or right to turn it.' : 'The wheel is yours. Turn it with A and D.');
+    if (since > 0.6) tell('wheel', 'The wheel is yours. Follow the admiral.');
     if (since > 9) tell('astern', 'The breeze from the land is behind you. The sails stand far out and pull.');
     if (s > NORTH - 34) tell('gybe', 'Follow him to the right. The wind will come over the other side, and the yards swing across.', { call: fleet.top });
     if (s > NORTH + 34) tell('shoal', 'Pale water means sand close under the keel. Leave the shoal and its fish weir on your right.');
@@ -487,7 +487,13 @@ export async function create(tale) {
   };
 
   return {
-    group, boat, fleet,
+    group, boat, fleet, pad: 'steer',
+    /** Which way to turn now: -1 left, 1 right, 0 as she goes */
+    wish() {
+      if (!begun || ended || mate) return 0;
+      const side = wrap(wanted() - boat.turn) - boat.sailing.rate * 1.5; // (she goes on turning for a while)
+      return Math.abs(side) < 0.14 ? 0 : Math.sign(side);
+    },
     /** Turns the wheel so that the bow comes round to the target; for the test that plays the season by itself */
     pilot(target, { held }) {
       const off = wrap(Math.atan2(target.z - boat.z, target.x - boat.x) - boat.turn);
