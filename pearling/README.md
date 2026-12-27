@@ -63,6 +63,7 @@ No real person is shown.
 ## Tests
 
 - `node tests/season.cjs [first] [last]` plays the chapters by itself, without drawing, and fails if one does not come to its end
+- `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/walk.cjs` walks into walls and into the sea
 - `node tests/look.cjs <folder> walker --chapter bank` takes pictures without a screen; `tests/studio.html?show=boats` shows one part by itself
 
