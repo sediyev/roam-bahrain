@@ -942,7 +942,9 @@ test('a vehicle driving into a walker knocks them down; they lie a while, get up
   system.setHitListener((who, by) => hits.push([who, by]));
   const seen = new Set();
   let clock = 0, hitAt = -1, highest = 0, carStopped = 0;
-  for (let k = 0; k < 20 / 0.02 && (hitAt < 0 || p.fall || clock < hitAt + 1); k++) {
+  // It takes about 10 s. But one in seventy lies so that it never quite comes to rest, and only gets up after LIE_LIMIT,
+  // 14 s. The game lets nobody lie longer than twice that, nor walk back for more than 20 s: 55 s with getting up
+  for (let k = 0; k < 55 / 0.02 && (hitAt < 0 || p.fall || clock < hitAt + 1); k++) {
     clock += 0.02;
     if (hitAt >= 0) car.vz = Math.min(0, car.vz + 8 * 0.02);
     car.z += car.vz * 0.02;
