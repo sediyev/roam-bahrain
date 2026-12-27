@@ -306,6 +306,7 @@ const WTC_LOOKS = {
   front: { color: linear(0x346488), surface: SURFACE.glass },
   drum: { color: linear(0x2c4250), surface: SURFACE.glass },
   slot: { color: linear(0x353e44), surface: SURFACE.panel },
+  pane: { color: linear(0x5d686e), surface: SURFACE.panel },
   bands: { color: linear(0x346488), surface: SURFACE.bands, flood: 0.6 },
   shell: { color: linear(0xcdd3d6), surface: SURFACE.shell, flood: 0.4 },
   steel: { color: linear(0x8f979b), surface: SURFACE.panel, flood: 0.35 },
@@ -457,9 +458,9 @@ function wtcSteps(f, tower) {
       // Small windows in two pairs of columns
       for (const [i, t] of FLANK_WINDOWS.entries()) {
         if (n < 1 || wtcFloor(n + 2) > WTC.peak * (i < 2 ? 1 : 0.86)) continue;
-        const half = 0.62 / Math.hypot(...lerp2(wtcFlank(y, 1), wtcFlank(y, 0).map((v) => -v), 0.5).map((v) => 2 * v));
+        const half = 0.5 / Math.hypot(...lerp2(wtcFlank(y, 1), wtcFlank(y, 0).map((v) => -v), 0.5).map((v) => 2 * v));
         f.add([p(t - half, y + 0.9, y, -0.1), p(t + half, y + 0.9, y, -0.1), p(t + half, y + 2.3, y, -0.1),
-          p(t - half, y + 2.3, y, -0.1)], heart(y), L.slot);
+          p(t - half, y + 2.3, y, -0.1)], heart(y), L.pane);
       }
       // The saw tooth at the front: the course ends in a blade where the smooth band leans away behind it
       const [eu, ev] = wtcFlank(y, 1), [tu, tv] = wtcFlank(y1, 1);
