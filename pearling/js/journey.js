@@ -8,7 +8,7 @@ import { Walker } from './walk.js';
 import { Input } from './input.js';
 import { Hud } from './hud.js';
 
-// One pearling season in five chapters. This file leads from one to the next; what happens in them is in js/chapters/.
+// One pearling season in six chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
 // A chapter is a module with `create(tale)`, which builds its place and returns
 //
@@ -26,8 +26,8 @@ import { Hud } from './hud.js';
 
 const CHAPTERS = [
   {
-    id: 'souq', hour: 'dawn', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/souq.js'), over: 'Late May 1912', title: 'The day the fleet sails',
-    text: ['Half of Muharraq lives by the sea bed. In the four months of the great dive its boats lie over the pearl banks, and today they go.',
+    id: 'souq', hour: 'dawn', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/souq.js'), over: 'The middle of May 1912', title: 'The day the fleet sails',
+    text: ['Muharraq lives by what lies on the sea bed. In the hot months its boats stay out over the pearl banks, and today they go.',
       'You are a diver, a ghais. You have a donkey for the morning, a bundle with a change of clothes, and a debt in your captain’s book.']
   },
   {
@@ -47,9 +47,16 @@ const CHAPTERS = [
     small: 'Eight fathoms, about 15 metres, was an ordinary depth. Most dives lasted 40 to 75 seconds, up to fifty of them a day.'
   },
   {
-    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/sale.js'), over: 'Late September', title: 'What the sea was worth',
-    text: ['The admiral has hoisted his signal and the fleet is home. The town is full of men with money for a night.',
-      'In the souq your captain is about to sell what the boat has found.']
+    id: 'shells', hour: 'dawn', parts: [], load: () => import('./chapters/shells.js'), over: 'The next morning', title: 'Opening the shells',
+    text: ['The shells have lain on deck overnight. Before the diving starts everybody opens a share of them, in two rows, with a crooked knife.',
+      'The captain sits high at the stern and watches every hand.'],
+    small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
+  },
+  {
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
+    text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal and the fleet is home.',
+      'In the souq your captain is about to sell what the boat has found.'],
+    small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
   }
 ];
 
@@ -80,9 +87,9 @@ class Journey {
     document.getElementById('menu').addEventListener('click', () => this.choose());
   }
 
-  /** A season from its beginning; the diver has owed since long before it */
-  start() {
-    this.tale.record = { owed: 264, advance: 0, dives: [], shells: 0, pearls: [] };
+  /** A season from its beginning; the diver has owed since long before it. owed: what the last season left in the book */
+  start(owed = 264) {
+    this.tale.record = { owed, luck: 0.75 + Math.random() * 0.45, advance: 0, dives: [], shells: 0, pearls: [] };
   }
 
   part(name, make) {
@@ -154,7 +161,7 @@ class Journey {
   next() {
     if (this.going) return;
     const i = CHAPTERS.findIndex((c) => c.id === this.at?.id);
-    if (i === CHAPTERS.length - 1) this.start();
+    if (i === CHAPTERS.length - 1) this.start(this.tale.record.free ? 0 : this.tale.record.after);
     this.go(CHAPTERS[(i + 1) % CHAPTERS.length].id).catch((error) => this.wrong(error));
   }
 
@@ -163,7 +170,7 @@ class Journey {
     if (this.going || this.tale.hud.reading || !this.at) return;
     this.held = true;
     const id = await this.tale.hud.page({
-      over: 'One season', title: 'Chapters', choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id])]
+      over: 'One season', title: 'Chapters', list: true, choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id])]
     });
     this.held = false;
     if (!id) return;

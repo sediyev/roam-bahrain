@@ -202,7 +202,8 @@ function createSouq(shops) {
   for (const [name, part] of [['Goods', m], ['Shore', shore]]) group.add(meshOf(part, material, name));
   group.add(fleet.group, crowd.group);
   return {
-    group, colliders: [...colliders, ...fleet.colliders],
+    group, colliders: [...colliders, ...fleet.colliders], crowd, desk,
+    sale: shops.filter((shop) => shop.open !== false)[7], // the first of the pearl merchants
     update(dt, elapsed, camera, walker) {
       fleet.update(dt, elapsed, camera, walker);
       crowd.update(dt, elapsed, camera, walker);

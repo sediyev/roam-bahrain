@@ -1,7 +1,7 @@
 // Takes pictures of the walk, or of one part of it in the studio.
 //
 //     node pearling/tests/look.cjs <out folder> <name=x,y,z,towards x,y,z[,fov]> ... [--page tests/studio.html?show=boats]
-//       [--size 1280x720] [--device "iPhone 15"] [--hour dawn] [--scale 1] [--wait 1] [--chapter souq] [--do "js run once, with `tale` and `journey`"]
+//       [--size 1280x720] [--device "iPhone 15"] [--hour dawn] [--scale 1] [--wait 1] [--chapter souq] [--light true: as on a phone] [--do "js run once, with `tale` and `journey`"]
 //
 // A view named `walker` is what the visitor sees, whatever its numbers. In --do, `await pass(seconds)` lets the story run on without
 // drawing each picture. --text true shows the text over the picture as well (a screenshot of the page). THREE_DIR=<node_modules/three>: three.js
@@ -12,10 +12,12 @@ const { open } = require('./browser.cjs');
 
 const args = process.argv.slice(2), options = {}, rest = [];
 for (let i = 0; i < args.length; i++) if (args[i].startsWith('--')) options[args[i].slice(2)] = args[++i]; else rest.push(args[i]);
+const unknown = Object.keys(options).filter((o) => !['page', 'size', 'device', 'hour', 'scale', 'wait', 'chapter', 'light', 'do', 'text'].includes(o));
+if (unknown.length) throw new Error(`No such option: --${unknown.join(', --')}`);
 const [out, ...views] = rest, [width, height] = (options.size || '1280x720').split('x').map(Number);
 
 async function main() {
-  const { page, say, close } = await open(options.page || `index.html?chapter=${options.chapter || 'souq'}${options.hour ? `&hour=${options.hour}` : ''}`, { width, height, scale: Number(options.scale || 1), device: options.device });
+  const { page, say, close } = await open(options.page || `index.html?chapter=${options.chapter || 'souq'}${options.hour ? `&hour=${options.hour}` : ''}${options.light ? '&light' : ''}`, { width, height, scale: Number(options.scale || 1), device: options.device });
   await mkdir(out, { recursive: true });
   if (options.do) {
     await page.evaluate(async (code) => {

@@ -289,13 +289,18 @@ export function createPeople(cast, { heightAt, material, frame = null }) {
       let spot = 0;
       const stands = (x, z) => spots?.setMatrixAt(spot++, _spot.makeTranslation(x, heightAt(x, z) + 0.02, z));
       camera.getWorldDirection(view).setY(0).normalize();
+      // Whoever comes between the camera and the back of the walker is not drawn, only his shadow
+      const reach = walker && !walker.first ? Math.hypot(walker.x - camera.position.x, walker.z - camera.position.z) - 0.6 : 0;
       for (const p of people) {
+        if (p.thing) p.thing.visible = false;
+        if (p.hidden) continue; // (a chapter needs the place)
         p.update(dt, others, walker);
         const d = Math.hypot(p.x - camera.position.x, p.z - camera.position.z);
         if (p.thing) p.thing.visible = d < FAR;
         if (d < FAR) {
           const ahead = (p.x - camera.position.x) * view.x + (p.z - camera.position.z) * view.z;
-          crowd.add(p.rig, d, d < 3 || ahead > d * 0.2);
+          const blocks = d < reach && ahead < reach && Math.sqrt(Math.max(0, d * d - ahead * ahead)) < 0.75;
+          crowd.add(p.rig, d, !blocks && (d < 3 || ahead > d * 0.2));
           if (!p.way && d < 60) stands(p.x, p.z);
         }
       }

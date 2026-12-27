@@ -4,10 +4,10 @@
 const { open } = require('./browser.cjs');
 
 async function main() {
-  const { page, say, fault, close } = await open('index.html', { width: 160, height: 90 });
+  const { page, say, fault, close } = await open('index.html?chapter=souq&light', { width: 160, height: 90 });
   const result = await page.evaluate(() => {
-    const { walker, free } = window.stage, start = { x: walker.x, z: walker.z, yaw: walker.yaw }, faults = [];
-    free.on = true;
+    const { journey } = window.stage, { walker } = journey.tale, { input } = walker, start = { x: walker.x, z: walker.z, yaw: walker.yaw }, faults = [];
+    journey.at.update = () => {};
     let seed = 7;
     const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
     const inside = (x, z, y) => walker.obstacles.at(x, z).find((c) => {
@@ -23,7 +23,7 @@ async function main() {
     const reach = { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity };
     for (let run = 0; run < 60; run++) {
       Object.assign(walker, start);
-      walker.held = new Set(['KeyW', 'ShiftLeft']);
+      input.held = new Set(['KeyW', 'ShiftLeft']);
       for (let i = 0; i < 1200; i++) {
         if (rand() < 0.04) walker.yaw += (rand() - 0.5) * 2.4;
         walker.update(0.05);
@@ -33,7 +33,7 @@ async function main() {
         reach.minX = Math.min(reach.minX, x); reach.maxX = Math.max(reach.maxX, x); reach.minZ = Math.min(reach.minZ, z); reach.maxZ = Math.max(reach.maxZ, z);
       }
     }
-    walker.held = new Set();
+    input.held = new Set();
     return { faults, reach };
   });
   result.faults.forEach(fault);

@@ -18,7 +18,7 @@ async function begin() {
   await journey.go(wanted || 'souq', { quiet: true });
   if (!wanted) {
     journey.held = true;
-    $('progress').textContent = 'Late May, the day the pearling fleet sails';
+    $('progress').textContent = 'The middle of May, the day the pearling fleet sails';
     $('begin').hidden = false;
     $('begin').focus({ preventScroll: true });
   } else document.body.classList.add('begun');

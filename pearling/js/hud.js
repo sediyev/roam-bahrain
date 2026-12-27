@@ -72,11 +72,11 @@ class Hud {
 
   /**
    * A page over the picture: { over: small words above, title, text: [paragraph ...], rows: [[what, how much, 'sum'] ...] (an
-   * account), small: a source or a doubt, choices: [[label, value] ...], wait: a promise until which one cannot go on }.
+   * account), small: a source or a doubt, choices: [[label, value] ...], wait: a promise until which one cannot go on, list: the choices one below the other }.
    * Resolves with the value chosen. The world goes on behind it unless `solid`.
    */
-  page({ over = '', title = '', text = [], rows = null, small = '', choices = [['Go on', true]], wait = null, solid = false }) {
-    const box = $('page'), inner = element('div', '', 'leaf');
+  page({ over = '', title = '', text = [], rows = null, small = '', choices = [['Go on', true]], wait = null, solid = false, list = false }) {
+    const box = $('page'), inner = element('div', '', list ? 'leaf list' : 'leaf');
     if (over) inner.append(element('p', over, 'over'));
     if (title) inner.append(element('h2', title));
     for (const p of text) inner.append(element('p', p));
@@ -139,9 +139,12 @@ class Hud {
     x = Math.min(0.92, Math.max(-0.92, x));
     y = Math.min(0.72, Math.max(-0.6, y));
     e.hidden = false;
-    e.style.transform = `translate(${((x + 1) / 2 * innerWidth).toFixed(1)}px, ${((1 - y) / 2 * innerHeight).toFixed(1)}px)`;
+    const px = (x + 1) / 2 * innerWidth;
+    e.style.transform = `translate(${px.toFixed(1)}px, ${((1 - y) / 2 * innerHeight).toFixed(1)}px)`;
     const far = away > 15 ? `${Math.round(away / 5) * 5} m` : '';
-    this.write('mark-text', [text, far].filter(Boolean).join(', '));
+    const label = [text, far].filter(Boolean).join(', '), half = label.length * 3.8 + 12; // (about how wide it is)
+    this.write('mark-text', label);
+    $('mark-text').style.transform = `translateX(calc(-50% + ${(Math.max(0, half - px) - Math.max(0, px + half - innerWidth)).toFixed(0)}px))`;
   }
 }
 
