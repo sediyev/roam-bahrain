@@ -103,7 +103,7 @@ async function prepare() {
       sound.set('wind', flat ? 0.28 : 0.08); sound.set('gulls', flat ? 0.5 : 0.12); sound.set('water', flat ? 0.12 : 0); sound.set('fire', t > 34 && t < 48 ? 0.55 : 0, { at: fire }); sound.set('lullaby', t > 48 ? 0.6 : 0, { at: { x: 6, y: 1.2, z: -5 } });
       if (t < 12 && every(t, dt, 2, 3)) sound.cue('grain', { strength: 0.7 });
       if (every(t, dt, 90, 16)) sound.cue('pour', { at: fire });
-      if (flat && every(t, dt, 0.62, 20)) sound.cue('stepWater', { strength: 0.5 });
+      if (flat && every(t, dt, 0.62, 20)) sound.cue('step', { on: 'water', strength: 0.5 });
       if (flat && every(t, dt, 4, 22)) sound.cue('splash', { strength: 0.4 });
       if (t > 34 && every(t, dt, 6, 36)) sound.cue('hiss', { strength: 0.35 }), sound.cue('cloth', { strength: 0.35 });
       if (every(t, dt, 90, 50)) sound.cue('coin');
