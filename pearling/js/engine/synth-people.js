@@ -164,6 +164,57 @@ const PEOPLE = {
     }
   },
 
+  // Women on the beach, singing to the sea: one begins a line, the others answer it and clap. Four times two pulls of the men's song long. No word is
+  // sung that one could make out, only the vowels and the fall of the words of the rite; the tune is made up
+  women: {
+    seconds: 19.333, loop: true, rms: 0.11,
+    *make(tape, rand) {
+      const BEAT = 19.333 / 16, LOW = 246.9;
+      // Cents over the lowest note at beats from the beginning of a line, and the mouth: long, long, short short long
+      const CALL = [[[0, 500], [0.12, 700], [0.95, 500], [1.05, 700], [1.95, 500], [2.05, 300], [2.5, 500], [2.95, 300], [3.55, 150], [3.9, 150]], [[0, 700], [0.14, 850], [0.95, 700], [1.05, 850], [1.55, 1000], [1.95, 700], [2.05, 500], [2.5, 700], [2.95, 500], [3.4, 300], [3.9, 300]]];
+      const ANSWER = [[[0, 300], [0.1, 500], [0.95, 300], [1.05, 500], [1.95, 300], [2.05, 150], [2.5, 300], [2.95, 0], [3.9, 0]], [[0, 500], [0.1, 500], [0.95, 300], [1.05, 500], [1.95, 300], [2.05, 300], [2.5, 150], [2.95, 0], [3.9, 0]]];
+      const WAYS = [[0, 'o'], [0.3, 'A'], [0.8, 'u'], [0.98, 'm'], [1.1, 'o'], [1.35, 'A'], [1.8, 'u'], [2.0, 'i'], [2.12, 'a'], [2.45, 'm'], [2.6, 'a'], [2.95, 'x'], [3.1, 'a'], [3.6, 'A'], [3.95, 'x']];
+      const LOUD = [[0, 0], [0.09, 0.9], [0.7, 0.8], [0.97, 0.25], [1.08, 0.95], [1.7, 0.75], [1.97, 0.3], [2.1, 0.85], [2.42, 0.4], [2.56, 0.85], [2.9, 0.4], [3.06, 1], [3.5, 0.75], [3.93, 0]];
+      const one = function* (at, tune, { size, off, late, much, swing, dull }) {
+        const cents = track(tune.map(([b, c]) => [b * BEAT, c])), loud = track(LOUD.map(([b, v]) => [b * BEAT, v])), unsteady = wander(rand, 6, 0.3), hoarse = rand.of(0.08, 0.2);
+        yield* tape.voice(at + late, 3.95 * BEAT, {
+          f0: (t) => LOW * 2 ** ((cents(t) + off + swing * Math.sin(TAU * 5.6 * t + off) + 40 * (unsteady(t) - 0.5)) / 1200), loud: (t) => loud(t) * (0.78 + 0.22 * unsteady(t)) * much,
+          mouth: mouths(WAYS.map(([b, v]) => [b * BEAT, v]), size), breath: 0.12 + hoarse, dull, rough: hoarse, wide: 1.25, bright: 1.6
+        });
+      };
+      for (let line = 0; line < 4; line++) {
+        const at = line * 4 * BEAT + 0.02, tune = (line % 2 ? ANSWER : CALL)[line >> 1];
+        if (line % 2 === 0) { yield* one(at, tune, { size: 1.15, off: 0, late: 0, much: 1, swing: 26, dull: 3400 }); yield; }
+        else for (let i = 0; i < 9; i++) { yield* one(at, tune, { size: i > 6 ? 1.05 : rand.of(1.1, 1.24), off: rand.of(-22, 22), late: rand.of(-0.015, 0.06), much: rand.of(0.3, 0.52), swing: rand.of(6, 20), dull: rand.of(2200, 3200) }); yield; }
+      }
+      yield* tape.colour(210, 0.7, 'high');
+      yield* tape.colour(3400, 0.6);
+      for (let b = 0; b < 16; b++) for (let i = 0; i < (b % 4 === 3 ? 3 : 6); i++) {
+        const f = rand.pitch(900, 2000);
+        tape.burst(Math.max(0, b * BEAT + 0.02 + 0.035 * rand()), rand.of(0.05, 0.13), { attack: 0.0008, decay: rand.of(0.008, 0.014), lo: f * 0.65, hi: f * 1.8, q: 1.1 });
+      }
+      yield;
+      yield* tape.echo([[0.017, 0.14], [0.041, 0.1], [0.083, 0.06]], 1800);
+    }
+  },
+
+  // A boy, at the top of his voice, running: two short calls and a long one
+  shout: {
+    seconds: 2.3, n: 2, rms: 0.12,
+    *make(tape, rand, i) {
+      const f = rand.of(370, 410), one = function* (at, long, tune, ways, strong) {
+        const f0 = track(tune.map(([u, k]) => [u * long, f * k])), loud = track([[0, 0], [0.03, 0.9], [long * 0.6, 1], [long * 0.85, 0.6], [long, 0]]);
+        yield* tape.voice(at, long + 0.02, { f0, loud: (t) => loud(t) * strong, mouth: mouths(ways.map(([u, v]) => [u * long, v]), 1.3), breath: 0.12, dull: 4200, rough: 0.12, wide: 1.1, bright: 2 });
+      };
+      yield* one(0.02, 0.2, [[0, 0.9], [1, 1.05]], [[0, 'a'], [1, 'i']], 0.8);
+      yield* one(0.3, 0.26, [[0, 1.05], [1, 1.12]], [[0, 'a'], [1, 'A']], 0.9);
+      yield* one(0.72, 0.85 + 0.2 * i, [[0, 1.12], [0.2, 1.36], [0.7, 1.28], [1, 0.95]], [[0, 'a'], [0.6, 'a'], [1, 'i']], 1);
+      yield;
+      yield* tape.colour(320, 0.7, 'high');
+      yield* tape.echo([[0.031, 0.2], [0.061, 0.14], [0.113, 0.08]], 1700);
+    }
+  },
+
   // Some men clap: never quite at once, hollow hands and flat ones
   clap: {
     seconds: 0.5, n: 6, rms: 0.14,

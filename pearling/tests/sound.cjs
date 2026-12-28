@@ -96,6 +96,17 @@ async function prepare() {
       if (every(t, dt, 14, 3.5)) sound.cue('pearl');
       if (every(t, dt, 7, 5)) sound.cue('shell');
     }],
+    home: ['evening', (t, dt, tale) => {
+      // Down the lane to the beach, the song and the fire, and from half the time on the boats with the men at theirs
+      const { sound, stand, lane } = tale, k = Math.min(1, t / 14), p = lane.at(22 - 20 * k), near = { x: p.x - 9 * (1 - k) - 3, y: 1.4, z: p.z + 2 }, ships = Math.max(0, Math.min(1, (t - 30) / 20));
+      stand(p.x, p.z);
+      sound.set('women', (0.12 + 0.88 * k) * (t > 30 ? 0.7 : 1), { at: near }); sound.set('fire', t > 6 ? 0.75 : 0, { at: near }); sound.set('gulls', 0.3); sound.set('souq', 0);
+      sound.set('song', t > 30 ? 0.25 + 0.75 * ships : 0, { at: { x: p.x - 60 + 45 * ships, y: 2, z: p.z } });
+      if (every(t, dt, 90, 1)) sound.cue('shout', { at: { x: p.x + 5, y: 1.2, z: p.z } });
+      if (every(t, dt, 90, 16)) sound.cue('cloth'), sound.cue('catch', { at: near });
+      if (every(t, dt, 5, 18)) sound.cue('hiss', { at: near });
+      if (every(t, dt, 7, 36)) sound.cue('splash', { at: near, strength: 1 });
+    }],
     sale: ['dusk', (t, dt, tale) => {
       const { sound, stand, lane } = tale, p = lane.at(20 + Math.min(20, t));
       stand(p.x, p.z);
@@ -187,7 +198,7 @@ async function main() {
   }
 
   if (does('scenes')) {
-    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
+    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
       const m = await page.evaluate(async ([id, seconds, more, write]) => {
         const { data, memory, counts, shots, each } = await play(id, seconds, more), [a, b] = data.map(look);
         return { memory, most: Math.max(...counts), shots, each, top: Math.max(a.top, b.top), mean: Math.max(Math.abs(a.mean), Math.abs(b.mean)), jump: Math.max(a.jump, b.jump), bad: a.bad + b.bad, loud: loudness(data), data: write ? data.map(packed) : null };
@@ -207,7 +218,7 @@ async function main() {
     // in what comes out is one of the fading, and not a wave that happens to break just then
     const edge = await page.evaluate(async () => {
       const out = {};
-      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank']]) {
+      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['women', 'home'], ['fire', 'home'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank']]) {
         const offline = new OfflineAudioContext(2, 9 * 48000, 48000), tale = taleOf(), sound = new Sound({ camera: tale.camera, context: offline });
         sound.scene({ id, hour: 'noon' });
         await sound.ready();
@@ -277,7 +288,7 @@ async function main() {
     await page.waitForTimeout(500);
     check((await now()).state === 'running', 'not back when seen again');
     // Chapter after chapter: long sounds of the last one are let go
-    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
+    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
     console.log(`MB held on the way through: ${held.join(', ')}`);
     check(!held.includes('TOO MUCH'), 'more than 25 MB');
     // Without a worker: in pieces between two pictures

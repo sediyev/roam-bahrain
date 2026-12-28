@@ -157,7 +157,7 @@ export async function create(tale) {
       p.falls = null;
       p.ground = heightAt;
       for (let k = 0; k < 9; k++) spray.throw(p.x + (Math.random() - 0.5) * 0.6, 0.05, p.z + (Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 1.6, 1.8 + Math.random() * 1.6, (Math.random() - 0.5) * 1.6, 0.6 + Math.random() * 0.5);
-      tale.sound?.cue('wade', { at: new THREE.Vector3(p.x, 0, p.z), strength: 1 });
+      tale.sound?.cue('splash', { at: new THREE.Vector3(p.x, 0, p.z), strength: 1 });
     };
   };
   /** A man goes ashore to those who wait for him, and they to him: they stop an arm's length apart, his hand on his heart */
@@ -278,7 +278,7 @@ export async function create(tale) {
         own = 'hand';
         pose.at = Object.assign(pose.at, [0.2, 0.55, 0.5]);
         pose.tilt = 0.2;
-        tale.sound?.cue('rustle');
+        tale.sound?.cue('cloth');
         go('light');
         hud.goal('Light it at the fire');
         mark(FIRE, 1.7, 'The fire');
@@ -499,7 +499,7 @@ export async function create(tale) {
       begun = true;
       hud.goal('Go down to the beach');
       mark(JOIN, 1.9, 'The beach');
-      tale.sound?.cue('sails', { at: person('caller').rig.headAt });
+      tale.sound?.cue('shout', { at: person('caller').rig.headAt });
       const shoreward = (side, ...end) => [16, 9, 4].map((s) => lane.at(s, side)).concat(end);
       send(person('caller'), [lane.at(31, 1.1), lane.at(36, 0.4)], { speed: 2.9 });
       send(person('near0'), shoreward(-0.7, beach(5.2, 6), beach(5.4, 2.6)), { speed: 1.75, wait: 2.6, then: () => { person('near0').turns = WEST; } });
@@ -546,6 +546,7 @@ export async function create(tale) {
       walker.first = was || lit;
       crowd.player.hold = own === 'hand' ? hold : null;
       if (met === 2) crowd.player.manner = 'breast';
+      crowd.behind = seenBy < 0.5;
       crowd.update(dt, elapsed, camera, walker);
       walker.first = was;
       // Hers

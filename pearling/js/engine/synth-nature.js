@@ -30,6 +30,50 @@ const NATURE = {
     }
   },
 
+  // Dry palm that burns: a breath of flame, much fine crackling, and now and then a knot that bursts
+  fire: {
+    seconds: 13, loop: true, rms: 0.07,
+    *make(tape, rand) {
+      const slow = wander(rand, 13, 0.5), gust = wander(rand, 13, 0.13), F = tape.filter(300, 0.7), G = tape.filter(70);
+      yield* tape.bed((t, w) => { if (((t * tape.rate) & 63) === 0) F.tune(190 + 330 * slow(t), 0.7); return G.run(F.run(w).low).high * (0.05 + 0.1 * slow(t) * (0.5 + 0.5 * gust(t))); });
+      yield;
+      for (let at = 0.01; at < 12.9; at += -0.028 * Math.log(1 - 0.96 * rand())) {
+        const big = rand() ** 5, f = rand.pitch(1300, 6500);
+        tape.burst(at, 0.03 + 0.3 * big, { attack: 0.0003, decay: 0.0012 + 0.005 * big, lo: f * 0.55, hi: f * 1.6 });
+        if (big > 0.5) tape.ring(at, rand.pitch(500, 1300), 0.006, 0.2 * big);
+        if (rand() < 0.02) yield;
+      }
+      for (let i = 0; i < 5; i++) { const at = rand.of(0.4, 12); tape.burst(at, 0.55, { attack: 0.0004, decay: 0.012, lo: 260, hi: 2600 }); for (let k = 0; k < 6; k++) tape.burst(at + 0.02 + 0.14 * rand(), 0.12, { attack: 0.0003, decay: 0.002, lo: 1800, hi: 7000 }); }
+      yield;
+    }
+  },
+
+  // A dry branch takes fire: it breathes in, and stands in flames
+  catch: {
+    seconds: 1.7, n: 2, rms: 0.11,
+    *make(tape, rand) {
+      tape.burst(0.0, 0.6, { attack: 0.35, hold: 0.25, decay: 0.42, lo: 90, hi: 520, hi2: 1100 });
+      tape.burst(0.12, 0.18, { attack: 0.25, hold: 0.2, decay: 0.35, lo: 700, hi: 3600 });
+      yield;
+      for (let i = 0; i < 90; i++) { const u = rand(), f = rand.pitch(1500, 6500); tape.burst(0.15 + 1.35 * u, (0.05 + 0.22 * rand() ** 3) * Math.sin(Math.PI * u) ** 0.5, { attack: 0.0003, decay: rand.of(0.001, 0.004), lo: f * 0.6, hi: f * 1.6 }); }
+      yield;
+    }
+  },
+
+  // Fire held into the sea
+  hiss: {
+    seconds: 1.9, n: 4, rms: 0.09,
+    *make(tape, rand) {
+      const long = rand.of(0.35, 0.6);
+      tape.burst(0, 0.5, { attack: 0.012, hold: long * 0.5, decay: 0.16, lo: 1700, hi: 9000, hi2: 5200 });
+      tape.burst(0.05, 0.22, { attack: 0.05, hold: long, decay: 0.42, lo: 2600, hi: 9000, hi2: 4200, grains: 700 });
+      tape.burst(0.005, 0.3, { attack: 0.01, decay: 0.07, lo: 160, hi: 700 });
+      yield;
+      for (let i = 0; i < 26; i++) tape.bubble(0.05 + 1.1 * rand() ** 1.4, rand.pitch(500, 2100), 0.09 * rand() ** 1.5, rand.of(0.05, 0.25));
+      yield;
+    }
+  },
+
   // Water that laps at a wooden hull lying still
   lap: {
     seconds: 17, loop: true, rms: 0.09,
