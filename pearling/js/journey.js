@@ -69,7 +69,7 @@ const CHAPTERS = [
       'In the souq your captain is about to sell what the boat has found.']
   },
   {
-    id: 'buyer', hour: 'morning', parts: ['ground'], words: 'Hanging the scales', make: [400, 1100, 400, 700, 370, 210, 800, 400, 2600], draw: 12000, load: () => import('./chapters/buyer.js'), over: 'October 1912', title: 'The buyer from Paris',
+    id: 'buyer', hour: 'morning', parts: ['ground'], words: 'Hanging the scales', make: [400, 1100, 400, 700, 370, 210, 800, 400, 2600], draw: 22000, load: () => import('./chapters/buyer.js'), over: 'October 1912', title: 'The buyer from Paris',
     text: ['The divers have been paid. Their pearls lie in the upper room of a merchant, in a red cloth.',
       'You are his clerk now, a young man with good eyes. Today somebody is coming who has travelled three weeks to see them.']
   }
