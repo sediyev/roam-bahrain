@@ -281,7 +281,6 @@ export async function createCourtyard(sky, step) {
     burn(k) { fire.strong = k; edge.strong = k * 0.85; },
     /** The lantern beside the beds, and embers that light up more in the dark */
     dark(on) { lantern.visible = on; lamp.strong = on ? 1 : 0; lamp.lamp = on ? 4.6 : 0; fire.lamp = on ? 5 : 1.2; },
-    ahead(on) { group.visible = on; for (const o of [house, asleep]) o.frustumCulled = !on; },
     update(dt, elapsed, camera) {
       night.position.set(camera.position.x - AWAY.x, 0, camera.position.z - AWAY.z);
       crowd.update(dt, elapsed, camera, null);

@@ -141,7 +141,7 @@ export async function create(tale) {
       if (dt && strides[i] > 0.62) {
         strides[i] = 0;
         splashes.step(p.x + 0.09 * Math.sin(i + clock * 9), p.z, ALONG.x * 0.6, ALONG.z * 0.6, i < 2 ? 0.2 : 0.14, i < 4 ? 2 : 1);
-        if (i < 2) sound('stepWater', { at: _w.set(p.x, 0, p.z), strength: i ? 0.35 : 0.5 });
+        if (i < 2) sound('step', { on: 'water', at: _w.set(p.x, 0, p.z), strength: i ? 0.35 : 0.5 });
       }
     });
   };
@@ -252,7 +252,7 @@ export async function create(tale) {
       court.asleep.visible = court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
-      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.0, 'sits', [[0.2, 0.24, 0.24], [0.17, 0.24, 0.26]], 0.0, -0.34);
+      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.5, 'sits', [[0.2, 0.24, 0.24], [0.1, 0.23, 0.36]], 0.16, 0.34);
       from(3.3, 0.86, 1.3, 0.69, 0.46, -1.18, 50);
       to('night');
     }
@@ -394,7 +394,10 @@ export async function create(tale) {
     },
     night(dt) {
       once('sings', 'Next door a neighbour sings until her children sleep.', 5);
-      const up = span(4.5, 10, t);
+      // She looks at the children, then up, and one looks where she looks
+      const up = span(4.5, 10, t), looks = span(2.6, 5, t);
+      wife.way.head = lerp(0.34, -0.42, looks);
+      wife.way.chest = lerp(0.16, 0, looks);
       from(3.3, 0.86, 1.3, 0.69, lerp(0.46, 3.1, up), -1.18, lerp(50, 60, up), 0.5);
       if (t > 7.5) once('stars', 'The same stars stand over the pearl bank.', 6);
       if (t > 11) hud.offer('Go on');
@@ -447,6 +450,23 @@ export async function create(tale) {
     s.set('lullaby', stage === 'night' || stage === 'over' ? 0.6 : 0, { at: court.at(6.5, 1.2, -5) });
   }
 
+  // The first pictures, behind the page with the text, show everything there will be, so that nothing needs building in the middle of the day
+  let warm = 0;
+  const kept = [];
+  const ahead = (on) => {
+    if (on) {
+      warm = 4;
+      for (const root of [court.group, flat, sea.mesh, ...images]) root.traverse((o) => { kept.push([o, o.visible, o.frustumCulled]); o.visible = true; o.frustumCulled = false; });
+      kept.push([town.group, town.group.visible, town.group.frustumCulled]);
+      town.group.visible = true;
+      town.group.traverse((o) => { if (o.isMesh && !images.includes(o)) { kept.push([o, o.visible, o.frustumCulled]); o.frustumCulled = false; } });
+      return;
+    }
+    warm = 0;
+    for (const [o, visible, culled] of kept) { o.visible = visible; o.frustumCulled = culled; }
+    kept.length = 0;
+  };
+
   return {
     group, pad: null,
     enter() {
@@ -455,13 +475,15 @@ export async function create(tale) {
       scenes.wake();
       stage = 'wait';
       frame(0);
+      ahead(true);
     },
     begin() { if (stage === 'wait') to('wake'); },
     /** Straight to a part of the day, to look at it (tests) */
-    jump(name) { if (name === 'walk') scenes.well(); scenes[name](); },
+    jump(name) { ahead(false); if (name === 'walk') scenes.well(); if (name === 'count') scenes.wake(); scenes[name](); },
     /** Which arrow brings the jar upright again */
     wish: () => (stage === 'walk' && Math.abs(tilt) > 0.055 ? -Math.sign(tilt) : 0),
     update(dt, elapsed) {
+      if (warm && --warm === 0) ahead(false);
       t += dt;
       clock += dt;
       idle += dt;
@@ -486,6 +508,7 @@ export async function create(tale) {
       listen();
     },
     leave() {
+      ahead(false);
       for (const o of images) o.removeFromParent();
       [sky.uFogDensity.value, sky.uFogHeight.value] = fog;
       sea.mesh.visible = was.sea;
