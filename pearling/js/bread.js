@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, cameraViewMatrix, dot, faceDirection, float, max, min, mix, modelNormalMatrix, normalView, normalWorld, positionGeometry, positionLocal, sin, smoothstep, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { Fn, attribute, cameraViewMatrix, dot, faceDirection, float, floor, max, min, mix, modelNormalMatrix, normalView, normalWorld, positionGeometry, positionLocal, sin, smoothstep, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { createHand } from './hands.js';
 import { bumpNormal, skyUniforms, tableNoise } from './engine/shading.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
@@ -85,6 +85,17 @@ class Film {
   }
 }
 
+// Seen from so near, two things of a texture show: its filter counts in 256 steps, which a bump turns into a mosaic, and its cells lie in rows.
+// So the wide dents are worked out, the noise is bent out of its rows, and the map of the bread is read with a cubic curve
+const dents = (p, k) => sin(p.x.mul(k).add(sin(p.y.mul(k * 0.73)).mul(1.4))).mul(sin(p.y.mul(k * 0.91).add(sin(p.x.mul(k * 0.67).add(1.7)).mul(1.3))));
+const bent = (p, k, turn, by) => tableNoise(vec2(p.x.mul(Math.cos(turn)).sub(p.y.mul(Math.sin(turn))), p.x.mul(Math.sin(turn)).add(p.y.mul(Math.cos(turn)))).mul(k).add(by));
+const cubic = (map, at) => Fn(() => {
+  const c = at.mul(N).sub(0.5).toVar(), i = floor(c).toVar(), t = c.sub(i).toVar(), u = t.oneMinus().toVar();
+  const w0 = u.mul(u).mul(u).div(6), w1 = t.mul(t).mul(t.mul(3).sub(6)).add(4).div(6), w3 = t.mul(t).mul(t).div(6), g0 = w0.add(w1).toVar(), g1 = g0.oneMinus().toVar();
+  const a = i.sub(0.5).add(w1.div(g0)).div(N).toVar(), b = i.add(1.5).add(w3.div(g1)).div(N).toVar();
+  return mix(mix(texture(map, b).level(0), texture(map, vec2(a.x, b.y)).level(0), g0.x), mix(texture(map, vec2(b.x, a.y)).level(0), texture(map, a).level(0), g0.x), g0.y);
+})();
+
 /** The bread: H how high its far edge has been lifted (m), swing: how it sways */
 function breadMaterial(film, { lies = false } = {}) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, side: THREE.DoubleSide }), H = uniform(0), sway = uniform(0), hand = uniform(new THREE.Vector4(9, 9, 0, 0));
@@ -101,8 +112,9 @@ function breadMaterial(film, { lies = false } = {}) {
     n.assign(vec3(p.x.mul(31).add(s.mul(9)).add(sway.mul(5)).cos().mul(-0.18).mul(loose), turn.sin(), turn.cos().mul(H.greaterThan(0.001).select(1, 0)).add(sin(sway.mul(2)).mul(0.12).mul(loose))).add(vec3(0, out.greaterThan(0).select(1, 0), 0)).normalize());
     return vec3(p.x, y.add(blister).add(0.0016).sub(k.mul(loose).mul(0.012)), z.add(wave.mul(loose)));
   })();
+  const m = cubic(film.map, at).toVar();
   const all = Fn(() => {
-    const m = texture(film.map, at).toVar(), thick = m.r.toVar(), heat = m.g.toVar(), a = tableNoise(p.xz.mul(21).add(3)).toVar(), b = tableNoise(p.xz.mul(57)).toVar(), c = tableNoise(p.xz.mul(170)).toVar();
+    const thick = m.r.toVar(), heat = m.g.toVar(), a = bent(p.xz, 21, 0.6, vec2(sin(p.z.mul(67)), sin(p.x.mul(59).add(1))).mul(0.45)).toVar(), b = bent(p.xz, 57, 1.1, a.zw.sub(0.5).mul(3)).toVar(), c = bent(p.xz, 170, 0.35, b.zw.sub(0.5).mul(2.6)).toVar();
     // Streaks the fingers left, wet and grey at first; then it turns dull and pale, and brown wherever it is thin or stands off from the iron
     const dry = smoothstep(0.1, 0.36, heat.add(a.y.sub(0.5).mul(0.14))).toVar(), col = mix(vec3(0.47, 0.4, 0.29), vec3(0.74, 0.6, 0.39), dry).toVar();
     col.mulAssign(b.x.sub(0.5).mul(0.22).add(c.x.sub(0.5).mul(0.14)).add(1));
@@ -116,14 +128,13 @@ function breadMaterial(film, { lies = false } = {}) {
     const shade = PHONE ? smoothstep(0.62, 0.14, q.sub(hand.xy).length()).mul(hand.z).mul(0.62).oneMinus() : float(1);
     return vec3(col).mul(shade);
   })().toVar();
-  const m = texture(film.map, at);
   mat.colorNode = all;
   mat.opacityNode = m.r.add(tableNoise(p.xz.mul(90)).x.sub(0.5).mul(0.05));
   mat.alphaTest = 0.05;
   mat.roughnessNode = mix(float(0.34), float(0.86), smoothstep(0.12, 0.34, m.g));
   const view = cameraViewMatrix.transformDirection(modelNormalMatrix.mul(n)).normalize().toVar();
   mat.normalNode = Fn(() => {
-    const e = bumpNormal(tableNoise(p.xz.mul(57)).y.mul(0.0011).add(tableNoise(p.xz.mul(170)).x.mul(0.0004)).add(m.r.mul(0.0012))).sub(normalView);
+    const e = bumpNormal(dents(p.xz, 173).mul(0.0003).add(dents(p.zx, 391).mul(0.00012)).add(tableNoise(p.xz.mul(190)).x.mul(0.0003)).add(m.r.mul(0.0012))).sub(normalView);
     return view.mul(faceDirection).add(e).normalize();
   })();
   // Held up against the sun it glows through and through, darker where it is thicker or burnt
@@ -139,14 +150,14 @@ function disc() {
 
 /** The iron plate, seasoned black by years of bread */
 function plateMesh(hand) {
-  const mat = new THREE.MeshStandardNodeMaterial(), p = positionGeometry, r = p.xz.length().div(PLATE), a = tableNoise(p.xz.mul(8)), b = tableNoise(p.xz.mul(37)), c = tableNoise(p.xz.mul(140));
+  const mat = new THREE.MeshStandardNodeMaterial(), p = positionGeometry, r = p.xz.length().div(PLATE), a = tableNoise(p.xz.mul(8)), b = bent(p.xz, 37, 0.7, a.zw.sub(0.5).mul(2.5)), c = bent(p.xz, 140, 1.2, b.zw.sub(0.5).mul(2.5));
   mat.name = 'Iron';
   const rub = smoothstep(0.94, 0.7, r).toVar(), old = smoothstep(0.42, 0.7, a.x.mul(0.55).add(b.y.mul(0.45))).toVar();
   const shade = PHONE ? smoothstep(0.55, 0.12, p.xz.div(R).sub(hand.xy).length()).mul(hand.z).mul(0.6).oneMinus() : float(1);
   mat.colorNode = mix(mix(vec3(0.052, 0.041, 0.034), vec3(0.022, 0.019, 0.018), rub), vec3(0.085, 0.058, 0.038), old.mul(0.7)).mul(c.x.mul(0.5).add(0.75)).add(smoothstep(0.66, 0.9, b.x.mul(0.45).add(c.y.mul(0.55))).mul(smoothstep(0.7, 0.98, r)).mul(vec3(0.15, 0.105, 0.06))).mul(shade);
   mat.metalnessNode = float(0.55);
   mat.roughnessNode = mix(float(0.62), float(0.33), rub).add(b.z.sub(0.5).mul(0.28)).add(old.mul(0.16)).clamp(0.16, 1);
-  mat.normalNode = bumpNormal(b.x.mul(0.0011).add(c.x.mul(0.0003)).add(a.x.mul(0.0016)));
+  mat.normalNode = bumpNormal(dents(p.xz, 39).mul(0.0007).add(dents(p.zx, 103).mul(0.0003)).add(c.x.mul(0.0003)));
   const profile = [[0.0001, 0.0], [0.09, -0.0006], [0.17, -0.0024], [0.214, -0.005], [0.229, -0.009], [PLATE, -0.0135], [0.2345, -0.0175], [0.222, -0.018], [0.1, -0.0145], [0.0001, -0.0135]].map(([x, y]) => new THREE.Vector2(x, y));
   const mesh = new THREE.Mesh(new THREE.LatheGeometry(profile.reverse(), PHONE ? 48 : 80), mat);
   return Object.assign(mesh, { name: 'Iron', castShadow: true, receiveShadow: true });
@@ -332,6 +343,7 @@ function createBakery(material, worn) {
       }
       if (stage === 'laid') atEdge(0.03 * (1 - ease(t * 2)), away);
       skin.H.value = H;
+      bread.castShadow = H > 0.01; // (what lies on the iron has none)
       skin.sway.value = sway;
       const quick = stage === 'rubs' ? 0.035 : stage === 'lifts' ? 0.075 : 0.13;
       [right, left].forEach((h, i) => {
