@@ -1,6 +1,6 @@
 // The controls one sees on a phone: whether real fingers work them, and whether anything lies over anything else on small and large screens.
 //
-//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells or sale]
+//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells, home or sale]
 const { open } = require('./browser.cjs');
 
 const SIZES = [[320, 568], [360, 640], [390, 844], [430, 932], [667, 375], [844, 390], [820, 1180]];
@@ -38,7 +38,7 @@ async function main() {
   await page.evaluate(() => { const { journey } = window.stage; journey.at.begin?.(); });
   await pass(0.5);
   let a = await state();
-  if (['souq', 'crossing', 'sale'].includes(chapter)) {
+  if (['souq', 'crossing', 'home', 'sale'].includes(chapter)) {
     want(a.pad === 'walk' && /Walk|Ride/.test(a.act), `no button that goes on; "${a.act}"`);
     await push(0, -30, 2);
     let b = await state();

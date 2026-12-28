@@ -11,8 +11,8 @@ async function main() {
   await page.mouse.click(5, 60); // (from here on there is sound)
   await page.evaluate(async ([play, last, thumbs]) => {
     const { journey } = window.stage, NAMES = {
-      set: 'sea water wind sail creak souq gulls song oars under heart'.split(' '),
-      cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud'.split(' ')
+      set: 'sea water wind sail creak souq gulls song women fire oars under heart'.split(' '),
+      cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud hiss catch shout'.split(' ')
     };
     // What a chapter wants to have heard is written down on its way to the loudspeaker
     const { sound } = journey.tale, heardOf = {}, busy = { nodes: 0, memory: 0 };

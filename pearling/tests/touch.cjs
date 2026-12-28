@@ -55,7 +55,7 @@ async function main() {
   await page.waitForTimeout(800);
   const names = await page.locator('#page .choices button').allTextContents();
   say(names.join(' | '));
-  if (names.length !== 9) fault('the menu does not list six chapters, the history cards and the sound');
+  if (names.length !== 10) fault('the menu does not list seven chapters, the history cards and the sound');
   // The first tap has started the sound; the last entry of the menu ends it
   const sound = () => page.evaluate(() => { const { sound: s } = window.stage.journey; return { state: s.context?.state, ready: [...s.buffers.values()].filter((l) => l.some(Boolean)).length, beds: s.beds.size, nodes: s.nodes, muted: s.muted }; });
   const on = await sound();

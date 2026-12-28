@@ -1,10 +1,10 @@
 // Walks about at random and checks that nobody gets into a wall, into deep water or out of the part that is built.
 //
-//     node pearling/tests/walk.cjs
+//     node pearling/tests/walk.cjs [chapter: souq or home]
 const { open } = require('./browser.cjs');
 
 async function main() {
-  const { page, say, fault, close } = await open('index.html?chapter=souq&light', { width: 160, height: 90 });
+  const { page, say, fault, close } = await open(`index.html?chapter=${process.argv[2] || 'souq'}&light`, { width: 160, height: 90 });
   const result = await page.evaluate(() => {
     const { journey } = window.stage, { walker } = journey.tale, { input } = walker, start = { x: walker.x, z: walker.z, yaw: walker.yaw }, faults = [];
     journey.at.update = () => {};

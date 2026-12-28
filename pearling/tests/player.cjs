@@ -58,7 +58,7 @@ async function play({ journey, renderer }, { last, thumbs = false, limit = 420, 
     } else if (id === 'bank') { if (time % 7 < 3) input.held.add('KeyW'); if (time % 7 < 3) input.right += Math.sin(time * 0.7) * 0.03; if (time % 40 > 34) input.seconds++; }
     journey.update(STEP, time);
     if (!Number.isFinite(camera.position.x + camera.position.y + camera.position.z)) { wrong(`${id}: the camera is lost`); break; }
-    if (['souq', 'crossing', 'sale'].includes(id) && walker.heightAt(walker.x, walker.z) < -1.3) { wrong(`${id}: too deep at ${walker.x.toFixed(0)}, ${walker.z.toFixed(0)}`); break; }
+    if (['souq', 'crossing', 'home', 'sale'].includes(id) && walker.heightAt(walker.x, walker.z) < -1.3) { wrong(`${id}: too deep at ${walker.x.toFixed(0)}, ${walker.z.toFixed(0)}`); break; }
     await step(id, time);
   }
 }
