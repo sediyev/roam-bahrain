@@ -61,7 +61,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
       If(is(KIND.plaster), () => {
         lime.assign(lens(GRAIN.lime));
         const wave = lens(GRAIN.lime, 0.23, 0.37).toVar(); // the wall itself was never level
-        const tone = mix(lime.w, wave.w.mul(0.3), smoothstep(0.004, 0.02, wide)).toVar(); // (from afar the small tile would be seen to come again)
+        const far = smoothstep(0.004, 0.02, wide).toVar(), tone = mix(lime.w, wave.w.mul(0.3), far).toVar(); // (from afar the small tile would be seen to come again)
         // How far the render has gone: more near the foot, where salt damp rises, and under the parapet
         const foot = up.add(blotch.z.sub(0.5).mul(1.3)).add(grain.z.sub(0.5).mul(0.5)).add(lime.w.mul(0.3)).toVar(), damp = smoothstep(1.0, 0.05, foot).toVar();
         const gone = age.add(damp.mul(0.13)).add(wave.z.sub(0.5).mul(0.13)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();
@@ -84,7 +84,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
         coat.assign(mix(coat, coat.mul(color(0xb8a78d)), smoothstep(0.8, 0.0, foot).mul(0.8)));
         coat.assign(mix(coat, color(0xe9e2d2), smoothstep(0.09, 0.0, abs(foot.sub(0.82))).mul(smoothstep(0.4, 0.8, grain.y)).mul(smoothstep(0.35, 0.9, shade)).mul(0.34)));
         // Dust lies in the hollows, the ridges are rubbed pale. The broken edge of the render shows its white inside
-        coat.mulAssign(smoothstep(0.2, 0.62, lime.z).mul(0.16).add(0.87));
+        coat.mulAssign(mix(smoothstep(0.2, 0.62, lime.z), float(0.75), far).mul(0.16).add(0.87));
         coat.mulAssign(float(1.0).add(smoothstep(soft.mul(7.0), 0.0, gone.negate()).mul(0.2)));
         hidden.assign(smoothstep(0.03, 0.0, gone).mul(bare)); // (the coat is as thick as a finger and throws a shade on the stones behind it)
         If(near.greaterThan(0.01), () => {
@@ -95,7 +95,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
         // Hair cracks, wandering down the wall and breaking off (never closing to a ring)
         const crack = smoothstep(0.011, 0.002, abs(fract(at.x.mul(0.31).add(at.y.mul(0.07)).add(blotch.w.mul(0.9)).add(grain.w.mul(0.2)).add(lime.w.mul(0.05))).sub(0.5))).mul(smoothstep(0.5, 0.68, blotch.y.mul(0.5).add(grain.y.mul(0.5)))).mul(smoothstep(0.02, 0.006, wide));
         coat.mulAssign(float(1.0).sub(crack.mul(0.4)));
-        slope.addAssign(lime.xy.mul(mix(float(1.0), float(1.5), thin)).add(wave.xy.mul(0.62)));
+        slope.addAssign(lime.xy.mul(mix(float(1.0), float(1.5), thin)).add(wave.xy.mul(far.mul(-0.32).add(0.62))));
         coatRough.assign(mix(float(0.9), float(0.97), thin).sub(lime.w.mul(0.14)));
       });
       albedo.assign(coat);
