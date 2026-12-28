@@ -4,7 +4,7 @@ import {
   positionWorld, sin, smoothstep, step, vec2, vec3, vec4
 } from 'three/tsl';
 import { skyUniforms, tableCell, tableNoise } from './engine/shading.js';
-import { GRAIN, SLOPE, TILE, grainAt } from './engine/grain.js';
+import { GRAIN, SLOPE, TILE, grainAt, grainTexture } from './engine/grain.js';
 import { mulberry32 } from './engine/random.js';
 import { under } from './covers.js';
 import { heightAt as landAt } from './land.js';
@@ -71,6 +71,7 @@ let _ground = null;
  */
 function groundMaterial() {
   if (_ground) return _ground;
+  grainTexture(); // (now, and not with the first picture)
   const mat = _ground = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   mat.name = 'Ground';
   const xz = positionWorld.xz, y = positionWorld.y, place = attribute('aPlace', 'vec4');

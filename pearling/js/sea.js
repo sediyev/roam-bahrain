@@ -323,7 +323,7 @@ function createSea(environment) {
 
   // Rings around the camera that widen outwards: on one huge triangle the depth is so coarse that hulls stand half a metre out
   // of the water, and the swell needs its corners
-  const radii = [0], sides = 96;
+  const radii = [0], sides = PHONE ? 72 : 96;
   for (let r = 1.2; r < 14000; r = Math.max(r + 1.4, r * 1.085)) radii.push(r);
   const geometry = new THREE.RingGeometry(0, 1, sides, radii.length - 1).rotateX(-Math.PI / 2), at = geometry.attributes.position;
   for (let i = 0; i < at.count; i++) {

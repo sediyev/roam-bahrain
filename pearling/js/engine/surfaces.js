@@ -4,7 +4,7 @@ import {
   abs, cos, cross, dFdx, dFdy, dot, floor, fract, length, max, min, mix, sign, sin, smoothstep, step
 } from 'three/tsl';
 import { filteredPulse, skyUniforms, tableCell, tableNoise } from './shading.js';
-import { GRAIN, SLOPE, TILE, grainAt } from './grain.js';
+import { GRAIN, SLOPE, TILE, grainAt, grainTexture } from './grain.js';
 import { KIND } from './shapes.js';
 
 // The one material of everything built: walls, boats, mats, baskets. A vertex attribute tells them apart (KIND in
@@ -33,6 +33,7 @@ const _built = {};
 /** own: not the one all others share, for a place with lights of its own */
 function periodMaterial({ moving = false, own = false } = {}) {
   if (_built[moving] && !own) return _built[moving];
+  grainTexture(); // (now, in a step of the building, and not with the first picture)
   const mat = new THREE.MeshStandardNodeMaterial();
   mat.name = moving ? 'PeriodMoving' : 'Period';
   const tint = attribute('aTint', 'vec4'), face = attribute('aFace', 'vec2'), more = attribute('aKind', 'vec4');
@@ -60,7 +61,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
       If(is(KIND.plaster), () => {
         lime.assign(lens(GRAIN.lime));
         const wave = lens(GRAIN.lime, 0.23, 0.37).toVar(); // the wall itself was never level
-        const tone = mix(lime.w, wave.w, smoothstep(0.004, 0.025, wide)).toVar(); // (from afar the small tile would be seen to come again)
+        const tone = mix(lime.w, wave.w.mul(0.3), smoothstep(0.004, 0.02, wide)).toVar(); // (from afar the small tile would be seen to come again)
         // How far the render has gone: more near the foot, where salt damp rises, and under the parapet
         const foot = up.add(blotch.z.sub(0.5).mul(1.3)).add(grain.z.sub(0.5).mul(0.5)).add(lime.w.mul(0.3)).toVar(), damp = smoothstep(1.0, 0.05, foot).toVar();
         const gone = age.add(damp.mul(0.13)).add(wave.z.sub(0.5).mul(0.13)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();

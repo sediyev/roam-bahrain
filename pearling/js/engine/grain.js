@@ -202,4 +202,4 @@ function grainTexture() {
 /** One look at a layer, at p in tiles; gx, gy: how p changes across the pixel (taken outside of any If) */
 const grainAt = (layer, p, gx, gy) => texture(grainTexture(), p).depth(layer).grad(gx, gy);
 
-export { GRAIN, N, SLOPE, TILE, grainAt, makeGrain };
+export { GRAIN, N, SLOPE, TILE, grainAt, grainTexture, makeGrain };
