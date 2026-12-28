@@ -75,28 +75,28 @@ const TIME_PRESETS = {
     hemiSky: 0xd9cdc4, hemiGround: 0xd8b48a, hemiIntensity: 1.15, skyHorizon: 0xe9cdaa,
     fogColor: 0xdcc3a4, fogDensity: 0.00042, envIntensity: 0.6, bounce: 0.5, mieCoefficient: 0.0065, skyExposure: 0.25,
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80,
-    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0032
+    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0032, glare: 0.75
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
     hemiSky: 0xecdccc, hemiGround: 0xdfc6a2, hemiIntensity: 1.2, skyHorizon: 0xdfdcd2,
     fogColor: 0xd3d2c9, fogDensity: 0.0003, envIntensity: 0.5, bounce: 0.55, mieCoefficient: 0.006, skyExposure: 0.15,
     skyTint: 0xfff6e2, nightFactor: 0, lamps: 0, glowZenith: 0x6c7d8e, glowHorizon: 0xb0a596,
-    cirrus: 0.4, bands: 0.25, cloudLit: 0xfff2e0, cloudShade: 0xcfd2d2, cloudLight: 1.9, dust: 0.0018
+    cirrus: 0.4, bands: 0.25, cloudLit: 0xfff2e0, cloudShade: 0xcfd2d2, cloudLight: 1.9, dust: 0.0018, glare: 1.15
   },
   noon: { // the hour when nobody walks in the sun who need not
     id: 'noon', sunDir: skyDirection(80, 150), lightColor: 0xfff4e4, lightIntensity: 7.5,
     hemiSky: 0xfde8d0, hemiGround: 0xe8d2b4, hemiIntensity: 1.35, skyHorizon: 0xd6dde0,
     fogColor: 0xccd4d8, fogDensity: 0.00032, envIntensity: 0.42, bounce: 0.58, mieCoefficient: 0.01, skyExposure: 0.107,
     skyTint: 0xffffff, nightFactor: 0, lamps: 0, glowZenith: 0x737d82, glowHorizon: 0xaca8a6,
-    cirrus: 0.36, bands: 0.2, cloudLit: 0xffffff, cloudShade: 0xdfe2e4, cloudLight: 2.7, dust: 0.0014
+    cirrus: 0.36, bands: 0.2, cloudLit: 0xffffff, cloudShade: 0xdfe2e4, cloudLight: 2.7, dust: 0.0014, glare: 1.8
   },
   dusk: { // the sun low over Manama, across the harbour
     id: 'dusk', sunDir: skyDirection(7, 287), lightColor: 0xffb469, lightIntensity: 4.6,
     hemiSky: 0xdcc8b6, hemiGround: 0xd8a878, hemiIntensity: 1.3, skyHorizon: 0xe6c6a2,
     fogColor: 0xd9bd9c, fogDensity: 0.0004, envIntensity: 0.58, bounce: 0.5, mieCoefficient: 0.006, skyExposure: 0.3,
     skyTint: 0xffe48a, nightFactor: 0, lamps: 0.6, glowZenith: 0x646f92, glowHorizon: 0xb09078,
-    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0036
+    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0036, glare: 0.7
   },
   // The evening of the return in the middle of August: the sun goes down a little north of west (declination 14°)
   evening: { // half an hour before sunset
@@ -104,27 +104,27 @@ const TIME_PRESETS = {
     hemiSky: 0xd0bbb0, hemiGround: 0xd2a076, hemiIntensity: 1.15, skyHorizon: 0xe6bd94,
     fogColor: 0xd6b490, fogDensity: 0.0004, envIntensity: 0.56, bounce: 0.46, mieCoefficient: 0.007, skyExposure: 0.34,
     skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x5a678e, glowHorizon: 0xb48c74,
-    cirrus: 0.62, bands: 0.85, cloudLit: 0xffa466, cloudShade: 0x8d7f92, cloudLight: 1.05, dust: 0.0022
+    cirrus: 0.62, bands: 0.85, cloudLit: 0xffa466, cloudShade: 0x8d7f92, cloudLight: 1.05, dust: 0.0022, glare: 0.75
   },
   afterglow: { // ten minutes after it: no sunlight any more, only the sky in the west
     id: 'afterglow', sunDir: skyDirection(-1.4, 286), lightColor: 0xff8a4a, lightIntensity: 0,
     hemiSky: 0x9a93a4, hemiGround: 0x8a7464, hemiIntensity: 1.0, skyHorizon: 0xb87c5c,
     fogColor: 0x7d6a68, fogDensity: 0.00042, envIntensity: 0.5, bounce: 0.24, mieCoefficient: 0.0095, skyExposure: 1.25,
     skyTint: 0xffc987, nightFactor: 0, lamps: 1, glowZenith: 0x34426a, glowHorizon: 0x8a6458,
-    cirrus: 0.62, bands: 0.9, cloudLit: 0xff7a52, cloudShade: 0x3c3a58, cloudLight: 0.95, dust: 0.0018
+    cirrus: 0.62, bands: 0.9, cloudLit: 0xff7a52, cloudShade: 0x3c3a58, cloudLight: 0.95, dust: 0.0018, glare: 0.55
   },
   night: { // of the new moon, with which the month of the fast begins; what light there is comes from the stars and from lamps
     id: 'night', sunDir: skyDirection(-30, 310), lightColor: 0x8fa4d0, lightIntensity: 0,
     hemiSky: 0x5a6486, hemiGround: 0x3a3230, hemiIntensity: 0.34, skyHorizon: 0x2c3350,
     fogColor: 0x161a28, fogDensity: 0.0004, envIntensity: 0.34, bounce: 0.05, mieCoefficient: 0.006, skyExposure: 0.05,
     skyTint: 0xffffff, nightFactor: 1, lamps: 1, glowZenith: 0x0d1428, glowHorizon: 0x2a3048,
-    cirrus: 0.15, bands: 0.2, cloudLit: 0x2c3452, cloudShade: 0x10141f, cloudLight: 0.2, dust: 0.0012
+    cirrus: 0.15, bands: 0.2, cloudLit: 0x2c3452, cloudShade: 0x10141f, cloudLight: 0.2, dust: 0.0012, glare: 0.6
   }
 };
 
 // A preset in a form that blends into another: its colours (linear), directions and amounts
 const COLOR_KEYS = ['lightColor', 'hemiSky', 'hemiGround', 'skyHorizon', 'skyTint', 'fogColor', 'glowZenith', 'glowHorizon', 'cloudLit', 'cloudShade'];
-const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'envIntensity', 'bounce', 'mieCoefficient', 'nightFactor', 'lamps', 'cirrus', 'bands', 'cloudLight', 'dust'];
+const AMOUNT_KEYS = ['hemiIntensity', 'fogDensity', 'envIntensity', 'bounce', 'mieCoefficient', 'nightFactor', 'lamps', 'cirrus', 'bands', 'cloudLight', 'dust', 'glare'];
 
 function lightingState() {
   const s = { lightDir: new THREE.Vector3(), sunDir: new THREE.Vector3(), moon: false, lightIntensity: 0, skyExposure: 1 };
@@ -233,16 +233,22 @@ class Sky {
     this.uCloudLit = uniform(new THREE.Color(0xffffff));
     this.uCloudShade = uniform(new THREE.Color(0x888888));
     this.uCloudSun = uniform(new THREE.Vector3(0, 1, 0));
+    this.uDisc = uniform(new THREE.Color(1, 1, 1));
+    this.uGlare = uniform(1); // how bright the sky may be before it nears its limit
     const rawSkyNode = this.sky.material.colorNode;
     this.sky.material.colorNode = Fn(() => {
       const raw = rawSkyNode;
-      const dayCol = raw.rgb.mul(this.uSkyExposure);
       const dir = normalize(positionWorld.sub(cameraPosition)).toVar();
+      const dayCol = raw.rgb.mul(this.uSkyExposure);
       const down = float(1.0).sub(max(dir.y, 0.0));
       const glow = mix(this.uGlowZenith, this.uGlowHorizon, down.mul(down).mul(down).mul(down));
       const finalSky = dayCol.mul(float(1.0).sub(this.uNightFactor)).add(glow).toVar();
       If(this.uNightFactor.greaterThan(0.0), () => { finalSky.addAssign(stars(dir).mul(this.uNightFactor)); });
-      return vec4(this.clouds(dir, finalSky), float(1.0));
+      // Around the sun the sky is a hundred times as bright as elsewhere, and a camera shows a white hole: here it nears a brightness
+      // that still has a colour, and only the sun itself is brighter, in the colour of its light (SkyMesh's is white however low it stands)
+      const seen = this.clouds(dir, finalSky).toVar(), peak = max(max(max(seen.r, seen.g), seen.b), 1e-4).toVar(), above = max(peak.div(this.uGlare).sub(1.0), 0.0);
+      seen.mulAssign(select(above.greaterThan(0.0), this.uGlare.mul(float(1.0).add(float(0.75).mul(float(1.0).sub(exp(above.div(-0.75)))))).div(peak), 1.0));
+      return vec4(seen.add(this.uDisc.mul(smoothstep(0.99990, 0.99996, dot(dir, this.uCloudSun))).mul(smoothstep(-0.002, 0.002, dir.y))), float(1.0));
     })();
 
     this.scene.add(this.sky);
@@ -441,6 +447,8 @@ class Sky {
     this.uCloudLit.value.copy(s.cloudLit);
     this.uCloudShade.value.copy(s.cloudShade);
     this.uCloudSun.value.copy(s.sunDir);
+    this.uGlare.value = s.glare;
+    this.uDisc.value.copy(s.lightColor).multiplyScalar(7 * s.glare * (1 - s.nightFactor));
 
     skyUniforms.uSunColor.value.copy(s.lightColor).multiplyScalar(Math.min(1, s.lightIntensity));
     skyUniforms.uHorizon.value.copy(s.skyHorizon);

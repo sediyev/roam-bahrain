@@ -29,8 +29,10 @@ python3 -m http.server 8000 --directory pearling
 
 Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=noon` changes the time of day (dawn, morning, noon, evening or dusk).
 Phones and tablets do without shadow maps, which an iPhone 17 did not survive in Roam Bahrain; the shade of the houses is worked out once
-instead (`js/engine/shade.js`). `?light` shows a computer the same. Where a device cannot keep up, the picture gets less sharp by steps
-(`Pace` in `js/stage.js`); the menu shows the pictures a second and the sharpness.
+instead (`js/engine/shade.js`). `?light` shows a computer the same. Computers get three shadow maps (`js/engine/cascades.js`), light thrown
+back into the shade, dust in the sun and a lens (`js/engine/fine.js`). Where a device cannot keep up, a computer first leaves these out one
+after the other, then the picture gets less sharp by steps, and a phone that has time to spare gets it sharper (`Pace` in `js/stage.js`);
+the menu shows the pictures a second and the sharpness. `?fine` keeps everything on, `?plain` leaves `fine.js` out.
 
 On a phone everything is on a button with a picture (`js/pad.js`), and nobody has to read how it is done. The large button at the right
 does what is at hand (get on, sign on, dive, take, open), and when nothing is, it goes on by itself to the next place (Walk, Ride, Stop). A smaller one above

@@ -74,7 +74,9 @@ function createFine({ renderer, camera, scenePass, sky }) {
       sum.addAssign(lit.mul(thick).mul(piece).mul(exp(t.mul(dust).mul(-1))));
     }
     const c = dot(way, sunWorld), g = 0.62, k = float(1 + g * g).sub(c.mul(2 * g)), phase = float((1 - g * g) / (4 * Math.PI)).div(k.mul(sqrt(k))).mul(0.8).add(0.016);
-    return vec4(sunColor.mul(sum.mul(dust).mul(phase).mul(shafts)), depthToViewZ(d, near, far, camera));
+    // (against the sun it would lay white over all: it nears the brightness the sky may have there, and the sky itself has its haze already)
+    const air = sunColor.mul(sum.mul(dust).mul(phase).mul(shafts)).mul(d.greaterThan(0.99999).select(0.35, 1)).toVar(), peak = max(max(air.r, air.g), air.b);
+    return vec4(air.div(peak.div(sky.uGlare.mul(0.8)).add(1)), depthToViewZ(d, near, far, camera));
   })();
   const beams = rtt(march);
   const airy = rtt(Fn(() => {
