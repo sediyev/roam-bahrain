@@ -3,21 +3,36 @@ import {
   Fn, If, cameraPosition, cameraViewMatrix, modelWorldMatrix, positionLocal, clamp, color, cos, dot, exp, float, length, max, mix, min, normalize, positionWorld, pow, sin,
   smoothstep, specularColor, specularColorBlended, specularF90, texture, time, vec2, vec3, vec4, uniform
 } from 'three/tsl';
-import { getWaterWaveTexture, tableNoise } from './engine/shading.js';
+import { getWaterWaveTexture, skyUniforms, tableNoise } from './engine/shading.js';
+import { netTexture } from './engine/underwater.js';
 import { COARSE, FINE, heightMap } from './land.js';
+import { PHONE } from './stage.js';
 
 // The sea: in the shelter of the islands a light chop over sand and beds of weed, clear enough in the shallows to see the
 // bottom, with small waves running up the beach; outside them a swell that lifts the boats as well (heightAt). Boats keep the water
 // out of their hulls (setHull) and leave their wakes in it (Trail, wakes); a breeze sends its dark gusts over it (setBreeze).
 
 // Wind waves: [tile size (m), rotation (rad), RMS slope]
-const WAVES = [[61, 0, 0.018], [23.3, 1.93, 0.024], [8.7, 4.07, 0.032], [3.3, 2.71, 0.04]];
+const WAVES = [[61, 0, 0.018], [23.3, 1.93, 0.024], [8.7, 4.07, 0.032], [3.3, 2.71, 0.04], ...(PHONE ? [] : [[1.23, 5.3, 0.05]])];
 
 // The swell of the north-west wind: [length (m), bearing it runs to (rad from +x towards +z), height of the crest at strength 1 (m), phase]
 const SWELL = [[34, 0.86, 0.3, 0], [19, 0.5, 0.15, 1.7], [11.5, 1.25, 0.075, 4.1]].map(([l, way, a, phase]) => {
   const k = Math.PI * 2 / l;
   return { x: Math.cos(way) * k, z: Math.sin(way) * k, a, phase, w: Math.sqrt(9.81 * k) };
 }), HIGHEST = SWELL.reduce((sum, s) => sum + s.a, 0);
+
+// What the beach under the water's edge has to know as well (ground.js)
+const tide = uniform(0);
+/** Each small wave runs up the sand and back, -1 .. 1; off: metres to the shore */
+const lapAt = (xz, off) => sin(time.mul(0.9).add(off.mul(0.55)).add(tableNoise(xz.mul(0.11)).x.mul(5.0)));
+const LAP = 0.035; // m
+/** The net of sunlight that the waves throw on the bottom at xz (world), so many metres down; about 1 in the mean. gx, gy: how xz changes across the pixel */
+const raysAt = (xz, deep, gx, gy) => {
+  const soft = mix(float(5.0), float(1.0), smoothstep(0.03, 0.4, deep)), wide = smoothstep(0.02, 0.6, deep).mul(0.7).add(0.62);
+  const a = texture(netTexture(), xz.div(1.9).add(vec2(0.021, 0.034).mul(time))).grad(gx.div(1.9).mul(soft), gy.div(1.9).mul(soft)).r;
+  const b = texture(netTexture(), vec2(xz.x.mul(0.6).sub(xz.y.mul(0.8)), xz.x.mul(0.8).add(xz.y.mul(0.6))).div(2.7).add(vec2(-0.027, 0.016).mul(time))).grad(gx.div(2.7).mul(soft), gy.div(2.7).mul(soft)).g;
+  return mix(float(1.0), min(a, b).mul(5.6), wide.mul(smoothstep(-0.03, 0.34, skyUniforms.uSunDir.y)).mul(skyUniforms.uSunColor.r.min(1))); // (faint under a low sun, and none when it has set)
+};
 
 // The wakes are painted into a small map of the water round the visitor: red: foam, green and blue: how the bow waves slope towards
 // x and z, alpha: how smooth the water is that the keel has stirred
@@ -147,7 +162,8 @@ function createSea(environment) {
   mat.name = 'Sea';
   mat.envMap = environment;
   mat.envMapIntensity = 1.0;
-  const tide = uniform(0);
+  // What it mirrors lies on the water with all its strength, however clear it is: only its own colour thins out with the depth
+  Object.assign(mat, { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
   const home = { fine: { ...FINE, map: heightMap(FINE) }, coarse: { ...COARSE, map: heightMap(COARSE) } }, waveTex = getWaterWaveTexture();
   const fine = texture(home.fine.map), coarse = texture(home.coarse.map), fineAt = uniform(new THREE.Vector3()), coarseAt = uniform(new THREE.Vector3());
   const clock = uniform(0), strength = uniform(0);
@@ -167,9 +183,20 @@ function createSea(environment) {
     return mix(far, fine.sample(at).level(0).xy, smoothstep(0.0, 0.05, edge));
   })().toVar();
   const off = bed.y.negate();
-  // Each small wave runs up the sand and back
-  const lap = sin(time.mul(0.9).add(off.mul(0.55)).add(tableNoise(xz.mul(0.11)).x.mul(5.0))).toVar();
-  const depth = positionWorld.y.sub(lift).sub(bed.x).add(lap.mul(0.035).mul(smoothstep(12.0, 0.0, off))).toVar();
+  const lap = lapAt(xz, off).toVar();
+  // Ripples of a hand's height that run in and stand up before they break. x y their slope, z their height, -1 .. 1
+  const inward = Fn(() => {
+    const out = vec3(0).toVar();
+    If(off.lessThan(16).and(off.greaterThan(-3)), () => {
+      const at = xz.sub(fineAt.xy).div(fineAt.z), e = 1.5, D = (x, z) => fine.sample(at.add(vec2(x, z).div(fineAt.z))).level(0).y;
+      const way = vec2(D(e, 0).sub(D(-e, 0)), D(0, e).sub(D(0, -e))).div(2 * e).clamp(-1, 1), k = 2.3, bent = tableNoise(xz.mul(0.16).add(9)).toVar();
+      const phase = off.mul(k).add(time.mul(1.7)).add(bent.x.mul(9)).add(bent.y.mul(4)).toVar(), high = smoothstep(16.0, 3.0, off).mul(bent.z.mul(0.9).add(0.2)).toVar(), up = sin(phase).toVar();
+      // (steeper on the side that looks to the shore)
+      out.assign(vec3(way.mul(cos(phase.add(up.mul(0.5)))).mul(high).mul(-0.022 * k), up.mul(high)));
+    });
+    return out;
+  })().toVar();
+  const depth = positionWorld.y.sub(lift).sub(bed.x).add(lap.mul(LAP).mul(smoothstep(12.0, 0.0, off))).add(inward.z.mul(0.012)).toVar();
 
   // How far it is to the hull (m): out from its side, and from its stem or stern; far more than that where there is none
   const beside = Fn(() => {
@@ -207,7 +234,7 @@ function createSea(environment) {
   // vec4(mean slope x, z, unresolved slope variance, crest height)
   const waves = Fn(() => {
     const gust = smoothstep(0.2, 0.8, tableNoise(xz.mul(0.0067).add(vec2(time.mul(0.011), time.mul(-0.007)))).x);
-    const energy = mix(float(0.45), float(1.25), gust).mul(mix(float(0.35), float(1.15), smoothstep(4.0, 260.0, off))).mul(paws.mul(0.75).add(1)).mul(left.w.mul(-0.6).add(1)).toVar();
+    const energy = mix(float(0.45), float(1.25), gust).mul(mix(float(0.35), float(1.15), smoothstep(4.0, 260.0, off))).mul(paws.mul(0.75).add(1)).mul(strength.mul(0.85).add(1)).mul(left.w.mul(-0.6).add(1)).toVar(); // (the wind that raises the swell raises the chop on it)
     const slope = vec2(0).toVar(), variance = energy.mul(energy).mul(0.0009).toVar(), crest = float(0).toVar();
     for (const [L, turn, sigma] of WAVES) {
       const c = Math.cos(turn), s = Math.sin(turn), speed = 0.7 * Math.sqrt(L / 9) / L;
@@ -217,7 +244,8 @@ function createSea(environment) {
       variance.addAssign(max(w.z.sub(dot(w.xy, w.xy)), 0).mul(amp.mul(amp)));
       crest.addAssign(w.w.mul(sigma));
     }
-    return vec4(slope, variance, crest.mul(6));
+    // (crests are narrow and steep, troughs wide and flat)
+    return vec4(slope.mul(clamp(crest.mul(2.4).add(1), 0.55, 1.7)), variance, crest.mul(6));
   })().toVar();
   // The swell lifts the surface itself, near enough to be seen moving
   const calm = (p) => smoothstep(320.0, 90.0, length(p.sub(cameraPosition.xz))).mul(strength);
@@ -233,20 +261,25 @@ function createSea(environment) {
     for (const s of SWELL) slope.addAssign(vec3(vec2(s.x, s.z).mul(cos(phase(xz, s))), sin(phase(xz, s)).mul(1 / HIGHEST)).mul(s.a));
     return vec3(slope.xy.mul(calm(xz)), slope.z);
   })().toVar();
-  mat.normalNode = cameraViewMatrix.transformDirection(normalize(vec3(waves.x.add(lean.x).add(left.y).negate(), 1, waves.y.add(lean.y).add(left.z).negate())));
+  mat.normalNode = cameraViewMatrix.transformDirection(normalize(vec3(waves.x.add(lean.x).add(left.y).add(inward.x).negate(), 1, waves.y.add(lean.y).add(left.z).add(inward.y).negate())));
 
   // The last centimetres of a wave are foam, and leave a lace of it behind
   const foam = Fn(() => {
-    const lace = tableNoise(xz.mul(3.3).add(time.mul(0.06))).x.mul(0.6).add(tableNoise(xz.mul(9.1).sub(time.mul(0.05))).y.mul(0.4));
-    const line = smoothstep(0.075, 0.01, depth).mul(smoothstep(0.0, 0.012, depth)).mul(smoothstep(0.3, 0.55, lace));
-    const second = smoothstep(0.75, 0.98, sin(time.mul(0.55).add(off.mul(0.9)).add(tableNoise(xz.mul(0.16)).z.mul(6.0)))).mul(smoothstep(9.0, 2.0, off)).mul(smoothstep(0.45, 0.62, lace)).mul(smoothstep(0.02, 0.12, depth));
-    const shore = clamp(line.mul(0.8).add(second.mul(0.45)), 0, 1).toVar();
-    // Froth along the hull, streaming aft; the wakes; crests that break in the wind. All torn to lace by the same noise
     // (froth holds together along the edges of bubbles: a net of lines that is closed where it is fresh and falls apart as it ages)
     const bent = xz.add(tableNoise(xz.mul(0.9).add(time.mul(0.03))).xy.sub(0.5).mul(0.9)).toVar();
     const net = (k, drift) => tableNoise(bent.mul(k).add(time.mul(drift))).x.sub(0.5).abs().mul(-4.4).add(1).max(0);
     const torn = net(0.95, 0.02).mul(0.42).add(net(2.3, -0.03).mul(0.34)).add(net(6.1, 0.05).mul(0.27)).add(tableNoise(xz.mul(17)).y.mul(0.14)).toVar();
     const froth = (much) => { const low = mix(float(0.98), float(0.1), much.pow(0.8)); return smoothstep(low, low.add(0.27), torn).mul(smoothstep(0.02, 0.3, much)).mul(tableNoise(xz.mul(3.9)).z.mul(0.5).add(0.5)); };
+    // At the edge it is fresh while the water runs up, and a thin lace of it is left lying as it runs back
+    const shore = float(0).toVar();
+    If(depth.lessThan(0.09).and(off.lessThan(9)), () => {
+      const runs = cos(time.mul(0.9).add(off.mul(0.55)).add(tableNoise(xz.mul(0.11)).x.mul(5.0))).mul(0.5).add(0.5), patchy = tableNoise(xz.mul(0.31).add(time.mul(0.02))).toVar();
+      const line = smoothstep(0.045, 0.012, depth).mul(smoothstep(0.0, 0.006, depth)).mul(runs.mul(0.75).add(0.3)).mul(patchy.y.mul(1.2).add(0.25));
+      const second = smoothstep(0.5, 1.0, inward.z).mul(smoothstep(0.02, 0.05, depth)).mul(smoothstep(0.35, 0.7, patchy.x)).mul(0.62), much = max(line, second).clamp(0, 1).toVar();
+      const lace = net(4.7, 0.07).mul(0.4).add(net(10.3, -0.09).mul(0.36)).add(net(23, 0.12).mul(0.24)).toVar(), low = mix(float(0.86), float(0.22), much).toVar();
+      shore.assign(smoothstep(low, low.add(0.2), lace).mul(smoothstep(0.03, 0.3, much)).mul(0.92));
+    });
+    // Froth along the hull, streaming aft; the wakes; crests that break in the wind. All torn to lace by the same noise
     shore.assign(max(shore, froth(left.x).mul(0.9)));
     If(beside.x.lessThan(3).and(hullSpeed.greaterThan(0.1)), () => {
       const out = max(max(beside.x, beside.y), 0).toVar(), run = vec2(beside.z.add(hullRun), beside.w);
@@ -256,7 +289,7 @@ function createSea(environment) {
     });
     If(caps.greaterThan(0.01), () => {
       const where = tableNoise(xz.sub(blown.mul(0.06)).mul(vec2(0.36, 0.27)).add(time.mul(0.02))).x.mul(0.55).add(tableNoise(xz.mul(0.83)).w.mul(0.45));
-      const breaks = smoothstep(0.58, 0.86, where).mul(smoothstep(0.12, 0.62, lean.z)).mul(caps).mul(smoothstep(0.0, 0.5, paws.add(0.35))).toVar();
+      const breaks = smoothstep(0.54, 0.82, where).mul(smoothstep(0.05, 0.6, lean.z.add(clamp(waves.w, -1, 1).mul(0.16)))).mul(caps).mul(smoothstep(0.0, 0.5, paws.add(0.35))).toVar();
       shore.assign(max(shore, froth(breaks.mul(0.58)).mul(smoothstep(420.0, 60.0, away))));
     });
     return shore;
@@ -265,30 +298,32 @@ function createSea(environment) {
   mat.receivedShadowNode = Fn(([shade]) => mix(shade, float(1), smoothstep(0.8, 3.0, depth).mul(0.62)));
   mat.roughnessNode = mix(clamp(pow(waves.z, 0.25), 0.08, 0.6), float(0.9), foam);
 
-  const clear = exp(max(depth, 0).mul(-1.15)).toVar(); // how much of the bottom shows, looking straight down
+  // The way of sight through the water down to the bottom: at a flat angle it is longer, but the surface bends it down
+  const view = normalize(cameraPosition.sub(positionWorld)).toVar(), mirror = pow(float(1).sub(clamp(view.y, 0, 1)), 5.0).mul(0.98).add(0.02).toVar();
+  const path = max(depth, 0).div(clamp(view.y, 0, 1).pow(2).oneMinus().mul(0.565).oneMinus().sqrt()).toVar();
+  const clear = exp(path.mul(-0.7)).toVar(), glow = clear.oneMinus().mul(smoothstep(0.0, 2.2, depth).mul(0.58).add(0.42)).toVar(); // how much of the bottom shows, and how much light the water itself throws back: little where it is shallow, or legs would turn pale in it
+  const thin = smoothstep(0.0, 0.014, depth).toVar(); // (the water ends as a film, not as an edge)
   mat.colorNode = Fn(() => {
     const broad = tableNoise(xz.mul(0.011).add(7.3)), weed = smoothstep(0.52, 0.72, tableNoise(xz.mul(0.034)).z.mul(0.6).add(broad.x.mul(0.4))).mul(smoothstep(0.7, 1.6, depth));
-    const shallow = mix(color(0x2f6a68), color(0x7fa392), exp(max(depth, 0).mul(-0.62)));
+    const shallow = mix(color(0x2a6d69), color(0x5f9a84), exp(max(depth, 0).mul(-0.8)));
     const deep = mix(color(0x16414b), color(0x1d4d55), broad.y);
     const blue = mix(deep, mix(color(0x0f3346), color(0x15404f), broad.x), smoothstep(5.0, 11.0, depth)); // (deeper than off Muharraq)
+    // Light comes through the crests, most of all towards the sun
+    const towards = max(dot(view.xz.normalize(), skyUniforms.uSunDir.xz.normalize()).negate(), 0).pow(2), crest = clamp(waves.w.mul(0.3).add(lean.z.mul(strength).mul(0.9)).add(inward.z.mul(0.4)), 0, 1.4).toVar();
     const water = mix(shallow, blue, smoothstep(1.4, 5.0, depth)).mul(paws.mul(-0.3).add(1))
-      .add(color(0x5f9a96).mul(left.x.mul(0.42))).mul(weed.mul(-0.38).add(1)).mul(clamp(waves.w, -1.5, 2.5).mul(0.05).add(1));
-    return mix(water, color(0xf1ede2), foam);
+      .add(color(0x5f9a96).mul(left.x.mul(0.42))).add(color(0x2f8f84).mul(crest.pow(2)).mul(towards.mul(0.5).add(0.12))).mul(weed.mul(-0.38).add(1)).mul(clamp(waves.w, -1.5, 2.5).mul(0.07).add(1));
+    return mix(water.mul(glow), color(0xf1ede2), foam).mul(thin);
   })();
-  const view = normalize(cameraPosition.sub(positionWorld)), mirror = pow(float(1).sub(clamp(view.y, 0, 1)), 4.0);
-  mat.opacityNode = Fn(() => {
-    const body = float(1).sub(clear.mul(float(1).sub(mirror.mul(0.85))).mul(0.96));
-    return max(body, foam).mul(smoothstep(0.0, 0.03, depth)).mul(1);
-  })();
+  mat.opacityNode = clear.mul(mirror.oneMinus()).mul(foam.oneMinus()).oneMinus().mul(thin);
   mat.setupSpecular = function () {
-    specularColor.assign(vec3(0.02));
-    specularColorBlended.assign(vec3(0.02));
-    specularF90.assign(paws.mul(-0.26).add(1)); // (steep little waves mirror less of the bright low sky)
+    specularColor.assign(vec3(0.02).mul(thin));
+    specularColorBlended.assign(vec3(0.02).mul(thin));
+    specularF90.assign(paws.mul(-0.26).add(1).mul(thin)); // (steep little waves mirror less of the bright low sky)
   };
 
   // Rings around the camera that widen outwards: on one huge triangle the depth is so coarse that hulls stand half a metre out
   // of the water, and the swell needs its corners
-  const radii = [0], sides = 96;
+  const radii = [0], sides = PHONE ? 72 : 96;
   for (let r = 1.2; r < 14000; r = Math.max(r + 1.4, r * 1.085)) radii.push(r);
   const geometry = new THREE.RingGeometry(0, 1, sides, radii.length - 1).rotateX(-Math.PI / 2), at = geometry.attributes.position;
   for (let i = 0; i < at.count; i++) {
@@ -327,6 +362,7 @@ function createSea(environment) {
     },
     /** Which sea bed lies under the water, as maps of land.js: { x0, z0, size, n, sample(x, z) => [height, metres inland] }; none: Muharraq's */
     setBed(near = null, wide = null) {
+      lift.value = near ? 0 : 0.05; // (so that the beach does not show its triangles at the water's edge)
       for (const [node, at, bed] of [[fine, fineAt, near], [coarse, coarseAt, wide || (near ? null : home.coarse)]]) {
         const it = bed || (node === fine ? home.fine : home.coarse);
         it.map ||= heightMap(it);
@@ -376,4 +412,4 @@ function createSea(environment) {
   return sea;
 }
 
-export { Trail, createSea };
+export { LAP, Trail, createSea, lapAt, raysAt, tide };
