@@ -135,6 +135,7 @@ export async function create(tale) {
       if ((g.wait -= dt) > 0) continue;
       if (p.hidden) { p.hidden = false; p.fresh = 0; g.first?.(); }
       const to = g.points[g.i], dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), depth = Math.max(0, -heightAt(p.x, p.z)), pace = g.speed * (1 - 0.42 * clamp(depth / 0.8));
+      p.wet = Math.max(p.wet, depth / 1.7); // (what the sea has reached stays wet)
       if (d < 0.12) { if (++g.i >= g.points.length) { p.goes = null; g.then?.(); } continue; }
       const step = Math.min(d, pace * dt);
       p.x += dx / d * step;
@@ -388,6 +389,7 @@ export async function create(tale) {
         go('greet');
         he.other = { get x() { return walker.x; }, get z() { return walker.z; }, y: walker.y };
         he.rig.manner = 'breast';
+        he.mood = daughter.mood = crowd.player.mood = 'smile';
         send(daughter, [{ x: he.x + Math.cos(he.facing) * 0.55, z: he.z - Math.sin(he.facing) * 0.55 }], { speed: 2.3, wait: 0.5, then: () => { daughter.other = he; daughter.turns = bearing(daughter, he); he.rig.hold = [{ at: [0.42, 1.02, 0.2], elbow: [1, -0.4, 0] }, { at: [-0.05, 1.3, 0.14], elbow: [1, -0.4, 0] }]; } });
         tell('greet', 'He puts his hand on his heart. “Peace be upon you.” “And upon you. God be praised that you are safe.”', true);
         tell('no more', 'More is not said on the beach. But everybody sees that the child does not let go of his hand.');
@@ -434,6 +436,7 @@ export async function create(tale) {
     // The choir: some clap, some lift their hands to the sky and let them sink with the line
     choir.forEach((_, i) => {
       const p = person(`sings${i}`);
+      p.mood = p.goes || p.other ? 'smile' : sings ? 'sing' : null;
       if (p.goes || p.other || p.role.outfit === 'woman') return;
       const lifts = i % 3 === 1, up = 0.5 + 0.5 * Math.sin(time * BEAT / 4 + i * 0.35);
       p.rig.hold ||= [0, 1].map(() => ({ at: [0.02, 1.25, 0.36], elbow: [1, -0.6, -0.1] }));
