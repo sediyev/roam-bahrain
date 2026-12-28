@@ -1,13 +1,14 @@
 import * as THREE from 'three/webgpu';
 import { KIND, look, lerp, pt, boxRing, edgesOf, outlineCollider, ringOf } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
+import { PHONE } from './stage.js';
 
 // Houses of coral stone, lime and gypsum as the merchants and captains of Muharraq built them: thin stone piers with panels
 // between them, flat roofs on mangrove poles whose ends stick out of the walls, wooden spouts, few windows to the lane below
 // and shuttered ones above. After the houses of the Pearling Path (UNESCO nomination file 1364, 2011); which house looked
 // how in 1912 is a guess unless lane.js says otherwise.
 
-const LIME = [0xd9ccb0, 0xd0c1a2, 0xe0d5bd, 0xc9b897, 0xd6c6a6, 0xccbb9b];
+const LIME = [0xd9ccb0, 0xd0c1a2, 0xe0d5bd, 0xc9b897, 0xd6c6a6, 0xccbb9b, 0xe6ddcb, 0xc4b8a2, 0xbda988, 0xd8cbb8];
 const TEAK = [0x5b3c25, 0x6a4a2f, 0x4d3422, 0x74583c, 0x5f4a38];
 const POLE = 0x7a6248, GYPSUM = 0xe3d9c3;
 
@@ -161,17 +162,22 @@ function shop(m, w, u, y, { width = 2.3, floor = 0.5, height = 2.05, deep = 2.4,
   };
 }
 
+/** A post of masonry against a wall, half its width hu and `out` deep, with edges that hands and donkeys have rubbed off */
+function post(m, w, u, hu, out, y0, y1, s, { rail = false } = {}) {
+  const c = Math.min(0.022, out * 0.45), line = [[u + hu, -0.04], [u + hu, out - c], [u + hu - c, out], [u - hu + c, out], [u - hu, out - c], [u - hu, -0.04]].map(([a, o]) => w.at(a, o));
+  for (let i = 0, from = u; i < 5; i++) { m.wall(line[i + 1], line[i], y0, y1, s, { from }); from += Math.hypot(line[i].x - line[i + 1].x, line[i].z - line[i + 1].z); }
+  if (y1 > y0) m.face3(line.map((p) => [p.x, y1, p.z]), [0, 1, 0], s, line.map((p, i) => [i, 0]));
+  if (rail) m.face3(line.map((p) => [p.x, y0, p.z]), [0, -1, 0], s, line.map((p, i) => [i, 0]));
+}
+
 /** Raised piers with a rail over them, as they divide every wall of any pretension */
 function piers(m, w, y0, y1, count, s, { rail = true, out = 0.07, width = 0.3, clear = [] } = {}) {
   for (let i = 0; i <= count; i++) {
-    const u = Math.min(w.l - width / 2, Math.max(width / 2, w.l * i / count)), p = w.at(u, out / 2 - 0.02);
+    const u = Math.min(w.l - width / 2, Math.max(width / 2, w.l * i / count));
     if (clear.some((o) => Math.abs(o.at - u) < o.w / 2 + width / 2 + 0.05)) continue; // (none before a door)
-    m.box(p.x, p.z, w.turn, width / 2, out / 2 + 0.02, y0, y1, s);
+    post(m, w, u, width / 2, out, y0, y1, s);
   }
-  if (rail) {
-    const p = w.at(w.l / 2, out / 2 - 0.02);
-    m.box(p.x, p.z, w.turn, w.l / 2, out / 2 + 0.02, y1 - 0.22, y1, s, { bottom: true });
-  }
+  if (rail) post(m, w, w.l / 2, w.l / 2, out, y1 - 0.22, y1, s, { rail: true });
 }
 
 /** A wind tower: four sides open to the wind high over the roof, with crossed walls inside that turn it down into the room */
@@ -187,8 +193,31 @@ function windTower(m, x, z, turn, y, s, { half = 1.5, height = 5.2, rand }) {
   m.box(x, z, turn, half + 0.1, half + 0.1, top, top + 0.14, s, { bottom: true });
 }
 
+/**
+ * The corners of an outline as masons leave them and carts wear them: round. Returns how much each edge gives up at its beginning and
+ * end, and draws the corners from y0 to y1; the wall's own metres run on round them. from: metres along the outline where each edge begins
+ */
+function corners(m, ring, y0, y1, s, from, rand, r = 0.13) {
+  const E = edgesOf(ring), n = E.length, cut = E.map(() => [0, 0]), round = [];
+  for (let i = 0; i < n; i++) {
+    const a = E[(i + n - 1) % n], b = E[i], dot = a.nx * b.nx + a.nz * b.nz, turn = a.dx * b.dz - a.dz * b.dx;
+    if (turn < 0.2 || dot > 0.9 || Math.min(a.length, b.length) < 1.5) { round.push([ring[i]]); continue; } // (nearly straight on, or an inner corner)
+    const half = Math.acos(Math.max(-1, Math.min(1, dot))) / 2, back = r * Math.tan(half), cx = ring[i].x - (a.nx + b.nx) / 2 * r / Math.cos(half) ** 2, cz = ring[i].z - (a.nz + b.nz) / 2 * r / Math.cos(half) ** 2;
+    cut[(i + n - 1) % n][1] = cut[i][0] = back;
+    const steps = PHONE ? 2 : 3, plan = Array.from({ length: steps + 1 }, (_, k) => { const t = k / steps, nx = a.nx * (1 - t) + b.nx * t, nz = a.nz * (1 - t) + b.nz * t, l = Math.hypot(nx, nz); return [nx / l, nz / l]; });
+    const rows = Math.max(2, Math.round((y1 - y0) / (PHONE ? 1.1 : 0.55))), wave = rand() * 6, first = m.position.length / 3, at0 = from[(i + n - 1) % n] + a.length - back;
+    for (let j = 0; j <= rows; j++) {
+      const y = y0 + (y1 - y0) * j / rows, swell = (Math.sin(j * 1.9 + wave) * 0.5 + rand() - 0.5) * 0.016;
+      plan.forEach(([nx, nz], k) => { const R = r + (k > 0 && k < steps ? swell - 0.004 : 0); m.vertex([cx + nx * R, y, cz + nz * R], [nx, 0, nz], s, at0 + 2 * back * k / steps, y); });
+    }
+    for (let j = 0; j < rows; j++) for (let k = 0; k < steps; k++) { const p = first + j * (steps + 1) + k, q = p + 1, u = p + steps + 1, v = u + 1; m.triangle(p, v, q); m.triangle(p, u, v); }
+    round.push(plan.map(([nx, nz]) => pt(cx + nx * r, cz + nz * r)));
+  }
+  return { cut, round };
+}
+
 /** The roof of a house behind its parapet, y1 being the roof and `rise` the parapet over it */
-function roof(m, ring, y1, rise, s, thick = 0.28) {
+function roof(m, ring, y1, rise, s, thick = 0.28, round = null) {
   m.flat(ring, y1, look(0xbca883, KIND.roof, { extra: 0.5 }));
   const inner = ring.map((p, i) => {
     const a = ring[(i + ring.length - 1) % ring.length], b = ring[(i + 1) % ring.length];
@@ -197,7 +226,8 @@ function roof(m, ring, y1, rise, s, thick = 0.28) {
     const nx = -(u[1] / lu + v[1] / lv), nz = u[0] / lu + v[0] / lv, l = Math.max(0.6, (nx * nx + nz * nz) / 2);
     return pt(p.x + nx / l * thick, p.z + nz / l * thick);
   });
-  m.strip(ring, inner, y1 + rise, s);
+  // (where the corner is round, the strip fans out from the inner one)
+  if (round) m.strip(round.flat(), round.flatMap((list, i) => list.map(() => inner[i])), y1 + rise, s); else m.strip(ring, inner, y1 + rise, s);
   for (let i = 0; i < inner.length; i++) m.wall(inner[i], inner[(i + 1) % inner.length], y1, y1 + rise, s, { back: true });
 }
 
@@ -214,7 +244,8 @@ function house(m, near, outline, plan, { ground, fronts }) {
   const tops = heights.slice(0, plan.storeys).reduce((list, h) => [...list, (list.at(-1) ?? foot) + h], []), y1 = tops.at(-1), rise = plan.parapet ?? 1.05;
   const shops = [];
   m.foot = near.foot = foot;
-  for (const { a, b, length } of edgesOf(ring)) {
+  const E = edgesOf(ring), from = E.reduce((list, e, i) => [...list, (list[i] ?? 0) + e.length], [0]), { cut, round } = corners(m, ring, y - 0.4, y1 + rise, s, from, mulberry32((plan.seed || 1) + 900));
+  for (const [i, { a, b, length }] of E.entries()) {
     const kind = fronts({ a, b, length }), w = along(a, b), openings = [], start = near.position.length / 3;
     if (kind === 'lane' || (kind === 'sea' && plan.sea)) {
       const shown = kind === 'sea' ? plan.sea : plan;
@@ -251,31 +282,43 @@ function house(m, near, outline, plan, { ground, fronts }) {
     }
     openings.sort((p, q) => p.at - q.at);
     const first = m.position.length / 3;
-    m.facade(a, b, y - 0.4, y1 + rise, openings, s);
+    const [c0, c1] = cut[i];
+    m.facade(w.at(c0), w.at(length - c1), y - 0.4, y1 + rise, openings.map((o) => ({ ...o, at: o.at - c0 })), s, { from: from[i] + c0 });
     if (openings.some((o) => o.ledge)) for (const [part, from] of [[m, first], [near, start]]) deepen(part, from, w, a);
   }
-  roof(m, ring, y1, rise, s);
+  roof(m, ring, y1, rise, s, 0.28, round);
   if (plan.tower) windTower(m, ...plan.tower, y1, s, { rand });
   return { colliders: [outlineCollider(ring, y - 1, y1 + rise)], shops, foot, top: y1 };
 }
 
-/** A house among hundreds, seen over the roofs: walls, parapet, a row of openings, now and then a room on the roof */
-function plainHouse(m, outline, seed, ground, detail) {
+/** A house among hundreds, seen over the roofs: walls, parapet, a row of openings, now and then a room on the roof; away: metres from the middle of the lane. Near by its windows are holes in the wall and its corners round */
+function plainHouse(m, outline, seed, ground, away) {
+  const detail = away < 180, close = away < (PHONE ? 50 : 110);
   const rand = mulberry32(seed), ring = ringOf(outline), c = ring.reduce((o, p) => ({ x: o.x + p.x / ring.length, z: o.z + p.z / ring.length }), { x: 0, z: 0 });
   const foot = ground(c.x, c.z), y0 = foot - 0.6, storeys = rand() < 0.36 ? 2 : 1, y1 = foot + 3.7 * storeys + rand() * 0.6, rise = 0.5 + rand() * 0.7;
-  const s = look(LIME[Math.floor(rand() * LIME.length)], rand() < 0.1 ? KIND.stone : KIND.plaster, { extra: 0.35 + rand() * 0.45 });
+  const own = mulberry32(seed + 900), s = look(LIME[Math.floor(rand() * LIME.length)], rand() < 0.1 ? KIND.stone : KIND.plaster, { extra: 0.35 + rand() * 0.45 });
   m.foot = foot;
-  for (const { a, b } of edgesOf(ring)) {
-    const w = along(a, b);
-    m.wall(a, b, y0, y1 + rise, s);
-    if (!detail || w.l < 3) continue;
-    for (let u = 1.2 + rand(); u < w.l - 0.8; u += 2.2 + rand() * 1.8) {
-      if (rand() < 0.3) continue;
-      const h = storeys > 1 && rand() < 0.6 ? foot + 4.2 : foot + 2.3, half = 0.22 + rand() * 0.2;
-      m.wall(w.at(u - half, 0.01), w.at(u + half, 0.01), h, h + (h > foot + 3 ? 1.5 : 0.55), dark);
+  const E = edgesOf(ring), from = E.reduce((list, e, i) => [...list, (list[i] ?? 0) + e.length], [0]), { cut, round } = close ? corners(m, ring, y0, y1 + rise, s, from, own) : {};
+  for (const [i, { a, b }] of E.entries()) {
+    const w = along(a, b), openings = [];
+    if (!close) m.wall(a, b, y0, y1 + rise, s, { from: from[i] });
+    if (detail && w.l >= 3) {
+      for (let u = 1.2 + rand(); u < w.l - 0.8; u += 2.2 + rand() * 1.8) {
+        if (rand() < 0.3) continue;
+        const h = storeys > 1 && rand() < 0.6 ? foot + 4.2 : foot + 2.3, half = 0.22 + rand() * 0.2, high = h > foot + 3 ? 1.5 : 0.55;
+        if (close) openings.push({ at: u, w: half * 2, sill: h, spring: h + high, depth: 0.2, ...(high > 1 || own() < 0.5 ? { fill: look(TEAK[Math.floor(own() * TEAK.length)], KIND.wood, { extra: 0.55 + own() * 0.3, shade: 0.75 }), eyes: 4, up: 1 } : { fill: dark }) });
+        else m.wall(w.at(u - half, 0.01), w.at(u + half, 0.01), h, h + high, dark);
+      }
     }
+    if (!close) continue;
+    const [c0, c1] = cut[i];
+    if (w.l < 0.3) m.wall(a, b, y0, y1 + rise, s, { from: from[i] });
+    else m.facade(w.at(c0), w.at(w.l - c1), y0, y1 + rise, openings.map((o) => ({ ...o, at: o.at - c0 })), s, { from: from[i] + c0 });
+    if (w.l < 4) continue;
+    if (!PHONE && away < 75) poleEnds(m, w, y1 - 0.12, own, { pitch: 0.7 });
+    spout(m, w, w.l * (0.25 + own() * 0.5), y1 + 0.12, own);
   }
-  if (detail) roof(m, ring, y1, rise, s);
+  if (detail) roof(m, ring, y1, rise, s, 0.28, round);
   else m.flat(ring, y1 + rise * 0.4, look(0xbca883, KIND.roof));
   if (rand() < 0.3 && Math.min(...edgesOf(ring).map((e) => e.length)) > 6) {
     m.prism(boxRing(c.x, c.z, Math.atan2(ring[1].z - ring[0].z, ring[1].x - ring[0].x), 1.8 + rand(), 1.6 + rand() * 0.6), y1, y1 + 2.9, s, look(0xbca883, KIND.roof));
@@ -283,4 +326,4 @@ function plainHouse(m, outline, seed, ground, detail) {
   return outlineCollider(ring, y0, y1 + rise);
 }
 
-export { house, plainHouse, windTower, along, deepen, poleEnds, LIME, TEAK, POLE, GYPSUM, dark };
+export { corners, house, plainHouse, windTower, along, deepen, poleEnds, LIME, TEAK, POLE, GYPSUM, dark };

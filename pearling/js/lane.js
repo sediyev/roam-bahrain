@@ -176,7 +176,7 @@ function createTown(outlines) {
     if (!cells.has(key)) cells.set(key, new Masonry({ x: (Math.floor(c.x / size) + 0.5) * size, z: (Math.floor(c.z / size) + 0.5) * size }));
     const m = cells.get(key);
     m.casting = away < 130;
-    const collider = plainHouse(m, ring, i + 1, heightAt, away < 180);
+    const collider = plainHouse(m, ring, i + 1, heightAt, away);
     if (away < 150) colliders.push(collider);
     if (rand() < 0.006 && away > 60) windTower(m, c.x, c.z, 0.3, collider.maxY - 0.6, look(LIME[i % 6], KIND.plaster, { extra: 0.5 }), { half: 1.3, height: 4.6, rand });
   };
