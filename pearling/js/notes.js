@@ -139,19 +139,37 @@ const NOTES = [
     source: LORIMER
   },
   {
+    id: 'women', chapter: 'home', title: 'The town of the women', when: ({ hud }, t) => t > 5 && /beach|branch/.test(hud.shown.goal || ''),
+    text: ['For four months nearly every man who can work is at sea. The women keep house and family going by themselves, and many bake bread or catch fish to earn something.',
+      'The books of the time say much about the boats and hardly a word about this. It comes from what people remembered and told later.'],
+    source: 'News of Bahrain, Bahrain’s Pearl-Diving Legacy: Stories of Life Beneath the Sea.'
+  },
+  {
+    id: 'rite', chapter: 'home', title: 'Repent, O sea', when: ({ hud }) => /fire|water/.test(hud.shown.goal || ''),
+    text: ['When the boats were due, women and children went down to the beach and sang to the sea: tawb, tawb, ya bahar. Burning palm branches were held into the water, so that it should let their men go.',
+      'It is told from memory, and nobody wrote down how it went from one step to the next. So the scene here is imagined, and so is the tune. In Kuwait the story is of a cat that was dipped into the sea.'],
+    source: 'Memories from Bahrain, after The Many Faces of Jamila, Middle East Critique, 2026.'
+  },
+  {
+    id: 'quffal', chapter: 'home', title: 'Al quffal, the closing', when: ({ hud }) => /for him|to him/.test(hud.shown.goal || ''),
+    text: ['The great diving begins with al rakbah and ends with al quffal, the closing. In 1906 the boats of Bahrain were out from the 16th of May to the 18th of September. When the fast falls into the hot months it ends sooner, because nobody may dive then.',
+      'As soon as the first sails were reported, the families went to the beach. Not every man came home. Some days later many put to sea again for a few weeks: al raddah, the return.'],
+    source: 'Lorimer, 1915; for the beach, Pearling Path, Bahrain, History of Pearling.'
+  },
+  {
     id: 'buyers', chapter: 'sale', title: 'From Muharraq to Paris', when: between(3, 60),
     text: ['The captain sells to a merchant, a tawwash or a tajir. From him the pearls go to Bombay, where they are sorted, pierced and strung. Much of what is found here ends in Paris.',
       'French dealers keep an office in Bombay, and in the season one of them lives in Bahrain and buys himself, in Arabic.'],
     source: 'Harrison, 1924; Lorimer, 1915.'
   },
   {
-    id: 'price', chapter: 'sale', title: 'A price for one night', when: ({ hud }, t) => t > 20 && hud.shown.goal?.includes('sea') && Boolean(hud.target),
+    id: 'price', chapter: 'sale', title: 'A price for one night', when: ({ hud, walker }, t) => t > 20 && hud.shown.goal === 'Go home' && walker.x < 33,
     text: ['The value of pearls can double within a year or fall by half overnight, and nearly everybody speculates. The dearest pearl sold in Bahrain in ten years brought 120,000 rupees. The doctor saw an old slave offer a few crooked ones that he had bought for eight annas, in the hope of twelve.',
       'In a fair season a diver made between 300 and 700 rupees. Some made nearly nothing.'],
     source: HARRISON
   },
   {
-    id: 'after', chapter: 'sale', title: 'What became of it', when: ({ walker }, t) => t > 30 && walker.x < 12,
+    id: 'after', chapter: 'sale', title: 'What became of it', when: ({ hud, walker }) => hud.shown.goal === 'Go home' && walker.x > 34,
     text: ['From 1916 on Japan sold cultured pearls, as round as the best from the Gulf and up to ten times cheaper. Then came the crash of 1929. In 1930 Bahrain forbade the trade in cultured pearls, and it is still forbidden, but the boats grew fewer every year.',
       'Oil was found in 1932, and the divers’ sons went to work for the oil company. Since 2017 one can get a licence in Bahrain to dive for pearls again.'],
     source: 'Qatar Digital Library, Bahrain’s Economy: Buffeted between Pearls and Oil; News of Bahrain, 2025; UN News, 2025.'

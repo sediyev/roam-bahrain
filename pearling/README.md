@@ -1,12 +1,13 @@
 # Muharraq 1912
 
-One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about ten minutes and six
-chapters. One signs on with a captain, rides and wades to the boat, sails out with the fleet, dives, opens the shells, and learns
-at the end what is left of the money.
+One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about a quarter of an hour and seven
+chapters. One signs on with a captain, rides and wades to the boat, sails out with the fleet, dives and opens the shells; then one waits on
+the beach as the diver's wife when the boats come home; and at the end one learns what is left of the money, and goes home with it.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: all five steps of the first version.** The whole season can be played, with sound and with 23 history cards.
+**State: all five steps of the first version, and the day the fleet comes home.** The whole season can be played, with sound and with 26
+history cards.
 
 | Chapter | `?chapter=` | What one does |
 | --- | --- | --- |
@@ -15,7 +16,8 @@ loaded, and it can be moved to a repository of its own as it is.
 | Under sail | `sail` | Take the wheel and steer the sambuk out with the fleet |
 | Eight fathoms | `bank` | Dive on one breath with a stone on the foot, gather shells, be hauled up |
 | Opening the shells | `shells` | Open them with a crooked knife the next morning, under the captain's eyes |
-| What the sea was worth | `sale` | Wait outside while the pearls are sold, then see the account |
+| The day the fleet comes home | `home` | As the diver's wife: go down to the beach, light a palm branch, hold it to the sea, look for him among the men who wade ashore |
+| What the sea was worth | `sale` | Wait outside while the pearls are sold, see the account, walk home and sit down to eat |
 
 ## Run
 
@@ -25,7 +27,7 @@ No build step. Serve this folder and open it in a browser with WebGPU (Chrome, E
 python3 -m http.server 8000 --directory pearling
 ```
 
-Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=noon` changes the time of day (dawn, morning, noon or dusk).
+Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=noon` changes the time of day (dawn, morning, noon, evening or dusk).
 Phones and tablets do without shadow maps, which an iPhone 17 did not survive in Roam Bahrain; the shade of the houses is worked out once
 instead (`js/engine/shade.js`). `?light` shows a computer the same. Where a device cannot keep up, the picture gets less sharp by steps
 (`Pace` in `js/stage.js`); the menu shows the pictures a second and the sharpness.
@@ -59,16 +61,22 @@ Every push to this branch also makes a Vercel preview of the whole repository; t
 | Rice for the divers written down at half as much again; divers not present at the sale; the debt that ties a man to his captain | Documented (Harrison 1924) |
 | Every sum, the price of a pearl, and how often one finds one | Made up, so that a season ends about as Harrison says seasons did (`js/reckoning.js`) |
 | Bargaining by touch under a cloth | The custom of pearl dealers in the Gulf; the scene is imagined |
+| The end of the season, al quffal, normally about the middle of September, sooner when the fast falls into the hot months | Documented (Lorimer 1915). In 1912 the fast began in the middle of August; on which day the fleet came home that year is not known |
+| Women and children on the beach when the first sails were reported, and singing | Told by several sources of today (Pearling Path, News of Bahrain); not found in a book of the time |
+| Burning palm branches held into the sea with the song *tawb tawb ya bahar* | Told from memory (*The Many Faces of Jamila*, Middle East Critique, 2026, [doi](https://doi.org/10.1080/19436149.2026.2664948)); known to us from summaries only, the page itself could not be read. In which order, how often and by whom is imagined. The cat that was dipped into the sea is told of Kuwait and left out |
+| What the women did in the four months: bread, fish, water, the money | Told later (News of Bahrain and others), not described by Lorimer |
+| What the women on the beach and the family wear | Drawn after photographs of the Gulf from the first half of the century, and simplified; colours are free |
+| The people who wait longer than the others | Imagined; that men did not come back is documented |
+| The diver's yard, his hut of palm fronds, the meal, the shell for his daughter | Imagined. That divers usually lived in huts of palm sticks is documented (Harrison 1924) |
 | House fronts, goods, people, boats at their places | Imagined, after Lorimer's Gazetteer (1908 and 1915), Harrison's *The Arab at Home* (1924) and photographs |
 | Manama across the harbour, the north of the island | Rough background only |
-
-| Sounds and the crews' song | Made up by the program, no recordings. The song imitates how fjiri is built (a leader, a low hum of many, claps); it quotes none |
+| Sounds, the crews' song and the women's | Made up by the program, no recordings. The men's song imitates how fjiri is built (a leader, a low hum of many, claps); it quotes none. The women's is a line and its answer to a tune made up here, with vowels instead of words |
 
 No real person is shown.
 
 ## History cards
 
-`js/notes.js` holds 23 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
+`js/notes.js` holds 26 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
 it is read. The menu lists all of them. Each names its source: mostly Lorimer's *Gazetteer of the Persian Gulf* (1908 and 1915) and
 Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India Office Records in the Qatar Digital Library, UNESCO (World Heritage List
 [1364](https://whc.unesco.org/en/list/1364), Intangible Heritage [01747](https://ich.unesco.org/en/RL/01747)),
@@ -83,6 +91,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
+- `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other
 - `js/vessel.js` is the boat one sails and dives from, `js/flats.js` the sand at low water, `js/bank.js` the pearl bank
