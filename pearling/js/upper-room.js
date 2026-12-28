@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, cameraPosition, color, dot, float, floor, fract, fwidth, lights, max, min, mix, normalView, normalWorld, positionViewDirection, positionWorld, sin, smoothstep, step, texture, uv, vec2, vec3
+  Fn, abs, cameraPosition, color, dot, float, floor, fract, fwidth, lights, max, min, mix, normalView, normalize, positionViewDirection, pow, sin, smoothstep, step, texture, uv, vec2, vec3
 } from 'three/tsl';
 import { KIND, Masonry, look, lerp } from './engine/shapes.js';
 import { bumpNormal, tableNoise } from './engine/shading.js';
@@ -17,7 +17,7 @@ import { BEAM, WALL, WINDOW, createBeams, createWindowLight } from './window-lig
 
 const TAU = Math.PI * 2, HIGH = WALL.y1, BACK = 1.75, [X0, X1] = [WALL.x0, WALL.x1];
 const TABLE = { x: [-0.5, 0.5], z: [-0.64, -0.02], y: 0.34, cloth: 0.346 };
-const SEATS = { master: [-0.66, -1.04], buyer: [0.44, -1.04], broker: [0.98, -1.3], me: [0, 0.4] };
+const SEATS = { master: [-0.66, -1.04], buyer: [0.44, -1.04], broker: [0.03, -2.02], me: [0, 0.4] };
 const DOOR = { z: [-1.05, -0.17], high: 1.95 };
 const SHUT = ['slats', 'open', 'half', 'slats'], WAY = { open: 1, half: 0.55, slats: 0.22 };
 
@@ -36,7 +36,7 @@ const SOURCES = (() => {
 })();
 
 function openAt([x, y, z], [nx, ny, nz]) {
-  const sum = [0.25, 0.24, 0.225];
+  const near = Math.min(1, Math.max(0, (z + 0.35) / 0.8)), sum = [0.25 + 0.2 * near, 0.24 + 0.17 * near, 0.225 + 0.13 * near]; // (more towards the wall behind the one who looks, which stands in the sun)
   for (const [[sx, sy, sz], [mx, my, mz], area, tint] of SOURCES) {
     const d = [sx - x, sy - y, sz - z], l2 = d[0] ** 2 + d[1] ** 2 + d[2] ** 2, l = Math.sqrt(l2) || 1e-3;
     const c = Math.max(0, 0.12 + 0.88 * (d[0] * nx + d[1] * ny + d[2] * nz) / l), e = Math.max(0.04, -(d[0] * mx + d[1] * my + d[2] * mz) / l), k = area * c * e / (Math.PI * (l2 + area / 2));
@@ -133,6 +133,20 @@ function furnish(m) {
       for (let i = 1; i < 9; i++) m.lathe(x - half + i * half * 2 / 9, WALL.z - 0.17, [[0.007, sill + 0.03], [0.007, sill + 0.09], [0.013, sill + 0.11], [0.006, sill + 0.14], [0.012, sill + 0.2], [0.007, 0.55]], 8, dark);
     }
   });
+  // Between them, below the frieze, shallow niches of gypsum with what is shown to a guest: a sprinkler for rose water, a bowl of china
+  [-1.175, -0.025, 1.125].forEach((x, w) => {
+    const w2 = 0.115, y0 = 1.66, up = 1.98, rise = 0.15, line = []; for (let i = 0; i <= 24; i++) { const g = Math.PI * i / 24; line.push([x + Math.cos(g) * w2, up + Math.sin(g) * rise * (1 + 0.25 * Math.sin(g) ** 6)]); }
+    const all = [[x, y0], [x + w2 * 0.5, y0], [x + w2, y0], ...line, [x - w2, y0], [x - w2 * 0.5, y0], [x, y0]], c = [x, 1.86], tones = [0x8f7b5d, 0xa08b6a, 0xc0ab88];
+    // (a wall of plaster is drawn as a skin: the niche is painted into it, dark under its arch and lighter on its floor, and its frame stands out)
+    skin([1, 0.72, 0.4, 0.02].map((k) => all.map(([a, y]) => front(c[0] + (a - c[0]) * k, c[1] + (y - c[1]) * k, -0.004))), look(tones[1], KIND.plaster, { shade: 0.72 }), (i, j) => [j * 0.02 + w, i * 0.05]);
+    skin([[0, 0], [0.008, 0.016], [0.02, 0.022], [0.03, 0.012], [0.04, 0.02], [0.05, 0]].map(([k, d]) => all.map(([a, y]) => { const e = [a - c[0], y - c[1]], l = Math.hypot(...e); return front(a + e[0] / l * k, y + e[1] / l * k, -0.004 - d); })), white, (i, j) => [j * 0.05, i * 0.02]);
+    block([x, y0 - 0.006, WALL.z + 0.035], [w2 + 0.045, 0.012, 0.04], white); block([x, y0 - 0.026, WALL.z + 0.02], [w2 + 0.02, 0.01, 0.024], white);
+    const z = WALL.z + 0.036, foot = y0 + 0.006, china = look(0xe4dfd2, KIND.plain, { extra: 0.9 }), blue = look(0x24407c, KIND.plain, { extra: 0.9 });
+    if (w === 1) {
+      m.lathe(x, z, [[0.024, foot], [0.027, foot + 0.012], [0.05, foot + 0.034], [0.074, foot + 0.076], [0.08, foot + 0.1], [0.076, foot + 0.1], [0.045, foot + 0.05], [0, foot + 0.034]], 24, china);
+      for (const [r2, y] of [[0.0765, 0.08], [0.0575, 0.046]]) m.tube(Array.from({ length: 25 }, (_, j) => { const g = j / 24 * TAU; return [x + Math.cos(g) * r2, foot + y, z + Math.sin(g) * r2]; }), 0.0032, 5, blue, { caps: false });
+    } else m.lathe(x, z, [[0.03, foot], [0.033, foot + 0.006], [0.012, foot + 0.022], [0.011, foot + 0.034], [0.03, foot + 0.05], [0.04, foot + 0.075], [0.037, foot + 0.1], [0.018, foot + 0.125], [0.0085, foot + 0.15], [0.0055, foot + 0.24], [0.01, foot + 0.25], [0.0115, foot + 0.262], [0, foot + 0.27]], 20, w ? copper : look(0xe2ddcc, KIND.metal, { extra: 0.2 }));
+  });
   // Over them a band of carved gypsum, and one more thin one under the ceiling
   const band = (T, a0, a1, y0, y1, count, extra) => { const h = y1 - y0, n = Math.round((a1 - a0) / h * count); skin(grid(4, Math.round((a1 - a0) / 0.14), (i, j) => T(lerp(a0, a1, j), lerp(y0, y1, i), 0.012)), look(0xe0d3b8, MORE.carved, { extra }), (i, j) => [j / Math.round((a1 - a0) / 0.14) * n, i / 4 * count]); };
   const ledge = (T, a0, a1, y, out = 0.035) => skin([[0.02, 0], [0.028, -out * 0.5], [0.012, -out], [-0.006, -out * 0.9], [-0.016, -out * 0.35], [-0.024, 0]].map(([h, d]) => Array.from({ length: 25 }, (_, j) => T(lerp(a0, a1, j / 24), y + h, d))), white, (i, j) => [j * 0.18, i * 0.02]);
@@ -176,9 +190,10 @@ function furnish(m) {
     skin(grid(R, C, (i, j) => { const a = (j - 0.5) * w, b = (0.5 - i) * d, wave = 0.004 * Math.sin(a * 5 + p0) * Math.sin(b * 6 + p0) + 0.003 * Math.sin(a * 13 + b * 4); return [x + a * c - b * s, y + Math.max(0, wave), z + a * s + b * c]; }), look(hex, MORE.carpet, { extra: d / 4 }), (i, j) => [(j / C - 0.5) * w, (i / R - 0.5) * d]);
     for (let i = first; i < m.position.length / 3; i++) m.kind[i * 4 + 3] = Math.round(w / 4 * 255);
   };
-  carpet(-0.1, -1.42, 3.1, 2.1, 0x7a1d14);
-  carpet(0.15, 0.62, 2.5, 1.7, 0x4d1a16, 0.03, 0.02);
+  carpet(-0.05, -1.36, 3.3, 2.3, 0x7a1d14);
+  carpet(0.1, 0.62, 2.9, 1.9, 0x7c2a1c, 0.03, 0.02);
   carpet(-1.95, -0.5, 0.75, 2.6, 0x64201a, 0, 0.022);
+  carpet(2.0, -0.4, 0.8, 2.4, 0x6a2a1c, 0.02, 0.018);
 
   // ---- Seats along the left wall and under the windows: mattresses, and bolsters leaning on the wall ----
   const cushion = (x, y, z, [rx, ry, rz], lean, turn, s, stripes) => { const c = Math.cos(turn), q = Math.sin(turn); skin(grid(14, 18, (i, j) => {
@@ -191,8 +206,8 @@ function furnish(m) {
   [[-1.55, 0x7a1d16, 0.2], [-0.75, 0x1f2f4a, 0.5], [0.05, 0x74201c, 0.8]].forEach(([z, hex, k]) => cushion(-2.24, 0.34, z, [0.36, 0.2, 0.09], 0.22, Math.PI / 2, look(hex, MORE.woven, { extra: k }), true));
   // What the two who bargain sit on, and one for me
   cushion(SEATS.master[0], 0.05, SEATS.master[1], [0.29, 0.045, 0.27], 0, 0.2, look(0x6d1c18, KIND.cloth, { extra: 0.5 }));
-  cushion(SEATS.buyer[0], 0.07, SEATS.buyer[1], [0.27, 0.065, 0.25], 0, -0.15, look(0x23344c, KIND.cloth, { extra: 0.5 }));
-  cushion(SEATS.broker[0], 0.05, SEATS.broker[1], [0.25, 0.045, 0.24], 0, -0.5, look(0x6a4a1c, KIND.cloth, { extra: 0.5 }));
+  cushion(SEATS.buyer[0], 0.07, SEATS.buyer[1], [0.27, 0.065, 0.25], 0, -0.15, look(0x3a5580, KIND.cloth, { extra: 0.5 }));
+  cushion(SEATS.broker[0], 0.05, SEATS.broker[1], [0.27, 0.045, 0.24], 0, 0.1, look(0x6e2a1e, KIND.cloth, { extra: 0.5 }));
 
   // ---- The low table ----
   const [t0, t1] = TABLE.x, [z0, z1] = TABLE.z, top = TABLE.y;
@@ -223,7 +238,7 @@ function furnish(m) {
   dallah(tx + 0.03, 0.028, tz - 0.03, 1.15, brass, 0.6); dallah(tx - 0.1, 0.028, tz + 0.05, 0.85, brass, 0.9);
   for (const [a, b] of [[0.12, 0.08], [0.06, 0.12], [0.14, 0.01]]) m.lathe(tx + a, tz + b, [[0.012, 0.028], [0.021, 0.04], [0.027, 0.06], [0.0285, 0.068], [0.026, 0.066], [0.019, 0.042], [0, 0.039]], 16, look(0xe6ddcb, KIND.plain, { extra: 0.9 }));
   // The burner stands behind the table, between the two men: the smoke that shows the beams comes from here
-  const bx = -0.1, bz = -1.62;
+  const bx = -0.26, bz = -1.68;
   m.lathe(bx, bz, [[0.055, 0.02], [0.06, 0.03], [0.03, 0.05], [0.018, 0.085], [0.024, 0.11], [0.055, 0.14], [0.066, 0.185], [0.06, 0.185], [0.05, 0.15], [0, 0.145]], 16, brass);
   for (let i = 0; i < 4; i++) { const g = i / 4 * TAU + 0.5; m.lathe(bx + Math.cos(g) * 0.058, bz + Math.sin(g) * 0.058, [[0.006, 0.18], [0.007, 0.2], [0, 0.222]], 6, brass); }
 }
@@ -249,8 +264,12 @@ function fanlights(light, hemi) {
   const through = smoothstep(0.02, 0.3, max(glass.r, max(glass.g, glass.b))).toVar(), near = smoothstep(0.0, 0.5, max(wide.r, max(wide.g, wide.b)));
   const n = tableNoise(here.xy.mul(46)).toVar(), seed = tableNoise(here.xy.mul(210)).toVar();
   mat.colorNode = mix(color(0xe3d8c2).mul(n.x.mul(0.2).add(0.85)), vec3(0.02), through);
-  // Old glass, blown and cast: thicker here and thinner there, with small bubbles in it
-  mat.emissiveNode = glass.mul(n.x.mul(0.5).add(n.y.mul(0.35)).add(0.55)).mul(smoothstep(0.86, 0.95, seed.z).mul(0.5).add(1)).mul(through).mul(u.sky).mul(u.power).mul(3.4).add(wide.mul(through.oneMinus()).mul(0.32).mul(u.power));
+  // Old glass, coloured through and through: where it is thick the colour is deep, thin and pale at one side, with streaks and small bubbles;
+  // and brighter towards the place behind it where the sun stands
+  const streak = tableNoise(vec2(here.x.mul(9).add(here.y.mul(21)), here.y.mul(7).sub(here.x.mul(5)))).toVar(), thick = n.x.mul(0.8).add(streak.y.mul(1.1)).add(0.35).toVar();
+  const eye = cameraPosition.sub(vec3(light.origin.x, light.origin.y, light.origin.z)), towards = dot(normalize(here.sub(eye)), u.beam.negate()).clamp(0, 1), sunny = towards.pow(10).mul(1.5).add(0.62);
+  const deep = pow(glass.max(1e-4), vec3(thick)).mul(vec3(0.92, 0.9, 1.0)).toVar();
+  mat.emissiveNode = deep.mul(streak.x.mul(0.35).add(0.75)).mul(smoothstep(0.86, 0.95, seed.z).mul(0.5).add(1)).mul(through).mul(u.sky).mul(u.power).mul(sunny).mul(2.5).add(wide.mul(through.oneMinus()).mul(0.32).mul(u.power));
   mat.normalNode = bumpNormal(near.mul(-0.006).add(n.z.mul(0.0006)));
   mat.roughnessNode = mix(float(0.9), float(0.2), through);
   mat.aoNode = float(0.32);
@@ -295,7 +314,8 @@ function redCloth(light, hemi) {
   for (let i = 0; i <= k; i++) for (let j = 0; j <= n; j++) {
     const a = (j / n - 0.5) * W, s = i / k * long, d = s - over, drop = Math.max(0, -d, d - (z1 - z0)), z = Math.min(z1 + 0.012, Math.max(z0 - 0.012, z0 + d)), side = d < 0 ? -1 : 1, hang = Math.min(1, drop / 0.05);
     // (laid away folded in eight: soft ridges stay; and it is pushed together a little where nobody works on it)
-    const calm = 1 - 0.75 * fold(Math.hypot(a, z + 0.3), 0.16), up = (0.0016 * (fold(a - 0.155, 0.006) + fold(a + 0.16, 0.006)) + 0.0014 * fold(z + 0.33, 0.006) + 0.0022 * Math.sin(a * 21 + z * 9 + 1) * Math.sin(z * 17 - a * 6) + 0.006 * Math.max(0, Math.sin(a * 9 - z * 13 + 2)) ** 9 + 0.005 * Math.max(0, Math.sin(a * 6 + z * 15 - 0.6)) ** 10) * calm;
+    const calm = 1 - 0.75 * fold(Math.hypot(a, z + 0.3), 0.16), up = (0.0016 * (fold(a - 0.155, 0.006) + fold(a + 0.16, 0.006)) + 0.0014 * fold(z + 0.33, 0.006) + 0.0022 * Math.sin(a * 21 + z * 9 + 1) * Math.sin(z * 17 - a * 6) + 0.006 * Math.max(0, Math.sin(a * 9 - z * 13 + 2)) ** 9 + 0.005 * Math.max(0, Math.sin(a * 6 + z * 15 - 0.6)) ** 10) * calm
+      + 0.013 * fold(z + 0.13 + 0.05 * Math.sin(a * 5 + 0.4) + a * 0.3, 0.014) * fold(a + 0.2, 0.075) + 0.008 * fold(z + 0.085 - 0.04 * Math.sin(a * 7) - a * 0.2, 0.011) * fold(a + 0.22, 0.08); // (pushed together towards the one who works)
     const wave = 0.016 * Math.sin(a * 24 + side) * hang + 0.008 * Math.sin(a * 41 + 2) * hang;
     position.push(a + 0.01 * Math.sin(i * 0.3) * 0.4, y + up * (1 - hang) - drop, z + side * (0.012 * Math.min(1, drop / 0.012) + wave * Math.min(1, drop / 0.08) + drop * 0.05));
     at.push(a, s);
@@ -311,11 +331,11 @@ function redCloth(light, hemi) {
   const p = uv(), wide = fwidth(p).toVar(), px = max(wide.x, wide.y).toVar();
   // A twill: every thread goes over two and under two, one step on in the next row
   const thread = p.mul(1500).toVar(), seen = smoothstep(0.55, 0.12, px.mul(1500)).toVar(), cell = floor(thread), over2 = step(0.5, fract(cell.x.add(cell.y).mul(0.25))), q = abs(fract(thread).sub(0.5)).mul(2);
-  const bump = mix(q.x, q.y, over2).oneMinus().mul(seen).toVar(), rib = sin(p.x.add(p.y).mul(1500 * Math.PI / 2)).mul(smoothstep(0.9, 0.3, px.mul(1000))).toVar(), nap = tableNoise(p.mul(420)).toVar(), broad = tableNoise(p.mul(11)).toVar(), mid = tableNoise(p.mul(60)).toVar();
+  const bump = mix(q.x, q.y, over2).oneMinus().mul(seen).toVar(), rib = sin(p.x.add(p.y).mul(1500 * Math.PI / 2)).mul(smoothstep(0.42, 0.14, px.mul(1000))).toVar(), nap = tableNoise(p.mul(420)).toVar(), broad = tableNoise(p.mul(11)).toVar(), mid = tableNoise(p.mul(60)).toVar();
   const edge = min(float(W / 2).sub(abs(p.x)), min(p.y, float(long).sub(p.y))).toVar(), line = (d, w) => smoothstep(px.add(w), max(float(w).sub(px), 0), abs(edge.sub(d)));
   const tooth = abs(fract(p.x.add(p.y).mul(62)).sub(0.5)).mul(0.016), gold = max(max(line(0.018, 0.0016), line(0.034, 0.0012)), smoothstep(px, px.negate(), abs(edge.sub(0.026)).sub(tooth.mul(0.55)))).toVar();
   const view = dot(normalView, positionViewDirection).abs();
-  const base = mix(vec3(0.33, 0.012, 0.017), vec3(0.40, 0.02, 0.018), broad.x).mul(mid.y.mul(0.24).add(0.86)).mul(nap.x.mul(0.3).add(0.84)).mul(bump.mul(0.3).add(0.8)).mul(rib.mul(0.06).add(1));
+  const base = mix(vec3(0.27, 0.016, 0.02), vec3(0.38, 0.026, 0.024), broad.x).mul(mid.y.mul(0.24).add(0.86)).mul(nap.x.mul(0.3).add(0.84)).mul(bump.mul(0.3).add(0.8)).mul(rib.mul(0.06).add(1));
   mat.colorNode = mix(base, vec3(0.62, 0.36, 0.09).mul(nap.y.mul(0.6).add(0.65)), gold);
   // The nap catches the light at the edges of every fold
   const open = Fn(() => light.rodOpen(light.here))().toVar();

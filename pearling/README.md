@@ -66,7 +66,7 @@ Every push to this branch also makes a Vercel preview of the whole repository; t
 | Brass sieves one in the other, called head, belly and tail; weights of agate; the value by the square of the weight | Documented (Lorimer 1908). The four bowls of the common set are three here |
 | Buyers from Paris in Bahrain | Documented (Harrison 1924), also the visit of Jacques Cartier in the spring of 1912 (News of Bahrain, The National). The buyer one meets, his broker, the merchant and the clerk are invented |
 | The merchant's upper room with its coloured fanlights | Imagined after old houses of Muharraq; it is no particular house |
-| What the pearl fetches from hand to hand, up to the price in the window in Paris | Made up (`reckoning()` in `js/chapters/buyer.js`). That a captain got at most half of the market price is documented (Harrison 1924); 15 rupees were a pound, and a pound about 25 francs |
+| What the pearl fetches from hand to hand, up to the price in the window in Paris | Made up (`reckoning()` in `js/chapters/buyer.js`). That a captain got at most half of the market price is documented (Harrison 1924). The rates between the currencies are the official parities of those years: 15 rupees to the pound, and about 25 francs to the pound |
 | The way of the pearl through Bombay, Aden, Suez and Marseille in about four weeks | Inferred from the mail lines of the time; the coasts are drawn by hand |
 | The shop window in Paris, the people before it, the daughter on the beach in winter | Imagined; no real shop is meant |
 | Every sum, the price of a pearl, and how often one finds one | Made up, so that a season ends about as Harrison says seasons did (`js/reckoning.js`) |
@@ -102,7 +102,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
-- `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case; `js/paris.js`: the way there, the window, hats
+- `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case, the cloth under which one bargains; `js/paris.js`: the way there, the window, hats, a suit of 1912
 - `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other

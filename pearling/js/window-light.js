@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, Loop, abs, attribute, cameraPosition, clamp, color, cos, dot, exp, float, floor, fract, int, interleavedGradientNoise, length, log2, max, min, mix, normalize, positionLocal, positionWorld, screenCoordinate, sin, smoothstep, step, texture, uniform, uniformArray, uv, varying, vec2, vec3, vec4
+  Fn, Loop, attribute, cameraPosition, clamp, dot, float, int, length, log2, max, min, mix, normalize, positionLocal, positionWorld, sin, smoothstep, step, texture, uniform, uniformArray, uv, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
@@ -144,7 +144,7 @@ function createWindowLight(origin, shut = ['slats', 'open', 'half', 'slats']) {
   const STRONG = 9, own = u.sun.mul(u.power).mul(STRONG);
   const sun = make(own.mul(paneAt(here)), !PHONE), shaded = PHONE ? make(own.mul(paneAt(here)).mul(rodShade(here))) : sun;
   return {
-    map, origin, u, here, paneAt, wallSeen, rodShade, rodOpen, sun, shaded,
+    map, origin, u, here, paneAt, wallSeen, seen, rodShade, rodOpen, sun, shaded,
     /** the light for a material whose shadows are painted: lit (0 .. 1) */
     painted: (lit) => (PHONE ? make(own.mul(paneAt(here)).mul(varying(lit))) : sun),
     /** rods: [[a, ra, b, rb] ...], in the metres of the room */
@@ -190,13 +190,13 @@ function createBeams(light, planes = [-1.62, -0.66, 0.3]) {
   mat.colorNode = Fn(() => {
     const eye = cameraPosition.sub(vec3(origin.x, origin.y, origin.z)), p = here.toVar(), d = normalize(p.sub(eye)).toVar();
     // to the next square behind, but not through the floor or a wall
-    const reach = far.sub(p.z).div(d.z.min(-0.02)).toVar();
+    const reach = far.sub(p.z).div(d.z.min(-0.02)).toVar(); // (soft enough that the steps along the way do not show; no grain is needed to hide them)
     reach.assign(min(reach, p.y.div(d.y.negate().max(0.0001))).min(3.2));
-    const seg = reach.div(STEPS).toVar(), jit = interleavedGradientNoise(screenCoordinate.xy).toVar(), sum = vec3(0).toVar();
+    const seg = reach.div(STEPS).toVar(), sum = vec3(0).toVar();
     Loop({ start: int(0), end: int(STEPS), type: 'int' }, ({ i }) => {
-      const q = p.add(d.mul(float(i).add(jit).mul(seg))).toVar();
+      const q = p.add(d.mul(float(i).add(0.5).mul(seg))).toVar();
       const smoke = tableNoise(vec2(q.x.mul(0.9).add(u.time.mul(0.012)), q.y.mul(1.3).add(q.z.mul(0.8)).sub(u.time.mul(0.02)))).x.mul(1.3).add(0.25);
-      sum.addAssign(paneAt(q, { blur: PHONE ? 1.1 : 0.5, taps: 1 }).mul(smoke));
+      sum.addAssign(paneAt(q, { blur: PHONE ? 2.3 : 1.5, taps: 1 }).mul(smoke));
     });
     // Smoke scatters forward: the beams are brighter where one looks up towards the sun
     const ahead = dot(d, u.beam.negate()).max(0);
@@ -232,26 +232,55 @@ function createBeams(light, planes = [-1.62, -0.66, 0.3]) {
   return { group, beams, motes };
 }
 
+// The same glass as a lens sees it that looks at something right before it: every pane is a round disc of its own colour, brighter at the
+// edge, and the discs lie over one another where the panes were near. Light, so more than 1 is allowed; one window, repeated beside itself
+const APART = 1.15, SEEN = { y0: 0.55, y1: 2.35, w: 256, h: 400 };
+function drawBlur() {
+  const { half, sill, beam, spring } = WINDOW, { y0, y1, w, h } = SEEN, light = new Float32Array(w * h * 3), kx = w / APART, ky = h / (y1 - y0), out = new Uint16Array(w * h * 4);
+  const RUBY = [0.86, 0.022, 0.014], COBALT = [0.03, 0.085, 0.92], EMERALD = [0.012, 0.4, 0.13], AMBER = [1, 0.4, 0.03], CLEAR = [0.95, 0.86, 0.68];
+  /** x and y from the middle of the window, in metres; the disc has the radius r */
+  const disc = (x, y, r, tint, k) => {
+    const cx = (x + APART / 2) * kx, cy = (y - y0) * ky, rx = r * kx;
+    for (let j = Math.max(0, Math.floor(cy - rx - 2)); j <= Math.min(h - 1, cy + rx + 2); j++) for (let i = Math.floor(cx - rx - 2); i <= cx + rx + 2; i++) {
+      const d = Math.hypot(i + 0.5 - cx, (j + 0.5 - cy) * kx / ky), on = Math.min(1, Math.max(0, (rx - d) / 2.6 + 0.5)) * (0.86 + 0.34 * Math.min(1, d / rx) ** 4) * k, o = (j * w + ((i % w) + w) % w) * 3;
+      if (on > 0) for (let c = 0; c < 3; c++) light[o + c] += tint[c] * on;
+    }
+  };
+  disc(0, spring + 0.034, 0.058, AMBER, 0.55); disc(-0.044, spring + 0.022, 0.044, AMBER, 0.4); disc(0.044, spring + 0.022, 0.044, AMBER, 0.4);
+  for (const [n, r0, r1, tints] of [[7, 0.142, 0.184, [COBALT, RUBY]], [11, 0.262, 0.31, [EMERALD, RUBY, COBALT, AMBER]]]) for (let i = 0; i < n; i++) {
+    const a = (i + 0.5) / n * Math.PI, uneven = 0.85 + 0.3 * Math.abs(Math.sin(i * 7.3 + n));
+    for (const [q, r, k] of n === 7 ? [[0, 0.036, 0.34], [0.5, 0.04, 0.34], [1, 0.043, 0.4]] : [[0, 0.04, 0.34], [0.5, 0.044, 0.34], [1, 0.048, 0.42]]) disc(Math.cos(a) * (r0 + (r1 - r0) * q), spring + Math.sin(a) * (r0 + (r1 - r0) * q), r, tints[i % tints.length], k * uneven);
+  }
+  for (let i = 1; i < 11; i++) { const a = i / 11 * Math.PI; disc(Math.cos(a) * 0.35, spring + Math.sin(a) * 0.35, 0.024, CLEAR, 0.2); }
+  for (let i = 0; i < 5; i++) { const x = (i - 2) * 0.137, y = (beam[1] + spring) / 2; for (const [dx, dy] of [[-0.03, -0.055], [0.03, -0.055], [-0.03, 0.055], [0.03, 0.055]]) disc(x + dx, y + dy, 0.042, i % 2 ? EMERALD : COBALT, 0.24); disc(x, y, 0.038, i % 2 ? CLEAR : AMBER, 0.42); }
+  // Below the beam the shutters stand open: the pale morning over the water, with soft edges
+  const soft = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const x = (i + 0.5) / kx - APART / 2, y = y0 + (j + 0.5) / ky, on = soft(half + 0.02, half - 0.05, Math.abs(x)) * soft(sill, sill + 0.07, y) * soft(beam[0] + 0.03, beam[0] - 0.04, y) * 0.8 * (1 - 0.35 * soft(0.05, 0.0, Math.abs(y - 0.62))), o = j * w + i;
+    const wall = 0.05 + 0.035 * soft(0.55, 0.3, Math.hypot(x, y - spring)), q = [wall * 1.15, wall * 0.72, wall * 0.47], up = soft(0.75, 1.25, y), sky = [0.42 + 0.62 * up, 0.62 + 0.34 * up, 0.62 + 0.2 * up];
+    for (let c = 0; c < 3; c++) out[o * 4 + c] = THREE.DataUtils.toHalfFloat(light[o * 3 + c] + q[c] + sky[c] * on);
+    out[o * 4 + 3] = 15360;
+  }
+  const map = new THREE.DataTexture(out, w, h, THREE.RGBAFormat, THREE.HalfFloatType);
+  map.wrapS = THREE.RepeatWrapping;
+  map.minFilter = map.magFilter = THREE.LinearFilter;
+  map.needsUpdate = true;
+  return map;
+}
+
 /**
- * What stands behind something held so close to the eye that the room is a blur: every pane of the windows a soft disc of its colour, and
- * the beams that come down from them. A square behind the thing, turned to the camera: { mesh, seen (0 .. 1), wide }
+ * What stands behind something held so close to the eye that the room is a blur. A square behind the thing, turned to the camera:
+ * { mesh, seen (0 .. 1), behind(at, camera, x, y, wide) }: x, y where on the wall the middle of the picture lies, wide: metres of it from side to side
  */
 function createBlur(light) {
-  const { u, origin, map } = light, seen = uniform(0), wide = uniform(0.05), taps = PHONE ? 10 : 22, mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+  const { u } = light, map = drawBlur(), seen = uniform(0), middle = uniform(new THREE.Vector2(WINDOW.at[1], WINDOW.spring)), span = uniform(1), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
   mat.name = 'Blur';
   mat.colorNode = Fn(() => {
-    const eye = cameraPosition.sub(vec3(origin.x, origin.y, origin.z)).toVar(), d = light.here.sub(eye).normalize().toVar(), hit = eye.xy.add(d.xy.mul(float(WALL.z).sub(eye.z).div(d.z.min(-0.05)))).toVar();
-    // (a disc of taps, turned a little from point to point; the wall between the windows is not black but dim and warm)
-    const turn = interleavedGradientNoise(screenCoordinate.xy).mul(TAU).toVar(), sum = vec3(0).toVar(), most = vec3(0).toVar();
-    for (let i = 0; i < taps; i++) {
-      const r = Math.sqrt((i + 0.5) / taps), a = turn.add(i * 2.39996), at = hit.add(vec2(cos(a), sin(a)).mul(wide.mul(r))).sub(vec2(WALL.x0, WALL.y0)).div(vec2(WIDE, HIGH)), c = texture(map, vec2(at.x, at.y.oneMinus())).level(PHONE ? 3.4 : 2.6).rgb.mul(step(abs(at.x.sub(0.5)), 0.5)).mul(step(abs(at.y.sub(0.5)), 0.5)).toVar();
-      sum.addAssign(c); most.assign(max(most, c));
-    }
-    const panes = sum.div(taps).mul(0.75).add(most.mul(0.25)).mul(u.sky).mul(2.3);
-    // Beams: what the smoke shows of the light on its way down, from the upper left of the picture to the lower right
-    const q = eye.add(d.mul(1.1)).toVar(), beams = light.paneAt(q, { blur: 3.2, taps: 1 }).add(light.paneAt(eye.add(d.mul(1.7)), { blur: 3.4, taps: 1 })).mul(u.sun).mul(0.34);
-    const lime = mix(vec3(0.2, 0.13, 0.08), vec3(0.1, 0.045, 0.035), smoothstep(1.2, 0.2, hit.y));
-    return panes.add(beams).add(lime).mul(u.power);
+    const at = uv().sub(0.5).mul(span).add(middle).toVar(), low = smoothstep(1.7, 0.9, at.y);
+    const glass = texture(map, vec2(at.x.sub(WINDOW.at[1]).div(APART).add(0.5), at.y.sub(SEEN.y0).div(SEEN.y1 - SEEN.y0).clamp(0.002, 0.998))).rgb;
+    // The smoke of the incense between, lit by what comes through
+    const smoke = texture(light.map, vec2(at.x.sub(WALL.x0).div(WIDE), at.y.sub(WALL.y0).div(HIGH).oneMinus())).level(5.6).rgb.mul(0.3);
+    return glass.mul(low.mul(0.35).oneMinus()).add(smoke).mul(u.power);
   })();
   mat.opacityNode = seen;
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), mat);
@@ -259,13 +288,15 @@ function createBlur(light) {
   mesh.renderOrder = 8;
   mesh.frustumCulled = false;
   return {
-    mesh, seen, wide,
-    /** Behind a place (in the world), seen from the camera */
-    behind(at, camera, far = 0.16) {
+    mesh, seen, map,
+    behind(at, camera, x, y, wide, far = 0.16) {
       mesh.visible = seen.value > 0.002;
+      const d = camera.position.distanceTo(at) + far, big = 2 * Math.tan(camera.fov * Math.PI / 360) * d;
       mesh.quaternion.copy(camera.quaternion);
-      mesh.position.set(0, 0, -1).applyQuaternion(camera.quaternion).multiplyScalar(camera.position.distanceTo(at) + far).add(camera.position).sub(origin);
-      mesh.scale.setScalar((camera.position.distanceTo(at) + far) * 2.6);
+      mesh.position.set(0, 0, -1).applyQuaternion(camera.quaternion).multiplyScalar(d).add(camera.position).sub(light.origin);
+      mesh.scale.setScalar(big * Math.max(1, camera.aspect) * 1.3);
+      middle.value.set(x, y);
+      span.value = wide * mesh.scale.x / (big * camera.aspect);
     }
   };
 }

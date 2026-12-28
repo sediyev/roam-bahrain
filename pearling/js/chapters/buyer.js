@@ -1,7 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { createPeople } from '../people.js';
-import { createCover } from '../room.js';
-import { BAG, POSE, createCase, createClerk, ease, finish } from '../clerk.js';
+import { BAG, POSE, SHOWS, createCase, createClerk, createShawl, ease, finish } from '../clerk.js';
 import { SEATS, createUpperRoom } from '../upper-room.js';
 import { createBlur } from '../window-light.js';
 import { createParis, createVoyage, hats, suit } from '../paris.js';
@@ -9,9 +8,9 @@ import { LIE, NEST, createScales, createSieves, grains } from '../sieves.js';
 import { createFleet } from '../boats.js';
 import { heightAt, shoreX } from '../land.js';
 import { WINTER, rupees } from '../reckoning.js';
-import { KIND, Masonry, look, meshOf } from '../engine/shapes.js';
+import { KIND, Masonry, look } from '../engine/shapes.js';
 import { periodMaterial } from '../engine/surfaces.js';
-import * as goods from '../props.js';
+import { createOyster } from '../shells.js';
 
 // The last chapter. For once one is not the diver but the clerk of the merchant who has bought the pearls of the boat: one pours them
 // into the sieves, weighs the best and holds it into the light; a buyer from Paris comes, and a price is made under a cloth. Then the
@@ -45,7 +44,7 @@ export async function create(tale) {
 
   await tale.step('Cleaning the sieves');
   const sieves = createSieves(light, room.free, { hero: { ...hero, size }, floor: CLOTH, at: STACK }), brass = sieves.frames[0].mesh.material, scales = createScales(light, room.free, brass, { at: [SCALES[0], CLOTH + 0.003, SCALES[1]], turn: 0.06 });
-  const clerk = createClerk(room), { left, right } = clerk, pinch = clerk.pinch(size / 1000), blur = createBlur(light), box = createCase(room.material), cover = createCover(room.material, { floor: ORIGIN.y + 0.03, eye: V(0, 1, 0.4).add(ORIGIN) });
+  const clerk = createClerk(room), { left, right } = clerk, pinch = clerk.pinch(size / 1000), blur = createBlur(light), box = createCase(room.material), cover = createShawl(room.material, { floor: ORIGIN.y + 0.03 });
   room.group.add(sieves.group, scales.group, blur.mesh, box.group, ...scales.weights);
   group.add(cover.mesh);
   box.group.position.set(CASE[0], CLOTH + 0.004, CASE[1]);
@@ -58,7 +57,7 @@ export async function create(tale) {
   const seat = (outfit, seed, [x, z], facing, up = 0.02) => ({ outfit, seed, pose: 'custom', way: sits(), x: ORIGIN.x + x, z: ORIGIN.z + z, y: ORIGIN.y + up, facing });
   const stands = (outfit, seed, x, z, facing) => ({ outfit, seed, pose: 'stand', x: ORIGIN.x + x, z: ORIGIN.z + z, facing });
   const crowd = createPeople([
-    seat('merchant', 907, SEATS.master, 0.95, 0.05), seat('european', 35, SEATS.buyer, -0.75, 0.1), seat('indianTrader', 77, SEATS.broker, -0.62, 0.06),
+    seat('merchant', 907, SEATS.master, 0.95, 0.05), seat('european', 35, SEATS.buyer, -0.75, 0.1), seat('indianTrader', 77, SEATS.broker, 0.12, 0.06),
     stands('european', 35, 1.86, -0.62, -1.35), stands('indianTrader', 77, 2.2, -0.36, -1.4)
   ], { heightAt: () => ORIGIN.y, material: room.material }), [master, buyer, broker, comes, behind] = crowd.people;
   for (const { material } of crowd.group.children) if (material?.isMeshStandardNodeMaterial) material.lightsNode = room.free;
@@ -66,7 +65,7 @@ export async function create(tale) {
   onFloor.userData.off = true; // (indoors he takes it off, and lays it beside him)
   onFloor.position.set(0.8, 0.022, -0.86).add(ORIGIN);
   onFloor.rotation.set(0.03, 0.8, 0);
-  const suits = [buyer, comes].map((p) => suit(p, room.material));
+  const suits = [buyer, comes].flatMap((p) => suit(p, room.material));
   crowd.group.add(...suits.map((s) => s.mesh));
   group.add(crowd.group);
   const mind = crowd.people.map((p) => { const m = { at: null, shake: 0, heed: 0.85 }, plain = p.rig.look.bind(p.rig); p.rig.look = (dt) => plain(dt, m.turn || 0, m.up || 0, m.at ? m.heed : 0); return m; });
@@ -84,15 +83,14 @@ export async function create(tale) {
 
   await tale.step('Drawing up the boats');
   // The beach of Muharraq in the winter: the boats on the sand, and the daughter with the shell that her father gave her
-  const beachZ = -22, spot = (up, z) => ({ x: shoreX(beachZ + z) + up, z: beachZ + z }), sand = new THREE.Group(), still = periodMaterial(), her = spot(1.5, 0);
-  const lying = createFleet([
-    { type: 'sambuk', ...spot(6.4, -11), turn: Math.PI + 0.3, state: 'beached', sail: 'none', seed: 4 }, { type: 'batil', ...spot(6.2, -21), turn: Math.PI + 0.1, state: 'beached', sail: 'none', seed: 11 },
-    { type: 'jalbut', ...spot(5.4, 10.5), turn: Math.PI - 0.25, state: 'beached', sail: 'none', seed: 5 }, { type: 'sambuk', ...spot(7.4, -33), turn: Math.PI + 0.2, state: 'beached', sail: 'furled', seed: 6 }
-  ], { heightAt, material: still });
-  const shellM = new Masonry({ x: 0, z: 0 }), ear = V(0, 0, 0);
-  goods.keepsake(shellM, { x: 0, y: 0, z: 0 }, { seed: 3 });
-  const shell = meshOf(shellM, still, 'Shell'), listens = [{ at: [0.12, 1.5, 0.03], elbow: [0.55, -1, 0.3] }, { at: [0.05, 0.98, 0.16], elbow: [1, -0.5, -0.2] }];
-  const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', ...her, facing: -Math.PI / 2 - 0.35 }], { heightAt, material: still }), [girl] = child.people;
+  const beachZ = -22, her = { x: shoreX(beachZ) + 1.5, z: beachZ }, sand = new THREE.Group(), still = periodMaterial();
+  const lying = createFleet([{ type: 'jalbut', x: her.x - 4.5, z: her.z + 7.1, turn: -0.93, state: 'beached', sail: 'none', seed: 5 }], { heightAt, material: still });
+  // One valve of a pearl oyster, brown and scaly outside and white inside; the hollow of it lies at her ear
+  const shell = createOyster({ seed: 1 }).lower, ears = [V(0, 0, 0), V(0, 0, 0)], atEar = new THREE.Quaternion(), inHands = new THREE.Quaternion(), turned2 = new THREE.Quaternion();
+  shell.scale.set(1.35, -1.35, 1.35);
+  const LISTENS = [[0.075, 1.0, 0.17], [0.165, 1.52, -0.07]], HOLDS = [[0.045, 1.06, 0.225], [0.05, 1.05, 0.23]], listens = [{ at: [...LISTENS[0]], elbow: [1, -0.5, -0.2], grip: 0.4 }, { at: [...LISTENS[1]], elbow: [0.7, -1, 0.25], grip: 0.5 }];
+  // (she stands turned along the beach; what she looks at first lies in the sand before her, and then on the horizon)
+  const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', ...her, facing: -2.95 }], { heightAt, material: still }), [girl] = child.people, gaze = girl.gaze = V(0, 0, 0);
   girl.rig.hold = listens;
   sand.add(lying.group, child.group, shell);
   group.add(sand);
@@ -109,22 +107,44 @@ export async function create(tale) {
     sand.visible = ground.group.visible = sea.mesh.visible = name === 'beach';
     cup.visible = false;
   };
-  /** Everything is drawn once behind the first page, so that nothing needs building later: one more of these with each of the first pictures */
-  const SETS = [[room.group], [crowd.group, cover.mesh, voyage.group], [sand], [paris.group, paris.crowd.group]];
-  const early = (on) => {
-    ahead = on;
-    for (const g of SETS.flat()) g.traverse((o) => {
-      if (on) { o.userData.was = [o.frustumCulled, o.visible]; o.frustumCulled = false; o.visible = true; } else if (o.userData.was) { [o.frustumCulled, o.visible] = o.userData.was; }
+  /**
+   * Everything is drawn once before it is seen, so that nothing needs building later. The room comes with the first pictures; Paris and the
+   * beach while the page before the chapter is still being read, or else behind the dark map and behind the account
+   */
+  const SETS = [[room.group], [crowd.group, cover.mesh, voyage.group]], LATER = [[paris.group, paris.crowd.group], [sand, ground.group, sea.mesh]];
+  const bare = (groups, on) => {
+    for (const g of groups) g.traverse((o) => {
+      if (on) { o.userData.was = [o.frustumCulled, o.visible]; o.frustumCulled = false; o.visible = true; } else if (o.userData.was) { [o.frustumCulled, o.visible] = o.userData.was; o.userData.was = null; }
     });
+  };
+  const early = (on) => { ahead = on; bare(SETS.flat(), on); };
+  let ready = 0, doing = false, pause = 0.3, mirrored = 'room';
+  const prepare = (dt, elapsed) => {
+    if (doing) { bare(LATER[ready++], false); doing = false; pause = 0.3; return; }
+    if (ready >= LATER.length || (pause -= dt) > 0) return;
+    bare(LATER[ready], doing = true);
+    if (ready) { child.update(dt, elapsed, shoreCam(), null); return; }
+    near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld();
+    paris.update(dt, elapsed, near);
+    reflect('paris');
+    if (here === 'room') reflect('room');
+  };
+  /** What shining things mirror: the room, or the window in Paris with all its lamps on */
+  const reflect = (name) => {
+    if (mirrored === name && ready) return;
+    mirrored = name;
+    if (name === 'room') return void room.bake(sky);
+    paris.lamps([1, 1, 1, 1, 1], 1); paris.bake(sky); paris.lamps(levels, stage === 'look' ? 0 : 0.9);
   };
   const near = camera.clone(), shownAll = (o) => { o.visible = true; };
 
   const SHOTS = {
     // [eye, at, angle of view upright, wide], in the metres of the room
     wide: [[0.62, 1.36, 1.22], [-0.1, 0.8, -1.3], 74, 60], seat: [[0.07, 1.0, 0.34], [0, 0.42, -0.72], 66, 52],
-    pour: [[0.03, 0.66, -0.07], [0.018, 0.385, -0.385], 40, 34], shake: [[0.02, 0.625, -0.17], [0.02, 0.362, -0.385], 36, 32], row: [[0.0, 0.79, -0.03], [-0.008, 0.35, -0.262], 48, 40],
+    pour: [[0.03, 0.63, -0.05], [0.018, 0.395, -0.375], 40, 34], shake: [[0.024, 0.54, -0.115], [0.022, 0.383, -0.388], 38, 32], row: [[0.0, 0.79, -0.03], [-0.008, 0.35, -0.262], 48, 40],
     head: [[0.03, 0.52, 0.0], [0.03, 0.36, -0.15], 40, 34], scales: [[0.17, 0.53, 0.13], [0.2, 0.425, -0.3], 46, 34],
-    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.1, 1.24, 1.15], [-0.1, 0.62, -1.0], 62, 42], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
+    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.12, 1.12, 0.62], [-0.1, 0.56, -1.0], 62, 42], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
+    opens: [[CASE[0] + 0.03, CLOTH + 0.19, CASE[1] + 0.19], [CASE[0], CLOTH + 0.018, CASE[1] - 0.006], 27, 23], shines: [[CASE[0] + 0.006, CLOTH + 0.092, CASE[1] + 0.07], [CASE[0], CLOTH + 0.0175, CASE[1] - 0.002], 21, 18],
     case: [[0.07, 0.49, -0.2], [CASE[0], CLOTH + 0.02, CASE[1]], 38, 32], inside: [[CASE[0], CLOTH + 0.092, CASE[1] + 0.062], [CASE[0], CLOTH + 0.014, CASE[1] - 0.003], 22, 19]
   };
   const cam = { p: V(0, 0, 0), a: V(0, 0, 0), fov: 60, p0: V(0, 0, 0), a0: V(0, 0, 0), fov0: 60, p1: V(0, 0, 0), a1: V(0, 0, 0), f: [60, 50], t: 1, long: 1, yaw: 0, pitch: 0, still: 0 }, at = V(0, 0, 0), way = V(0, 0, 0), spare = V(0, 0, 0);
@@ -145,7 +165,7 @@ export async function create(tale) {
   const over = (goal, up = 0.05) => ({ ...goal, at: () => spare2.copy(typeof goal.at === 'function' ? goal.at() : goal.at).add(lift.set(0.01, up, 0.015)), pose: POSE.near, quick: 0.12 });
   const spare2 = V(0, 0, 0), lift = V(0, 0, 0), panAt = V(0, 0, 0), heroAt = V(0, 0, 0), bestP = sieves.radius[0];
   const inPan = (k, r, dx = 0) => () => room.group.worldToLocal(scales.pan(k, panAt, dx, 0)).add(lift.set(0, r, 0));
-  let held = null; // what the right hand holds between two fingers
+  let held = null, holder = right; // what a hand holds between two fingers, and which hand
   /** Takes something from where it is, and lays it somewhere: over it, down, up again, and there */
   const carry = (thing, from, to, r, done) => {
     right.go(over(picks(from)), 0.55, { arc: 0.02, then: () => right.go(picks(from), 0.3, { then: () => {
@@ -226,7 +246,7 @@ export async function create(tale) {
     },
     door() {
       if (t < 0.6) return;
-      if (!told) { told = 1; held = null; inCase = true; box.lid(1); right.put(away(1)); left.put(away(-1)); blur.seen.value = 0; comes.hidden = behind.hidden = false; go('door'); hud.goal('Sell the best one'); cam.yaw = cam.pitch = 0; hud.dim(0, 0.7); tale.sound?.cue('step', { on: 'wood', strength: 0.6 }); }
+      if (!told) { told = 1; held = null; inCase = true; lidOpen = 0; right.put(away(1)); left.put(away(-1)); blur.seen.value = 0; comes.hidden = behind.hidden = false; go('door'); hud.goal('Sell the best one'); cam.yaw = cam.pitch = 0; hud.dim(0, 0.7); tale.sound?.cue('step', { on: 'wood', strength: 0.6 }); }
       if (told === 1 && t > 1.2) { told = 2; hud.say('Then the man comes for whom the shutters were opened. He buys for a house in Paris. An Indian broker speaks for him.', 6.2); }
       if (press('Offer him coffee', 'coffee', 3.6, 12)) { to('sit'); hud.dim(1, 0.5); }
     },
@@ -234,15 +254,18 @@ export async function create(tale) {
       if (t < 0.6) return;
       if (!told) { told = 1; comes.hidden = behind.hidden = true; buyer.hidden = broker.hidden = false; onFloor.visible = true; go('meet'); hud.dim(0, 0.8); tale.sound?.cue('ting', { strength: 0.3 }); }
       if (told === 1 && t > 1.4) { told = 2; hud.say('One cup, and a second one. He is hot, and far too polite to say so.', 4.4); }
-      if (press('Show him the pearl', 'pearl', 3.8, 13)) { to('shows'); go('face', 1.8); }
+      if (press('Show him the pearl', 'pearl', 3.8, 13)) { to('shows'); go('opens', 1.5); }
     },
     shows() {
-      say([[0.7, 'He turns it for a long time. Then he puts it down, a little too quickly.', 4.8]]);
+      lidOpen = 1 - (1 - ease((t - 1.1) / 1.1)) * (t < 2.3 ? 1 : 0);
+      if (!shut && t > 1.9) { shut = 1; go('shines', 1.7); }
+      if (shut === 1 && t > 4.2) { shut = 2; go('face', 1.8); }
+      say([[4.6, 'He turns it for a long time. Then he puts it down, a little too quickly.', 4.8]]);
       mind[1].at = 'pearl';
-      if (press('Name a price', 'hand', 4.0, 14)) { to('covers'); mind[1].at = 'master'; go('hands', 1.8); }
+      if (press('Name a price', 'hand', 7.4, 17)) { to('covers'); mind[1].at = 'master'; go('hands', 1.8); }
     },
     covers(dt) {
-      if (!told && t > 0.9) { told = 1; const y = palm(); cover.spread(trade.clone().setY(y + 0.12), 0.1); covered = cover.mesh.visible = true; tale.sound?.cue('cloth', { at: trade }); hud.say('Your master throws a cloth over their two hands. The price is pressed with the fingers, and nobody else in the room may know it.', 6.4); }
+      if (!told && t > 0.9) { told = 1; const y = palm(); cover.spread(trade.clone().setY(y + 0.12), Math.PI / 4 + 0.12); covered = cover.mesh.visible = true; tale.sound?.cue('cloth', { at: trade }); hud.say('Your master throws a cloth over their two hands. The price is pressed with the fingers, and nobody else in the room may know it.', 6.4); }
       if (t > 4.6) { to('bargain'); go('deal', 2.6); bid = 0; asked = 0; hud.count(`He offers ${rupees(sums.bids[0])}`); }
     },
     bargain() {
@@ -287,45 +310,85 @@ export async function create(tale) {
     },
     dark() {
       if (t < 0.55) return;
-      if (!told) { told = 1; show('paris'); paris.lamps([1, 1, 1, 1, 1], 1); paris.bake(sky); paris.lamps(levels, 0.9); paris.pearl(at); go([[0, 0.004, 0.125], [0, 0.0005, 0], 17, 15], 0, at); hud.dim(0, 0.4); hud.say('Paris, in January. Somebody goes to the switch.', 4); }
-      if (press('Switch on the light', 'light', 1.5, 9)) { to('lamps'); tale.sound?.cue('ting', { strength: 0.2 }); }
+      if (!told) { told = 1; show('paris'); reflect('paris'); paris.lamps(levels, 1); paris.pearl(at); window2(0); hud.dim(0, 0.7); hud.say('Paris, in January. Somebody goes to the switch.', 4); }
+      window2(0);
+      if (press('Switch on the light', 'light', 2.0, 9)) { to('lamps'); tale.sound?.cue('ting', { strength: 0.2 }); }
     },
     lamps() {
-      // One after the other, the middle one last; then slowly back, out through the glass, to the people in the street
+      // One after the other, the middle one last. Then one walks up to the window, and through the glass, until there is only the one pearl
       [0.1, 0.55, 1.5, 0.95, 0.3].forEach((from, i) => { const a = clamp((t - from) / 0.35); levels[i] = a * a * (1 + 0.25 * Math.exp(-(t - from) * 5) * Math.sin(t * 60)); if (a > 0 && !(lit & 1 << i)) { lit |= 1 << i; tale.sound?.cue('ting', { strength: 0.12 }); } });
-      paris.lamps(levels, 0.9 + 0.1 * clamp((t - 2) / 3));
-      const back = [[0, 0.004, 0.125], [0.012, 0.012, 0.3], [0.05, 0.05, 0.78], [0.02, 0.2, 2.5]];
-      if (!told && t > 2.1) { told = 1; go([back[1], [0, 0.0, 0], 24, 20], 3.4, at); hud.say('It hangs in the middle of a string of others.', 4); }
-      if (told === 1 && t > 5.3) { told = 2; go([[0.12, 0.05, 0.86], [0.0, 0.035, 0], 34, 28], 3.4, at); }
-      if (told === 2 && t > 8.5) { told = 3; go([[0.05, 0.36, 3.75], [-0.1, 0.24, 0], 48, 38], 5.6, at); hud.say('It is as round as on the red cloth, and nobody here asks where it slept before.', 5.4); }
-      if (t > 14.2) { to('account'); account(); }
+      paris.lamps(levels, 1);
+      window2(clamp((t - 1.9) / 8.4));
+      say([[3.4, 'It hangs in the middle of a string of others.', 4], [8.6, 'It is as round as on the red cloth, and nobody here asks where it slept before.', 5.4]]);
+      if (t > 14.4) { to('account'); account(); }
     },
     account() { },
     winter() {
       if (t < 1.1) return;
-      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity; tale.light('dawn', 'morning', 0.55); sky.bakeEnvironmentMap(); shore(0); hud.dim(0, 1.6); }
-      shore(ease(t / 15));
-      if (told === 1 && t > 2.6) { told = 2; hud.say('Muharraq, the same winter. The boats lie on the sand and wait for May.', 5); }
-      if (told === 2 && t > 8.2) { told = 3; hud.say('She says that one can hear the summer in it.', 4.6); }
-      if (press('Go on', 'next', 11.5, 16)) { to('end'); last(); }
+      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity; winterSun(); shore(0); hud.dim(0, 1.6); }
+      shore(clamp((t - 1.5) / 12.5));
+      if (told === 1 && t > 1.8) { told = 2; hud.say('Muharraq, the same winter. She has the pearl shell that her father kept for her.', 5); }
+      if (told === 2 && t > 7.4) { told = 3; hud.say('She says that one can hear the summer in it.', 4.6); }
+      if (press('Go on', 'next', 12.5, 17)) { to('end'); last(); }
     },
     end() { shore(1); }
   };
-  let onPan = false, covered = false, named = null, hero1 = 0, intensity = scene.environmentIntensity ?? 1;
+  let shut = 0, onPan = false, covered = false, named = null, hero1 = 0, intensity = scene.environmentIntensity ?? 1;
   const laid = [], ring = (strength) => tale.sound?.cue('ting', { strength });
   const deal = () => { hud.offer(''); hud.other(''); hud.count(''); dealt = true; tale.sound?.cue('coin', { strength: 0.6 }); to('sold'); hud.goal(''); go('meet', 1.6); };
   const palm = () => { trade.copy(MEET).add(ORIGIN); return trade.y; };
-  /** From the pan into the beam: the camera follows, the fingers close, and behind them the room is a blur */
+  /** From the pan into the beam, with the left hand, so that nothing but two fingertips comes between the eye and the window; behind them the room is a blur */
   const carryUp = () => {
     HELD.x = -0.07;
-    right.elbow.set(0.46, 0.16, 0.12); // (from below, out of the picture)
-    const from = inPan(0, bestP);
-    right.go(over(picks(from), 0.04), 0.5, { then: () => right.go(picks(from), 0.3, { then: () => { held = sieves.best; onPan = false; scales.load(0, -mg * 0.05); right.go(shown, 1.5, { arc: 0.02 }); } }) });
+    const from = inPan(0, bestP), takes = { ...picks(from), fingers: [0.32, -0.36, -0.88], thumb: [0.9, -0.05, 0.42] };
+    left.go(over(takes, 0.04), 0.5, { then: () => left.go(takes, 0.3, { then: () => { held = sieves.best; holder = left; onPan = false; scales.load(0, -mg * 0.05); left.reach.set(0.14, 0.3, -0.16); left.go(shown, 1.5, { arc: 0.02 }); } }) });
   };
-  const shown = { at: HELD, fingers: [-0.85, 0.5, 0.1], thumb: [0.45, 0.85, 0.1], pose: pinch.pose, anchor: pinch.at, quick: 0.05 };
+  const TIPS = [[-0.553, 0.128, -0.823], [-0.555, -0.794, 0.249]], shown = { at: HELD, fingers: [...TIPS[0]], thumb: [...TIPS[1]], pose: SHOWS.pose, anchor: SHOWS.at, scale: size / 1000 / SHOWS.size, quick: 0.12 };
+  /** The way up to the window, in one movement: the distance shrinks by the same share in every second. k: 0 in the street .. 1 so near that the pearl fills the picture */
+  const lens = { focus: 1, blur: 0 }, sharp = (focus, blur) => { lens.focus = focus; lens.blur = blur; tale.lens(lens); }; // (computers only)
+  const window2 = (k) => {
+    const s = k * k * k * (k * (6 * k - 15) + 10), from = upright() ? 4.3 : 3.3, near3 = paris.radius * 26, d = from * (near3 / from) ** s, off2 = clamp((d - near3) / (from - near3)) ** 0.8;
+    cam.a.copy(at).add(spare.set(0.02 * off2, (upright() ? 0.12 : 0.1) * off2, 0));
+    way.set(mix(-0.2, 0.17, off2), mix(0.1, 0.12, off2), 1).normalize();
+    cam.p.copy(cam.a).addScaledVector(way, d);
+    cam.fov = mix(upright() ? 17 : 14, upright() ? 48 : 42, off2 ** 0.35 * (1 - (1 - off2) ** 6));
+    sharp(d, mix(0.25, 0.6, s));
+  };
+  /** Late in the afternoon in January: the sun stands low over the sea, south of west */
+  const winterSun = () => {
+    tale.light('dusk', 'evening', 0.35);
+    if (sky.state?.sunDir && sky.activePresetId === 'dusk evening') { sky.state.sunDir.set(-0.864, 0.156, 0.479); sky.state.lightDir.copy(sky.state.sunDir); sky.applyState(sky.state); }
+  };
+  /** Near her face to begin with; then back and up, while she lowers the shell and looks out to sea */
   const shore = (k) => {
-    const y = heightAt(her.x, her.z);
-    cam.p.set(mix(her.x - 0.62, her.x - 1.5, k), y + mix(0.92, 1.25, k), mix(her.z + 1.15, her.z + 3.9, k)); cam.a.set(mix(her.x + 0.1, her.x + 0.75, k), y + mix(0.93, 1.02, k), mix(her.z, her.z - 1.5, k)); cam.fov = upright() ? mix(40, 54, k) : mix(30, 42, k);
+    const y = heightAt(her.x, her.z), s = ease(k), tall = upright(), d = 0.92 * ((tall ? 4.7 : 4.4) / 0.92) ** s, low = ease((k - 0.42) / 0.3), x = -0.629, z = -0.777; // (x, z: to the right in the picture)
+    const aside = tall ? 0.02 + 0.118 * (d - 0.92) : 0.08 + 0.24 * (d - 0.92);
+    cam.a.set(her.x + x * aside, y + mix(1.03, 1.02, s), her.z + z * aside);
+    cam.p.set(cam.a.x + 0.777 * d, y + mix(1.05, 1.95, s), cam.a.z - 0.629 * d);
+    cam.fov = tall ? mix(33, 52, s) : mix(24, 38, s);
+    sharp(d, mix(0.45, 0.15, s));
+    listens.forEach((h, i) => { for (let q = 0; q < 3; q++) h.at[q] = mix(LISTENS[i][q], HOLDS[i][q], low); h.grip = mix(i ? 0.5 : 0.4, 0.35, low); });
+    // Her eyes leave the shell a little before her hands do
+    const out = ease((k - 0.5) / 0.22);
+    gaze.set(her.x + mix(0.5, -30, out), y + mix(0.45, 1.6, out), her.z + mix(-1.3, -24, out));
+    holdsIt = low;
+  };
+  let holdsIt = 0;
+  const across = V(0, 0, 0), along = V(0, 0, 0), over2 = V(0, 0, 0), frame3 = new THREE.Matrix4();
+  /** The shell at her ear, or in both her hands */
+  const carryShell = () => {
+    const { rig } = girl, size2 = 0.66;
+    // (hers: x to her left, y up, z ahead)
+    over2.set(1, 0.12, 0.1).applyQuaternion(rig.headQ).normalize(); along.set(0.0, 0.55, 0.83).applyQuaternion(rig.headQ); across.crossVectors(over2, along).normalize(); along.crossVectors(across, over2);
+    atEar.setFromRotationMatrix(frame3.makeBasis(across, over2, along));
+    ears[0].set(-0.107, 0.088, 0.004).multiplyScalar(size2).applyQuaternion(rig.headQ).add(rig.headAt).addScaledVector(along, -0.04);
+    over2.set(0, 1, 0.35).normalize(); along.set(0, -0.35, 1).normalize(); across.crossVectors(over2, along);
+    inHands.setFromRotationMatrix(frame3.makeBasis(across, over2, along)).premultiply(turned2.setFromAxisAngle(camera.up, girl.facing));
+    rig.handAt(0, ears[1]); rig.handAt(1, across); ears[1].add(across).multiplyScalar(0.5);
+    ears[1].y += 0.02; ears[1].x += Math.sin(girl.facing) * -0.01; ears[1].z += Math.cos(girl.facing) * -0.01;
+    const k = ease(holdsIt);
+    shell.position.lerpVectors(ears[0], ears[1], k); shell.position.x += Math.sin(girl.facing) * 0.1 * Math.sin(Math.PI * k); shell.position.z += Math.cos(girl.facing) * 0.1 * Math.sin(Math.PI * k);
+    shell.quaternion.slerpQuaternions(atEar, inHands, k);
   };
 
   const account = async () => {
@@ -362,16 +425,21 @@ export async function create(tale) {
     light.shade(rods);
   };
   const under = [], focus = V(0, 0, 0);
-  for (let i = 0; i < 9; i++) under.push([0, -99, 0, 0.012, 0, -99, 0]);
-  /** The two hands and forearms below the cloth, and the fingers that press */
+  for (let i = 0; i < 13; i++) under.push([0, -99, 0, 0.012, 0, -99, 0]);
+  /** The two hands and forearms below the cloth: a palm, four knuckles with their fingers, and the finger that presses lifts the cloth */
   const feel = (elapsed) => {
+    const all = asked || (stage === 'bargain' && t < 1) || stage === 'covers';
     [master, buyer].forEach(({ rig }, i) => {
-      const p = rig.handAt(1, i ? spare2 : spare), dx = (i ? 1 : -1) * 0.95, dz = -0.3;
-      under[i].splice(0, 7, p.x + dx * 0.05, p.y - 0.01, p.z + dz * 0.05, 0.058, p.x + dx * 0.24, p.y - 0.05, p.z + dz * 0.24);
-      under[2 + i].splice(0, 7, p.x + dx * 0.04, p.y + 0.015, p.z, 0.062, p.x - dx * 0.05, p.y + 0.02, p.z);
-      for (let k = 0; k < 2; k++) { const beat = asked || (stage === 'bargain' && t < 1) || stage === 'covers' ? Math.max(0, Math.sin(elapsed * (5.2 + k) + i * 2.2 + k * 1.9)) : 0.15; under[4 + i * 2 + k].splice(0, 7, p.x, p.y + 0.02, p.z + (k - 0.5) * 0.04, 0.03, p.x - dx * 0.09, p.y + 0.02 + 0.045 * beat, p.z + (k - 0.5) * 0.055); }
+      const p = rig.handAt(1, i ? spare2 : spare), dx = (i ? 1 : -1) * 0.95, dz = -0.3, rod = under[i * 6];
+      rod.splice(0, 7, p.x + dx * 0.07, p.y - 0.004, p.z + dz * 0.07, 0.048, p.x + dx * 0.25, p.y - 0.085, p.z + dz * 0.25);
+      under[i * 6 + 1].splice(0, 7, p.x + dx * 0.05, p.y + 0.008, p.z, 0.055, p.x - dx * 0.03, p.y + 0.01, p.z);
+      for (let f = 0; f < 4; f++) {
+        // (across the hand is -dz, dx)
+        const a = (f - 1.5) * 0.0235, x = p.x + dz * a * (i ? 1 : -1), z = p.z + (i ? dx : -dx) * a, beat = all ? Math.max(0, Math.sin(elapsed * (4.4 + f * 0.7) + i * 2.2 + f * 1.9)) ** 2 : f === 1 ? 0.25 * Math.max(0, Math.sin(elapsed * 1.7 + i * 2)) : 0;
+        under[i * 6 + 2 + f].splice(0, 7, x + dx * 0.016, p.y + 0.061 - 0.005 * Math.abs(f - 1.3), z, 0.0155, x - dx * 0.05, p.y + 0.046 + 0.034 * beat, z);
+      }
     });
-    under[8].splice(0, 7, spare.x, spare.y + 0.01, spare.z, 0.06, spare2.x, spare2.y + 0.01, spare2.z);
+    under[12].splice(0, 7, spare.x, spare.y + 0.01, spare.z, 0.054, spare2.x, spare2.y, spare2.z);
   };
   const turnTo = (p, m, x, y, z) => { m.turn = Math.atan2(Math.sin(Math.atan2(x - p.x, z - p.z) - p.facing), Math.cos(Math.atan2(x - p.x, z - p.z) - p.facing)); m.up = Math.atan2(y - p.rig.headAt.y, Math.hypot(x - p.x, z - p.z)); };
   const reaching = { k: 0 };
@@ -414,11 +482,9 @@ export async function create(tale) {
     enter() {
       show('room');
       intensity = scene.environmentIntensity ?? 1;
-      show('paris'); paris.lamps([1, 1, 1, 1, 1], 1); paris.bake(sky); paris.lamps(levels, 0); show('room'); // (once now, behind the first page: what it needs is built then)
       room.bake(sky);
       early(true);
       for (const p of crowd.people) p.hidden = false;
-      sand.visible = ground.group.visible = sea.mesh.visible = true;
       go('wide');
     },
     begin() { started = true; hud.goal('Sort the pearls'); t = 0; go('wide'); go('seat', 9); },
@@ -460,8 +526,7 @@ export async function create(tale) {
         // The best one: in the bowl, in the pan, between two fingers, or in the case of the buyer
         if (held) {
           if (held === sieves.best && !inCase) { if (!taken) { taken = true; sieves.take(); } }
-          room.group.worldToLocal(right.group.localToWorld(bones.set(pinch.at.x, pinch.at.y, pinch.at.z)));
-          held.position.copy(bones);
+          held.position.copy(holder.held(bones));
           if (held !== sieves.best) held.position.y -= 0.004;
         } else if (onPan) sieves.best.position.copy(inPan(0, bestP)());
         if (inCase) {
@@ -474,20 +539,15 @@ export async function create(tale) {
           for (const w of scales.weights) w.visible = false;
         }
         scales.group.visible = sieves.mesh.visible = !inCase || ahead;
-        if (inCase) for (const f of sieves.frames) f.mesh.visible = false;
+        if (inCase) { for (const f of sieves.frames) f.mesh.visible = false; sieves.spots.visible = sieves.shades.visible = sieves.strays.visible = sieves.tweezers.visible = false; }
         shades();
         people(dt, elapsed);
         if (covered) { feel(elapsed); cover.step(Math.min(dt, 0.033), under); cover.show(); } else if (!ahead) cover.mesh.visible = false;
         light.frame(focus.copy(stage === 'look' || people2.has(stage) ? FAR2 : CLOSE2), stage === 'look' || people2.has(stage) ? 1.9 : 0.55);
       } else if (here === 'paris') paris.update(dt, elapsed, camera);
-      if (ahead) { room.group.traverse(shownAll); near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld(); paris.update(dt, elapsed, near); near.position.copy(ORIGIN).add(way.set(0, 1.2, 1)); near.lookAt(at.copy(ORIGIN).add(way.set(0, 0.8, -1))); near.updateMatrixWorld(); }
-      if (here === 'beach' || ahead) {
-        lying.update?.(dt, elapsed, camera, sea);
-        child.update(dt, elapsed, ahead ? shoreCam() : camera, null);
-        girl.rig.handAt(0, ear);
-        shell.position.copy(ear); shell.position.y += 0.02;
-        shell.rotation.set(1.3, girl.facing + 0.4, 0.3);
-      }
+      if (!ahead && (doing || !started || (stage === 'voyage' && !ready) || stage === 'account')) prepare(dt, elapsed);
+      if (ahead) { room.group.traverse(shownAll); near.position.copy(ORIGIN).add(way.set(0, 1.2, 1)); near.lookAt(at.copy(ORIGIN).add(way.set(0, 0.8, -1))); near.updateMatrixWorld(); }
+      if (here === 'beach') { lying.update?.(dt, elapsed, camera, sea); child.update(dt, elapsed, camera, null); carryShell(); }
 
       // --- The camera ---
       if (Math.abs(rx) + Math.abs(down) > 0.0005) cam.still = 0; else cam.still += dt;
@@ -496,22 +556,25 @@ export async function create(tale) {
       if (!free || cam.still > 1.4) { cam.yaw -= cam.yaw * toward(dt, free ? 2.5 : 0.8); cam.pitch -= cam.pitch * toward(dt, free ? 2.5 : 0.8); }
       if (stage === 'light') {
         // Round the pearl, closer and closer; whoever does nothing sees it turn a little by itself
-        const own2 = cam.yaw + 0.08 * Math.sin(t * 0.42 - 0.5) * clamp(cam.still / 2), up = Math.max(-0.66, -0.49 + cam.pitch), d = 0.2, y = own2 + 0.22;
+        const own2 = cam.yaw + 0.08 * Math.sin(t * 0.42 - 0.5) * clamp(cam.still / 2), up = clamp(-0.49 + cam.pitch, -0.8, 0), d = bestP * 54, y = own2 + 0.22, was = HELD.x;
         // The hand carries it from the red pane into the blue one, and back
-        const was = HELD.x;
         HELD.x = -0.112 + 0.042 * Math.cos(t * 0.5) - 0.03 * cam.yaw;
         cam.p.x += HELD.x - was; cam.a.x += HELD.x - was;
-        cam.p1.copy(HELD).add(ORIGIN).add(way.set(Math.sin(y) * Math.cos(up) * d, Math.sin(up) * d, Math.cos(y) * Math.cos(up) * d));
-        cam.a1.copy(HELD).add(ORIGIN).add(way.set(0.0012 * Math.cos(y), mix(0.012, 0.0095, ease(hero1)), -0.0012 * Math.sin(y)));
-        const k = toward(dt, 0.4), f = mix(18, 14, ease(hero1)) * (upright() ? 1.12 : 0.9);
+        // Upright it is a third of the picture wide, on a wide screen two fifths of it high; the hand turns half as far as one goes round it
+        const aspect = innerWidth / innerHeight, high = bestP * Math.max(2.5, mix(3.5, 3.05, ease(hero1)) / aspect), low = high * (aspect < 1 ? 0.15 : 0.08);
+        way.set(Math.sin(y) * Math.cos(up), Math.sin(up), Math.cos(y) * Math.cos(up));
+        cam.a1.copy(HELD).add(ORIGIN).add(spare.set(Math.sin(y) * Math.sin(up), -Math.cos(up), Math.cos(y) * Math.sin(up)).multiplyScalar(low));
+        cam.a1.x -= Math.cos(y) * bestP * 0.2; cam.a1.z += Math.sin(y) * bestP * 0.2;
+        cam.p1.copy(cam.a1).addScaledVector(way, d);
+        const k = toward(dt, 0.3), f = 2 * Math.atan(high / d) * 180 / Math.PI;
         cam.p.lerp(cam.p1, k); cam.a.lerp(cam.a1, k); cam.fov += (f - cam.fov) * k; cam.t = 1; cam.p1.copy(cam.p); cam.a1.copy(cam.a); cam.f = [cam.fov, cam.fov];
-        const s = Math.sin(own2 * 0.5), c = Math.cos(own2 * 0.5), turned = (v, x, y0, z) => v.splice(0, 3, x * c + z * s, y0, z * c - x * s);
-        turned(shown.fingers, -0.85, 0.5, 0.1); turned(shown.thumb, 0.45, 0.85, 0.1);
-      } else if (cam.t < 1 && !['voyage', 'winter', 'end'].includes(stage)) {
+        const s = Math.sin(own2 * 0.5), c = Math.cos(own2 * 0.5), turned = (v, [x, y0, z]) => v.splice(0, 3, x * c + z * s, y0, z * c - x * s);
+        turned(shown.fingers, TIPS[0]); turned(shown.thumb, TIPS[1]);
+      } else if (cam.t < 1 && !FREE.has(stage)) {
         cam.t = Math.min(1, cam.t + dt / cam.long);
         const k = ease(cam.t);
         cam.p.lerpVectors(cam.p0, cam.p1, k); cam.a.lerpVectors(cam.a0, cam.a1, k); cam.fov = mix(cam.fov0, cam.f[upright() ? 0 : 1], k);
-      } else if (!['voyage', 'winter', 'end'].includes(stage)) cam.fov = cam.f[upright() ? 0 : 1];
+      } else if (!FREE.has(stage)) cam.fov = cam.f[upright() ? 0 : 1];
       camera.up.set(0, 1, 0);
       way.copy(cam.p).sub(cam.a);
       if (!free && (cam.yaw || cam.pitch)) { way.applyAxisAngle(camera.up, cam.yaw); way.y += way.length() * cam.pitch; }
@@ -519,7 +582,12 @@ export async function create(tale) {
       camera.lookAt(cam.a);
       if (Math.abs(camera.fov - cam.fov) > 0.02) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
       const wants = stage === 'light' ? 1 : stage === 'raise' ? ease((t - 1.6) / 1.2) : 0;
-      if (here === 'room') { if (stage !== 'door') blur.seen.value += (wants - blur.seen.value) * toward(dt, 0.2); if (ahead) blur.seen.value = 1; blur.behind(at.copy(HELD).add(ORIGIN), camera); }
+      if (here === 'room') { if (stage !== 'door') blur.seen.value += (wants - blur.seen.value) * toward(dt, 0.2); if (ahead) blur.seen.value = 1;
+        const { jewel } = sieves, near2 = ahead ? 0.5 : Math.max(blur.seen.value, (stage === 'shows' && t < 6) || stage === 'close' ? 1 : 0);
+        jewel.close.value = clerk.near.value = near2;
+        if (near2 > 0.002) jewel.touch.forEach((v, i) => { const q = SHOWS.touch[i]; if (inCase) v.value.set(0, -1, 0); else v.value.set(q.x * -holder.side, q.y, q.z).applyQuaternion(holder.group.quaternion); });
+        // (the fanlight stands round the pearl like a wheel, and wanders as one goes round)
+        blur.behind(at.copy(HELD).add(ORIGIN), camera, -0.6 - 0.5 * (cam.yaw + 0.08 * Math.sin(t * 0.42 - 0.5)), 1.72 - 0.5 * cam.pitch, camera.aspect < 1 ? 0.86 : 1.7); }
     },
     leave() {
       camera.up.set(0, 1, 0);
@@ -533,4 +601,5 @@ export async function create(tale) {
   };
   function shoreCam() { near.position.set(her.x + 2, heightAt(her.x, her.z) + 1, her.z + 1.5); near.lookAt(her.x, heightAt(her.x, her.z) + 0.8, her.z); near.updateMatrixWorld(); return near; }
 }
+const FREE = new Set(['voyage', 'dark', 'lamps', 'winter', 'end']); // (where the camera has a way of its own)
 const STAGES_LATE = new Set(['door', 'sit', 'shows', 'covers', 'bargain', 'sold', 'close', 'voyage', 'dark', 'lamps', 'account', 'winter', 'end']), people2 = new Set(['door', 'sit', 'shows', 'covers', 'bargain', 'sold']), FAR2 = new THREE.Vector3(0, 0.4, -0.9), CLOSE2 = new THREE.Vector3(0.05, 0.42, -0.35);
