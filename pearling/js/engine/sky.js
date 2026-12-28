@@ -64,6 +64,12 @@ const TIME_PRESETS = {
     fogColor: 0xdcc3a4, fogDensity: 0.00042, envIntensity: 0.6, bounce: 0.5, mieCoefficient: 0.0065, skyExposure: 0.25,
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80
   },
+  sunrise: { // a quarter of an hour after sunrise in July, over the wet flats (chapters/women.js)
+    id: 'sunrise', sunDir: skyDirection(4.2, 67), lightColor: 0xffa35c, lightIntensity: 3.6,
+    hemiSky: 0xc4b6ba, hemiGround: 0xcf9f7c, hemiIntensity: 1.1, skyHorizon: 0xe8bd98,
+    fogColor: 0xd8b496, fogDensity: 0.0005, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
+    skyTint: 0xffdf96, nightFactor: 0, lamps: 0.3, glowZenith: 0x56668f, glowHorizon: 0xb8887a
+  },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
     hemiSky: 0xecdccc, hemiGround: 0xdfc6a2, hemiIntensity: 1.2, skyHorizon: 0xdfdcd2,
