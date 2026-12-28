@@ -17,7 +17,7 @@ const LINES = [
   [15, 'Now they put their right hands under a cloth. One finger, two fingers, a whole hand: every touch is a number, and nobody in the lane can tell what is bid.', 8.5],
   [24.5, 'The hands stop moving. It is done.', 3.5]
 ];
-const DONE = 28;
+const DONE = 28, LENS = { focus: 3, blur: 0 };
 const ARM = 0.14; // how far the arms are spread in the posture the bones start from (engine/pedestrians.js)
 const ease = (t) => t * t * (3 - 2 * t), lerp = (a, b, t) => a + (b - a) * t;
 
@@ -247,9 +247,13 @@ export async function create(tale) {
           camera.lookAt(look2.set(p.x + lerp(-0.02, 0.06, near), tall ? 0.7 : 0.4, p.z - 0.2));
           camera.fov = tall ? 56 : 46;
           camera.updateProjectionMatrix();
+          LENS.focus = tall ? 3.9 : 3.5; // (the round about the tray; the yard behind them is soft)
+          LENS.blur = 0.4;
+          tale.lens(LENS);
         }
         return;
       }
+      if (LENS.blur) { LENS.blur = 0; tale.lens(LENS); }
       souq.update(dt, elapsed, camera, walker);
       crowd.update(dt, elapsed, camera, null);
       room.update(elapsed);
@@ -272,6 +276,9 @@ export async function create(tale) {
         if (step === 'watch') nearer = 0.12 * ease(Math.min(1, Math.max(0, (t - 13.6) / 11))); // (slowly closer to the cloth)
         camera.position.copy(eye.copy(eye1).lerp(look1, nearer).lerp(eye0, 1 - k));
         camera.lookAt(aim.copy(look1).lerp(look0, 1 - k).add(eye.set(drift, drift * 0.4, 0)));
+        LENS.focus = camera.position.distanceTo(look1);
+        LENS.blur = 0.5 * k;
+        tale.lens(LENS);
       }
     },
     leave() {

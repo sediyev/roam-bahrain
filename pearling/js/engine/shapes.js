@@ -25,7 +25,8 @@ const KIND = {
   plain: 13, // one colour (dates, rice, coffee, leather...); extra: how smooth and shiny
   dark: 14, // the inside of a room seen through its door
   roof: 15, // flat roofs of rammed mud; extra: how cracked
-  flame: 16 // embers and lamp flames: shine by themselves; extra: how brightly
+  flame: 16, // embers and lamp flames: shine by themselves; extra: how brightly
+  earth: 17 // the floor of a yard, beaten hard by feet; extra: how loose, with straw on it
 };
 
 /** The edges of a ring with positive area: { a, b, length, dx, dz along it, nx, nz outward } */
@@ -194,9 +195,9 @@ class Masonry {
   /**
    * The wall a .. b with openings cut into it: { at: metres from a to its middle, w, sill, spring, rise, kind: 'round' |
    * 'pointed', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
-   * eyes: lattice eyes across the fill }. Openings that reach down to y0 have no sill.
+   * eyes: lattice eyes or boards across the fill, up: how many to a metre of its height }. Openings that reach down to y0 have no sill. from: metres along the wall at a
    */
-  facade(a, b, y0, y1, openings, s, { out = 0, back = false } = {}) {
+  facade(a, b, y0, y1, openings, s, { out = 0, back = false, from = 0 } = {}) {
     const l = Math.hypot(b.x - a.x, b.z - a.z), dx = (b.x - a.x) / l, dz = (b.z - a.z) / l;
     let nx = dz, nz = -dx;
     const ox = a.x + nx * out, oz = a.z + nz * out;
@@ -209,7 +210,7 @@ class Masonry {
     const outline = [[0, y0], ...grounded.flat(), [l, y0], [l, y1], [0, y1]];
     const holes = lines.filter((line) => !grounded.includes(line));
     const v2 = (line) => line.map(([u, y]) => new THREE.Vector2(u, y)), all = [...outline, ...holes.flat()];
-    this.sheet(all.map((p) => P(...p)), THREE.ShapeUtils.triangulateShape(v2(outline), holes.map(v2)), n, s, all);
+    this.sheet(all.map((p) => P(...p)), THREE.ShapeUtils.triangulateShape(v2(outline), holes.map(v2)), n, s, from ? all.map(([u, y]) => [u + from, y]) : all);
     openings.forEach((o, k) => {
       const line = lines[k], depth = o.depth ?? 0.3, sides = o.sides || s, sill = o.sill ?? y0;
       for (let i = 0; i < line.length - (sill > y0 + 1e-6 ? 0 : 1); i++) {
@@ -222,7 +223,7 @@ class Masonry {
       if (!o.fill) return;
       const eyes = (o.eyes ?? 6) / o.w;
       this.sheet(line.map((p) => P(...p, depth)), THREE.ShapeUtils.triangulateShape(v2(line), []), n, o.fill,
-        line.map(([u, y]) => [(u - o.at + o.w / 2) * eyes, (y - sill) * eyes]));
+        line.map(([u, y]) => [(u - o.at + o.w / 2) * eyes, (y - sill) * (o.up ?? eyes)]));
     });
   }
 
