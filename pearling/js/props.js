@@ -1301,3 +1301,9 @@ export function demo({ heightAt, material }) {
   group.add(meshOf(m, material, 'Things'));
   return { group };
 }
+
+/** A few fish side by side, as they come out of the trap: chapters/women.js */
+export function catchOf(m, at, { n = 3, long = 0.2, seed = 1 } = {}) {
+  const R = chance(seed, 51), P = place(at);
+  for (let i = 0; i < n; i++) fish(m, P.at((i - (n - 1) / 2) * 0.012, 0.014, (i - (n - 1) / 2) * long * 0.36, R.of(-0.16, 0.16), 0, R.of(-0.04, 0.04)), long * R.of(0.86, 1.08), R);
+}
