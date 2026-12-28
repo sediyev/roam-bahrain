@@ -957,7 +957,9 @@ function clothTexture() {
       h[y * n + x] = 0.047 * clamp01(much + 0.1) * Math.sqrt(noise(pipes, (u + b) * 8, v) ** 2 + 0.0035)
         + 0.016 * clamp01(1.3 - much) * Math.sqrt(noise(slight, (u + b * 0.6) * 19, v * 2) ** 2 + 0.004)
         + 0.0052 * Math.sqrt(crease * crease + 0.004) + 0.0008 * noise(fine, u * 29 + bend * 2, v * 23);
-      for (const { field, cells, high } of stains) wear[y * n + x] += high * (0.5 + 0.75 * noise(field, u * cells, v * cells));
+      // (stains are large: every other point takes that of its neighbour)
+      if (x & 1) wear[y * n + x] = wear[y * n + x - 1];
+      else for (const { field, cells, high } of stains) wear[y * n + x] += high * (0.5 + 0.75 * noise(field, u * cells, v * cells));
     }
   }
   // The surroundings' mean height (5 cm to each side, and 14 mm): lower than that lies in the shade of the folds beside it
@@ -1045,7 +1047,7 @@ const wetTo = (wet, height) => smoothstep(0.06, -0.06, height.sub(wet.mul(1.9)).
  * (`detail` 1) paints the cut of the clothes, the face and the folds in the fragment stage; the far one shades its colours in
  * the vertex stage and takes only the folds from the texture.
  */
-function createPersonMaterial(pose, detail = 1, shade = false, last = 0) {
+function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = false) {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0 });
   const skinAttr = attribute('skin', 'vec4'), behind = detail ? step(FROM_BEHIND - 0.5, skinAttr.w) : float(0.0);
   const who = detail ? select(behind.greaterThan(0.5), int(last).sub(int(instanceIndex)), int(instanceIndex)) : int(instanceIndex);
@@ -1677,7 +1679,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0) {
       col.mulAssign(float(1.0).sub(smoothstep(0.0042, 0.0018, length(vec2(u.sub(0.0063).mul(0.95), q.y.sub(1.5822)))).mul(smoothstep(0.086, 0.09, q.z)).mul(0.8))); // the nostrils
       // The edges of the lids, darkened in men by the sun, in women with kohl; the wet pink inside them
       const ex = u.sub(EYE.x), near = smoothstep(0.62, 1.0, max(vExtra.x, vExtra.y)).mul(front);
-      col.mulAssign(float(1.0).sub(near.mul(mix(0.3, 0.55, soft))));
+      col.mulAssign(float(1.0).sub(near.mul(lean ? mix(0.55, 0.8, soft) : mix(0.3, 0.55, soft))));
       // The shadow of the hairs: under the brows, and where a beard grows or was shaved, thinner towards its edge and with gaps
       const bx = ex.add(0.0005).div(0.0205), browY = float(1.6434).add(bx.add(1.0).mul(0.5).mul(2.2).sin().mul(0.0062)).sub(bx.add(1.0).mul(0.5).pow(2.0).mul(0.0068));
       const brow = smoothstep(mix(0.0066, 0.0038, soft), 0.0006, abs(q.y.sub(browY))).mul(smoothstep(1.08, 0.72, abs(bx))).mul(front);
@@ -1687,7 +1689,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0) {
       const strands = mix(float(0.5), wave(atan(q.x, q.z).mul(31.0).add(q.y.mul(46.0)).add(cropped.mul(1.4))), fine).toVar();
       const amount = max(jaw, moustache).mul(mix(strands.mul(0.2).add(0.76), mix(0.16, 0.42, cropped), is.beard(BEARD.STUBBLE))).mul(is.beard(BEARD.NONE).oneMinus());
       col.assign(mix(col, hair.mul(strands.mul(0.6).add(0.55)), amount));
-      col.assign(mix(col, min(hair, vec3(0.03, 0.022, 0.017)), brow.mul(mix(0.62, 0.5, soft)).mul(cropped.mul(0.5).add(0.7))));
+      col.assign(mix(col, min(hair, vec3(0.03, 0.022, 0.017)), brow.mul(lean ? mix(0.95, 0.85, soft) : mix(0.62, 0.5, soft)).mul(cropped.mul(0.5).add(0.7)).min(1.0)));
       const wet = smoothstep(0.03, 0.28, vRound), mouth = smoothstep(0.32, 0.55, vRound).toVar();
       col.assign(mix(col, mix(skin.mul(vec3(0.95, 0.5, 0.45)), vec3(0.3, 0.1, 0.08), 0.35), wet.mul(0.55)));
       col.assign(mix(col, vec3(0.055, 0.012, 0.01), mouth));
@@ -1750,7 +1752,7 @@ class PersonCrowd {
     front = Math.min(front, maxCount);
     const level = (detail, shade = false) => {
       const room = maxCount + (detail ? front : 0), pose = attributeArray(room * STRIDE, 'vec4').toReadOnly();
-      return { pose, detail, material: createPersonMaterial(pose, detail, shade, room - 1), count: 0, max: maxCount };
+      return { pose, detail, material: createPersonMaterial(pose, detail, shade, room - 1, lean), count: 0, max: maxCount };
     };
     // The last draws only the shadows of all of them, with the simple figure: layer 1 is seen by the sun's cameras alone (sky.js)
     const near = level(1);
@@ -2663,7 +2665,7 @@ class PersonRig {
     const voice = Math.max(0, 0.5 + 0.5 * Math.sin(t * 9.1 + this.seed) + 0.35 * Math.sin(t * 14.7) - 0.15);
     const smile = mood === 'smile' ? 0.95 + calm : mood === 'worry' ? -0.45 : mood === 'sing' ? 0.25 : 0.12 + calm;
     const worry = mood === 'worry' ? 1 : mood === 'call' ? 0.55 : mood === 'sing' ? 0.45 : 0.1 * Math.sin(t * 0.33 + this.seed);
-    const open = mood === 'sing' ? 0.38 + 0.3 * Math.sin(t * 2.1 + this.seed * 0.7) + 0.16 * Math.sin(t * 5.3) : mood === 'call' ? 0.72 + 0.25 * Math.sin(t * 3.7 + this.seed) : speaks ? 0.36 * voice : mood === 'smile' ? 0.1 : 0;
+    const open = mood === 'sing' ? 0.38 + 0.3 * Math.sin(t * 2.1 + this.seed * 0.7) + 0.16 * Math.sin(t * 5.3) : mood === 'call' ? 0.72 + 0.25 * Math.sin(t * 3.7 + this.seed) : speaks ? 0.36 * voice : mood === 'smile' ? 0.07 : 0;
     p[LIVE.smile] += (smile - p[LIVE.smile]) * k;
     p[LIVE.worry] += (worry - p[LIVE.worry]) * k;
     p[LIVE.open] += (open - p[LIVE.open]) * ease(dt, speaks ? 0.05 : 0.12);
