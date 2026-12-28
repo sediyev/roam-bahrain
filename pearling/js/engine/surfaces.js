@@ -235,8 +235,8 @@ function periodMaterial({ moving = false, own = false } = {}) {
       albedo.mulAssign(smoothstep(0.15, 0.6, g.z).mul(0.24).add(0.8));
       const swept = tableNoise(lie.mul(vec2(2.1, 17.0)).add(grain.zw)).x.sub(0.5).mul(hard).mul(smoothstep(0.03, 0.01, wide)).toVar(); // (the broom's strokes)
       albedo.mulAssign(swept.mul(0.16).add(1.0));
-      slope.assign(g.xy.mul(mix(float(1.0), float(0.4), hard)).add(far.xy.mul(0.6)));
-      If(near.greaterThan(0.01), () => { const s = lens(GRAIN.sand, 5.3, 0.2); slope.addAssign(s.xy.mul(near).mul(0.4)); albedo.mulAssign(s.w.mul(near).mul(0.7).add(1.0)); });
+      slope.assign(g.xy.mul(mix(float(0.62), float(0.2), hard)).add(far.xy.mul(0.5)));
+      If(near.greaterThan(0.01), () => { const s = lens(GRAIN.sand, 5.3, 0.2); slope.addAssign(s.xy.mul(near).mul(mix(float(0.12), float(0.05), hard))); albedo.mulAssign(s.w.mul(near).mul(0.7).add(1.0)); });
       // Straw
       const cell = floor(at.mul(6.5)).toVar(), who = tableCell(cell.add(17.0)).toVar(), q = fract(at.mul(6.5)).sub(0.5).sub(who.xy.sub(0.5).mul(0.4)).toVar(), a = who.z.mul(6.28), cs = cos(a), sn = sin(a), along = q.x.mul(cs).add(q.y.mul(sn)), off = q.y.mul(cs).sub(q.x.mul(sn)).add(along.mul(along).mul(0.6));
       const straw = smoothstep(0.03, 0.014, abs(off)).mul(smoothstep(0.34, 0.28, abs(along))).mul(step(who.w, extra.mul(0.3).add(float(1.0).sub(hard).mul(0.22)))).mul(near);
