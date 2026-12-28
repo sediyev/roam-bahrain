@@ -69,9 +69,9 @@ function build(material) {
   m.foot = 0;
   const grid = (n, k, f, s, uv) => m.skin(Array.from({ length: n + 1 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => f(i / n, j / k))), s, { at: (i, j) => uv(i / n, j / k) });
   // Trodden earth, a little sand on it
-  const earth = look(0xa38a66, KIND.plain, { extra: 0.05 }), rough = mulberry32(5), waves = Array.from({ length: 5 }, () => [rough() * 5 - 2.5, rough() * 5 - 2.5, rough() * 6]);
+  const earth = look(0xa38a66, KIND.earth, { extra: 0.3 }), rough = mulberry32(5), waves = Array.from({ length: 5 }, () => [rough() * 5 - 2.5, rough() * 5 - 2.5, rough() * 6]);
   const low = (x, z) => waves.reduce((sum, [a, b, c]) => sum + 0.006 * Math.sin(x * a + z * b + c), 0);
-  grid(64, 72, (i, j) => { const x = lerp(-4.6, 4.2, j), z = lerp(5.1, -4.2, i); return [x, low(x, z) - 0.012, z]; }, earth, (i, j) => [j * 46, i * 48]);
+  grid(64, 72, (i, j) => { const x = lerp(-4.6, 4.2, j), z = lerp(5.1, -4.2, i); return [x, low(x, z) - 0.012, z]; }, earth, (i, j) => [j * 8.8, i * 9.3]);
   // The wall to the lane, coral stone under lime that has come off in places, the door in it, and a low bench along it
   const wall = (x, z0, z1, y0, y1, s) => grid(Math.max(2, Math.round((y1 - y0) / 0.12)), Math.max(2, Math.round(Math.abs(z1 - z0) / 0.12)), (i, j) => [x, lerp(y0, y1, i), lerp(z0, z1, j)], s, (i, j) => [lerp(z0, z1, j) + 9, lerp(y0, y1, i)]);
   const lime = look(0xc9b38f, KIND.plaster, { extra: 0.62 }), wood = look(0x5b4127, KIND.wood, { extra: 0.75 }), half = 0.52, high = 1.86, X = DOOR.x + 0.25;

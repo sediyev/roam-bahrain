@@ -4,68 +4,108 @@ import { createRenderPath } from './engine/picture.js';
 
 // Renderer, camera, sky and picture: what the walk (main.js) and the studio (tests/studio.html) have in common
 
-// Phones and tablets (or ?light in the address): no shadow maps, no occlusion, no smoothed edges. See engine/shade.js
+// Phones and tablets (or ?light in the address): no shadow maps, nothing of engine/fine.js. See engine/shade.js
 const PHONE = matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('light');
 
-const SHARP = [1, 0.86, 0.74, 0.64, 0.55]; // shares of the full number of pixels along a side
+const SHARP = [0.86, 0.74, 0.64, 0.55]; // shares of the full number of pixels along a side
+const LESS = 3; // computers: steps on which one after the other of what engine/fine.js adds is left out, before the picture gets less sharp
+// Phones: more pixels than one needs, for those that have time to spare (1.25 to a point of the screen, then 1.5, then 1.75). On a phone of
+// 393 x 852 points the scene's smoothed edges take 25, 36 and 49 MB where the browser must keep room for them in memory, so the last one
+// is only for browsers that need not (GPUTextureUsage.TRANSIENT_ATTACHMENT)
+const MORE = [1.4, 1.2];
 
-/** Keeps the picture moving: makes it less sharp where the device cannot keep up, and sharper again where it can */
+/**
+ * Keeps the picture moving: leaves something out where the device cannot keep up, and takes it back where it can. It is a ladder; rung
+ * `base` is where everybody begins. Above it are pictures sharper than need be. Nobody can tell from the pictures' rhythm how much time
+ * is left over, as a screen shows no more than 60: so the graphics chip is asked how long it works on one (busy()), and a step up is
+ * taken only if that leaves room for it, one at a time and long after the chapter's beginning. A step up that costs pictures is taken
+ * back at once and not tried again.
+ */
 class Pace {
-  constructor(apply) {
+  constructor(apply, { more = [], less = 0 } = {}) {
     this.apply = apply;
-    this.level = 0;
-    this.tried = SHARP.map(() => 0);
+    this.rungs = [...more.map((share) => ({ share, less: 0 })), { share: 1, less: 0 }, ...Array.from({ length: less }, (_, i) => ({ share: 1, less: i + 1 })), ...SHARP.map((share) => ({ share, less }))];
+    this.base = this.at = more.length;
+    this.few = this.base + less; // the last rung before the picture gets less sharp
+    this.tried = this.rungs.map(() => 0);
     this.times = [];
+    this.work = [];
     this.ms = 0;
     this.reset();
   }
 
+  /** 0: everything there is, or -1, -2 above it; more, the more is left out */
+  get level() { return this.at - this.base; }
+
   /** A new place: what was slow before may be fast now. The first pictures of it do not count */
   reset() {
-    this.times.length = 0;
+    this.times.length = this.work.length = 0;
     this.skip = 40;
     this.before = 0; // ms a picture took before the last step down, while that step is on trial
+    this.began = 0; // ms a picture took before the first of several steps down
     this.stuck = false; // fewer pixels did not help: it is not they that take the time
     this.good = 0;
+    this.trial = 0; // pictures that came late since a step up
   }
 
-  set(level) {
-    this.level = level;
-    this.apply(SHARP[level]);
+  set(at) {
+    this.at = at;
+    this.apply(this.rungs[at].share, this.rungs[at].less);
     this.skip = 12;
-    this.times.length = 0;
-    this.good = 0;
+    this.times.length = this.work.length = 0;
+    this.good = this.trial = 0;
+  }
+
+  /** ms the graphics chip took for a picture */
+  busy(ms) {
+    this.work.push(ms);
+    if (this.work.length > 15) this.work.shift();
+  }
+
+  /** Is there room for the next rung? What it takes grows with the pixels; a third of the time is to stay free */
+  room() {
+    const { work, rungs, at } = this;
+    if (at > this.base) return true;
+    return work.length > 8 && [...work].sort((a, b) => a - b)[work.length * 3 >> 2] * (rungs[at - 1].share / rungs[at].share) ** 2 < 11;
   }
 
   note(ms) {
     if (ms > 400) return; // (the page was away)
     if (this.skip > 0) { this.skip--; return; }
+    // More pixels than need be and pictures come late: back, and no second try
+    if (this.at < this.base && ms > 22 && ++this.trial > 4) { this.tried[this.at] = 9; this.set(this.at + 1); return; }
     this.times.push(ms);
     if (this.times.length < 40) return;
     const middle = this.times.sort((a, b) => a - b)[20];
-    this.times.length = 0;
+    this.times.length = this.trial = 0;
     this.ms = middle;
+    if (this.at < this.base && middle > 18.5) { this.tried[this.at] = 9; this.set(this.at + 1); return; }
     if (this.before) {
-      const helped = middle < this.before * 0.93;
+      const helped = middle < (this.at > this.few ? this.before : this.began) * 0.93;
       this.before = 0;
-      if (!helped) { this.stuck = true; this.set(this.level - 1); return; }
+      if (!helped && this.at >= this.few) { this.stuck = true; this.set(this.at === this.few || middle > this.began * 0.93 ? this.base : this.at - 1); return; }
     }
-    if (middle > 24 && !this.stuck && this.level < SHARP.length - 1) {
+    if (middle > 24 && !this.stuck && this.at < this.rungs.length - 1) {
       this.before = middle;
-      this.set(this.level + 1);
-    } else if (middle < 17.6 && this.level > 0 && this.tried[this.level - 1] < 2 && ++this.good > 12) {
-      this.tried[this.level - 1]++;
-      this.set(this.level - 1);
-    }
+      if (this.at <= this.base) this.began = middle;
+      // (far too slow: all that can be left out at once)
+      this.set(middle > 40 && this.at < this.few ? this.few : this.at + 1);
+    } else if (middle < 17.6 && this.at > 0 && this.tried[this.at - 1] < 2) {
+      if (++this.good > 12 && this.room()) {
+        this.tried[this.at - 1]++;
+        this.set(this.at - 1);
+      }
+    } else this.good = 0;
   }
 
   /** For the menu, so that whoever tries it can tell how it runs */
   says() {
-    return this.ms ? `On this device: ${Math.round(1000 / this.ms)} pictures a second, sharpness ${Math.round(SHARP[this.level] * 100)} %` : '';
+    return this.ms ? `On this device: ${Math.round(1000 / this.ms)} pictures a second, sharpness ${Math.round(this.rungs[this.at].share * 100)} %` : '';
   }
 }
 
 async function createStage(container, { hour = 'dawn' } = {}) {
+  const query = new URLSearchParams(location.search);
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter().catch(() => null))) throw new Error('no-webgpu');
   const renderer = new THREE.WebGPURenderer({ antialias: !PHONE, powerPreference: 'high-performance' });
   renderer.shadowMap.enabled = !PHONE;
@@ -73,20 +113,30 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   await renderer.init();
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.08, 9000);
-  const sky = new Sky(scene, renderer, { shadows: !PHONE });
-  const path = createRenderPath(renderer, scene, camera, { occlusion: !PHONE });
+  const fine = PHONE || query.has('plain') ? null : (await import('./engine/fine.js')).createFine;
+  const sky = new Sky(scene, renderer, { shadows: !PHONE, fine: Boolean(fine) });
+  const path = createRenderPath(renderer, scene, camera, { sky, fine });
   const setHour = (id, seconds = 0) => {
     if (seconds) { sky.transitionTo(id, seconds); path.colorGrade.transitionTo(id, seconds); } else { sky.applyPreset(id); path.colorGrade.applyPreset(id); }
   };
   /** The light between two times of day, t of the way from a to b (0 .. 1) */
   const mixHours = (a, b, t) => { sky.between(a, b, t); path.colorGrade.between(a, b, t); };
   setHour(hour);
-  let share = 1;
+  let share = 1, less = 0;
   const size = () => {
     const ratio = Math.min(devicePixelRatio || 1, 2);
-    path.setSize(innerWidth, innerHeight, ratio, (PHONE ? Math.min(ratio, 1.25) : ratio * 0.85) * share);
+    path.setSize(innerWidth, innerHeight, ratio, Math.min(ratio, (PHONE ? Math.min(ratio, 1.25) : ratio * 0.85) * share));
   };
-  const pace = new Pace((s) => { share = s; size(); });
+  const pace = new Pace((s, l) => {
+    if (s !== share) { share = s; size(); }
+    if (l === less || !path.fine) return;
+    less = l;
+    // First the soft edges of the shadows, then the dust in the sun, then the light thrown back and what else there is
+    sky.sunLight.shadow.soft.value = l > 0 ? 0 : 1;
+    path.fine.set('air', l < 2);
+    path.fine.set('bounce', l < 3);
+    path.fine.set('contact', l < 3);
+  }, PHONE ? { more: globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1) } : { less: path.fine && !query.has('fine') ? LESS : 0 });
   const fit = () => {
     const width = innerWidth, height = innerHeight;
     size();
@@ -96,11 +146,12 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   };
   addEventListener('resize', fit);
   fit();
+  const { queue } = renderer.backend.device ?? {};
   return {
     renderer, scene, camera, sky, path, setHour, mixHours, pace,
     /** Calls step(dt, elapsed) before every picture */
     run(step) {
-      let last = performance.now(), elapsed = 0;
+      let last = performance.now(), elapsed = 0, count = 0;
       renderer.setAnimationLoop((now) => {
         const dt = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
         pace.note(now - last);
@@ -109,6 +160,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
         step(dt, elapsed);
         sky.update();
         path.render(dt);
+        if (PHONE && queue && ++count % 10 === 0) { const sent = performance.now(); queue.onSubmittedWorkDone().then(() => pace.busy(performance.now() - sent), () => {}); }
       });
     }
   };

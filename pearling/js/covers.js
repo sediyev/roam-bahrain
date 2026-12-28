@@ -21,8 +21,8 @@ const holes = (at) => {
   return smoothstep(0.6, 0.76, wide.x.mul(0.42).add(small.y.mul(0.58))).max(smoothstep(0.86, 0.97, small.x).mul(0.8));
 };
 /** x: 1 below a mat, y: how much sun gets through it there. The sun is taken to stand higher than it does, or its spots would lie 16 m off */
-const under = Fn(() => {
-  const out = vec2(0.0).toVar(), p = positionWorld, below = float(roofY).sub(p.y).toVar();
+const under = (where = positionWorld) => Fn(() => {
+  const out = vec2(0.0).toVar(), p = vec3(where).toVar(), below = float(roofY).sub(p.y).toVar();
   const q = p.xz.add(slant().mul(below)).sub(vec2(...FROM)).toVar(), at = vec2(dot(q, vec2(...WAY)), dot(q, vec2(-WAY[1], WAY[0]))).toVar();
   If(below.greaterThan(0.3).and(below.lessThan(HIGH + 0.6)).and(abs(at.y).lessThan(HALF + 0.3)).and(at.x.greaterThan(0.0)).and(at.x.lessThan(21.0)), () => {
     let off = float(99.0);
@@ -31,7 +31,7 @@ const under = Fn(() => {
     out.assign(vec2(smoothstep(0.0, 0.16, max(off, abs(at.y).sub(HALF)).negate().sub(ragged.sub(0.12))).mul(smoothstep(0.3, 0.7, below)), holes(at)));
   });
   return out;
-});
+})();
 
 /** The sun's way from the mats to the ground, metres to the side for each down: a little from the north too, so that its beams are seen from within the lane */
 const slant = () => { const sun = skyUniforms.uSunDir; return sun.xz.div(max(sun.xz.length(), 0.01)).mul(min(sun.xz.length().div(max(sun.y, 0.05)), 0.85)).add(vec2(WAY[1], -WAY[0]).mul(0.25)); };
@@ -62,7 +62,7 @@ function createBeams(count = 110) {
   const across = varying(corner.x), along = varying(corner.y), dust = tableNoise(positionWorld.xy.add(positionWorld.zz).mul(1.7)).x;
   const soft = float(1.0).sub(across.mul(across)), close = smoothstep(1.2, 3.2, length(positionWorld.sub(cameraPosition)));
   mat.colorNode = vec4(skyUniforms.uSunColor.mul(1.1), soft.mul(soft).mul(much).mul(dust.mul(0.6).add(0.7)).mul(float(1.0).sub(along.mul(0.55))).mul(close).mul(0.055));
-  mat.mrtNode = mrt({ normal: vec4(0.0) }); // (nothing: engine/picture.js would else shade the corners by the beams' normals, not by those of what lies behind)
+  mat.mrtNode = mrt({ normal: vec4(0.0), matter: vec4(0.0) }); // (nothing: engine/fine.js would else shade the corners by the beams' normals, not by those of what lies behind)
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = 'Beams';
   mesh.frustumCulled = false;
@@ -71,8 +71,8 @@ function createBeams(count = 110) {
 }
 
 /** The sunlight as it arrives: the light's colorNode, made from the one it had */
-const throughCovers = (color) => {
-  const u = under().toVar();
+const throughCovers = (color, where) => {
+  const u = under(where).toVar();
   return color.mul(mix(float(1.0), u.y.mul(0.92).add(0.08), u.x));
 };
 

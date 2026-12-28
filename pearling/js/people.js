@@ -110,6 +110,11 @@ class Person {
     this.facing = role.facing || 0;
     this.time = prand(role.seed, 90) * 40;
     this.other = null; // whom somebody talking talks to
+    // What a chapter may ask of them while it runs: a mood of the face ('smile', 'worry', 'sing', 'call', 'talk'; null: as it comes), a point
+    // { x, y, z } their eyes and then their head turn to (null: whom they talk to, or a stranger), and how far up their clothes are wet (0..1 of their size)
+    this.mood = role.mood || null;
+    this.gaze = null;
+    this.wet = role.wet || 0;
     const t = prand(role.seed, 91);
     const ways = WAYS[role.pose];
     this.way = role.way || (ways && ways[Math.floor(t * ways.length)]); // of sitting or holding on, none for who stands or walks
@@ -200,10 +205,17 @@ class Person {
       at = player;
       heed = 0.8;
     }
+    if (this.gaze) {
+      at = this.gaze;
+      heed = 0.92;
+    }
+    // (children are the first to smile at who comes)
+    rig.mood = this.mood || (stranger && (role.outfit === 'girl' || role.outfit === 'boy') ? 'smile' : null);
+    rig.wet += (this.wet - rig.wet) * near(dt, this.wet > rig.wet ? 0.6 : 20);
     if (at) {
       const turn = wrap(Math.atan2(at.x - this.x, at.z - this.z) - rig.yaw);
       if (Math.abs(turn) > 1.9) heed = 0;
-      rig.look(dt, turn, Math.atan2((at.rig?.headAt.y ?? at.y + 1.55) - rig.headAt.y, Math.hypot(at.x - this.x, at.z - this.z)), heed);
+      rig.look(dt, turn, Math.atan2((at === this.gaze ? at.y : at.rig?.headAt.y ?? at.y + 1.55) - rig.headAt.y, Math.hypot(at.x - this.x, at.z - this.z)), heed);
     } else rig.look(dt, 0, 0, 0);
     if (this.route) this.walk(dt, others);
     else if (this.way) this.sit(dt);
@@ -248,11 +260,13 @@ function feetSpots(count) {
  * frame: an Object3D they are all aboard of, such as a boat's. Everything in the cast, heightAt and the walker are then in its own
  * metres, and the caller adds the group to it. The people made are in `people`, in the order of the cast.
  *
+ * mood, wet: of a role from the start, and `mood`, `gaze`, `wet` of the people made at any time (see Person).
+ *
  * outfit: what the player wears (OUTFITS in engine/pedestrians.js). bears: true in a role: the load is on the head of who stands, too.
  */
 export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, shadows: !PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 6, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);
@@ -320,7 +334,9 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
         const over = walker.y - heightAt(walker.x, walker.z);
         if (walker.mount) walker.mount.seat(dt, player); // (riding: the animal carries him)
         else player.update(dt, walker.x, walker.z, walker.heading, (x, z) => heightAt(x, z) + over);
-        if (!walker.first) crowd.add(player, 0);
+        // (from behind a phone need not draw his face finely)
+        const dx = camera.position.x - player.x, dz = camera.position.z - player.z, faces = dx * Math.sin(player.yaw) + dz * Math.cos(player.yaw) > 0;
+        if (!walker.first) crowd.add(player, !PHONE ? 0 : faces ? Math.min(3, Math.hypot(dx, dz)) : 3);
         if (over < 0.1 && !walker.mount) stands(walker.x, walker.z);
       }
       crowd.end();
