@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, cameraPosition, clamp, cos, cross, dFdx, dFdy, depthToViewZ, diffuseColor, dot, exp, float, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sign, sin, smoothstep,
+  Fn, If, cameraPosition, clamp, cos, cross, dFdx, dFdy, depthToViewZ, diffuseColor, dot, exp, float, floor, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sign, sin, smoothstep,
   sqrt, uniform, uv, vec2, vec3, vec4
 } from 'three/tsl';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
@@ -53,7 +53,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
   gi.expFactor.value = 1.6;
   gi.thickness.value = 1.2;
   gi.giIntensity.value = 6.5;
-  gi.aoIntensity.value = 2;
+  gi.aoIntensity.value = 1.4;
   gi.useTemporalFiltering = false;
   const able = renderer.hasFeature('rg11b10ufloat-renderable'); // (what it draws into; hardly any computer is without)
   // (one point in a hundred hits a small flame and would be a spark on the wall: none is brighter than the brightest beside it)
@@ -114,9 +114,17 @@ function createFine({ renderer, camera, scenePass, sky }) {
       If(falls.greaterThan(0.01).and(dist.lessThan(45)).and(amount.contact.greaterThan(0)), () => {
         sun.mulAssign(mix(1, contactAt(place, dist, facing), amount.contact.mul(smoothstep(45, 25, dist))));
       });
-      // (it is worked out for every second point only: laid softly over the edges, which would else become steps again)
-      const by = vec2(0.75).div(vec2(light.size())), soft = (x, y) => smooth.getTextureNode().sample(at.add(by.mul(vec2(x, y))));
-      const thrown = soft(-0.4, -1).add(soft(1, -0.4)).add(soft(0.4, 1)).add(soft(-1, 0.4)).mul(0.25).toVar();
+      // (it is worked out for every second point only: taken from the four beside this one, and from those above all that are as far
+      // away as it is, or clothes get a pale line round them where they stand before a wall)
+      const every = smooth.getTextureNode(), size = vec2(every.size()).toVar(), cell = at.mul(size).sub(0.5).toVar(), corner = floor(cell).toVar(), part = fract(cell).toVar();
+      const thrown = vec4(0).toVar(), whole = float(0).toVar(), away = place.z.negate().toVar();
+      for (const [x, y] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const q = corner.add(vec2(x + 0.5, y + 0.5)).div(size).toVar(), off = depthToViewZ(depth.sample(q).r, near, far, camera).add(away).abs().div(away);
+        const w = (x ? part.x : part.x.oneMinus()).mul(y ? part.y : part.y.oneMinus()).add(0.02).div(off.mul(25).add(0.15)).toVar();
+        thrown.addAssign(every.sample(q).mul(w));
+        whole.addAssign(w);
+      }
+      thrown.divAssign(whole);
       rest.mulAssign(mix(1, thrown.a, amount.bounce.mul(clear)));
       rest.addAssign(thrown.rgb.mul(mine.rgb).mul(amount.bounce.mul(strength).mul(clear)));
       all.assign(sun.add(rest));
