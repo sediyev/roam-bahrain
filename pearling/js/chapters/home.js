@@ -17,7 +17,7 @@ import { periodMaterial } from '../engine/surfaces.js';
 // back. The song is handed down in Bahrain and in Kuwait, the fire most clearly in Kuwait; how it went from one moment to the next, and
 // everybody one meets here, is imagined.
 
-const WEST = -Math.PI / 2, UP = new THREE.Vector3(0, 1, 0);
+const WEST = -Math.PI / 2, UP = new THREE.Vector3(0, 1, 0), LENS = { focus: 9, blur: 0 }; // (tale.lens: what is behind those one looks at is soft)
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => { const k = clamp(t); return k * k * (3 - 2 * k); }, near = (dt, s) => 1 - Math.exp(-dt / s), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const bearing = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
@@ -518,6 +518,7 @@ export async function create(tale) {
       going(dt);
       others(dt, time);
       for (const p of crowd.people) p.falls?.(dt);
+      LENS.blur = 0;
       // Looking for him, one sees nothing else
       const wide = camera.aspect < 1 ? 74 : 62;
       if (gaze > 0.002) {
@@ -525,6 +526,8 @@ export async function create(tale) {
         camera.position.lerp(_p.set(walker.x, walker.y + 1.62, walker.z), k);
         camera.getWorldDirection(_d).multiplyScalar(Math.max(4, target.distanceTo(camera.position))).add(camera.position).lerp(target, k);
         camera.lookAt(_d);
+        LENS.focus = Math.max(1, camera.position.distanceTo(target));
+        LENS.blur = 0.6 * k;
         camera.fov = lerp(wide, fov * (camera.aspect < 1 ? 1.25 : 1), k);
         camera.updateProjectionMatrix();
       } else if (seenBy < 0.002 && camera.fov !== wide) { camera.fov = wide; camera.updateProjectionMatrix(); }
@@ -540,9 +543,12 @@ export async function create(tale) {
         camera.position.y += Math.sin(Math.PI * k) * 0.5;
         camera.position.z -= Math.sin(Math.PI * k) * 1.4;
         camera.lookAt(_d);
+        LENS.focus = camera.position.distanceTo(aim);
+        LENS.blur = 0.45 * k;
         camera.fov = lerp(wide, last.fov * (camera.aspect < 1 ? 1.2 : 0.85), k);
         camera.updateProjectionMatrix();
       }
+      tale.lens(LENS);
       const lit = gaze > 0.5 && step !== 'greet', was = walker.first;
       walker.first = was || lit;
       crowd.player.hold = own === 'hand' ? hold : null;

@@ -99,7 +99,8 @@ class Journey {
       shade: (colliders, centre) => sky.houseShade?.build(colliders, sky.sunLight.position, centre),
       next: () => this.next(),
       step: (words) => this.step(words),
-      light: (a, b, t) => { if (!this.hour) stage.mixHours(a, b, t); } // (between two times of day, t of the way)
+      light: (a, b, t) => { if (!this.hour) stage.mixHours(a, b, t); }, // (between two times of day, t of the way)
+      lens: (what) => stage.path.fine?.lens(what) // computers: { focus: m to what is sharp, blur: 0 .. 1 }; without anything all is sharp again
     };
     this.start();
     this.notes = new Notes(hud);
@@ -167,6 +168,7 @@ class Journey {
       tale.sea.wakes.clear();
       Object.assign(tale.walker, { mount: null, own: null, auto: null });
       tale.shade([]);
+      tale.lens();
       const made = await (await chapter.load()).create(tale);
       if (made.group) scene.add(made.group);
       this.at = { ...chapter, ...made };
