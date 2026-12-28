@@ -250,4 +250,4 @@ function branchGeometry(seed = 3, long = 1.45) {
   return m.geometry();
 }
 
-export { Fires, branchGeometry };
+export { Fires, branchGeometry, thin };

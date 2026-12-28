@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { createFleet } from '../boats.js';
-import { Fires, branchGeometry } from '../fire.js';
+import { Fires, branchGeometry, thin } from '../fire.js';
 import { groundMaterial } from '../ground.js';
 import { Homecoming } from '../homecoming.js';
 import { heightAt, shoreX } from '../land.js';
@@ -120,6 +120,7 @@ export async function create(tale) {
     const a = 0.5 + 0.33 * Math.sin(i * 2.3) + (i % 2) * 0.35, p = { x: HEAP.x + 0.35 * Math.sin(i * 1.9), z: HEAP.z - 0.55 + 0.3 * Math.cos(i * 2.9) };
     lay(row.length + 1 + i, at3(p, 0.03 + 0.035 * i), _d.set(Math.sin(a) * 0.98, 0.05 + 0.03 * Math.sin(i * 5), Math.cos(a) * 0.98).normalize());
   }
+  thin(spray.mesh.material); // (against the bright water its squares would show)
   group.add(crowd.group, things, small.group, boats.group, spray.mesh, fires.group, branches);
 
   // --- Who goes where --------------------------------------------------------------------------------------------------------------
