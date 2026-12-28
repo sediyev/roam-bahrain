@@ -210,6 +210,7 @@ class Sky {
     // origin to its far end; it renders at the far plane whatever its size)
     this.sky = new SkyMesh();
     this.sky.scale.setScalar(200000);
+    this.sky.renderOrder = 2; // (after all that is solid: what of it is hidden is not worked out)
     this.sky.rayleigh.value = RAYLEIGH;
     this.sky.mieDirectionalG.value = MIE_DIRECTIONAL_G;
     this.sky.mieColor.value.setRGB(...DUST_COLOR);
@@ -299,21 +300,24 @@ class Sky {
    * they are brightest around the sun, and after it has set they are the last thing it reaches.
    */
   clouds(dir, sky) {
-    const { uCloud, uCloudLit, uCloudShade, uCloudSun } = this, up = max(dir.y, 0.0), out = vec3(sky).toVar(), sun = max(dot(dir, uCloudSun), 0.0).toVar();
-    const near = pow(sun, 5.0).mul(0.75).add(pow(sun, 40.0).mul(0.8)), lit = mix(uCloudShade, uCloudLit, min(near.add(0.12), 1.0)).mul(uCloud.z).mul(near.mul(0.9).add(0.55)).toVar();
-    // Streaks, seen from below as on a flat ceiling; the wind up there has combed them
-    const p = dir.xz.div(up.add(0.14)), a = vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).add(vec2(time.mul(0.0016), 3.7)).toVar();
-    const bend = tableNoise(a.mul(vec2(0.55, 0.8))).toVar(), b = a.add(bend.xy.sub(0.5).mul(vec2(0.6, 0.9))).toVar();
-    const fine = tableNoise(b.mul(vec2(1.3, 4.6))).x.mul(0.46).add(tableNoise(b.mul(vec2(3.1, 14.0)).add(bend.zw)).y.mul(0.32)).add(tableNoise(b.mul(vec2(8.0, 37.0)).add(bend.xy.mul(3.0))).z.mul(0.22));
-    const where = smoothstep(0.36, 0.78, bend.z.mul(0.55).add(tableNoise(a.mul(0.31).add(11.0)).w.mul(0.6)));
-    const streaks = smoothstep(0.34, 0.86, fine.add(where.mul(0.26)).sub(0.06)).mul(where).mul(smoothstep(0.05, 0.3, up)).mul(uCloud.x).toVar();
-    // Bands: long along the horizon, thin upwards, each with a frayed edge
-    const low = vec2(dir.x.mul(2.3).add(dir.z.mul(1.3)), dir.z.mul(2.3).sub(dir.x.mul(1.3))), wave = tableNoise(low.mul(1.4)).x.sub(0.5).mul(0.035), rise = up.add(wave).toVar();
-    const strata = tableNoise(vec2(low.x.mul(1.1), rise.mul(26.0))).x.mul(0.5).add(tableNoise(vec2(low.y.mul(1.6).add(40.0), rise.mul(47.0))).y.mul(0.3)).add(tableNoise(vec2(low.x.sub(low.y).mul(6.0), rise.mul(118.0))).z.mul(0.2));
-    const layers = smoothstep(0.5, 0.78, strata).mul(smoothstep(0.018, 0.07, up)).mul(smoothstep(0.42, 0.12, up)).mul(uCloud.y);
-    // A veil lets the sky behind it through; what is thicker and turned away from the light is darker than the sky around it
-    out.assign(mix(out, lit.add(out.mul(0.55)), streaks.mul(0.62)));
-    out.assign(mix(out, lit.mul(0.85).add(out.mul(0.42)), layers.mul(0.72)));
+    const { uCloud, uCloudLit, uCloudShade, uCloudSun } = this, up = max(dir.y, 0.0), out = vec3(sky).toVar();
+    If(up.greaterThan(0.018), () => {
+      const sun = max(dot(dir, uCloudSun), 0.0).toVar();
+      const near = pow(sun, 5.0).mul(0.75).add(pow(sun, 40.0).mul(0.8)), lit = mix(uCloudShade, uCloudLit, min(near.add(0.12), 1.0)).mul(uCloud.z).mul(near.mul(0.9).add(0.55)).toVar();
+      // Streaks, seen from below as on a flat ceiling; the wind up there has combed them
+      const p = dir.xz.div(up.add(0.14)), a = vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).add(vec2(time.mul(0.0016), 3.7)).toVar();
+      const bend = tableNoise(a.mul(vec2(0.55, 0.8))).toVar(), b = a.add(bend.xy.sub(0.5).mul(vec2(0.6, 0.9))).toVar();
+      const fine = tableNoise(b.mul(vec2(1.3, 4.6))).x.mul(0.46).add(tableNoise(b.mul(vec2(3.1, 14.0)).add(bend.zw)).y.mul(0.32)).add(tableNoise(b.mul(vec2(8.0, 37.0)).add(bend.xy.mul(3.0))).z.mul(0.22));
+      const where = smoothstep(0.36, 0.78, bend.z.mul(0.55).add(tableNoise(a.mul(0.31).add(11.0)).w.mul(0.6)));
+      const streaks = smoothstep(0.34, 0.86, fine.add(where.mul(0.26)).sub(0.06)).mul(where).mul(smoothstep(0.05, 0.3, up)).mul(uCloud.x).toVar();
+      // Bands: long along the horizon, thin upwards, each with a frayed edge
+      const low = vec2(dir.x.mul(2.3).add(dir.z.mul(1.3)), dir.z.mul(2.3).sub(dir.x.mul(1.3))), wave = tableNoise(low.mul(1.4)).x.sub(0.5).mul(0.035), rise = up.add(wave).toVar();
+      const strata = tableNoise(vec2(low.x.mul(1.1), rise.mul(26.0))).x.mul(0.5).add(tableNoise(vec2(low.y.mul(1.6).add(40.0), rise.mul(47.0))).y.mul(0.3)).add(tableNoise(vec2(low.x.sub(low.y).mul(6.0), rise.mul(118.0))).z.mul(0.2));
+      const layers = smoothstep(0.5, 0.78, strata).mul(smoothstep(0.018, 0.07, up)).mul(smoothstep(0.42, 0.12, up)).mul(uCloud.y);
+      // A veil lets the sky behind it through; what is thicker and turned away from the light is darker than the sky around it
+      out.assign(mix(out, lit.add(out.mul(0.55)), streaks.mul(0.62)));
+      out.assign(mix(out, lit.mul(0.85).add(out.mul(0.42)), layers.mul(0.72)));
+    });
     return out;
   }
 
