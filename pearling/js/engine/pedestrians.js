@@ -649,7 +649,8 @@ const ORIGIN = {
     skin: [0x5c3d2b, 0x6b4833, 0x523626, 0x78523b, 0x634535],
     beards: [[BEARD.FULL, 34], [BEARD.STUBBLE, 40], [BEARD.NONE, 14], [BEARD.MOUSTACHE, 12]]
   },
-  indian: { skin: [0x8a5f41, 0x7a5237, 0x996c4a], beards: [[BEARD.MOUSTACHE, 80], [BEARD.NONE, 20]] }
+  indian: { skin: [0x8a5f41, 0x7a5237, 0x996c4a], beards: [[BEARD.MOUSTACHE, 80], [BEARD.NONE, 20]] },
+  european: { skin: [0xc4977a, 0xbd8c6c], beards: [[BEARD.MOUSTACHE, 100]] } // (js/chapters/buyer.js only)
 };
 const OUTFITS = {
   townsman: [['arab', 0.68], ['persian', 0.17], ['african', 0.15]],
@@ -660,6 +661,7 @@ const OUTFITS = {
   porter: [['african', 0.45], ['persian', 0.3], ['arab', 0.25]],
   elder: [['arab', 0.85], ['persian', 0.15]],
   indianTrader: [['indian', 1]],
+  european: [['european', 1]], passer: [['european', 1]], lady: [['european', 1]],
   woman: [['arab', 1]],
   shorewoman: [['arab', 0.62], ['african', 0.28], ['persian', 0.1]],
   wife: [['arab', 1]],
@@ -800,6 +802,12 @@ function dressPerson(seed, outfit) {
     });
     if (lane(53) < 0.6) wear(HEADWEAR.STIFF_CAP, { scarf: pick([0x1f1a1a, 0x5a2326, 0x6e5a2f], 67) });
     else wear(HEADWEAR.TURBAN, { scarf: pick([0x7b3034, 0xd3c7ac, 0xa8763a], 67) });
+  } else if (outfit === 'european' || outfit === 'passer' || outfit === 'lady') {
+    // From Europe, for js/chapters/buyer.js: a jacket of pale linen over trousers of the same; in the winter of Paris a dark coat to the
+    // knee, or a skirt to the ground. Their hats are things of their own (hats() in js/paris.js)
+    Object.assign(look, { top: TOP.SHIRT, topColor: 0xd8d1c0, robeHem: 0.74, robeWidth: 1.08, loose: 0.1, sleeve: 0.54, cuff: 0.05, legHem: 0.045, hair: 0x2b1d14, wear: 0.1, slit: false });
+    if (outfit !== 'european') Object.assign(look, { topColor: pick([0x1c1b20, 0x26201c, 0x1b2028], 29), robeHem: outfit === 'lady' ? 0.05 : 0.42, robeWidth: outfit === 'lady' ? 1.7 : 1.3, loose: 0.13 });
+    if (outfit === 'lady') Object.assign(look, { beard: BEARD.NONE, topColor: 0x2c1f2b });
   } else if (outfit === 'woman') {
     // Wrapped from the crown of the head to the feet, the face behind a veil: "Women do not veil strictly as they do in the
     // towns farther north" (Harrison, p. 103, of Oman; so in a town like this they did)

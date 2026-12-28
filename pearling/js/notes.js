@@ -169,7 +169,25 @@ const NOTES = [
     source: HARRISON
   },
   {
-    id: 'after', chapter: 'sale', title: 'What became of it', when: ({ hud, walker }) => hud.shown.goal === 'Go home' && walker.x > 34,
+    id: 'sieves', chapter: 'buyer', title: 'Head, belly and tail', when: ({ hud }, t) => t > 5 && hud.shown.goal === 'Sort the pearls',
+    text: ['The pearls are shaken through brass bowls with holes in the bottom, one in the other. The common set has four: the head, the belly, the tail and a fourth. Some dealers own sets of more than forty.',
+      'Then they are weighed against small stones of agate and valued by the chau, a number that grows with the square of the weight. For colour, shape, skin and lustre there is no rule. There one has to trust one’s eye.'],
+    source: 'Lorimer, 1908, on the pearl fisheries.'
+  },
+  {
+    id: 'visit', chapter: 'buyer', title: 'A visitor in 1912', when: ({ hud }) => hud.shown.goal === 'Sell the best one',
+    text: ['In the spring of 1912 the jeweller Jacques Cartier travelled to the Gulf to buy pearls where they are found. A photograph shows him with merchants in Bahrain.',
+      'The man in this room is not him. He is made up, and so are his broker and your master. Harrison, who saw many of the French dealers here, praises them for courteous and fair dealing.'],
+    source: 'News of Bahrain; The National, 30 November 2022; Harrison, 1924.'
+  },
+  {
+    id: 'house', chapter: 'buyer', title: 'A house for a necklace', when: ({ camera }) => camera.position.z > 1700,
+    text: ['In 1917 a house on Fifth Avenue in New York was sold for 100 dollars and a necklace: two strings of natural pearls, valued at about a million dollars.',
+      'Forty years later the same necklace was sold at an auction, for about 165,000 dollars. By then pearls as round as these were grown on farms.'],
+    source: 'Doyle, New York, Mrs. Plant’s Pearls; other accounts give slightly different sums.'
+  },
+  {
+    id: 'after', chapter: 'buyer', title: 'What became of it', when: ({ camera, hud }) => camera.position.y < 30 && Boolean(hud.shown.act || hud.shown.says),
     text: ['From 1916 on Japan sold cultured pearls, as round as the best from the Gulf and up to ten times cheaper. Then came the crash of 1929. In 1930 Bahrain forbade the trade in cultured pearls, and it is still forbidden, but the boats grew fewer every year.',
       'Oil was found in 1932, and the divers’ sons went to work for the oil company. Since 2017 one can get a licence in Bahrain to dive for pearls again.'],
     source: 'Qatar Digital Library, Bahrain’s Economy: Buffeted between Pearls and Oil; News of Bahrain, 2025; UN News, 2025.'

@@ -1,12 +1,13 @@
 # Muharraq 1912
 
-One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about a quarter of an hour and seven
+One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about a quarter of an hour and eight
 chapters. One signs on with a captain, rides and wades to the boat, sails out with the fleet, dives and opens the shells; then one waits on
-the beach as the diver's wife when the boats come home; and at the end one learns what is left of the money, and goes home with it.
+the beach as the diver's wife when the boats come home; and at the end one learns what is left of the money, and goes home with it. In the last chapter one is
+the clerk of the merchant and follows the best pearl to Paris.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: all five steps of the first version, and the day the fleet comes home.** The whole season can be played, with sound and with 26
+**State: all five steps of the first version, and the day the fleet comes home.** The whole season can be played, with sound and with 29
 history cards.
 
 | Chapter | `?chapter=` | What one does |
@@ -18,6 +19,7 @@ history cards.
 | Opening the shells | `shells` | Open them with a crooked knife the next morning, under the captain's eyes |
 | The day the fleet comes home | `home` | As the diver's wife: go down to the beach, light a palm branch, hold it to the sea, look for him among the men who wade ashore |
 | What the sea was worth | `sale` | Wait outside while the pearls are sold, see the account, walk home and sit down to eat |
+| The buyer from Paris | `buyer` | As the merchant's clerk: sort the pearls in brass sieves, weigh the best one, hold it into the light, bargain under a cloth with a buyer from Paris, and see what it costs there |
 
 ## Run
 
@@ -59,6 +61,12 @@ Every push to this branch also makes a Vercel preview of the whole repository; t
 | Plots of the other houses | Inferred from today's outlines; big modern blocks are cut up |
 | Dividing the money: a fifth to the boat, then the food, then shares of 3, 2 and 1 | Documented (Lorimer 1915; Harrison 1924) |
 | Rice for the divers written down at half as much again; divers not present at the sale; the debt that ties a man to his captain | Documented (Harrison 1924) |
+| Brass sieves one in the other, called head, belly and tail; weights of agate; the value by the square of the weight | Documented (Lorimer 1908). The four bowls of the common set are three here |
+| Buyers from Paris in Bahrain | Documented (Harrison 1924), also the visit of Jacques Cartier in the spring of 1912 (News of Bahrain, The National). The buyer one meets, his broker, the merchant and the clerk are invented |
+| The merchant's upper room with its coloured fanlights | Imagined after old houses of Muharraq; it is no particular house |
+| What the pearl fetches from hand to hand, up to the price in the window in Paris | Made up (`reckoning()` in `js/chapters/buyer.js`). That a captain got at most half of the market price is documented (Harrison 1924); 15 rupees were a pound, and a pound about 25 francs |
+| The way of the pearl through Bombay, Aden, Suez and Marseille in about four weeks | Inferred from the mail lines of the time; the coasts are drawn by hand |
+| The shop window in Paris, the people before it, the daughter on the beach in winter | Imagined; no real shop is meant |
 | Every sum, the price of a pearl, and how often one finds one | Made up, so that a season ends about as Harrison says seasons did (`js/reckoning.js`) |
 | Bargaining by touch under a cloth | The custom of pearl dealers in the Gulf; the scene is imagined |
 | The end of the season, al quffal, normally about the middle of September, sooner when the fast falls into the hot months | Documented (Lorimer 1915). In 1912 the fast began in the middle of August; on which day the fleet came home that year is not known |
@@ -77,11 +85,11 @@ No real person is shown.
 
 ## History cards
 
-`js/notes.js` holds 26 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
+`js/notes.js` holds 29 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
 it is read. The menu lists all of them. Each names its source: mostly Lorimer's *Gazetteer of the Persian Gulf* (1908 and 1915) and
 Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India Office Records in the Qatar Digital Library, UNESCO (World Heritage List
 [1364](https://whc.unesco.org/en/list/1364), Intangible Heritage [01747](https://ich.unesco.org/en/RL/01747)),
-[UN News](https://news.un.org/en/story/2025/03/1160491) and [News of Bahrain](https://www.newsofbahrain.com/) (2025).
+[UN News](https://news.un.org/en/story/2025/03/1160491) and [News of Bahrain](https://www.newsofbahrain.com/) (2025), and for the necklace that paid for a house [Doyle](https://doyle.com/story/mrs-plants-pearls/).
 
 ## Files
 
@@ -92,6 +100,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
+- `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case; `js/paris.js`: the way there, the window, hats
 - `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other

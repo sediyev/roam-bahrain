@@ -8,7 +8,7 @@ import { lane } from './lane.js';
 //
 //   set(name, level, { at })      sea water wind sail creak souq gulls song women fire oars under heart; also waders (the birds of the wet sand) and bustle (the small noises of
 //                                 a souq). heart takes { phase, rate } too: where in its beat (0 .. 1, the beat at 0.12) a picture's pulse is, and beats a second
-//   cue(name, { at, strength })   step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud hiss catch shout;
+//   cue(name, { at, strength })   step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud hiss catch shout grains ting horn;
 //                                 also clap jar gull wader oar creak, and step takes { on: 'sand' | 'wood' | 'water' }
 
 const TAU = Math.PI * 2, STROKE = TAU / 2.6; // s from pull to pull of the song: the crew under sail moves by the same clock (chapters/sail.js)
@@ -38,7 +38,8 @@ const SHOTS = {
   surface: [0.52, 9, 0.02, 2], breath: [0.36, 9, 0.04, 1], bubbles: [0.42, 4, 0.12, 0.25], rope: [0.4, 4, 0.1, 0.2], anchor: [0.85, 9, 0.04, 2], knife: [0.24, 2, 0.08, 0.12], open: [0.34, 2, 0.08, 0.1], shell: [0.32, 2.5, 0.12, 0.07],
   pearl: [0.32, 2, 0.05, 0.1], cloth: [0.42, 3, 0.1, 0.2], coin: [0.24, 2.5, 0.05, 0.1], page: [0.4, 2.5, 0.06, 0.2], thumb: [0.6, 2, 0.05, 0.2], call: [0.75, 16, 0.07, 0.6], bray: [0.75, 9, 0.05, 5], snort: [0.6, 4, 0.08, 0.5],
   hiss: [0.5, 3, 0.1, 0.25], catch: [0.6, 3, 0.05, 0.5], shout: [0.75, 7, 0.04, 1],
-  drum: [0.36, 7, 0.02, 0], jar: [0.42, 7, 0.02], clap: [0.3, 7, 0.05, 0], thud: [0.5, 5, 0.1, 0.1], gulls: [0.8, 14, 0.07, 0.3], wader: [0.6, 14, 0.06, 0.3], creak: [0.42, 5, 0.16, 0.2], oar: [0.55, 5, 0.07, 0.5], heart: [0.75, 9, 0.01, 0], leader: [0.62, 8, 0, 3]
+  drum: [0.36, 7, 0.02, 0], jar: [0.42, 7, 0.02], clap: [0.3, 7, 0.05, 0], thud: [0.5, 5, 0.1, 0.1], gulls: [0.8, 14, 0.07, 0.3], wader: [0.6, 14, 0.06, 0.3], creak: [0.42, 5, 0.16, 0.2], oar: [0.55, 5, 0.07, 0.5], heart: [0.75, 9, 0.01, 0], leader: [0.62, 8, 0, 3],
+  grains: [0.34, 2, 0.06, 0.08], ting: [0.3, 2, 0.04, 0.1], horn: [0.4, 40, 0.01, 4]
 };
 const FIRST = new Set(['surface', 'dive', 'breath', 'anchor', 'open', 'pearl', 'heart', 'bray', 'page', 'thumb', 'coin']); // (left out last of all)
 const OWN = new Set(['step', 'stepWood', 'stepWater', 'hoof', 'hoofWet', 'hoofWater', 'clap']); // (a gap in these would be heard)
@@ -54,7 +55,8 @@ const SCENES = {
   bank: { loud: 1.9, needs: ['lap', 'rigging', 'creak', 'drone', 'clap', 'breath', 'dive', 'under', 'bubbles', 'heart', 'surface', 'rope', 'shell', 'gulls', 'splash', 'jar', 'drum'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.12 } },
   shells: { loud: 1.75, needs: ['lap', 'creak', 'knife', 'open', 'shell', 'rigging', 'gulls', 'pearl', 'crowd', 'stepWood', 'call'], stands: { wind: 0.12, water: 0.25, creak: 0.3, gulls: 0.25 } },
   home: { loud: 0.95, needs: ['surf', 'shout', 'step', 'women', 'fire', 'catch', 'hiss', 'cloth', 'stepWater', ...SONG, 'splash', 'gulls', 'call', 'wind'], stands: { wind: 0.12, gulls: 0.25 } },
-  sale: { loud: 1.65, needs: ['wind', 'surf', 'step', 'crowd', 'gulls', 'cloth', 'coin', 'page', 'thumb', 'fire', 'stepWater', 'thud'], stands: { wind: 0.12, gulls: 0.18, bustle: 0.3 } }
+  sale: { loud: 1.65, needs: ['wind', 'surf', 'step', 'crowd', 'gulls', 'cloth', 'coin', 'page', 'thumb', 'fire', 'stepWater', 'thud'], stands: { wind: 0.12, gulls: 0.18, bustle: 0.3 } },
+  buyer: { loud: 1.5, needs: ['surf', 'gulls', 'cloth', 'grains', 'pearl', 'ting', 'crowd', 'stepWood', 'coin', 'thud', 'horn', 'run', 'lap', 'wind'], stands: { wind: 0.05 } }
 };
 const ON_FOOT = new Set(['souq', 'crossing', 'home', 'sale']), AT_SEA = new Set(['sail', 'bank', 'shells']);
 const QUIET = { dusk: 0.7, evening: 0.8, dawn: 0.95 }; // birds and people at that hour

@@ -7,7 +7,7 @@ import { periodMaterial } from '../engine/surfaces.js';
 import { SHARES, reckon, rupees } from '../reckoning.js';
 import { createYard } from '../yard.js';
 
-// The last chapter: the captain sells the season's pearls in a merchant's shop while the diver waits in the lane, then the book is
+// The captain sells the season's pearls in a merchant's shop while the diver waits in the lane, then the book is
 // opened once more, and he goes home. Buyer and seller agreed on the price by touching fingers under a cloth, as pearl dealers of the
 // Gulf did.
 
@@ -188,10 +188,8 @@ export async function create(tale) {
     await hud.page({
       over: 'Muharraq, 1912', title: record.free ? 'You are free of the book' : `You owe ${rupees(record.after)}`,
       text: [record.free ? 'The doctor who knew the divers best wrote that in seven years in Bahrain he had never met one who had escaped from the account book. Next May you may choose your captain, or stay ashore.'
-        : record.after > record.owed ? 'It is more than before the season. Whoever owes may not leave his captain, and so next May you will go out again, and they will stand on the beach.' : 'It is less than before the season, and still too much. Whoever owes may not leave his captain, and so next May you will go out again.',
-      'In these years pearls paid for nearly everything in Bahrain. Two decades later Japan was growing them in cages, the rich of Paris and New York had stopped buying, and most of the boats stayed on the beach. In 1932 the island found oil.'],
-      small: 'After Lorimer, Gazetteer of the Persian Gulf (1908 and 1915), and Paul Harrison, The Arab at Home (1924). Everybody you met is imagined.',
-      choices: [['Begin another season', true]]
+        : record.after > record.owed ? 'It is more than before the season. Whoever owes may not leave his captain, and so next May you will go out again, and they will stand on the beach.' : 'It is less than before the season, and still too much. Whoever owes may not leave his captain, and so next May you will go out again.'],
+      choices: [['Go on', true]]
     });
     tale.next();
   };
