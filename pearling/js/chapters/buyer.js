@@ -91,7 +91,7 @@ export async function create(tale) {
   ], { heightAt, material: still });
   const shellM = new Masonry({ x: 0, z: 0 }), ear = V(0, 0, 0);
   goods.keepsake(shellM, { x: 0, y: 0, z: 0 }, { seed: 3 });
-  const shell = meshOf(shellM, still, 'Shell'), listens = [{ at: [0.112, 1.49, 0.05], elbow: [0.55, -1, 0.3] }, { at: [0.05, 0.98, 0.16], elbow: [1, -0.5, -0.2] }];
+  const shell = meshOf(shellM, still, 'Shell'), listens = [{ at: [0.12, 1.5, 0.03], elbow: [0.55, -1, 0.3] }, { at: [0.05, 0.98, 0.16], elbow: [1, -0.5, -0.2] }];
   const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', ...her, facing: -Math.PI / 2 - 0.35 }], { heightAt, material: still }), [girl] = child.people;
   girl.rig.hold = listens;
   sand.add(lying.group, child.group, shell);
@@ -109,14 +109,15 @@ export async function create(tale) {
     sand.visible = ground.group.visible = sea.mesh.visible = name === 'beach';
     cup.visible = false;
   };
-  /** Everything is drawn once behind the first page, so that nothing needs building later */
+  /** Everything is drawn once behind the first page, so that nothing needs building later: one more of these with each of the first pictures */
+  const SETS = [[room.group], [crowd.group, cover.mesh, voyage.group], [sand], [paris.group, paris.crowd.group]];
   const early = (on) => {
     ahead = on;
-    for (const g of [room.group, voyage.group, paris.group, paris.crowd.group, crowd.group, sand, cover.mesh]) g.traverse((o) => {
+    for (const g of SETS.flat()) g.traverse((o) => {
       if (on) { o.userData.was = [o.frustumCulled, o.visible]; o.frustumCulled = false; o.visible = true; } else if (o.userData.was) { [o.frustumCulled, o.visible] = o.userData.was; }
     });
   };
-  const near = camera.clone();
+  const near = camera.clone(), shownAll = (o) => { o.visible = true; };
 
   const SHOTS = {
     // [eye, at, angle of view upright, wide], in the metres of the room
@@ -413,6 +414,7 @@ export async function create(tale) {
     enter() {
       show('room');
       intensity = scene.environmentIntensity ?? 1;
+      show('paris'); paris.lamps([1, 1, 1, 1, 1], 1); paris.bake(sky); paris.lamps(levels, 0); show('room'); // (once now, behind the first page: what it needs is built then)
       room.bake(sky);
       early(true);
       for (const p of crowd.people) p.hidden = false;
@@ -424,7 +426,8 @@ export async function create(tale) {
       t += dt;
       room.update(elapsed);
       const { right: rx, down } = input.read();
-      if (ahead && ++frames > 5) {
+      if (ahead) { frames++; SETS.forEach((set, i) => { for (const g of set) g.visible = frames > i; }); }
+      if (ahead && frames > 5) {
         early(false);
         buyer.hidden = broker.hidden = comes.hidden = behind.hidden = true;
         show('room');
@@ -477,7 +480,7 @@ export async function create(tale) {
         if (covered) { feel(elapsed); cover.step(Math.min(dt, 0.033), under); cover.show(); } else if (!ahead) cover.mesh.visible = false;
         light.frame(focus.copy(stage === 'look' || people2.has(stage) ? FAR2 : CLOSE2), stage === 'look' || people2.has(stage) ? 1.9 : 0.55);
       } else if (here === 'paris') paris.update(dt, elapsed, camera);
-      if (ahead) { near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld(); paris.update(dt, elapsed, near); near.position.copy(ORIGIN).add(way.set(0, 1.2, 1)); near.lookAt(at.copy(ORIGIN).add(way.set(0, 0.8, -1))); near.updateMatrixWorld(); }
+      if (ahead) { room.group.traverse(shownAll); near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld(); paris.update(dt, elapsed, near); near.position.copy(ORIGIN).add(way.set(0, 1.2, 1)); near.lookAt(at.copy(ORIGIN).add(way.set(0, 0.8, -1))); near.updateMatrixWorld(); }
       if (here === 'beach' || ahead) {
         lying.update?.(dt, elapsed, camera, sea);
         child.update(dt, elapsed, ahead ? shoreCam() : camera, null);
@@ -493,12 +496,14 @@ export async function create(tale) {
       if (!free || cam.still > 1.4) { cam.yaw -= cam.yaw * toward(dt, free ? 2.5 : 0.8); cam.pitch -= cam.pitch * toward(dt, free ? 2.5 : 0.8); }
       if (stage === 'light') {
         // Round the pearl, closer and closer; whoever does nothing sees it turn a little by itself
-        const own2 = cam.yaw + 0.13 * Math.sin(t * 0.42 - 0.5) * clamp(cam.still / 2), up = Math.max(-0.66, -0.49 + cam.pitch), d = 0.2, y = own2 + 0.22;
+        const own2 = cam.yaw + 0.08 * Math.sin(t * 0.42 - 0.5) * clamp(cam.still / 2), up = Math.max(-0.66, -0.49 + cam.pitch), d = 0.2, y = own2 + 0.22;
         // The hand carries it from the red pane into the blue one, and back
-        HELD.x = -0.115 + 0.045 * Math.cos(t * 0.62) - 0.03 * cam.yaw;
+        const was = HELD.x;
+        HELD.x = -0.112 + 0.042 * Math.cos(t * 0.5) - 0.03 * cam.yaw;
+        cam.p.x += HELD.x - was; cam.a.x += HELD.x - was;
         cam.p1.copy(HELD).add(ORIGIN).add(way.set(Math.sin(y) * Math.cos(up) * d, Math.sin(up) * d, Math.cos(y) * Math.cos(up) * d));
-        cam.a1.copy(HELD).add(ORIGIN).add(way.set(0.0012 * Math.cos(y), mix(0.011, 0.0048, ease(hero1)), -0.0012 * Math.sin(y)));
-        const k = toward(dt, 0.4), f = mix(18, 11.5, ease(hero1)) * (upright() ? 1.12 : 0.9);
+        cam.a1.copy(HELD).add(ORIGIN).add(way.set(0.0012 * Math.cos(y), mix(0.012, 0.0095, ease(hero1)), -0.0012 * Math.sin(y)));
+        const k = toward(dt, 0.4), f = mix(18, 14, ease(hero1)) * (upright() ? 1.12 : 0.9);
         cam.p.lerp(cam.p1, k); cam.a.lerp(cam.a1, k); cam.fov += (f - cam.fov) * k; cam.t = 1; cam.p1.copy(cam.p); cam.a1.copy(cam.a); cam.f = [cam.fov, cam.fov];
         const s = Math.sin(own2 * 0.5), c = Math.cos(own2 * 0.5), turned = (v, x, y0, z) => v.splice(0, 3, x * c + z * s, y0, z * c - x * s);
         turned(shown.fingers, -0.85, 0.5, 0.1); turned(shown.thumb, 0.45, 0.85, 0.1);

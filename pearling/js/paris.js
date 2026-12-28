@@ -160,8 +160,8 @@ async function createParis(tale, origin, hero) {
       soft.addAssign(c.max(0).pow(9).mul(0.62).mul(a));
     }
     // (below it the dark velvet, behind the glass the blue of the street)
-    const glass = smoothstep(0.25, 0.9, r.z).mul(vec3(0.16, 0.25, 0.42)).mul(u.street);
-    return { sharp: sharp.mul(vec3(1.0, 0.8, 0.58)).add(glass), soft: soft.mul(vec3(1.0, 0.85, 0.66)).add(glass.mul(0.6)) };
+    const glass = smoothstep(-0.55, 1.0, r.z).pow(2).mul(vec3(0.15, 0.23, 0.38)).mul(u.street).mul(u.glow.mul(-0.75).add(1));
+    return { sharp: sharp.mul(vec3(1.0, 0.8, 0.58)).add(glass.mul(0.4)), soft: soft.mul(vec3(1.0, 0.85, 0.66)).add(glass) };
   };
   const through = (n) => vec3(1.0, 0.72, 0.46).mul(u.glow).mul(smoothstep(-1, 1, n.y)).mul(0.1), list = [], own = Math.max(6.2, hero.size);
   const short = strand(hangs(0.066, 0.138, 0.262), Array.from({ length: 42 }, (_, i) => (i ? Math.max(3.6, own * 0.86 - i * (own * 0.86 - 3.4) / 24) : own)));

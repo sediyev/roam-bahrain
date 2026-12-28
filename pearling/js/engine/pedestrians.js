@@ -806,8 +806,8 @@ function dressPerson(seed, outfit) {
     // From Europe, for js/chapters/buyer.js: a jacket of pale linen over trousers of the same; in the winter of Paris a dark coat to the
     // knee, or a skirt to the ground. Their hats are things of their own (hats() in js/paris.js)
     Object.assign(look, { top: TOP.SHIRT, topColor: 0xd8d1c0, robeHem: 0.74, robeWidth: 1.08, loose: 0.1, sleeve: 0.54, cuff: 0.05, legHem: 0.045, hair: 0x2b1d14, wear: 0.1, slit: false });
-    if (outfit !== 'european') Object.assign(look, { topColor: pick([0x1c1b20, 0x26201c, 0x1b2028], 29), robeHem: outfit === 'lady' ? 0.05 : 0.42, robeWidth: outfit === 'lady' ? 1.7 : 1.3, loose: 0.13 });
-    if (outfit === 'lady') Object.assign(look, { beard: BEARD.NONE, topColor: 0x2c1f2b });
+    if (outfit !== 'european') Object.assign(look, { topColor: pick([0x3a383f, 0x4a4038, 0x363f4c], 29), robeHem: outfit === 'lady' ? 0.05 : 0.42, robeWidth: outfit === 'lady' ? 1.7 : 1.3, loose: 0.13 });
+    if (outfit === 'lady') Object.assign(look, { beard: BEARD.NONE, topColor: 0x56404f });
   } else if (outfit === 'woman') {
     // Wrapped from the crown of the head to the feet, the face behind a veil: "Women do not veil strictly as they do in the
     // towns farther north" (Harrison, p. 103, of Oman; so in a town like this they did)

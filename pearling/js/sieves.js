@@ -45,7 +45,7 @@ function nacre({ lightsNode, mirror, through, tint, name = 'Nacre' }) {
 }
 
 /** The same in the merchant's room: the windows stand in every pearl, below them the red cloth with the patches of sun on it */
-function roomNacre(light, lightsNode, tint, table, name) {
+function roomNacre(light, lightsNode, tint, table, name, clear = 0.85) {
   const { here, u, wallSeen, paneAt } = light;
   return nacre({
     lightsNode, tint, name,
@@ -57,7 +57,7 @@ function roomNacre(light, lightsNode, tint, table, name) {
     },
     through(n) {
       const lee = dot(n, u.beam).toVar(); // (1: the side away from the sun)
-      return paneAt(here, { blur: 1, taps: 1 }).mul(u.sun).mul(u.power).mul(smoothstep(-0.7, 0.85, lee)).mul(0.85);
+      return paneAt(here, { blur: 1, taps: 1 }).mul(u.sun).mul(u.power).mul(smoothstep(-0.7, 0.85, lee)).mul(clear);
     }
   });
 }
@@ -132,7 +132,7 @@ function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], co
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.frustumCulled = false;
-  const best = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), roomNacre(light, lightsNode, uniform(tints[0]), ground, 'BestPearl'));
+  const best = new THREE.Mesh(new THREE.SphereGeometry(1, 96, 64), roomNacre(light, lightsNode, uniform(tints[0]), ground, 'BestPearl', 1.7));
   best.name = 'BestPearl';
   best.castShadow = best.receiveShadow = true;
   best.scale.setScalar(radius[0]);
