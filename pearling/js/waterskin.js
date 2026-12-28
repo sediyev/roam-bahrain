@@ -96,7 +96,7 @@ function createSkins(max) {
     const folds = smoothstep(0.12, 0, abs(wrinkle.x.sub(0.5).add(blot.y.sub(0.5).mul(0.5)))).mul(mix(0.8, 0.22, full)).mul(cloud.z.mul(0.8).add(0.3)).toVar();
     // The seam down its belly, sewn with a thong
     const cordy = step(0.5, paint.w), line = abs(p.x.add(cloud.x.sub(0.5).mul(0.01))).add(step(0, p.z).oneMinus()), seam = smoothstep(0.004, 0.0015, line).mul(near).mul(step(0.1, along)), stitch = smoothstep(0.013, 0.008, line).mul(step(0.55, fract(p.y.mul(75)))).mul(near).mul(step(0.1, along));
-    const c = mix(vec3(0.115, 0.052, 0.024), vec3(0.4, 0.2, 0.092), smoothstep(0.15, 0.85, cloud.y.mul(0.5).add(blot.x.mul(0.5)))).toVar();
+    const c = mix(vec3(0.09, 0.041, 0.019), vec3(0.32, 0.158, 0.072), smoothstep(0.15, 0.85, cloud.y.mul(0.5).add(blot.x.mul(0.5)))).toVar();
     c.assign(mix(c, vec3(0.32, 0.2, 0.11), smoothstep(0.62, 0.8, blot.z).mul(0.4)));
     c.mulAssign(float(1).sub(folds.mul(0.45)));
     c.assign(mix(c, vec3(0.3, 0.19, 0.09), stitch.mul(0.8)));

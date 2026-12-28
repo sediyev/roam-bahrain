@@ -97,9 +97,9 @@ function plumeMesh() {
     // Threads: narrow where the noise passes its middle, bright beside dark, as in the air over a fire
     const thread = (v, w) => smoothstep(w, 0, abs(v.sub(0.5))), seenAt = smoothstep(14, 3, d);
     const lines = thread(m.z, 0.05).mul(0.55).add(thread(n.x, 0.035).mul(0.5)).sub(thread(m.w, 0.07).mul(0.5)).sub(thread(n.w, 0.05).mul(0.35)).mul(seenAt), soft = m.x.sub(0.5).mul(0.5).add(n.z.sub(0.5).mul(0.4));
-    const light = lines.mul(0.5).add(soft.mul(0.55)).mul(k).mul(smoothstep(TOP, 0.2, h).mul(0.7).add(0.3)).toVar();
+    const light = lines.mul(0.66).add(soft.mul(0.55)).mul(k).mul(smoothstep(TOP, 0.2, h).mul(0.7).add(0.3)).toVar();
     if (PHONE) return vec4(mix(vec3(0.0, 0.1, 0.13), waterLight(vec3(0, 0.75, 0.6)).mul(1.5).add(vec3(0.3, 0.3, 0.22)), step(0, light)), abs(light).mul(0.72).min(0.6));
-    const off = n.zw.sub(0.5).mul(0.75).add(m.xy.sub(0.5)).mul(k).mul(r).div(max(t, 0.4)).mul(smoothstep(0.02, 0.4, h)).mul(0.17).toVar();
+    const off = n.zw.sub(0.5).mul(0.75).add(m.xy.sub(0.5)).mul(k).mul(r).div(max(t, 0.4)).mul(smoothstep(0.02, 0.4, h)).mul(0.23).toVar();
     const at = screenUV.add(vec2(off.x.mul(cameraProjectionMatrix.element(0).x), off.y.mul(cameraProjectionMatrix.element(1).y).negate())).clamp(0.002, 0.998);
     return vec4(viewportSharedTexture(at).rgb.mul(light.mul(0.85).add(1)).add(max(light, 0).mul(waterLight(vec3(0, 0.75, 0.6))).mul(0.22)), smoothstep(0.0, 0.12, k));
   })().toVar();
@@ -396,8 +396,13 @@ function createShoals() {
 }
 
 /** Everything of the spring. hull: { x, z, length, beam } of the boat overhead */
-function createSpring({ sky, hull }) {
-  const group = new THREE.Group(), below = new THREE.Group(), reef = lifeMaterial(), bed = bedMesh(), grass = grassMesh(), heads = createHeads(reef), shoals = createShoals();
+async function createSpring({ sky, hull }) {
+  const rest = () => new Promise((resolve) => setTimeout(resolve)), group = new THREE.Group(), below = new THREE.Group(), reef = lifeMaterial(), bed = bedMesh(); // (in pieces, so that the page can move in between)
+  await rest();
+  const grass = grassMesh();
+  await rest();
+  const heads = createHeads(reef), shoals = createShoals();
+  await rest();
   const dome = domeMesh(), ceiling = ceilingMesh(sky, hull), snow = snowMesh(), bubbles = createBubbles(), dust = createDust(), ropes = createRopes(8), plume = plumeMesh(), sand = dancingSand();
   below.add(bed, grass, heads, shoals.mesh, dome, ceiling, snow, bubbles.mesh, dust.mesh, plume, sand);
   group.add(below, ropes.mesh);

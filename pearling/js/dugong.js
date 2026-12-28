@@ -26,7 +26,7 @@ const melt = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; retu
 const carve = (a, b, k) => -melt(-a, b, k);
 
 // The trunk from the root of the tail to the back of the head: z, half its width, how far up and down from its middle line, and that
-const TRUNK = [[-1.24, 0.008, 0.01, 0.01, 0], [-1.12, 0.028, 0.036, 0.034, 0], [-0.95, 0.047, 0.07, 0.064, 0], [-0.75, 0.08, 0.104, 0.095, 0.004], [-0.5, 0.132, 0.15, 0.145, 0.002], [-0.2, 0.198, 0.2, 0.21, 0],
+const TRUNK = [[-1.16, 0.006, 0.008, 0.008, 0], [-1.07, 0.03, 0.036, 0.034, 0], [-0.95, 0.047, 0.07, 0.064, 0], [-0.75, 0.08, 0.104, 0.095, 0.004], [-0.5, 0.132, 0.15, 0.145, 0.002], [-0.2, 0.198, 0.2, 0.21, 0],
   [0.1, 0.246, 0.236, 0.258, 0], [0.35, 0.254, 0.242, 0.266, -0.005], [0.55, 0.235, 0.226, 0.25, -0.01], [0.72, 0.198, 0.202, 0.214, -0.014], [0.86, 0.165, 0.178, 0.178, -0.02], [0.98, 0.13, 0.14, 0.13, -0.035], [1.08, 0.06, 0.07, 0.06, -0.05]];
 const _t = [0, 0, 0, 0];
 function trunkAt(z) {
@@ -61,8 +61,8 @@ function paddle(x, y, z) {
 /** The tail seen from above: two points swept back, hollow between them */
 function fluke(x, y, z) {
   const q = Math.min(1, x / 0.43), e = Math.max(0, x - 0.43), front = -0.975 - 0.3 * q ** 1.2, rear = -1.225 - 0.105 * Math.sin(Math.PI * Math.min(1, q * 1.02) ** 0.62) - 0.055 * q * q + 0.028 * Math.exp(-((x / 0.028) ** 2));
-  const half = Math.max(0.011, (front - rear) / 2), th = lerp(0.03, 0.0085, q ** 0.8);
-  const d = (Math.sqrt(((z - (front + rear) / 2) / half) ** 2 + (y / th) ** 2) - 1) * Math.min(half, th);
+  const half = Math.max(0.011, (front - rear) / 2), th = lerp(0.028, 0.011, q ** 0.8);
+  const d = Math.hypot(Math.max(0, Math.abs(z - (front + rear) / 2) - half + th), y) - th;
   return e ? Math.hypot(Math.max(0, d), e) : d;
 }
 const EYE = V(0.143, 0.024, 1.0), NOSE = V(0.033, 0, 0);

@@ -76,7 +76,7 @@ export async function create(tale) {
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
   for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; }
   await tale.step('Looking for the spring');
-  const spring = createSpring({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, bubbles, dust, shoals, press } = spring;
+  const spring = await createSpring({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, bubbles, dust, shoals, press } = spring;
   group.add(spring.group);
   await tale.step('Waiting for the sea cows');
   const herd = createDugongs(2);
@@ -232,9 +232,9 @@ export async function create(tale) {
       // Two snouts come out of the water, blow, and go under again
       for (const [o, i] of [[cow, 0], [calf, 1]]) {
         // (across the view from left to right, the calf on the far side)
-        // (across the view from left to right, the calf on the far side); last of all the mother's tail stands over the water
+        // (across the view from left to right, the calf on the far side); as they go down they turn away, and their tails stand over the water
         const T = t - i * 0.55, rise = span(0.1, 1.0, T), roll2 = span(2.4, 4.0, T), x = 6.2 + i * 0.75 - T * 0.32, z = 5.35 - i * 0.05 + T * 0.42, y = sea.heightAt(x, z);
-        o.heading = -0.65; o.head = -0.06; o.look = 0; o.arch = 0.6 * roll2; o.hard = lerp(0.35, 0.12, roll2); o.beat -= dt * 2; o.tip = 0; o.flap[0] = o.flap[1] = 0.1; o.sweep[0] = o.sweep[1] = 0;
+        o.heading = -0.65 + 1.25 * span(2.2, 3.8, T); o.head = -0.06; o.look = 0; o.arch = 0.6 * roll2; o.hard = lerp(0.35, 0.12, roll2); o.beat -= dt * 2; o.tip = 0; o.flap[0] = o.flap[1] = 0.1; o.sweep[0] = o.sweep[1] = 0;
         o.nose = lerp(0.24, -0.62, roll2);
         o.breath = span(0.75, 0.95, T) * span(2.3, 1.9, T);
         lay(o, x, y - lerp(0.7, 0.17 * o.size, rise) - 0.22 * roll2 - 1.3 * span(3.7, 5.4, T), z);
@@ -698,11 +698,11 @@ export async function create(tale) {
         if (t > 5.2) to('along');
       } else if (stage === 'blows') {
         eye.lerp(a.set(3.0, water.level.value + 0.24, 5.0), toward(dt, 0.4));
-        guide(dt, lookAt(a.set(cow.at.x, 0.12, cow.at.z).addScaledVector(b.set(-0.605, 0, 0.796), lerp(0.35, -0.8, span(2.2, 3.4, t)))).yaw, aim.pitch - 0.02, 0.4, 0.8);
+        guide(dt, lookAt(a.set(cow.at.x, 0.12, cow.at.z).addScaledVector(b.set(Math.sin(cow.heading), 0, Math.cos(cow.heading)), lerp(0.4, -1.0, span(2.2, 3.4, t)))).yaw, aim.pitch - 0.02, 0.4, 0.8);
         wantFov -= 10 * span(0, 1.2, t);
         for (const [i, at] of [[1, 0.85], [2, 1.4]]) if (t > at) once(i, () => { const o = i === 1 ? cow : calf; tale.sound?.cue('blow', { at: o.at, strength: i === 1 ? 1 : 0.6 }); a.set(0, 0.02, 1.24).multiplyScalar(o.size).applyQuaternion(o.turn).add(o.at); breathe(a, i === 1 ? 26 : 14); });
         if (t > 2.2) once(3, () => say('She breathes out beside you, and her calf after her. Then the sea closes over them.', 6));
-        if (t > 6.4) cutTo('pours', 0.5);
+        if (t > 5.9) cutTo('pours', 0.5);
       } else if (stage === 'pours') {
         eye.lerp(a.set(-0.76, floorAt + 1.5, 0.02), toward(dt, 0.3));
         guide(dt, lookAt(a.set(MOUTH.x + 0.02, MOUTH.y + 0.12, MOUTH.z + 0.02)).yaw, aim.pitch, 0.4);
@@ -779,5 +779,5 @@ export async function create(tale) {
   };
 
   /** The breath of an animal: a short cloud of fine drops */
-  function breathe(at, n) { dust.puff(at, n, 0.07, 0.045, d.set(-0.15, 0.95, 0.1), 1.3, 0.3); }
+  function breathe(at, n) { dust.puff(at, n, 0.06, 0.055, d.set(-0.15, 0.8, 0.1), 1.4, 0.6); }
 }
