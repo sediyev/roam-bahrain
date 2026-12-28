@@ -262,7 +262,7 @@ export async function create(tale) {
     shot = null;
     if (step === 'call') {
       if (t > 1.2) tell('call', 'A boy comes running up from the beach: “The sails! The sails are in sight!”');
-      if (t > 8) tell('months', 'Since May there have been hardly any men in these lanes. The women carried the water, baked, fished and kept the money together.');
+      if (t > 8) tell('months', 'He left in May. The little one has learned to walk since then.');
       if (by(JOIN, 3.2)) hud.offer('Join them', 'women');
       else hud.offer('');
       if (by(JOIN, 3.2) && input.acted()) {
