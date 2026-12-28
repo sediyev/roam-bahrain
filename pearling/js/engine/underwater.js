@@ -149,4 +149,4 @@ function throughWater(air, dist, dir) {
 
 const setUnder = (on) => { under.value = on ? 1 : 0; };
 
-export { setUnder, throughWater, water, waterLight, haze, veil, wet, net, entry };
+export { setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry };
