@@ -14,8 +14,8 @@ import { periodMaterial } from '../engine/surfaces.js';
 
 // The day the fleet comes home, played as the diver's wife. The sails are called out in the lanes, the women and children gather on the
 // beach, burning palm branches are held to the sea, and the song `tawb, tawb, ya bahar` (repent, repent, O sea) asks it to give the men
-// back. That there was such a rite in Bahrain, with these words, is handed down by those who saw it; how it went from one moment to
-// the next, and everybody one meets here, is imagined.
+// back. The song is handed down in Bahrain and in Kuwait, the fire most clearly in Kuwait; how it went from one moment to the next, and
+// everybody one meets here, is imagined.
 
 const WEST = -Math.PI / 2, UP = new THREE.Vector3(0, 1, 0);
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
@@ -63,7 +63,7 @@ export async function create(tale) {
   add('wait2', 'girl', 1324, beach(-12.9, 1.9), WEST, { size: 0.64 });
   // They come down the lane with her: her daughter, the boy who shouted, neighbours
   const from = lane.at(33, 0.3), down = (s, side) => lane.at(s, side);
-  add('daughter', 'girl', 1330, down(32, 1.0), WEST, { size: 0.66 });
+  add('daughter', 'girl', 1359, down(32, 1.0), WEST, { size: 0.66 });
   add('caller', 'boy', 1331, down(17, 0.5), Math.PI / 2, { size: 0.7 });
   add('near0', 'shorewoman', 1333, down(27.5, -0.8), WEST);
   add('near1', 'shorewoman', 1336, down(24, 0.9), WEST);

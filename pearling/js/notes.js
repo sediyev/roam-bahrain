@@ -146,9 +146,9 @@ const NOTES = [
   },
   {
     id: 'rite', chapter: 'home', title: 'Repent, O sea', when: ({ hud }) => /fire|water/.test(hud.shown.goal || ''),
-    text: ['When the boats were due, women and children went down to the beach and sang to the sea: tawb, tawb, ya bahar. Burning palm branches were held into the water, so that it should let their men go.',
-      'It is told from memory, and nobody wrote down how it went from one step to the next. So the scene here is imagined, and so is the tune. In Kuwait the story is of a cat that was dipped into the sea.'],
-    source: 'Memories from Bahrain, after The Many Faces of Jamila, Middle East Critique, 2026.'
+    text: ['When the boats were due, women and children went down to the beach and sang to the sea: tawb, tawb, ya bahar. Palm branches belonged to it. Some tell that the sea was beaten with them, others that their tips were lit and held into the water, so that it should let the men go.',
+      'All this is told from memory, in Bahrain and in Kuwait, the fire most clearly in Kuwait. So the scene here is imagined, and so is the tune. In Kuwait the story is also of a cat that was dipped into the sea.'],
+    source: 'After accounts of the song by the Bahrain Authority for Culture and Antiquities, Heritage Festival, 2016, and of the fire by Al-Jarida, Kuwait.'
   },
   {
     id: 'quffal', chapter: 'home', title: 'Al quffal, the closing', when: ({ hud }) => /for him|to him/.test(hud.shown.goal || ''),

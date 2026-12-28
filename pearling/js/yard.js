@@ -34,12 +34,12 @@ function lit(x, y, z) {
     const miss = Math.sqrt(Math.max(0, b[0] ** 2 + b[1] ** 2 + b[2] ** 2 - t * t)), soft = 0.03 + 0.12 * t;
     light *= Math.min(1, Math.max(0.05, (miss - r * 0.85) / soft + 0.5));
   }
-  return light * (1 - 0.75 * Math.max(0, 1 - Math.hypot(f[0], f[2]) / 0.17)); // (under its own foot)
+  return light * (1 - 0.88 * Math.max(0, 1 - Math.hypot(f[0], f[2]) / 0.46)); // (under its own foot, and beside what it stands on)
 }
 
 /** A child asleep on its side under a cotton sheet, and what of it shows */
 function sleeper(m, at, turn) {
-  const c = Math.cos(turn), s = Math.sin(turn), P = (x, y, z) => [at.x + x * c + z * s, y, at.z - x * s + z * c], sheet = look(0x7d7a8c, KIND.cloth, { extra: 0.25 }), rand = mulberry32(7), p = [rand() * 6, rand() * 6];
+  const c = Math.cos(turn), s = Math.sin(turn), size = 0.7, P = (x, y, z) => [at.x + (x * c + z * s) * size, 0.035 + (y - 0.035) * size, at.z + (z * c - x * s) * size], sheet = look(0x8d8478, KIND.cloth, { extra: 0.25 }), rand = mulberry32(7), p = [rand() * 6, rand() * 6];
   const along = [[-0.47, 0.03], [-0.4, 0.055], [-0.28, 0.07], [-0.12, 0.1], [0.05, 0.135], [0.2, 0.15], [0.33, 0.155], [0.42, 0.12]], n = 14; // how high it lies along it, feet to shoulder
   m.skin(along.map(([x, h], i) => Array.from({ length: n + 1 }, (_, j) => {
     const v = j / n * 2 - 1, wide = lerp(0.17, 0.235, i / 7), knees = 0.07 * Math.exp(-((x + 0.08) ** 2) / 0.02) * (v > 0 ? 1 : 0.4);
@@ -87,10 +87,10 @@ function build(material) {
   goods.hut(m, { x: -1.35, y: 0, z: -3.25, turn: 0.05 }, { w: 4.6, d: 2.6, seed: 39 });
   // Where they sit, and what stands about
   goods.mat(m, at(0, -0.12, 0.08), { w: 2.9, d: 2.3, seed: 63 });
-  goods.mat(m, at(CHILD.x - 0.02, CHILD.z + 0.02, CHILD.turn), { w: 1.6, d: 0.8, seed: 66 });
+  goods.mat(m, at(CHILD.x - 0.02, CHILD.z + 0.02, CHILD.turn), { w: 1.3, d: 0.72, seed: 66 });
   sleeper(m, { x: CHILD.x - 0.05, z: CHILD.z }, CHILD.turn);
   goods.meal(m, { x: TRAY[0], y: 0.03, z: TRAY[2] }, { seed: 4 });
-  const crate = look(0x7a5c3a, KIND.wood, { extra: 0.6 });
+  const crate = look(0x2e2115, KIND.wood, { extra: 0.6 }); // (dark, or its top would burn out so near the light)
   m.box(LANTERN[0], LANTERN[2], 0.4, 0.15, 0.12, 0, 0.3, crate, { bottom: true });
   goods.lantern(m, { x: LANTERN[0], y: 0.72, z: LANTERN[2] }, { seed: 5 });
   goods.jar(m, at(2.95, -1.0), { h: 0.78, stand: true, seed: 33 });
@@ -154,7 +154,7 @@ export function createYard(sky) {
   frame.add(house, night);
   const role = (outfit, seed, [x, z, facing], more) => ({ outfit, seed, ...place(x, z), facing, pose: 'custom', way: sits(REST.map((h) => [...h])), ...more });
   const cast = [
-    role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1330, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old)
+    role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1359, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old)
   ];
   const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial() }), [he, wife, daughter, old] = crowd.people, group = new THREE.Group();
   he.other = daughter;
