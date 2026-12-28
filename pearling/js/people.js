@@ -283,6 +283,7 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
   return {
     group, people, player,
     sight: FAR, // (a chapter may shorten it where walls stand all round)
+    behind: true, // whether the camera follows the walker (false: it stands somewhere of its own, and nobody makes room for it)
     update(dt, elapsed, camera, walker) {
       if (frame) {
         back.copy(frame.matrixWorld).invert();
@@ -299,7 +300,7 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
       const steep = Math.abs(view.y) > 0.55 || !camera.aspect, wide = steep ? 0.2 : Math.max(0.2, Math.cos(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) + 0.36));
       view.setY(0).normalize();
       // Whoever comes between the camera and the back of the walker is not drawn, only his shadow
-      const reach = walker && !walker.first ? Math.hypot(walker.x - camera.position.x, walker.z - camera.position.z) - 0.6 : 0;
+      const reach = walker && !walker.first && this.behind ? Math.hypot(walker.x - camera.position.x, walker.z - camera.position.z) - 0.6 : 0;
       for (const p of people) {
         if (p.thing) p.thing.visible = false;
         if (p.hidden) continue; // (a chapter needs the place)

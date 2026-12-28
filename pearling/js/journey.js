@@ -58,13 +58,13 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [300, 1500, 900, 900], draw: 5500, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
+    id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 5500, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal, and every boat has turned for home.',
       'You are the diver’s wife. You have not seen him since May, and nobody could send word.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
   },
   {
-    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 1500], draw: 4500, load: () => import('./chapters/sale.js'), over: 'A few days later', title: 'What the sea was worth',
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [300, 120, 900, 1700], draw: 9000, load: () => import('./chapters/sale.js'), over: 'A few days later', title: 'What the sea was worth',
     text: ['You are the diver again. The boats lie empty off the beach, and the merchants of the souq have cleaned their scales.',
       'In the souq your captain is about to sell what the boat has found.']
   }

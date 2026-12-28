@@ -1,13 +1,15 @@
 import * as THREE from 'three/webgpu';
-import { heightAt, inland } from '../land.js';
+import { heightAt } from '../land.js';
 import { lane } from '../lane.js';
 import { createPeople } from '../people.js';
 import { clearOut, createRoom, lightPeople } from '../room.js';
 import { periodMaterial } from '../engine/surfaces.js';
 import { SHARES, reckon, rupees } from '../reckoning.js';
+import { createYard } from '../yard.js';
 
 // The last chapter: the captain sells the season's pearls in a merchant's shop while the diver waits in the lane, then the book is
-// opened once more. Buyer and seller agreed on the price by touching fingers under a cloth, as pearl dealers of the Gulf did.
+// opened once more, and he goes home. Buyer and seller agreed on the price by touching fingers under a cloth, as pearl dealers of the
+// Gulf did.
 
 const LINES = [
   [0.6, 'You wait at the door. A diver is not asked in when the pearls are sold.', 5],
@@ -17,7 +19,7 @@ const LINES = [
 ];
 const DONE = 28;
 const ARM = 0.14; // how far the arms are spread in the posture the bones start from (engine/pedestrians.js)
-const ease = (t) => t * t * (3 - 2 * t);
+const ease = (t) => t * t * (3 - 2 * t), lerp = (a, b, t) => a + (b - a) * t;
 
 export async function create(tale) {
   const { walker, camera, hud, input, record } = tale, town = await tale.town(), souq = await tale.souq(), group = new THREE.Group(), material = periodMaterial();
@@ -86,9 +88,14 @@ export async function create(tale) {
   cover.spread(hands, 0);
   cover.show();
 
-  const colliders = [...town.colliders, ...souq.colliders], from = lane.at(50, 0.2), door = at(0.12, 1.3), sea = { x: -11, z: 3 };
+  await tale.step('Lighting the lamp at home');
+  const yard = createYard(tale.sky), ground = await tale.ground();
+  yard.ahead(true); // (drawn with the first pictures, behind the page, so that nothing needs building when he comes home)
+  group.add(yard.group);
+
+  const colliders = [...town.colliders, ...souq.colliders], from = lane.at(50, 0.2), door = at(0.12, 1.3), gate = lane.at(63.6, -1.7);
   const eye0 = new THREE.Vector3(), look0 = new THREE.Vector3(), eye1 = at(0.2, 1.75, 1.02), look1 = at(0.02, -0.75, 0.42), aim = new THREE.Vector3(), eye = new THREE.Vector3();
-  let warm = 4, step = 'come', t = 0, line = 0, back = 0, still = 0, nearer = 0;
+  let warm = 4, step = 'come', t = 0, line = 0, back = 0, still = 0, nearer = 0, night = 0, homeNow = false;
 
   const shop = at(0.1, -0.6, 1);
   let rubs = 0;
@@ -96,6 +103,7 @@ export async function create(tale) {
   const listen = (dt) => {
     const { sound } = tale;
     if (!sound) return;
+    if (homeNow) { sound.set('souq', 0); sound.set('gulls', 0); sound.set('sea', 0.1); sound.set('fire', 0.3, { at: yard.hearth }); return; }
     sound.set('souq', step === 'watch' ? 0.16 : 0.34);
     if (cloth.visible && step === 'watch' && t < 24.5 && (rubs -= dt) < 0) { rubs = 0.9 + 1.3 * Math.random(); sound.cue('cloth', { at: under, strength: 0.5 }); }
   };
@@ -128,17 +136,59 @@ export async function create(tale) {
     walker.first = false;
     back = 1;
     t = 0;
-    hud.goal('Walk down to the sea');
-    hud.mark(new THREE.Vector3(sea.x, heightAt(sea.x, sea.z) + 1.5, sea.z), 'The boats');
+    hud.goal('Go home');
+    hud.mark(new THREE.Vector3(gate.x, heightAt(gate.x, gate.z) + 2.1, gate.z), 'Your door');
+  };
+  // At home. From behind him until he sits down, then from where a guest would sit
+  const others = [town.group, souq.group, crowd.group, room.group, ground.group, tale.sea.mesh], eye2 = new THREE.Vector3(), look2 = new THREE.Vector3();
+  let sits = 0, said = 0, dusk = 0;
+  const inYard = (on) => {
+    for (const o of others) o.visible = !on;
+    homeNow = yard.group.visible = on;
+  };
+  const arrive = () => {
+    inYard(true);
+    walker.enter({ colliders: yard.colliders, heightAt: yard.heightAt, may: (x) => x < yard.wall - 0.2, start: { x: yard.door.x, z: yard.door.z, facing: -Math.PI / 2 - 0.1 } });
+    yard.he.hidden = true;
+    step = 'yard';
+    t = 0;
+    hud.goal('Sit down with them');
+    hud.mark(new THREE.Vector3(yard.seat.x, 0.9, yard.seat.z), 'Your place');
+    hud.dim(0, 1.1);
+    hud.say('The lamp is lit. They have waited with the meal.', 4.5);
+  };
+  const TELLS = [
+    [1.2, 'Rice and fish, and tonight there is enough. The little one is asleep. In May he could not walk yet.', 6.5],
+    [16.4, 'It holds no pearl. It is only beautiful, and she does not let go of it again.', 5.5],
+    [22.6, 'Nobody asks about the book tonight.', 3.6]
+  ];
+  const atHome = (dt) => {
+    if (step === 'yard') {
+      const close = Math.hypot(walker.x - yard.seat.x, walker.z - yard.seat.z) < 1.5;
+      hud.offer(close && t > 1.5 ? 'Sit down' : '', 'home');
+      if (close && t > 1.5 && input.acted()) { step = 'sitting'; t = 0; hud.offer(''); hud.goal(''); hud.mark(null); hud.dim(1, 0.5); }
+    } else if (step === 'sitting' && t > 0.6) {
+      yard.he.hidden = false;
+      step = 'meal';
+      t = 0;
+      said = 0;
+      hud.dim(0, 0.7);
+    } else if (step === 'meal') {
+      if (said < TELLS.length && t > TELLS[said][0]) { hud.say(TELLS[said][1], TELLS[said][2]); said++; }
+      // Until he opens his bundle the evening stands still
+      if (!sits && t > 8.2) {
+        t = 8.2;
+        hud.offer('Open the bundle', 'bundle');
+        if (input.acted()) { sits = 1; hud.offer(''); yard.give(); hud.say('Among his things is a shell he has kept since June. It is for her.', 5.6); tale.sound?.cue('cloth'); t = 10.4; }
+      }
+      if (t > 25.8) { step = 'over'; hud.dim(1, 1.4); t = 0; }
+    } else if (step === 'over' && t > 1.5 && !dusk) { dusk = 1; hud.dim(0, 0.8); finish(); }
   };
   const finish = async () => {
-    step = 'over';
-    hud.mark(null);
-    hud.goal('');
     await hud.page({
       over: 'Muharraq, 1912', title: record.free ? 'You are free of the book' : `You owe ${rupees(record.after)}`,
       text: [record.free ? 'The doctor who knew the divers best wrote that in seven years in Bahrain he had never met one who had escaped from the account book. Next May you may choose your captain, or stay ashore.'
-        : record.after > record.owed ? 'It is more than before the season. Whoever owes may not leave his captain, and so next May you will go out again.' : 'It is less than before the season, and still too much. Whoever owes may not leave his captain, and so next May you will go out again.',
+        : record.after > record.owed ? 'It is more than before the season. Whoever owes may not leave his captain, and so next May you will go out again, and they will stand on the beach.' : 'It is less than before the season, and still too much. Whoever owes may not leave his captain, and so next May you will go out again.',
       'In these years pearls paid for nearly everything in Bahrain. Two decades later Japan was growing them in cages, the rich of Paris and New York had stopped buying, and most of the boats stayed on the beach. In 1932 the island found oil.'],
       small: 'After Lorimer, Gazetteer of the Persian Gulf (1908 and 1915), and Paul Harrison, The Arab at Home (1924). Everybody you met is imagined.',
       choices: [['Begin another season', true]]
@@ -162,7 +212,7 @@ export async function create(tale) {
       walker.update(dt);
       t += dt;
       listen(dt);
-      if (warm > 0 && --warm === 0) cloth.visible = false;
+      if (warm > 0 && --warm === 0) { cloth.visible = false; yard.ahead(false); }
       if (step === 'come') {
         const close = Math.hypot(walker.x - door.x, walker.z - door.z) < 2.6;
         hud.offer(close ? 'Wait here' : '', 'wait');
@@ -182,7 +232,25 @@ export async function create(tale) {
         if (input.acted() && t < 14.6) { t = 14.6; line = 2; }
         if (t > DONE) account();
       } else if (step === 'returns' && t > 1) {
-        if (Math.hypot(walker.x - sea.x, walker.z - sea.z) < 4 || inland(walker.x, walker.z) < 4) finish();
+        const close = Math.hypot(walker.x - gate.x, walker.z - gate.z) < 2.4;
+        hud.offer(close ? 'Go in' : '', 'home');
+        if (close && input.acted()) { step = 'enters'; t = 0; hud.offer(''); hud.goal(''); hud.mark(null); walker.auto = null; hud.dim(1, 0.7); }
+      } else if (step === 'enters' && t > 0.8) arrive();
+      // It grows dark while he walks home
+      night += ((step === 'returns' || step === 'enters' ? 0.45 : homeNow ? 1 : 0) - night) * (homeNow ? 1 : 1 - Math.exp(-dt / 5));
+      if (night > 0.001) tale.light?.('dusk', 'night', night);
+      if (homeNow) {
+        atHome(dt);
+        const seated = step === 'meal' || step === 'over';
+        yard.update(dt, elapsed, camera, seated ? null : walker);
+        if (seated) {
+          const near = ease(Math.min(1, (step === 'over' ? 26 : t) / 26)), p = yard.place(0, 0), tall = camera.aspect < 1;
+          camera.position.copy(eye2.set(p.x + lerp(0.75, 0.42, near), lerp(1.4, 1.16, near), p.z + lerp(tall ? 4.4 : 3.9, tall ? 3.75 : 3.3, near)));
+          camera.lookAt(look2.set(p.x + lerp(-0.02, 0.06, near), tall ? 0.7 : 0.4, p.z - 0.2));
+          camera.fov = tall ? 56 : 46;
+          camera.updateProjectionMatrix();
+        }
+        return;
       }
       souq.update(dt, elapsed, camera, walker);
       crowd.update(dt, elapsed, camera, null);
@@ -212,6 +280,10 @@ export async function create(tale) {
       for (const p of hidden) p.hidden = false;
       for (const set of cleared) set(false);
       souq.crowd.sight = 1e9;
+      inYard(false);
+      yard.dispose();
+      camera.fov = camera.aspect < 1 ? 74 : 62;
+      camera.updateProjectionMatrix();
       room.material.dispose();
       walker.first = false;
     }

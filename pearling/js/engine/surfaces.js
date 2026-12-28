@@ -28,8 +28,9 @@ const lumps = Fn(([p]) => {
 
 const _built = {};
 /** moving: for what travels or swings (a boat under sail, a donkey): its pattern stays on it instead of on the place it passes */
-function periodMaterial({ moving = false } = {}) {
-  if (_built[moving]) return _built[moving];
+/** own: not the one all others share, for a place with lights of its own */
+function periodMaterial({ moving = false, own = false } = {}) {
+  if (_built[moving] && !own) return _built[moving];
   const mat = new THREE.MeshStandardNodeMaterial();
   mat.name = moving ? 'PeriodMoving' : 'Period';
   const tint = attribute('aTint', 'vec4'), face = attribute('aFace', 'vec2'), more = attribute('aKind', 'vec4');
@@ -199,7 +200,7 @@ function periodMaterial({ moving = false } = {}) {
   mat.emissiveNode = surface.element(1).xyz;
   mat.metalnessNode = surface.element(1).w;
   mat.normalNode = bumpNormal(surface.element(2).x);
-  _built[moving] = mat;
+  if (!own) _built[moving] = mat;
   return mat;
 }
 

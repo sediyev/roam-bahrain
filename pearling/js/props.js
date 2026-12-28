@@ -221,6 +221,20 @@ function fish(m, P, long, R, dry = 0) {
   scrap(m, line(P, [[long * 0.16, 0.002, -long * 0.1], [-long * 0.08, 0.002, -long * 0.18], [-long * 0.2, 0.002, -long * 0.06]]), back);
 }
 
+/** A meal on a round tray of tinned copper: a hill of rice with fish on it */
+export function meal(m, at, { r = 0.33, seed = 1 } = {}) {
+  const R = chance(seed, 31), P = place(at), tin = look(0xb49a72, KIND.metal, { extra: 0.55 }), rice = look(0xcfbd96, KIND.plain, { extra: 0.1 }), n = 26;
+  spun(m, P, [[0.02, 0.004], [r * 0.9, 0.004], [r, 0.03], [r * 1.02, 0.036]], 30, tin);
+  spun(m, P, [[r * 1.02, 0.036], [r * 0.985, 0.03], [r * 0.88, 0.011], [0.02, 0.011]], 30, tin);
+  const hill = (t, a) => { const k = 0.79 * r * t * (1 + 0.05 * Math.sin(a * 3 + 1) + 0.03 * Math.sin(a * 7)), y = 0.012 + 0.1 * (1 - t ** 2.4) * (1 + 0.1 * Math.sin(a * 2 + 2) * t); return [Math.cos(a) * k, y + 0.003 * Math.sin(a * 13 + t * 29) * t, Math.sin(a) * k]; };
+  m.skin([0.03, 0.2, 0.4, 0.6, 0.78, 0.92, 1].map((t) => Array.from({ length: n + 1 }, (_, j) => P(...hill(t, j / n * TAU)))), rice, { closed: true });
+  for (let i = 0; i < 240; i++) { // (grains, or it would be a stone)
+    const a = R.of(0, TAU), t = Math.sqrt(R()) * 1.12, [x, y, z] = hill(Math.min(t, 1), a), o = t > 1 ? t : 1;
+    lump(m, P.at(x * o, y + 0.001, z * o, R.of(0, 3), R.of(-0.5, 0.5)), [0.0062, 0.0026, 0.0026], look(tone(0xdccba4, R, 0.08), KIND.plain), { sides: 4, rings: 1 });
+  }
+  for (const [x, z, turn, long] of [[-0.03, -0.05, 0.4, 0.3], [0.04, 0.055, 0.55, 0.27]]) fish(m, P.at(x, 0.128, z, turn, 0, 0.03), long, R, 1);
+}
+
 /** One valve of a pearl oyster, hinge at the back, `r` metres: rough outside (up), mother-of-pearl inside */
 function valve(m, P, r, R, open) {
   const n = 6, rim = Array.from({ length: n }, (_, k) => {
@@ -241,6 +255,17 @@ function valve(m, P, r, R, open) {
       const a = first + 1 + k, b = first + 1 + (k + 1) % n;
       if (sign > 0) m.triangle(first, a, b); else m.triangle(first, b, a);
     }
+  }
+}
+
+/** A pearl oyster of good size kept for its mother-of-pearl: one half open on the other, the hinge at the back */
+export function keepsake(m, at, { r = 0.068, seed = 1 } = {}) {
+  const R = chance(seed, 33), P = place(at);
+  for (const Q of [P.at(0, 0, 0, 0, Math.PI), P.at(0, 0.004, 0, 0, 0.95)]) {
+    const n = 18, pearl = look(0xe8e0d6, KIND.shell, { extra: 1 }), rough = look(0x6f665a, KIND.plain, { extra: 0.1 }), rim = (a) => r * (1 + 0.05 * Math.sin(a * 5) + 0.03 * Math.sin(a * 9)) * (Math.cos(a) < -0.55 ? 0.8 : 1);
+    const cup = (lift) => [0.02, 0.35, 0.65, 0.88, 1].map((t) => Array.from({ length: n + 1 }, (_, j) => { const a = j / n * TAU, q = rim(a) * t; return Q(Math.sin(a) * q, lift + r * 0.2 * (1 - t * t), r * 0.9 + Math.cos(a) * q); }));
+    m.skin(cup(0.003), rough, { closed: true });
+    m.skin(cup(0).map((row) => [...row].reverse()), pearl, { closed: true });
   }
 }
 
