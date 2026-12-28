@@ -124,7 +124,7 @@ function breadMaterial(film, { lies = false } = {}) {
     col.assign(mix(col, vec3(0.36, 0.18, 0.07), smoothstep(0.4, 0.14, thick).mul(smoothstep(0.35, 0.75, heat)).mul(0.8)));
     // (a film so thin lets the iron show through while it lies there)
     const see = smoothstep(0.02, 0.4, thick.add(b.w.sub(0.5).mul(0.16)));
-    col.assign(mix(vec3(0.035, 0.028, 0.024), col, max(see, smoothstep(0.02, 0.1, H))));
+    col.assign(mix(vec3(0.035, 0.028, 0.024), col, lies ? float(1) : max(see, smoothstep(0.02, 0.1, H))));
     const shade = PHONE ? smoothstep(0.62, 0.14, q.sub(hand.xy).length()).mul(hand.z).mul(0.62).oneMinus() : float(1);
     return vec3(col).mul(shade);
   })().toVar();
