@@ -16,6 +16,7 @@ history cards.
 | Under sail | `sail` | Take the wheel and steer the sambuk out with the fleet |
 | Eight fathoms | `bank` | Dive on one breath with a stone on the foot, gather shells, be hauled up |
 | Opening the shells | `shells` | Open them with a crooked knife the next morning, under the captain's eyes |
+| Sweet water under the sea | `spring` | Give away the last water, dive to a spring in the sea bed, fill a skin over it, meet two sea cows, and drink |
 | The day the fleet comes home | `home` | As the diver's wife: go down to the beach, light a palm branch, hold it to the sea, look for him among the men who wade ashore |
 | What the sea was worth | `sale` | Wait outside while the pearls are sold, see the account, walk home and sit down to eat |
 
@@ -69,6 +70,9 @@ Every push to this branch also makes a Vercel preview of the whole repository; t
 | What the women on the beach and the family wear | Drawn after photographs of the Gulf from the first half of the century, and simplified; colours are free |
 | The people who wait longer than the others | Imagined; that men did not come back is documented |
 | The diver's yard, his hut of palm fronds, the meal, the shell for his daughter | Imagined. That divers usually lived in huts of palm sticks is documented (Harrison 1924) |
+| Springs of sweet water in the sea bed, called kaukab, from which pearl divers drew water in the season | Documented (Lorimer 1908; Persian Gulf Pilot 1920). Diving for it with a skin: Ibn Majid, about 1500, as quoted in Bahrain today. Three fathoms: a book of travels of 1829 |
+| Who drinks first and last, two men at one spring, a day away from the bank to fetch water, how the spring looks | Imagined |
+| Sea cows (dugongs) on the seagrass round Bahrain, the furrows they leave | Documented (Preen 2004; Khamis and others 2023). That two of them come to the spring and look at a diver is imagined |
 | House fronts, goods, people, boats at their places | Imagined, after Lorimer's Gazetteer (1908 and 1915), Harrison's *The Arab at Home* (1924) and photographs |
 | Manama across the harbour, the north of the island | Rough background only |
 | Sounds, the crews' song and the women's | Made up by the program, no recordings. The men's song imitates how fjiri is built (a leader, a low hum of many, claps); it quotes none. The women's is a line and its answer to a tune made up here, with vowels instead of words |
@@ -96,6 +100,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other
 - `js/vessel.js` is the boat one sails and dives from, `js/flats.js` the sand at low water, `js/bank.js` the pearl bank
+- `js/spring.js`: the spring in the sea bed, its shimmer and the meadow round it; `js/dugong.js`: the sea cows; `js/waterskin.js`: the goatskin, the ladle and water that falls
 - `js/sound.js`, `js/engine/synth*.js`: everything one hears; `js/notes.js`: the history cards
 - `js/reckoning.js`: the money. `node tests/reckoning.mjs` checks it over many seasons
 - `js/engine/`: shapes, the shared material, sky, picture and people, taken over from Roam Bahrain and changed

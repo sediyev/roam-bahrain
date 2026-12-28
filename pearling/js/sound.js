@@ -30,14 +30,16 @@ const BEDS = {
   song: { loop: 'drone', loud: 0.55, bend: 0.8, heads: 1, near: 8, wide: 0.6 },
   women: { loop: 'women', loud: 0.62, bend: 0.8, heads: 1, near: 9, wide: 0.7 },
   fire: { loop: 'fire', loud: 0.6, bend: 1, heads: 2, near: 2.5, wide: 0.6 },
-  under: { loop: 'under', loud: 0.3, bend: 1, heads: 1, wet: true }
+  under: { loop: 'under', loud: 0.3, bend: 1, heads: 1, wet: true },
+  well: { loop: 'well', loud: 0.55, bend: 1, heads: 1, near: 3, wet: true },
+  pour: { loop: 'pour', loud: 0.8, bend: 1, heads: 1, near: 3 }
 };
 // What happens once: how loud, from how many metres on it grows fainter, how much its pitch may differ from time to time, and s before the next of its kind
 const SHOTS = {
   step: [0.34, 3, 0.07], stepWood: [0.4, 3, 0.05], stepWater: [0.42, 3, 0.08], hoof: [0.5, 5, 0.06, 0], hoofWet: [0.5, 5, 0.06, 0], hoofWater: [0.52, 5, 0.07, 0], splash: [0.45, 5, 0.12, 0.42], dive: [0.62, 9, 0.04, 1],
   surface: [0.52, 9, 0.02, 2], breath: [0.36, 9, 0.04, 1], bubbles: [0.42, 4, 0.12, 0.25], rope: [0.4, 4, 0.1, 0.2], anchor: [0.85, 9, 0.04, 2], knife: [0.24, 2, 0.08, 0.12], open: [0.34, 2, 0.08, 0.1], shell: [0.32, 2.5, 0.12, 0.07],
   pearl: [0.32, 2, 0.05, 0.1], cloth: [0.42, 3, 0.1, 0.2], coin: [0.24, 2.5, 0.05, 0.1], page: [0.4, 2.5, 0.06, 0.2], thumb: [0.6, 2, 0.05, 0.2], call: [0.75, 16, 0.07, 0.6], bray: [0.75, 9, 0.05, 5], snort: [0.6, 4, 0.08, 0.5],
-  hiss: [0.5, 3, 0.1, 0.25], catch: [0.6, 3, 0.05, 0.5], shout: [0.75, 7, 0.04, 1],
+  blow: [0.7, 5, 0.06, 0.3], hiss: [0.5, 3, 0.1, 0.25], catch: [0.6, 3, 0.05, 0.5], shout: [0.75, 7, 0.04, 1],
   drum: [0.36, 7, 0.02, 0], jar: [0.42, 7, 0.02], clap: [0.3, 7, 0.05, 0], thud: [0.5, 5, 0.1, 0.1], gulls: [0.8, 14, 0.07, 0.3], wader: [0.6, 14, 0.06, 0.3], creak: [0.42, 5, 0.16, 0.2], oar: [0.55, 5, 0.07, 0.5], heart: [0.75, 9, 0.01, 0], leader: [0.62, 8, 0, 3]
 };
 const FIRST = new Set(['surface', 'dive', 'breath', 'anchor', 'open', 'pearl', 'heart', 'bray', 'page', 'thumb', 'coin']); // (left out last of all)
@@ -53,10 +55,11 @@ const SCENES = {
   sail: { needs: ['rigging', 'run', 'lap', 'creak', ...SONG, 'gulls', 'flap', 'rope', 'call', 'cloth', 'thud', 'stepWood', 'anchor'], stands: { wind: 0.4, water: 0.6, creak: 0.3, gulls: 0.3 } },
   bank: { loud: 1.9, needs: ['lap', 'rigging', 'creak', 'drone', 'clap', 'breath', 'dive', 'under', 'bubbles', 'heart', 'surface', 'rope', 'shell', 'gulls', 'splash', 'jar', 'drum'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.12 } },
   shells: { loud: 1.75, needs: ['lap', 'creak', 'knife', 'open', 'shell', 'rigging', 'gulls', 'pearl', 'crowd', 'stepWood', 'call'], stands: { wind: 0.12, water: 0.25, creak: 0.3, gulls: 0.25 } },
+  spring: { loud: 1.7, needs: ['lap', 'rigging', 'creak', 'jar', 'gulls', 'breath', 'dive', 'under', 'bubbles', 'well', 'heart', 'surface', 'rope', 'splash', 'cloth', 'blow', 'pour'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.2 } },
   home: { loud: 0.95, needs: ['surf', 'shout', 'step', 'women', 'fire', 'catch', 'hiss', 'cloth', 'stepWater', ...SONG, 'splash', 'gulls', 'call', 'wind'], stands: { wind: 0.12, gulls: 0.25 } },
   sale: { loud: 1.65, needs: ['wind', 'surf', 'step', 'crowd', 'gulls', 'cloth', 'coin', 'page', 'thumb', 'fire', 'stepWater', 'thud'], stands: { wind: 0.12, gulls: 0.18, bustle: 0.3 } }
 };
-const ON_FOOT = new Set(['souq', 'crossing', 'home', 'sale']), AT_SEA = new Set(['sail', 'bank', 'shells']);
+const ON_FOOT = new Set(['souq', 'crossing', 'home', 'sale']), AT_SEA = new Set(['sail', 'bank', 'shells', 'spring']);
 const QUIET = { dusk: 0.7, evening: 0.8, dawn: 0.95 }; // birds and people at that hour
 
 class Sound {
@@ -532,7 +535,7 @@ class Sound {
   }
 }
 
-const NOTHING = { level: 0, at: null }, PLAIN = ['sea', 'sail', 'song', 'women', 'fire'], BUSTLE = ['thud', 'thud', 'cloth', 'coin', 'step', 'step', 'page'];
+const NOTHING = { level: 0, at: null }, PLAIN = ['sea', 'sail', 'song', 'women', 'fire', 'well', 'pour'], BUSTLE = ['thud', 'thud', 'cloth', 'coin', 'step', 'step', 'page'];
 
 /** Remembers a level without making a new thing every picture */
 function put(map, name, level, at = null, phase, rate) {

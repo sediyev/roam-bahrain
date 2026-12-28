@@ -96,6 +96,22 @@ async function prepare() {
       if (every(t, dt, 14, 3.5)) sound.cue('pearl');
       if (every(t, dt, 7, 5)) sound.cue('shell');
     }],
+    spring: ['noon', (t, dt, tale) => {
+      const { sound, stand, camera } = tale, T = t % 60, boat = { x: 0.8, y: 1, z: 1.6 }, down = T > 8 && T < 36, well = { x: 1.6, y: -5.5, z: 7.6 };
+      stand(2.2, 6.6, 0, 0.2);
+      camera.matrixWorld.elements[13] = down ? -Math.min(4.9, (T - 8) * 1.4, (36 - T) * 1.3) : 0.2;
+      const under = Math.max(0, Math.min(1, (-camera.matrixWorld.elements[13] + 0.08) / 0.16));
+      sound.set('under', under); sound.set('water', down ? 0.08 : 0.35, { at: boat }); sound.set('creak', 0.35, { at: boat }); sound.set('wind', 0.12); sound.set('gulls', down ? 0 : 0.3);
+      sound.set('well', down ? 0.05 + 0.9 * Math.exp(-0.33 * (camera.matrixWorld.elements[13] + 5.5)) : 0, { at: well });
+      sound.set('heart', down ? 0.2 : 0);
+      sound.set('pour', T > 46 && T < 54 ? 0.9 : 0, { at: { x: 1.6, y: 0.4, z: 6 } });
+      if (under > 0.5 && !tale.down) { tale.down = true; sound.cue('dive'); sound.cue('bubbles', { strength: 0.9 }); }
+      if (under < 0.5 && tale.down) { tale.down = false; sound.cue('surface'); }
+      if (down && every(t, dt, 6)) sound.cue('bubbles', { strength: 0.35 });
+      if (every(T, dt, 60, 39)) sound.cue('blow', { at: { x: 4, y: 0.1, z: 8 } });
+      if (every(T, dt, 60, 40)) sound.cue('blow', { at: { x: 4.4, y: 0.1, z: 8.6 }, strength: 0.6 });
+      if (every(T, dt, 60, 2)) sound.cue('jar');
+    }],
     home: ['evening', (t, dt, tale) => {
       // Down the lane to the beach, the song and the fire, and from half the time on the boats with the men at theirs
       const { sound, stand, lane } = tale, k = Math.min(1, t / 14), p = lane.at(22 - 20 * k), near = { x: p.x - 9 * (1 - k) - 3, y: 1.4, z: p.z + 2 }, ships = Math.max(0, Math.min(1, (t - 30) / 20));
@@ -198,7 +214,7 @@ async function main() {
   }
 
   if (does('scenes')) {
-    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
+    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['spring', 60], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
       const m = await page.evaluate(async ([id, seconds, more, write]) => {
         const { data, memory, counts, shots, each } = await play(id, seconds, more), [a, b] = data.map(look);
         return { memory, most: Math.max(...counts), shots, each, top: Math.max(a.top, b.top), mean: Math.max(Math.abs(a.mean), Math.abs(b.mean)), jump: Math.max(a.jump, b.jump), bad: a.bad + b.bad, loud: loudness(data), data: write ? data.map(packed) : null };
@@ -218,7 +234,7 @@ async function main() {
     // in what comes out is one of the fading, and not a wave that happens to break just then
     const edge = await page.evaluate(async () => {
       const out = {};
-      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['women', 'home'], ['fire', 'home'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank']]) {
+      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['women', 'home'], ['fire', 'home'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank'], ['well', 'spring'], ['pour', 'spring']]) {
         const offline = new OfflineAudioContext(2, 9 * 48000, 48000), tale = taleOf(), sound = new Sound({ camera: tale.camera, context: offline });
         sound.scene({ id, hour: 'noon' });
         await sound.ready();
@@ -288,7 +304,7 @@ async function main() {
     await page.waitForTimeout(500);
     check((await now()).state === 'running', 'not back when seen again');
     // Chapter after chapter: long sounds of the last one are let go
-    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
+    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'spring', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
     console.log(`MB held on the way through: ${held.join(', ')}`);
     check(!held.includes('TOO MUCH'), 'more than 25 MB');
     // Without a worker: in pieces between two pictures

@@ -58,6 +58,12 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
+    id: 'spring', hour: 'noon', parts: [], words: 'Looking for the marks', make: [1300, 300, 1500, 1200], draw: 6500, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
+    text: ['It has not rained since spring, and the water jars on board are empty. The captain has left the bank for a day.',
+      'He knows a place where the sea bed gives sweet water. Two men go down for it with skins, and you are one of them.'],
+    small: 'Three fathoms, about five and a half metres. Nobody needs a stone to go down here.'
+  },
+  {
     id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 5500, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal, and every boat has turned for home.',
       'You are the diver’s wife. You have not seen him since May, and nobody could send word.'],
@@ -86,7 +92,7 @@ class Journey {
     this.at = null; // the chapter that runs: { ...CHAPTERS[i], group, update ... }
     this.free = { on: false }; // (the pictures of tests/look.cjs place the camera themselves)
     this.tale = {
-      scene, camera, renderer, sky, sea, walker, input, hud, record: null,
+      stage, scene, camera, renderer, sky, sea, walker, input, hud, record: null,
       ground: () => this.part('ground', async () => ({ group: createGround() })),
       town: () => this.part('town', async () => {
         const lane = createLane();
