@@ -81,6 +81,25 @@ const TIME_PRESETS = {
     hemiSky: 0xdcc8b6, hemiGround: 0xd8a878, hemiIntensity: 1.3, skyHorizon: 0xe6c6a2,
     fogColor: 0xd9bd9c, fogDensity: 0.0004, envIntensity: 0.58, bounce: 0.5, mieCoefficient: 0.006, skyExposure: 0.3,
     skyTint: 0xffe48a, nightFactor: 0, lamps: 0.6, glowZenith: 0x646f92, glowHorizon: 0xb09078
+  },
+  // The evening of the return in the middle of August: the sun goes down a little north of west (declination 14°)
+  evening: { // half an hour before sunset
+    id: 'evening', sunDir: skyDirection(4.6, 283), lightColor: 0xffa85c, lightIntensity: 3.7,
+    hemiSky: 0xd0bbb0, hemiGround: 0xd2a076, hemiIntensity: 1.15, skyHorizon: 0xe6bd94,
+    fogColor: 0xd6b490, fogDensity: 0.0004, envIntensity: 0.56, bounce: 0.46, mieCoefficient: 0.007, skyExposure: 0.34,
+    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x5a678e, glowHorizon: 0xb48c74
+  },
+  afterglow: { // ten minutes after it: no sunlight any more, only the sky in the west
+    id: 'afterglow', sunDir: skyDirection(-1.4, 286), lightColor: 0xff8a4a, lightIntensity: 0,
+    hemiSky: 0x9a93a4, hemiGround: 0x8a7464, hemiIntensity: 1.0, skyHorizon: 0xb87c5c,
+    fogColor: 0x7d6a68, fogDensity: 0.00042, envIntensity: 0.5, bounce: 0.24, mieCoefficient: 0.0095, skyExposure: 1.25,
+    skyTint: 0xffc987, nightFactor: 0, lamps: 1, glowZenith: 0x34426a, glowHorizon: 0x8a6458
+  },
+  night: { // of the new moon, with which the month of the fast begins; what light there is comes from the stars and from lamps
+    id: 'night', sunDir: skyDirection(-30, 310), lightColor: 0x8fa4d0, lightIntensity: 0,
+    hemiSky: 0x5a6486, hemiGround: 0x3a3230, hemiIntensity: 0.34, skyHorizon: 0x2c3350,
+    fogColor: 0x161a28, fogDensity: 0.0004, envIntensity: 0.34, bounce: 0.05, mieCoefficient: 0.006, skyExposure: 0.05,
+    skyTint: 0xffffff, nightFactor: 1, lamps: 1, glowZenith: 0x0d1428, glowHorizon: 0x2a3048
   }
 };
 
@@ -311,6 +330,24 @@ class Sky {
     blendStates(this.state, this.state, 0, this.from); // (a copy of what is shown)
     presetState(p, this.to);
     this.transition = { start: performance.now(), seconds, baked: -Infinity };
+  }
+
+  /** Between two times of day, `t` of the way (0 .. 1), for a sun that goes down as the story goes on. Call it as often as you like */
+  between(a, b, t) {
+    const pair = `${a} ${b}`, now = performance.now(), fresh = this.pair !== pair || this.activePresetId !== pair;
+    if (fresh) {
+      presetState(TIME_PRESETS[a], this.from);
+      presetState(TIME_PRESETS[b], this.to);
+      this.pair = this.activePresetId = pair;
+      this.transition = null;
+      this.share = null;
+    }
+    if (!fresh && Math.abs(t - this.share) < 0.004 && (t < 1 || this.share === 1)) return;
+    // (baking what the sea mirrors takes a few ms: no more than once a second)
+    const bake = fresh || now - this.bakedAt > 1100;
+    this.share = t;
+    this.applyState(blendStates(this.from, this.to, t, this.state), bake);
+    if (bake) this.bakedAt = now;
   }
 
   applyState(s, bake = true) {

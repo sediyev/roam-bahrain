@@ -38,7 +38,10 @@ const LOOKS = {
   dawn: { exposure: 1.0, contrast: 1.10, saturation: 1.04, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
   morning: { exposure: 0.66, contrast: 1.10, saturation: 1.04, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.3 },
   noon: { exposure: 0.42, contrast: 1.10, saturation: 1.02, balance: [1.010, 1.00, 0.985], bloom: 0.16, threshold: 1.45 },
-  dusk: { exposure: 1.04, contrast: 1.10, saturation: 1.06, balance: [1.030, 1.00, 0.970], bloom: 0.24, threshold: 1.20 }
+  dusk: { exposure: 1.04, contrast: 1.10, saturation: 1.06, balance: [1.030, 1.00, 0.970], bloom: 0.24, threshold: 1.20 },
+  evening: { exposure: 1.06, contrast: 1.10, saturation: 1.06, balance: [1.030, 1.00, 0.970], bloom: 0.26, threshold: 1.20 },
+  afterglow: { exposure: 1.3, contrast: 1.08, saturation: 1.06, balance: [1.020, 1.00, 0.990], bloom: 0.3, threshold: 1.10 },
+  night: { exposure: 1.06, contrast: 1.08, saturation: 1.05, balance: [1.010, 1.00, 1.000], bloom: 0.3, threshold: 1.05 }
 };
 
 /**
@@ -119,18 +122,28 @@ function createPostProcessing(renderer, sceneColor, reflections, occlusion) {
     duration = seconds * 1000;
   }
 
-  function update() {
-    if (!to) return;
-    const t = Math.min(1, (performance.now() - start) / duration);
-    const e = t * t * (3 - 2 * t);
+  // Between two of them, t of the way
+  function between(a, b, t) {
+    [from, to] = [LOOKS[a], LOOKS[b]];
+    mixed(t);
+    to = null;
+  }
+
+  function mixed(e) {
     for (const key of ['exposure', 'contrast', 'saturation', 'bloom', 'threshold']) shown[key] = from[key] + (to[key] - from[key]) * e;
     for (let i = 0; i < 3; i++) shown.balance[i] = from.balance[i] + (to.balance[i] - from.balance[i]) * e;
     show(shown);
+  }
+
+  function update() {
+    if (!to) return;
+    const t = Math.min(1, (performance.now() - start) / duration);
+    mixed(t * t * (3 - 2 * t));
     if (t >= 1) to = null;
   }
 
   applyPreset('dawn');
-  return { outputNode, applyPreset, transitionTo, update, setCanvasRatio: (ratio) => bloomPass.setResolutionScale(BLOOM_SCALE / ratio) };
+  return { outputNode, applyPreset, transitionTo, between, update, setCanvasRatio: (ratio) => bloomPass.setResolutionScale(BLOOM_SCALE / ratio) };
 }
 
 /**

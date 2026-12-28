@@ -78,6 +78,8 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   const setHour = (id, seconds = 0) => {
     if (seconds) { sky.transitionTo(id, seconds); path.colorGrade.transitionTo(id, seconds); } else { sky.applyPreset(id); path.colorGrade.applyPreset(id); }
   };
+  /** The light between two times of day, t of the way from a to b (0 .. 1) */
+  const mixHours = (a, b, t) => { sky.between(a, b, t); path.colorGrade.between(a, b, t); };
   setHour(hour);
   let share = 1;
   const size = () => {
@@ -95,7 +97,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   addEventListener('resize', fit);
   fit();
   return {
-    renderer, scene, camera, sky, path, setHour, pace,
+    renderer, scene, camera, sky, path, setHour, mixHours, pace,
     /** Calls step(dt, elapsed) before every picture */
     run(step) {
       let last = performance.now(), elapsed = 0;

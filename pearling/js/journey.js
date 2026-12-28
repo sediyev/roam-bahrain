@@ -12,7 +12,7 @@ import { Bar, FETCHED, Steps, breathe, cover } from './loading.js';
 import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 
-// One pearling season in six chapters. This file leads from one to the next; what happens in them is in js/chapters/.
+// One pearling season in seven chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
 // A chapter is a module with `create(tale)`, which builds its place and returns
 //
@@ -58,10 +58,15 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 1500], draw: 4500, load: () => import('./chapters/sale.js'), over: 'August 1912', title: 'What the sea was worth',
-    text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal and the fleet is home.',
-      'In the souq your captain is about to sell what the boat has found.'],
+    id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [300, 1500, 900, 900], draw: 5500, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
+    text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal, and every boat has turned for home.',
+      'You are the diver’s wife. You have not seen him since May, and nobody could send word.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
+  },
+  {
+    id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [150, 150, 1500], draw: 4500, load: () => import('./chapters/sale.js'), over: 'A few days later', title: 'What the sea was worth',
+    text: ['You are the diver again. The boats lie empty off the beach, and the merchants of the souq have cleaned their scales.',
+      'In the souq your captain is about to sell what the boat has found.']
   }
 ];
 
@@ -93,7 +98,8 @@ class Journey {
       souq: () => this.part('souq', async () => createSouq((await this.tale.town()).shops)),
       shade: (colliders, centre) => sky.houseShade?.build(colliders, sky.sunLight.position, centre),
       next: () => this.next(),
-      step: (words) => this.step(words)
+      step: (words) => this.step(words),
+      light: (a, b, t) => { if (!this.hour) stage.mixHours(a, b, t); } // (between two times of day, t of the way)
     };
     this.start();
     this.notes = new Notes(hud);
@@ -178,7 +184,7 @@ class Journey {
       this.held = false;
       tale.input.settle();
       if (!quiet || !this.behindCover) made.begin?.();
-      document.body.toggleAttribute('data-foot', ['souq', 'crossing', 'sale'].includes(chapter.id)); // (the line of help is about walking)
+      document.body.toggleAttribute('data-foot', ['souq', 'crossing', 'home', 'sale'].includes(chapter.id)); // (the line of help is about walking)
       this.notes.enter(chapter.id);
       stage.pace?.reset();
       // What comes next is fetched while there is time

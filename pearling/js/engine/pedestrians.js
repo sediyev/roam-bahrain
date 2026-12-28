@@ -818,7 +818,7 @@ function dressPerson(seed, outfit) {
     });
     wear(cover < 0.5 ? HEADWEAR.WOUND : HEADWEAR.HUNG);
     if (cover > 0.34 && cover < 0.62) Object.assign(look, { cloaked: true, cloak: pick(WOMEN, 47), cloakHem: 0.1 + lane(61) * 0.05, cloakWidth: 1.9 });
-    if (outfit === 'wife') Object.assign(look, { head: HEADWEAR.HUNG, topColor: 0x5a2a29, scarf: 0x191a24, worked: true, cloaked: false, skin: 0xa67c5a, cuff: 0.135, loose: 0.3, robeWidth: 1.8, wear: 0.35, fold: 0.62 });
+    if (outfit === 'wife') Object.assign(look, { head: HEADWEAR.HUNG, topColor: 0x512c2c, scarf: 0x191a24, worked: true, cloaked: false, skin: 0xa67c5a, cuff: 0.135, loose: 0.3, robeWidth: 1.8, wear: 0.35, fold: 0.62 });
   } else if (outfit === 'girl') {
     // The bukhnaq, a hood of thin black stuff edged with gold thread, over a bright dress
     Object.assign(look, {

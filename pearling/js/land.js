@@ -95,4 +95,11 @@ function heightMap({ x0, z0, size, n, sample = null }) {
   return map;
 }
 
-export { heightAt, heightAtDistance, heightMap, inland, FINE, COARSE, smooth };
+/** Where the beach before the lane meets the water, at z */
+function shoreX(z) {
+  let a = -60, b = 60;
+  for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (inland(m, z) > 0) b = m; else a = m; }
+  return b;
+}
+
+export { shoreX, heightAt, heightAtDistance, heightMap, inland, FINE, COARSE, smooth };

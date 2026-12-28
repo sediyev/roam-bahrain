@@ -151,6 +151,7 @@ function createSea(environment) {
   const home = { fine: { ...FINE, map: heightMap(FINE) }, coarse: { ...COARSE, map: heightMap(COARSE) } }, waveTex = getWaterWaveTexture();
   const fine = texture(home.fine.map), coarse = texture(home.coarse.map), fineAt = uniform(new THREE.Vector3()), coarseAt = uniform(new THREE.Vector3());
   const clock = uniform(0), strength = uniform(0);
+  const lift = uniform(0); // the surface is drawn this much higher than the water stands: then the map of depths draws the water's edge, not the coarser mesh of the beach
   // The hull of the boat one is aboard of: no water inside it. Where it is; from the world into its own metres; its shape (hullProfile in
   // boats.js); how far it has run through the water and how fast it goes
   const plain = plainProfile(), shape = texture(plain), hullAt = uniform(new THREE.Vector2(1e6, 0)), hullIn = uniform(new THREE.Matrix4());
@@ -168,7 +169,7 @@ function createSea(environment) {
   const off = bed.y.negate();
   // Each small wave runs up the sand and back
   const lap = sin(time.mul(0.9).add(off.mul(0.55)).add(tableNoise(xz.mul(0.11)).x.mul(5.0))).toVar();
-  const depth = positionWorld.y.sub(bed.x).add(lap.mul(0.035).mul(smoothstep(12.0, 0.0, off))).toVar();
+  const depth = positionWorld.y.sub(lift).sub(bed.x).add(lap.mul(0.035).mul(smoothstep(12.0, 0.0, off))).toVar();
 
   // How far it is to the hull (m): out from its side, and from its stem or stern; far more than that where there is none
   const beside = Fn(() => {
@@ -224,7 +225,7 @@ function createSea(environment) {
   mat.positionNode = Fn(() => {
     const p = positionLocal.add(modelWorldMatrix.mul(vec4(0, 0, 0, 1)).xyz).xz.toVar(), up = float(0).toVar();
     for (const s of SWELL) up.addAssign(sin(phase(p, s)).mul(s.a));
-    return positionLocal.add(vec3(0, up.mul(calm(p)), 0));
+    return positionLocal.add(vec3(0, up.mul(calm(p)).add(lift), 0));
   })();
   // (xy its slope, z how near the crest it is, -1 .. 1)
   const lean = Fn(() => {
@@ -308,6 +309,7 @@ function createSea(environment) {
     /** The trails (Trail) of the boats under way, which show as wakes round the visitor */
     wakes: new Set(),
     setTide(metres) { sea.tide = tide.value = mesh.position.y = metres; },
+    setLift(metres) { lift.value = metres; },
     /** How strong the swell is: 0 in the harbour, 1 a fresh breeze out at sea. The crests begin to break from about 0.4 */
     setSwell(s) {
       sea.strength = strength.value = s;

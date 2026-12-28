@@ -3,7 +3,7 @@ import { KIND, Masonry, look, meshOf, outlineCollider, boxRing, roundCollider } 
 import { periodMaterial } from './engine/surfaces.js';
 import { createFleet } from './boats.js';
 import { createPeople } from './people.js';
-import { heightAt, inland } from './land.js';
+import { heightAt, shoreX } from './land.js';
 import { WIDTH, lane } from './lane.js';
 import { COVERS, createBeams } from './covers.js';
 import { deepen } from './houses.js';
@@ -18,11 +18,6 @@ function spot(s, side, off = 0.5, more = 0) {
   return { x: p.x, z: p.z, y: heightAt(p.x, p.z), turn: Math.atan2(dz * side, -dx * side) + more };
 }
 const facing = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
-const shoreX = (z) => {
-  let a = -60, b = 60;
-  for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (inland(m, z) > 0) b = m; else a = m; }
-  return b;
-};
 const onBeach = (z, up, turn = 0) => {
   const x = shoreX(z) + up;
   return { x, z, y: heightAt(x, z), turn };

@@ -322,6 +322,7 @@ class Spray {
     geometry.setAttribute('aFlies', new THREE.InterleavedBufferAttribute(this.data, 4, 4));
     geometry.instanceCount = count;
     this.clock = uniform(0);
+    this.bright = uniform(1); // (of the day: water thrown up in the dusk does not shine)
     const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     mat.name = 'Spray'; // (light added to what is behind: ordinary blending left dark squares round the drops where edges are smoothed)
     const age = this.clock.sub(from.w), life = flies.w.mul(0.55).add(0.6), t = clamp(age.div(life), 0, 1);
@@ -330,7 +331,7 @@ class Spray {
     const faces = modelWorldMatrixInverse.mul(cameraWorldMatrix.mul(vec4(positionGeometry.xy, 0, 0))).xyz;
     mat.positionNode = from.xyz.add(flies.xyz.mul(age)).add(vec3(0, -4.4, 0).mul(age.mul(age))).add(faces.mul(wide));
     const at = varying(positionGeometry.xy, 'vSprayAt'), own = varying(vec2(from.w.mul(7.31).add(flies.x.mul(3)), t), 'vSprayOwn');
-    mat.colorNode = skyUniforms.uSunColor.mul(0.3).add(vec3(0.5, 0.52, 0.54));
+    mat.colorNode = skyUniforms.uSunColor.mul(0.3).add(vec3(0.5, 0.52, 0.54)).mul(this.bright);
     mat.opacityNode = Fn(() => {
       // Drops that thin out as they fall, in a little mist; nothing of it reaches the edge of the square
       const round = smoothstep(0.98, 0.3, at.length()).toVar(), grain = tableNoise(at.mul(4.3).add(own.x)).x.mul(0.42).add(tableNoise(at.mul(15).add(own.x.mul(1.7))).y.mul(0.58));
@@ -526,4 +527,4 @@ function setSail(vessel, part, material) {
   };
 }
 
-export { COTTON, RED, Rig, Sailing, Sails, createVessel, driveAt, trimFor };
+export { COTTON, RED, Rig, Sailing, Sails, Spray, createVessel, driveAt, trimFor };
