@@ -625,6 +625,8 @@ const STRIPED = [0xcdbf9f, 0xc6b28a, 0xb99d72, 0xcfc4ab];
 const WIZARS = [0xc6b691, 0xb8a27a, 0x7b3f34, 0x384359, 0x6d5a45, 0xcbbd9e, 0x8a5b41, 0x4c566a];
 const WOOL = [0x1d1815, 0x2a1f18, 0x3b2a1e, 0x17161a, 0x4d3826]; // black and brown as the sheep gave it
 const WOMEN = [0x15151b, 0x1b1f30, 0x232a42, 0x1c1719]; // black, and indigo dyed deep or washed out
+// Their dresses among themselves: indigo, madder, henna, plum, green; and what children were put into
+const DRESSES = [0x5c2a28, 0x2a3350, 0x432434, 0x34443a, 0x6c3d2e, 0x232a42, 0x4c2b40, 0x2b4148, 0x1c1a20], CHILDREN = [0x7a3a32, 0x3a4766, 0x8a6636, 0x4a5c50, 0x6c3648, 0xa89470];
 const CHEQUERS = [0x6e2a26, 0x22222c, 0x22222c, 0x2c3654]; // the second colour of a chequered headcloth
 const HEADCLOTHS = [0xccc3b0, 0xc3b8a2, 0xd2cab9, 0xbcae94];
 const WHITE_CLOTHS = [0xddd7ca, 0xd3ccbc, 0xe1dcd0, 0xcdc2ab]; // those that hang from a cord: the good one, washed oftener
@@ -659,6 +661,10 @@ const OUTFITS = {
   elder: [['arab', 0.85], ['persian', 0.15]],
   indianTrader: [['indian', 1]],
   woman: [['arab', 1]],
+  shorewoman: [['arab', 0.62], ['african', 0.28], ['persian', 0.1]],
+  wife: [['arab', 1]],
+  girl: [['arab', 0.7], ['african', 0.3]],
+  boy: [['arab', 0.65], ['african', 0.35]],
   player: [['arab', 1]]
 };
 /** One of a table's entries by its weight, picked by t in 0..1: entries [name, weight] */
@@ -675,7 +681,7 @@ const AGAL = { NONE: 0, CORD: 1, LOBED: 2 };
 const PATTERN = { PLAIN: 0, CHECKED: 1, STRIPED: 2 };
 // [field, bits] from the lowest up
 const LOOK_BITS = [['top', 2], ['head', 3], ['agal', 2], ['beard', 2], ['cloth', 2], ['chequered', 1], ['woman', 1], ['belt', 1],
-  ['wizar', 1], ['cloaked', 1], ['sandals', 1], ['shaved', 1], ['slit', 1], ['paleAgal', 1]];
+  ['wizar', 1], ['cloaked', 1], ['sandals', 1], ['shaved', 1], ['slit', 1], ['paleAgal', 1], ['worked', 1], ['soft', 1]]; // worked: embroidered in gold thread; soft: the face and the headcloth of a woman or a child
 const LOOK_FIELD = {};
 LOOK_BITS.reduce((at, [name, bits]) => ((LOOK_FIELD[name] = { at, mask: 2 ** bits - 1 }), at + bits), 0);
 const packLook = (look) => LOOK_BITS.reduce((code, [name]) => {
@@ -802,6 +808,27 @@ function dressPerson(seed, outfit) {
       cloakWidth: 1.72 + lane(97) * 0.2, robeHem: 0.09, robeWidth: 1.35, topColor: pick([0x2c3654, 0x5a2a30, 0x232a42, 0x4a3a2c], 29), loose: 0.16, wear: 0.3
     });
     look.scarf = pick([0x34323c, 0x3a3f55, 0x3b3436], 67);
+  } else if (outfit === 'shorewoman' || outfit === 'wife') {
+    // On the shore among themselves: a wide dress to the ground with sleeves that fall open, a dark cloth over head and breast, on some
+    // the cloak hung over the shoulders, and the face bare. (In the months without men "women went about unveiled": see README)
+    const cover = lane(53);
+    Object.assign(look, {
+      soft: true, beard: BEARD.NONE, topColor: pick(DRESSES, 29), scarf: pick([0x16151b, 0x1c1a22, 0x1d2234, 0x241a1e], 67), second: 0x6d5430, worked: lane(23) < 0.6, slit: false,
+      robeHem: 0.07 + lane(61) * 0.03, robeWidth: 1.66 + lane(97) * 0.26, loose: 0.26 + lane(43) * 0.1, sleeve: 0.555, cuff: 0.1 + lane(41) * 0.045, wear: 0.25 + lane(7) * 0.3
+    });
+    wear(cover < 0.5 ? HEADWEAR.WOUND : HEADWEAR.HUNG);
+    if (cover > 0.34 && cover < 0.62) Object.assign(look, { cloaked: true, cloak: pick(WOMEN, 47), cloakHem: 0.1 + lane(61) * 0.05, cloakWidth: 1.9 });
+    if (outfit === 'wife') Object.assign(look, { head: HEADWEAR.HUNG, topColor: 0x5a2a29, scarf: 0x191a24, worked: true, cloaked: false, skin: 0xa67c5a, cuff: 0.135, loose: 0.3, robeWidth: 1.8, wear: 0.35, fold: 0.62 });
+  } else if (outfit === 'girl') {
+    // The bukhnaq, a hood of thin black stuff edged with gold thread, over a bright dress
+    Object.assign(look, {
+      soft: true, beard: BEARD.NONE, topColor: pick(CHILDREN, 29), scarf: pick([0x17161b, 0x211a2a, 0x2a1b20], 67), second: 0x8f6a33, worked: true, slit: false,
+      robeHem: 0.15 + lane(61) * 0.08, robeWidth: 1.5, loose: 0.22, sleeve: 0.48, cuff: 0.085, wear: 0.4
+    });
+    wear(HEADWEAR.HUNG);
+  } else if (outfit === 'boy') {
+    Object.assign(look, { soft: true, beard: BEARD.NONE, topColor: pick([...COTTON, 0x8f9aa2, 0xa9875c], 29), robeHem: 0.24 + lane(61) * 0.1, robeWidth: 1.4, loose: 0.24, sleeve: 0.44, cuff: 0.07, wear: 0.6 + lane(7) * 0.4 });
+    if (lane(53) < 0.45) wear(HEADWEAR.CAP, { scarf: pick([0xc6b691, 0x8a5b41, 0x4c566a], 67) }); else look.shaved = lane(53) > 0.78;
   } else {
     // The player: a young man come down to the shore to sign on
     Object.assign(look, {
@@ -810,7 +837,7 @@ function dressPerson(seed, outfit) {
     });
   }
   look.robeColor ??= look.topColor;
-  if (look.head === HEADWEAR.HUNG && outfit !== 'player') look.scarf = pick(WHITE_CLOTHS, 67);
+  if (look.head === HEADWEAR.HUNG && outfit !== 'player' && !look.soft) look.scarf = pick(WHITE_CLOTHS, 67);
   if (look.cloaked) look.loose = Math.min(look.loose, 0.12); // (held in by the cloak over it)
   else look.cloakHem = 0; // (no hem, no cloak: the shader folds it away)
   return look;
@@ -975,7 +1002,8 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
       // The body and what sits on it closely, on two bones
       const bare = look.is.top(TOP.BARE).toVar();
       const other = P.BODY.mul(bare).add(P.HEAD.mul(beard)).add(P.CAP.mul(look.is.head(HEADWEAR.STIFF_CAP)))
-        .add(P.SCARF.add(P.TAIL).mul(look.is.head(HEADWEAR.WOUND))).add(P.AGAL.mul(look.is.agal(AGAL.LOBED))).toVar();
+        .add(P.SCARF.add(P.TAIL).mul(look.is.head(HEADWEAR.WOUND))).add(P.SCARF.mul(look.is.head(HEADWEAR.HUNG)).mul(look.flag('soft')).mul(smoothstep(1.49, 1.62, pos.y)).mul(mix(0.45, 1.0, smoothstep(-0.02, 0.05, pos.z)))) // (drawn close round the face and the throat)
+       .add(P.AGAL.mul(look.is.agal(AGAL.LOBED))).toVar();
       const p = pos.add(morphA.mul(other)).add(morphB.mul(woman)).toVar();
       const n = mix(bindN, otherN, clamp(other, 0.0, 1.0)).toVar();
       // (over a cloak it lies further out)
@@ -1000,6 +1028,11 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
         // (cloth hanging from the chest faces straight out: the light must not break where the robe takes over)
         n.y.assign(mix(n.y, 0.02, cloth.mul(step(0.05, loose)).mul(smoothstep(1.36, 1.24, pos.y)).mul(0.9)));
       });
+      // A finer face: a narrower jaw and neck, a smaller nose and brow
+      const soft = P.HEAD.mul(look.flag('soft')).toVar(), low = smoothstep(1.625, 1.555, pos.y).toVar();
+      p.x.mulAssign(float(1.0).sub(soft.mul(low).mul(mix(0.1, 0.16, smoothstep(1.53, 1.5, pos.y)))));
+      p.z.subAssign(soft.mul(smoothstep(0.075, 0.1, pos.z)).mul(smoothstep(0.024, 0.008, abs(pos.x))).mul(smoothstep(1.565, 1.585, pos.y)).mul(smoothstep(1.64, 1.6, pos.y)).mul(0.006));
+      p.z.subAssign(soft.mul(smoothstep(0.03, 0.07, pos.z)).mul(low).mul(0.006));
       n.assign(mix(n, vec3(p.x, 0.0, p.z.add(0.012)).mul(10.0), P.SCARF.mul(woman)));
       const a = bone(skin.x), b = bone(skin.y);
       outN.assign(normalize(mix(qrot(a[0], n), qrot(b[0], n), skin.z)));
@@ -1299,6 +1332,7 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
     const skin = unpackColor(fLook.skin).toVar(), out = vec3(skin).toVar();
     const woven = float(0.0).toVar(); // how much of this is cloth
     const front = smoothstep(0.02, 0.06, q.z).toVar();
+    const covered = flag('soft').mul(is.head(HEADWEAR.HUNG)).toVar(); // a woman's or a girl's cloth is drawn across the throat
 
     // The cloth of a shirt, a coat or a wizar: plain, checked or striped. x: 0..1 round it, y: metres down it
     const patterned = (col, x, y, turns) => {
@@ -1347,8 +1381,15 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
         const belt = smoothstep(0.004, -0.002, abs(beltAt.sub(1.05)).sub(0.03)).mul(flag('belt')).toVar();
         const winds = wave(beltAt.mul(38.0).add(sin(vRound.mul(19.0)).mul(0.2)).add(vRound.mul(3.0))).mul(0.4).add(0.72);
         col.assign(mix(col, unpackColor(fLook.accent).mul(winds), belt));
+        // Gold thread round the neck and down the breast of a woman's dress
+        If(yes(flag('worked')), () => {
+          const x = abs(q.x).toVar(), stitch = wave(q.y.mul(62.0)).mul(wave(q.x.mul(62.0).add(0.25))), seen = fine.mul(0.55).add(0.2);
+          const panel = smoothstep(0.05, 0.047, x).mul(smoothstep(1.2, 1.206, q.y)).mul(front), lines = smoothstep(0.006, 0.003, abs(x.sub(0.041))).mul(panel);
+          const ring = smoothstep(0.016, 0.013, collar.sub(q.y)).mul(0.8);
+          col.assign(mix(col, color(GOLD), max(max(lines, ring), panel.mul(smoothstep(0.35, 0.62, stitch).mul(seen).add(0.12)))));
+        });
         const bare = max(smoothstep(-0.0015, 0.0015, q.y.sub(collar)), slit).toVar();
-        out.assign(mix(col, skin.mul(mix(1.0, 0.72, slit)), bare));
+        out.assign(mix(col, mix(skin, unpackColor(fLook.scarf).mul(0.9), covered).mul(mix(1.0, 0.72, slit)), bare));
         woven.assign(float(1.0).sub(bare));
       });
     }).ElseIf(part.lessThan(1.5), () => {
@@ -1386,7 +1427,9 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
     }).ElseIf(part.lessThan(4.5), () => {
       out.assign(skin.mul(mix(vec3(1.0), vec3(1.04, 0.93, 0.9), smoothstep(0.5, 1.0, along).mul(0.6))));
     }).ElseIf(part.lessThan(5.5), () => {
-      out.assign(paintFace(skin));
+      const under = covered.mul(smoothstep(1.543, 1.539, q.y.sub(smoothstep(0.03, 0.07, abs(q.x)).mul(0.028)))).toVar();
+      out.assign(mix(paintFace(skin), unpackColor(fLook.scarf).mul(0.9), under));
+      woven.assign(under);
     }).ElseIf(part.lessThan(6.5), () => {
       // Close-cropped hair, thinning towards its edge
       const curl = cloth.w.mul(0.5).add(wave(q.x.mul(170.0)).mul(wave(q.y.mul(150.0).add(q.z.mul(110.0)))).mul(fine)).mul(0.5);
@@ -1420,6 +1463,7 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
         const hem = line(along.mul(15.0).add(0.78), 0.09).mul(step(0.92, along)).add(line(along.mul(15.0).add(0.98), 0.05).mul(step(0.92, along))).mul(0.75);
         const threads = smoothstep(0.984, 0.99, along).mul(smoothstep(0.35, 0.65, wave(about.mul(150.0)))).mul(0.4);
         col.assign(mix(unpackColor(fLook.scarf), unpackColor(fLook.second), max(check, hem)).mul(float(1.0).sub(threads)));
+        col.assign(mix(col, unpackColor(fLook.second), covered.mul(front).mul(smoothstep(0.0045, 0.003, abs(q.y.sub(1.6905)))).mul(0.75))); // (the hem over the brow)
       });
       const bands = wave(q.y.mul(31.0).add(vRound.mul(4.0)).add(cloth.w.mul(0.8))).toVar();
       col.mulAssign(float(1.0).sub(smoothstep(0.3, 0.0, bands).mul(0.42).mul(fPart(PART.TURBAN))));
@@ -1440,6 +1484,8 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
       const rolls = wave(fLook.sleeve.sub(hang).mul(46.0)).mul(0.3).add(0.8);
       const edge = smoothstep(0.018, 0.014, float(1.0).sub(along)).mul(0.22);
       col.mulAssign(mix(float(1.0).sub(edge), rolls, roll));
+      const down = float(1.0).sub(along).mul(fLook.sleeve), worked = flag('worked').mul(float(1.0).sub(ofCloak));
+      col.assign(mix(col, color(GOLD).mul(wave(vRound.mul(34.0)).mul(0.5).add(0.85)), worked.mul(max(smoothstep(0.02, 0.016, down), smoothstep(0.004, 0.002, abs(down.sub(0.033)))))));
       out.assign(col);
       woven.assign(1.0);
     }).ElseIf(part.lessThan(PART.ROBE + 0.5), () => {
@@ -1454,6 +1500,7 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
       col.mulAssign(float(1.0).sub(edge.mul(0.3)).sub(hem).mul(mix(float(1.0), winds, tuck)));
       const belt = smoothstep(0.004, -0.002, abs(hang.sub(1.05)).sub(0.03)).mul(flag('belt'));
       col.assign(mix(col, unpackColor(fLook.accent).mul(winds), belt));
+      col.assign(mix(col, color(GOLD), flag('worked').mul(smoothstep(0.985, 0.988, along)).mul(0.7)));
       out.assign(col);
       woven.assign(1.0);
     }).Else(() => {
@@ -1502,8 +1549,8 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
       const iris = smoothstep(0.0056, 0.0046, length(vec2(ex.add(0.0008), ey.sub(0.0004))));
       const crease = smoothstep(0.0016, 0.0004, abs(ey.sub(0.0072).add(ex.mul(ex).mul(20.0)))).mul(smoothstep(0.016, 0.012, abs(ex))).mul(front);
       const lash = smoothstep(0.0024, 0.0008, abs(ey.sub(lid))).mul(smoothstep(0.0145, 0.012, abs(ex))).mul(front);
-      const bx = ex.add(0.001).div(0.02), browY = float(1.6448).add(float(0.0038).mul(float(1.0).sub(bx.mul(bx))));
-      const brow = smoothstep(0.0052, 0.002, abs(q.y.sub(browY))).mul(smoothstep(0.0235, 0.016, abs(ex.add(0.001)))).mul(front);
+      const soft = fLook.flag('soft'), bx = ex.add(0.001).div(0.02), browY = soft.mul(0.0022).add(1.6448).add(float(0.0038).mul(float(1.0).sub(bx.mul(bx))));
+      const brow = smoothstep(soft.mul(-0.0022).add(0.0052), 0.0012, abs(q.y.sub(browY))).mul(smoothstep(0.0235, 0.016, abs(ex.add(0.001)))).mul(front);
       const nostril = smoothstep(0.0042, 0.002, length(vec2(u.sub(0.0075), q.y.sub(1.5835).mul(1.5)))).mul(front);
       const mx = u.div(0.0235), dy = q.y.sub(1.549), curve = max(float(1.0).sub(mx.mul(mx)), 0.15);
       const lips = max(smoothstep(0.0, 0.001, dy).mul(smoothstep(0.0062, 0.004, dy.div(curve))).mul(0.85),
@@ -1513,7 +1560,7 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
       const fold = smoothstep(0.004, 0.0, abs(u.sub(0.02).sub(float(1.59).sub(q.y).mul(0.42)))).mul(smoothstep(1.553, 1.565, q.y))
         .mul(smoothstep(1.592, 1.584, q.y)).mul(front);
       col.assign(mix(col, col.mul(vec3(0.66, 0.45, 0.42)), lips.mul(0.8)));
-      col.mulAssign(float(1.0).sub(nostril.mul(0.6)).sub(mouth.mul(0.5)).sub(fold.mul(0.12)).sub(crease.mul(0.2)));
+      col.mulAssign(float(1.0).sub(nostril.mul(0.6)).sub(mouth.mul(0.5)).sub(fold.mul(soft.oneMinus()).mul(0.12)).sub(crease.mul(0.2)));
       // Stubble, a full beard over the jaw, the chin and the upper lip, or a moustache
       const jawLine = mix(1.563, 1.597, smoothstep(0.03, 0.068, u)).add(cloth.w.sub(0.5).mul(0.012));
       const jaw = smoothstep(jawLine.add(0.005), jawLine.sub(0.007), q.y).mul(float(1.0).sub(lips))
@@ -1525,7 +1572,7 @@ function createPersonMaterial(pose, detail = 1, shade = false) {
         .mul(float(1.0).sub(is.beard(BEARD.NONE)));
       col.assign(mix(col, hair.mul(strands.mul(0.4).add(0.8)), amount));
       col.assign(mix(col, mix(color(0x7a6b5e), color(0x150d09), iris), open));
-      col.assign(mix(col, color(0x17100c), max(lash.mul(0.75), brow.mul(0.62).mul(strands.mul(0.4).add(0.75)))));
+      col.assign(mix(col, color(0x17100c), max(lash.mul(soft.mul(0.2).add(0.75)), brow.mul(0.62).mul(strands.mul(0.4).add(0.75)))));
     }).Else(() => {
       // The beard up the jaw to the sideburns; ears a little redder
       const ear = smoothstep(0.078, 0.086, u).mul(smoothstep(0.04, 0.02, abs(q.y.sub(1.612))));
@@ -1759,7 +1806,11 @@ const HANDS = {
   head: [null, { at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.25] }],
   heads: [{ at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.3] }, { at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.3] }],
   bundle: [null, { at: [0.2, 1.87, 0.17], elbow: [1, 0.05, 0.4] }],
-  bundles: [{ at: [0.24, 1.87, 0.17], elbow: [1, 0.05, 0.4] }, { at: [0.2, 1.87, 0.17], elbow: [1, 0.05, 0.4] }]
+  bundles: [{ at: [0.24, 1.87, 0.17], elbow: [1, 0.05, 0.4] }, { at: [0.2, 1.87, 0.17], elbow: [1, 0.05, 0.4] }],
+  raise: [{ at: [0.27, 1.84, 0.27], elbow: [1, -0.35, 0.1] }, { at: [0.26, 1.86, 0.25], elbow: [1, -0.35, 0.1] }],
+  plead: [{ at: [0.09, 1.29, 0.31], elbow: [0.8, -1, -0.2] }, { at: [0.1, 1.31, 0.31], elbow: [0.8, -1, -0.2] }],
+  shade: [null, { at: [0.045, 1.67, 0.17], elbow: [1, -0.1, 0.35] }],
+  breast: [null, { at: [-0.05, 1.3, 0.14], elbow: [1, -0.4, 0] }]
 };
 // Sitting and squatting: pelvis [over the seat, forward], how far the pelvis and the chest lean, ankles [out, up, forward, lying on
 // its edge], the way the knees point, hands [out, up, forward] and elbows. Metres over the seat, the mat or the ground
@@ -1844,10 +1895,10 @@ class PersonRig {
   /**
    * Makes the rig somebody (else): only while nobody sees it, the body changes too.
    * @param {object} o - seed (what they look like), outfit (one of OUTFITS), scale (height / 1.75 m), girth (build, ~0.9-1.1),
-   *   armSwing & stride (gait personality, ~1), stoop (how bent the back is, radians), manner (what the hands do, see HANDS)
+   *   armSwing & stride (gait personality, ~1), stoop (how bent the back is, radians), manner (what the hands do, see HANDS), headScale (children: how much larger the head is than it would be)
    */
-  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang' } = {}) {
-    Object.assign(this, { seed, s: scale, girth, armSwing, stoop, manner });
+  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang', headScale = 1 } = {}) {
+    Object.assign(this, { seed, s: scale, girth, armSwing, stoop, manner, headScale, hold: null });
     const look = dressPerson(seed, outfit);
     // a robe to the ankles keeps the steps shorter
     this.stride = look.robeHem < 0.22 ? stride * 0.9 : stride;
@@ -2314,8 +2365,7 @@ class PersonRig {
     return out.copy(j[child]).sub(j[parent]).multiplyScalar(this.s).applyQuaternion(q).add(parentPos);
   }
 
-  writeBone(b, q, p) {
-    const s = this.s;
+  writeBone(b, q, p, s = this.s) {
     _v2.copy(BIND[b]).applyQuaternion(q).multiplyScalar(s);
     const o = b * 8;
     const a = this.pose;
@@ -2440,7 +2490,7 @@ class PersonRig {
       this.reachTo(i, from.map((v, k) => lerp(v, to[k], up)), [0.7, -0.8, -0.45], _qChest, _chest);
       return true;
     }
-    const hand = HANDS[manner]?.[i];
+    const hand = this.hold ? this.hold[i] : HANDS[manner]?.[i]; // (hold: the same, moved from picture to picture by a chapter)
     if (!hand) return false;
     this.reachTo(i, hand.at, hand.elbow, _qChest, _chest);
     return true;
@@ -2453,7 +2503,7 @@ class PersonRig {
       level + this.gazePitch + 0.012 * idle * Math.sin(this.time * 0.9 + this.seed * 3)));
     this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, this.headAt);
     this.headQ.copy(_qa);
-    this.writeBone(BONE.HEAD, _qa, this.headAt);
+    this.writeBone(BONE.HEAD, _qa, this.headAt, this.s * this.headScale);
   }
 
   /** Look at a point `turn` radians to the left of straight ahead and `up` over the level; heed: 0 nothing .. 1 all attention */

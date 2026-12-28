@@ -19,7 +19,7 @@ const near = (dt, seconds) => 1 - Math.exp(-dt / seconds);
 const WAYS = { bench: ['bench', 'benchForward', 'benchTucked'], crossLegged: ['crossLegged', 'crossLeggedLap'], squat: ['squat', 'squatReach'] };
 
 /** How tall, how heavy and how upright somebody is, and what their hands do, by what they are and their seed */
-function build({ outfit, seed, pose, load }) {
+function build({ outfit, seed, pose, load, bears, size = 0.68 }) {
   const t = (salt) => prand(seed, salt + 200), pick = (list, salt) => list[Math.floor(t(salt) * list.length) % list.length];
   const o = {
     seed, outfit, scale: 0.935 + 0.065 * t(1), girth: 0.95 + 0.08 * t(2), armSwing: 0.8 + 0.3 * t(3), stride: 0.88 + 0.1 * t(4), stoop: 0.02 * t(5)
@@ -29,13 +29,16 @@ function build({ outfit, seed, pose, load }) {
   if (outfit === 'diver' || outfit === 'porter') o.girth = 0.92 + 0.06 * t(2);
   if (outfit === 'elder') Object.assign(o, { scale: 0.92 + 0.04 * t(1), stoop: 0.09 + 0.1 * t(5), stride: 0.8 });
   if (outfit === 'player') Object.assign(o, { scale: 0.97, girth: 0.97, armSwing: 1, stride: 1 });
+  if (outfit === 'shorewoman' || outfit === 'wife') Object.assign(o, { scale: outfit === 'wife' ? 0.905 : 0.875 + 0.06 * t(1), girth: 0.94 + 0.06 * t(2), armSwing: 0.8 });
+  if (outfit === 'girl' || outfit === 'boy') Object.assign(o, { scale: size, girth: 0.94, headScale: 1 + (1 - size) * 0.78, armSwing: 1.1, stride: 1 }); // (a child's head has grown before the rest)
   if (load) o.stride *= 0.9; // (short steps, so that it does not sway)
   if (pose === 'talk') o.manner = 'talk';
-  else if (load && pose === 'walk') o.manner = pick(load === 'bundle' ? ['bundle', 'bundles'] : ['head', 'heads'], 6);
+  else if (load && (pose === 'walk' || bears)) o.manner = pick(load === 'bundle' ? ['bundle', 'bundles'] : ['head', 'heads'], 6);
   else if (outfit === 'elder') o.manner = 'staff';
   else if (pose === 'walk') o.manner = outfit === 'merchant' ? 'hold' : 'hang';
   else if (outfit === 'merchant') o.manner = pick(['behind', 'hold', 'belt'], 6);
-  else if (outfit !== 'player') o.manner = pick(['behind', 'folded', 'hip', 'belt', 'hang'], 6);
+  else if (outfit === 'shorewoman') o.manner = pick(['hold', 'belt', 'hang', 'folded', 'plead'], 6);
+  else if (!['player', 'wife', 'girl', 'boy'].includes(outfit)) o.manner = pick(['behind', 'folded', 'hip', 'belt', 'hang'], 6);
   return o;
 }
 
@@ -213,7 +216,7 @@ class Person {
     const { rig, thing, role } = this, s = rig.s;
     _q.setFromAxisAngle(_up, rig.yaw);
     if (thing.name === 'staff') rig.handAt(1, _p).setY(this.ground(rig.x, rig.z));
-    else if (!this.route) {
+    else if (!this.route && !role.bears) {
       _p.set(-0.55, 0, 0.25).applyQuaternion(_q).add(rig.headAt);
       _p.y = role.y && this.way !== 'bench' ? role.y : this.ground(_p.x, _p.z);
     } else {
@@ -244,8 +247,10 @@ function feetSpots(count) {
  *
  * frame: an Object3D they are all aboard of, such as a boat's. Everything in the cast, heightAt and the walker are then in its own
  * metres, and the caller adds the group to it. The people made are in `people`, in the order of the cast.
+ *
+ * outfit: what the player wears (OUTFITS in engine/pedestrians.js). bears: true in a role: the load is on the head of who stands, too.
  */
-export function createPeople(cast, { heightAt, material, frame = null }) {
+export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
   const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, shadows: !PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
@@ -273,7 +278,7 @@ export function createPeople(cast, { heightAt, material, frame = null }) {
     p.first = true;
     q.other ||= p;
   }
-  const player = new PersonRig(build({ outfit: 'player', seed: 1912, pose: 'walk' }));
+  const player = new PersonRig(build({ outfit, seed: 1912, pose: 'walk' }));
 
   return {
     group, people, player,
@@ -331,7 +336,7 @@ export function demo({ heightAt, material }) {
   const cast = [], add = (outfit, seed, pose, x, z, facing, more = {}) => cast.push({ outfit, seed, pose, x, z, facing, ...more });
   const group = new THREE.Group(), m = new Masonry({ x: 0, z: 0 });
   // (in a slanting row, so that nobody stands in the shadow of the next)
-  ['townsman', 'merchant', 'captain', 'boatman', 'diver', 'porter', 'elder', 'indianTrader', 'woman', 'player'].forEach((outfit, i) =>
+  ['townsman', 'merchant', 'captain', 'boatman', 'diver', 'porter', 'elder', 'indianTrader', 'woman', 'shorewoman', 'girl', 'boy', 'player'].forEach((outfit, i) =>
     add(outfit, 601 + i, 'stand', 6 + i * 0.95, -4 - i * 0.55, 0.45));
   // A bench by the lane, a mat, and men on their heels
   const y = heightAt(8, -14.5);
