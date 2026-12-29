@@ -5,6 +5,7 @@ import {
 import { KIND, Masonry, look, lerp } from './engine/shapes.js';
 import { bumpNormal, filteredPulse, hash2D, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
+import { PHONE } from './stage.js';
 
 // The pearl merchant's room in the evening: one oil lamp, carpets, cushions, his chest with the pearls on a red cloth, scales and
 // sieves, and the cloth under which the price is agreed. What stands here is a guess from Lorimer, from the chests, brass and
@@ -212,11 +213,12 @@ function createLamp(position) {
     light.colorNode = node;
     return light;
   };
-  const STRONG = 2.9;
+  const STRONG = 2.9, away = positionWorld.sub(vec3(...position.toArray())), near = dot(away, away);
   return {
     power, position,
     painted: (lit) => make(tone.mul(power).mul(STRONG).mul(varying(lit))),
-    free: make(tone.mul(power).mul(STRONG * 2.3)),
+    // (who sits so near that his headcloth would burn out gets less: a flame behind glass is no point)
+    free: make(tone.mul(power).mul(STRONG * (PHONE ? 2.2 : 2.5)).mul(near.div(near.add(PHONE ? 0.9 : 0.45)))),
     flicker(t) { power.value = 1 + 0.035 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 11.9 + 1.3) + 0.04 * Math.sin(t * 2.1) * Math.sin(t * 3.7); }
   };
 }
