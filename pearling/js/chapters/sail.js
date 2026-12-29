@@ -97,7 +97,7 @@ const crew = [
 const HAULERS = [2, 3], HALYARD = 4, SINGER = 9;
 
 /** Moves the crew's hands; beat: how hard they pull on the sheet now (0 .. 1), t: s */
-function work(vessel, mouth, beat, t) {
+function work(vessel, beat, t) {
   const { people } = vessel.people, { lee } = vessel.sailing, stroke = Math.sin(t * 2.6), pull = beat * (0.5 + 0.5 * stroke);
   for (const [n, i] of HAULERS.entries()) {
     const p = people[i], { way } = p.role;
@@ -117,11 +117,7 @@ function work(vessel, mouth, beat, t) {
   const claps = Math.abs(Math.sin(t * 2.6)), sings = smooth(-0.1, 0.25, Math.sin(t * 0.62)), { way } = people[SINGER].role;
   for (const h of way.hands) h[0] = 0.012 + 0.13 * claps;
   way.head = -0.1 - 0.12 * sings;
-  const { headAt, headQ, s } = people[SINGER].rig, open = sings * (0.55 + 0.45 * Math.sin(t * 5.2) * Math.sin(t * 1.7));
-  mouth.visible = open > 0.08;
-  mouth.position.set(0, 0.021 - 0.006 * open, 0.0865).multiplyScalar(s).applyQuaternion(headQ).add(headAt);
-  mouth.quaternion.copy(headQ);
-  mouth.scale.set(0.8 + 0.2 * open, 0.15 + 0.85 * open, 1);
+  people[SINGER].mood = sings > 0.4 ? 'sing' : null;
 }
 
 // --- The others ---------------------------------------------------------------------------------------------------------------------
@@ -321,8 +317,6 @@ export async function create(tale) {
   ], { heightAt, material: periodMaterial() });
   const fishing = new THREE.Mesh(sailingGeometry('mashuwah').near, moving), FISH = { x: -137, z: 392 };
   fishing.castShadow = fishing.receiveShadow = true;
-  const mouth = new THREE.Mesh(new THREE.SphereGeometry(0.0165, 10, 8).applyMatrix4(new THREE.Matrix4().makeScale(1, 1.05, 0.62)), new THREE.MeshStandardNodeMaterial({ color: 0x1c0b08, roughness: 0.8 }));
-  boat.frame.add(mouth);
   await tale.step('Sounding the shoals');
   // The shoal under the water, and far off the beach of the town
   const ground = createGround({ centre: { x: SHOAL.x, z: SHOAL.z - 40 }, heights: (x, z) => bed(x, z)[0], reach: 1100 });
@@ -540,7 +534,7 @@ export async function create(tale) {
       film(dt, read);
       camera.updateMatrixWorld();
       boat.update(dt, elapsed, camera, sea);
-      work(boat, mouth, beat, t);
+      work(boat, beat, t);
       listen(dt, t);
       if (!begun) return;
       story();

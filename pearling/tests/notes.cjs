@@ -36,6 +36,14 @@ async function main() {
     const slow = run((s) => Math.max(16.7, 34 * s * s), 3000), capped = run(() => 33.3, 3000), fast = run(() => 8.3, 3000), hot = run((s, i) => Math.max(16.7, (i > 1000 && i < 2500 ? 40 : 15) * s * s), 9000);
     console.info(`speed keeper: slow ${slow.level}, held at 30 ${capped.level}, fast ${fast.level}, hot and cool again ${hot.level}; "${slow.says()}"`);
     if (slow.level < 1 || slow.ms > 25 || capped.level !== 0 || fast.level !== 0 || hot.level !== 0) console.error('the speed keeper does not settle where it should');
+    // Phones that say how long their graphics chip works (ms for all pixels): one with much room goes two steps up, one without stays, one whose word is wrong comes back and stays;
+    // a slow computer first leaves out what is dear and keeps its sharpness
+    const chip = (ms, cost = (s) => Math.max(16.7, ms * s * s), more = [1.4, 1.2]) => { let share = 1; const p = new Pace((s) => { share = s; }, { more }); for (let i = 0; i < 9000; i++) { p.note(cost(share)); if (i % 10 === 0) p.busy(ms * share * share); } return p.level; };
+    const phones = [chip(3), chip(12), chip(3, (s) => (s > 1 ? 25 : 16.7))]; let left = 0;
+    const big = new Pace((s, less) => { left = [s, less]; }, { less: 3 });
+    for (let i = 0; i < 3000; i++) big.note(Math.max(16.7, 30 - (left[1] || 0) * 5));
+    console.info(`speed keeper: phones with room ${phones[0]}, without ${phones[1]}, with a wrong word ${phones[2]}; a slow computer: sharpness ${left[0]}, ${left[1]} things left out`);
+    if (phones.join() !== '-2,0,0' || left[0] !== 1 || !left[1]) console.error('the speed keeper goes too far');
   }, [play, last]).catch((error) => fault(error.message));
   await close();
 }

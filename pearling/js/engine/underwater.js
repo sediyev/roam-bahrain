@@ -152,4 +152,4 @@ function throughWater(air, dist, dir) {
 
 const setUnder = (on) => { under.value = on ? 1 : 0; };
 
-export { setUnder, throughWater, water, waterLight, haze, veil, wet, net, entry, loss, sink, abyss, side, above, beam, steady };
+export { netTexture, setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry, loss, sink, abyss, side, above, beam, steady };

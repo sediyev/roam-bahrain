@@ -30,8 +30,8 @@ function squares(count, own) {
 const right = () => vec3(cameraViewMatrix.element(0).x, cameraViewMatrix.element(1).x, cameraViewMatrix.element(2).x);
 const above = () => vec3(cameraViewMatrix.element(0).y, cameraViewMatrix.element(1).y, cameraViewMatrix.element(2).y);
 
-/** Leaves alone what the picture knows of the surfaces behind it (phones do not ask: engine/picture.js) */
-const thin = (m) => { if (!PHONE) m.mrtNode = mrt({ normal: vec4(0) }); return m; };
+/** Leaves alone what the picture knows of the surfaces behind it (phones do not ask: engine/fine.js) */
+const thin = (m) => { if (!PHONE) m.mrtNode = mrt({ normal: vec4(0), matter: vec4(0) }); return m; };
 
 /** Glows and covers a little: what is behind a flame is seen through it, but paler */
 function glowing(name) {

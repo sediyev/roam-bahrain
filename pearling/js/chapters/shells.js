@@ -206,6 +206,9 @@ export async function create(tale) {
       camera.position.copy(eye).applyMatrix4(frame.matrixWorld);
       camera.up.set(0, 1, 0).transformDirection(frame.matrixWorld).lerp(UP, 0.5).normalize();
       camera.lookAt(at.applyMatrix4(frame.matrixWorld));
+      LENS.focus = dist;
+      LENS.blur = 0.3 + 0.3 * near;
+      tale.lens(LENS);
       // (and quite close over a pearl: it is small)
       bent += ((stage === 'frees' || stage === 'pearl' || stage === 'lifts' ? 1 : 0) - bent) * toward(dt, 0.5);
       const upright = innerWidth < innerHeight, fov = (upright ? 66 : 56) - near * (upright ? 24 : 22) - bent * 9;
@@ -220,4 +223,4 @@ export async function create(tale) {
   };
 }
 
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), LENS = { focus: 1, blur: 0 }; // (the lens of computers: the deck and the men across are out of focus)

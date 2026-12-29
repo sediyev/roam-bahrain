@@ -17,7 +17,7 @@ import { periodMaterial } from '../engine/surfaces.js';
 // back. The song is handed down in Bahrain and in Kuwait, the fire most clearly in Kuwait; how it went from one moment to the next, and
 // everybody one meets here, is imagined.
 
-const WEST = -Math.PI / 2, UP = new THREE.Vector3(0, 1, 0);
+const WEST = -Math.PI / 2, UP = new THREE.Vector3(0, 1, 0), LENS = { focus: 9, blur: 0 }; // (tale.lens: what is behind those one looks at is soft)
 const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, t) => a + (b - a) * t;
 const ease = (t) => { const k = clamp(t); return k * k * (3 - 2 * k); }, near = (dt, s) => 1 - Math.exp(-dt / s), wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const bearing = (from, to) => Math.atan2(to.x - from.x, to.z - from.z);
@@ -135,6 +135,7 @@ export async function create(tale) {
       if ((g.wait -= dt) > 0) continue;
       if (p.hidden) { p.hidden = false; p.fresh = 0; g.first?.(); }
       const to = g.points[g.i], dx = to.x - p.x, dz = to.z - p.z, d = Math.hypot(dx, dz), depth = Math.max(0, -heightAt(p.x, p.z)), pace = g.speed * (1 - 0.42 * clamp(depth / 0.8));
+      p.wet = Math.max(p.wet, depth / 1.7); // (what the sea has reached stays wet)
       if (d < 0.12) { if (++g.i >= g.points.length) { p.goes = null; g.then?.(); } continue; }
       const step = Math.min(d, pace * dt);
       p.x += dx / d * step;
@@ -388,6 +389,7 @@ export async function create(tale) {
         go('greet');
         he.other = { get x() { return walker.x; }, get z() { return walker.z; }, y: walker.y };
         he.rig.manner = 'breast';
+        he.mood = daughter.mood = crowd.player.mood = 'smile';
         send(daughter, [{ x: he.x + Math.cos(he.facing) * 0.55, z: he.z - Math.sin(he.facing) * 0.55 }], { speed: 2.3, wait: 0.5, then: () => { daughter.other = he; daughter.turns = bearing(daughter, he); he.rig.hold = [{ at: [0.42, 1.02, 0.2], elbow: [1, -0.4, 0] }, { at: [-0.05, 1.3, 0.14], elbow: [1, -0.4, 0] }]; } });
         tell('greet', 'He puts his hand on his heart. “Peace be upon you.” “And upon you. God be praised that you are safe.”', true);
         tell('no more', 'More is not said on the beach. But everybody sees that the child does not let go of his hand.');
@@ -434,6 +436,7 @@ export async function create(tale) {
     // The choir: some clap, some lift their hands to the sky and let them sink with the line
     choir.forEach((_, i) => {
       const p = person(`sings${i}`);
+      p.mood = p.goes || p.other ? 'smile' : sings ? 'sing' : null;
       if (p.goes || p.other || p.role.outfit === 'woman') return;
       const lifts = i % 3 === 1, up = 0.5 + 0.5 * Math.sin(time * BEAT / 4 + i * 0.35);
       p.rig.hold ||= [0, 1].map(() => ({ at: [0.02, 1.25, 0.36], elbow: [1, -0.6, -0.1] }));
@@ -518,6 +521,7 @@ export async function create(tale) {
       going(dt);
       others(dt, time);
       for (const p of crowd.people) p.falls?.(dt);
+      LENS.blur = 0;
       // Looking for him, one sees nothing else
       const wide = camera.aspect < 1 ? 74 : 62;
       if (gaze > 0.002) {
@@ -525,6 +529,8 @@ export async function create(tale) {
         camera.position.lerp(_p.set(walker.x, walker.y + 1.62, walker.z), k);
         camera.getWorldDirection(_d).multiplyScalar(Math.max(4, target.distanceTo(camera.position))).add(camera.position).lerp(target, k);
         camera.lookAt(_d);
+        LENS.focus = Math.max(1, camera.position.distanceTo(target));
+        LENS.blur = 0.6 * k;
         camera.fov = lerp(wide, fov * (camera.aspect < 1 ? 1.25 : 1), k);
         camera.updateProjectionMatrix();
       } else if (seenBy < 0.002 && camera.fov !== wide) { camera.fov = wide; camera.updateProjectionMatrix(); }
@@ -540,9 +546,12 @@ export async function create(tale) {
         camera.position.y += Math.sin(Math.PI * k) * 0.5;
         camera.position.z -= Math.sin(Math.PI * k) * 1.4;
         camera.lookAt(_d);
+        LENS.focus = camera.position.distanceTo(aim);
+        LENS.blur = 0.28 * k;
         camera.fov = lerp(wide, last.fov * (camera.aspect < 1 ? 1.2 : 0.85), k);
         camera.updateProjectionMatrix();
       }
+      tale.lens(LENS);
       const lit = gaze > 0.5 && step !== 'greet', was = walker.first;
       walker.first = was || lit;
       crowd.player.hold = own === 'hand' ? hold : null;
