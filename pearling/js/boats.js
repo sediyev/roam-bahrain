@@ -33,7 +33,9 @@ const WOOD = {
   topside: 0x4b3526, wale: 0x33241a, gunwale: 0x8d7d68, inside: 0x6e5036, rib: 0x5d432d, deck: 0x9a8466, beam: 0x6b4f36, stem: 0x432c1c,
   bottom: 0xcdc4ad, weed: 0x5b5a40, spar: 0x6c5a47, red: 0x5a3024, green: 0x3b4a42, lime: 0xc4baa4
 };
-const wood = (hex, extra = 0.3, shade = 1) => look(hex, KIND.wood, { extra, shade });
+const wood = (hex, extra = 0.3, shade = 1, use = 0) => look(hex, KIND.wood, { extra, shade, glow: use });
+/** What a timber has been through, told in the last value of its colour (surfaces.js): planks caulked, nailed and oiled, a bottom smeared with tallow, a deck walked on, a rail held by hands */
+const USED = { hull: 0.2, tallow: 0.4, deck: 0.6, rail: 0.8 };
 const ROPE = look(0x94794f, KIND.rope, { extra: 0.15 }), TARRED = look(0x7a6242, KIND.rope, { extra: 0.42 });
 const SPAR = look(WOOD.spar, KIND.pole, { extra: 0.3 }), POLE = look(0x8d7859, KIND.pole, { extra: 0.6 });
 const CANVAS = look(0xb3a88c, KIND.cloth, { extra: 0.8, glow: 0.05 }), IRON = look(0x3b332c, KIND.metal, { extra: 0.95 });
@@ -420,10 +422,10 @@ function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timb
   // Grease and whitewash, greyer and greener towards the keel and stained near the water
   strakes(m, hull, ts, 0, line(0), detail(fine, 2, 5, 7), (t, s, p) => {
     const old = clamp(0.3 + 0.5 * Math.sin(p[0] * 2.3 + s * 9) * Math.sin(p[0] * 0.9 + 1));
-    return wood([0xc6c0b0, 0xbdb5a2, 0xaea791, 0x9f9983][Math.floor(clamp(old + (1 - s) * 0.5) * 3.99)], 0.1);
+    return wood([0xc6c0b0, 0xbdb5a2, 0xaea791, 0x9f9983][Math.floor(clamp(old + (1 - s) * 0.5) * 3.99)], 0.1, 1, USED.tallow);
   }, options);
   strakes(m, hull, ts, line(0), line(0.09), 1, wood(WOOD.weed, 0.2), options);
-  strakes(m, hull, ts, line(0.09), 1, detail(fine, 2, 4, 8), (t, s) => wood(tint, 0.05 + 0.5 * Math.pow(s, 3)), options);
+  strakes(m, hull, ts, line(0.09), 1, detail(fine, 2, 4, 8), (t, s) => wood(tint, 0.05 + 0.5 * Math.pow(s, 3), 1, USED.hull), options);
   const deep = (t) => hull.level(t, floor - 0.05), bottom = hull.y(0.5, deep(0.5));
   strakes(m, hull, ts, deep, 1, detail(fine, 1, 3, 7), (t, s, p) => wood(WOOD.inside, 0.45, lerp(0.42, 1, ease(bottom, hull.sheer(t), p[1]))), { boards: count, into: 0.06 });
 
@@ -431,7 +433,7 @@ function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timb
   for (const e of [1, -1]) {
     // The thick gunwale, trodden and sat on until it is grey
     const level = ts.map((t) => { const n = hull.normal(t, 0.97, e); return unit([n[0], 0, n[2]]); });
-    moulding(m, ts.map((t) => hull.at(t, 1, e)), level, [0, 1, 0], heavy, wood(WOOD.gunwale, 0.75));
+    moulding(m, ts.map((t) => hull.at(t, 1, e)), level, [0, 1, 0], heavy, wood(WOOD.gunwale, 0.75, 1, USED.rail));
     if (!fine) continue;
     for (const s of ornament.wales) {
       const out = ts.map((t) => hull.normal(t, s, e)), up = out.map((n) => unit(cross(n, [e, 0, 0])));
@@ -470,7 +472,7 @@ function shell(m, hull, { white = 0.17, tint = WOOD.topside, boards, floor, timb
 }
 
 /** A planked deck from x0 to x1 at the height y(x), from side to side; its fore and after edges closed by beams */
-function deck(m, hull, x0, x1, y, fine, { s = wood(WOOD.deck, 0.65), edges = [1, 1], camber = 0.05 } = {}) {
+function deck(m, hull, x0, x1, y, fine, { s = wood(WOOD.deck, 0.65, 1, USED.deck), edges = [1, 1], camber = 0.05 } = {}) {
   const f = typeof y === 'function' ? y : () => y, xs = spread(x0, x1, fine ? Math.max(3, Math.round((x1 - x0) / 0.5)) : 2), n = fine ? 4 : 2;
   const P = xs.map((x) => { const h = hull.inside(x, f(x)); return spread(-1, 1, n).map((k) => [x, f(x) + camber * (1 - k * k), k * h]); });
   surface(m, P, P.map((row) => row.map(() => [0, 1, 0])), s, (i, j) => [P[i][j][2] / 0.17 + 30, P[i][j][0] + 20]);
@@ -495,7 +497,7 @@ function gloom(m, hull, x, y0, y1, way, posts = 2) {
 function transom(m, hull, tint, fine) {
   const S = spread(0, 1, fine ? 12 : 4), P = S.map((s) => { const [x, y, z] = hull.at(0, s); return spread(-1, 1, 4).map((k) => [x - 0.015, y, z * k]); });
   const N = S.map((s) => { const a = hull.stern(clamp(s - 0.02)), b = hull.stern(clamp(s + 0.02)); return unit([a[1] - b[1], b[0] - a[0], 0]); });
-  surface(m, P, N.map((n) => range(5, () => n)), (i, j) => wood(P[i][j][1] < 0.12 ? 0xbdb59b : tint, 0.25), (i, j) => [P[i][j][1] / 0.21 + 20, P[i][j][2] + 9]);
+  surface(m, P, N.map((n) => range(5, () => n)), (i, j) => (P[i][j][1] < 0.12 ? wood(0xbdb59b, 0.25, 1, USED.tallow) : wood(tint, 0.25, 1, USED.hull)), (i, j) => [P[i][j][1] / 0.21 + 20, P[i][j][2] + 9]);
   if (!fine) return;
   // Its inside, over the deck, with three timbers up it
   const into = (p, n, d) => add(p, n, -d), I = P.map((row, i) => row.map((p) => into(p, N[i], 0.075)));
@@ -660,7 +662,7 @@ const TYPES = {
         ornament: { wales: [0.72], strake: [0.895, 0.965, variant ? WOOD.green : WOOD.red, variant ? 0x9a8b70 : 0x8f7d62] }
       }, fine);
       transom(m, hull, tint, fine);
-      deck(m, hull, -2.4, 2.7, 0.22, fine, { s: wood(0x6f553b, 0.4, 0.55), edges: [0, 0], camber: 0 });
+      deck(m, hull, -2.4, 2.7, 0.22, fine, { s: wood(0x6f553b, 0.4, 0.55, USED.deck), edges: [0, 0], camber: 0 });
       deck(m, hull, -4, -2.3, 0.66, fine);
       deck(m, hull, -7.15, -3.9, poop, fine, { edges: [0, 1] });
       deck(m, hull, 2.6, 6.75, fore, fine, { edges: [1, 0] });
@@ -727,7 +729,7 @@ const TYPES = {
       const aft = (x) => lerp(0.56, 0.98, ease(-2.8, -7.2, x)), fore = (x) => lerp(0.56, 1.1, Math.pow(clamp((x - 2.8) / 4.4), 1.6));
       const tint = variant ? 0x54402e : 0x442f21;
       shell(m, hull, { tint, white: 0.15, floor: 0.2, timbers: [[0.08, 0.27, 5], [0.31, 0.67, 12], [0.7, 0.9, 5]], stern: 1, ornament: { wales: [0.7, 0.9] } }, fine);
-      deck(m, hull, -2.9, 2.9, 0.2, fine, { s: wood(0x6f553b, 0.4, 0.55), edges: [0, 0], camber: 0 });
+      deck(m, hull, -2.9, 2.9, 0.2, fine, { s: wood(0x6f553b, 0.4, 0.55, USED.deck), edges: [0, 0], camber: 0 });
       deck(m, hull, -7.0, -2.8, aft, fine, { edges: [0, 1] });
       deck(m, hull, 2.8, 7.3, fore, fine, { edges: [1, 0] });
       gloom(m, hull, -2.8, 0.18, 0.5, 1);
@@ -782,7 +784,7 @@ const TYPES = {
       const tint = variant ? 0x413228 : 0x523c2a;
       shell(m, hull, { tint, white: 0.14, floor: 0.18, timbers: [[0.05, 0.22, 4], [0.27, 0.66, 10], [0.7, 0.92, 5]], stern: 0.5, ornament: { wales: [0.8] } }, fine);
       transom(m, hull, tint, fine);
-      deck(m, hull, -2.5, 1.8, 0.18, fine, { s: wood(0x6f553b, 0.4, 0.6), edges: [0, 0], camber: 0 });
+      deck(m, hull, -2.5, 1.8, 0.18, fine, { s: wood(0x6f553b, 0.4, 0.6, USED.deck), edges: [0, 0], camber: 0 });
       deck(m, hull, -4.7, -2.4, aft, fine, { edges: [0, 1] });
       deck(m, hull, 1.7, 4.45, fore, fine, { edges: [1, 0] });
       gloom(m, hull, -2.4, 0.16, 0.5, 1, 3);
@@ -991,7 +993,7 @@ function carvedStern(m, hull, variant) {
   }
   // The taffrail over it
   const w = hull.z(0, 1) + 0.1;
-  beam(m, onStern(hull, 2.68, -w, 0), onStern(hull, 2.68, w, 0), 0.2, 0.12, wood(WOOD.gunwale, 0.8));
+  beam(m, onStern(hull, 2.68, -w, 0), onStern(hull, 2.68, w, 0), 0.2, 0.12, wood(WOOD.gunwale, 0.8, 1, USED.rail));
 }
 
 /** The fiddle-shaped stem head and the tall stern board of the batil, with lines of lime on them (what was carved there is a guess) */

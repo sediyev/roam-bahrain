@@ -28,6 +28,14 @@ const lumps = Fn(([p]) => {
   return vec3(one, two.sub(one), who);
 });
 
+const SPOUT = { every: 3.7, astray: 0.8 }; // m: where the spouts are along a wall, for the masons (houses.js) and for the streaks below them
+/** The places of the spouts on a wall whose own metres run from `from` over `length`; extra: that of its plaster */
+function spoutsOn(from, length, extra) {
+  const out = [];
+  for (let n = Math.floor(from / SPOUT.every) - 1; n * SPOUT.every < from + length; n++) { const u = (n + 0.5) * SPOUT.every + Math.sin(n * 2.1 + extra) * SPOUT.astray - from; if (u > 0.5 && u < length - 0.5) out.push(u); }
+  return out;
+}
+
 const _built = {};
 /** moving: for what travels or swings (a boat under sail, a donkey): its pattern stays on it instead of on the place it passes */
 /** own: not the one all others share, for a place with lights of its own */
@@ -64,8 +72,15 @@ function periodMaterial({ moving = false, own = false } = {}) {
         const far = smoothstep(0.004, 0.02, wide).toVar(), tone = mix(lime.w, wave.w.mul(0.3), far).toVar(); // (from afar the small tile would be seen to come again)
         // How far the render has gone: more near the foot, where salt damp rises, and under the parapet
         const foot = up.add(blotch.z.sub(0.5).mul(1.3)).add(grain.z.sub(0.5).mul(0.5)).add(lime.w.mul(0.3)).toVar(), damp = smoothstep(1.0, 0.05, foot).toVar();
-        const gone = age.add(damp.mul(extra.mul(0.12).add(0.12))).add(wave.z.sub(0.5).mul(0.13)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();
-        const soft = max(wide.mul(0.16), 0.0032).toVar(), step3 = (from) => smoothstep(soft.negate(), soft, gone.add(from)).toVar();
+        // Weather does not strike at random. A wall that knows its roof (tint.w: its height in tens of metres) suffers under the spouts, along the wet line of the roof and at its foot, and stays whole between
+        const roof = tint.w.mul(10.0).toVar(), knows = step(0.05, tint.w).toVar(), below = roof.sub(up).toVar(), line = floor(at.x.div(SPOUT.every)).toVar();
+        const aside = at.x.sub(line.add(0.5).mul(SPOUT.every)).sub(sin(line.mul(2.1).add(age0)).mul(SPOUT.astray)).add(grain.x.sub(0.5).mul(0.16)).toVar(), fall = smoothstep(-0.12, 0.25, below).mul(knows).toVar();
+        const wet = smoothstep(max(below, 0.0).mul(0.05).add(0.2), 0.02, abs(aside)).mul(fall).mul(smoothstep(5.0, 0.6, below).mul(0.75).add(0.25)).toVar(), beside = smoothstep(0.75, 0.12, abs(aside)).mul(fall).toVar();
+        const weak = beside.mul(smoothstep(1.7, 0.1, up).mul(0.1).add(smoothstep(1.8, 0.2, below).mul(0.075))).add(smoothstep(0.34, 0.0, abs(below.add(0.05))).mul(knows).mul(0.05)).sub(knows.mul(smoothstep(0.7, 1.5, up)).mul(smoothstep(0.35, 1.0, below)).mul(0.045)).toVar();
+        const rag = tableNoise(lie.mul(6.7)).toVar(); // (their edges are eaten, also from afar)
+        const gone = age.add(weak).add(damp.mul(extra.mul(0.12).add(0.12))).add(wave.z.sub(0.5).mul(0.13)).add(rag.x.sub(0.5).mul(0.075)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();
+        through.assign(0.0);
+        const soft = max(wide.mul(0.16), 0.0032).add(far.mul(0.02)).toVar(), step3 = (from) => smoothstep(soft.negate(), soft, gone.add(from)).toVar();
         bare.assign(step3(0));
         const thin = step3(0.034).toVar(), rise = (from) => { const q = gone.add(from).div(soft).toVar(); return max(float(1.0).sub(q.mul(q)), 0.0).mul(0.75).div(soft); };
         lip.assign(rise(0).mul(-0.02).add(rise(0.034).mul(-0.0035)).mul(smoothstep(0.05, 0.012, wide)));
@@ -75,11 +90,13 @@ function periodMaterial({ moving = false, own = false } = {}) {
         const rain = smoothstep(0.56, 0.95, run.x.mul(0.6).add(blotch.w.mul(0.4))).mul(smoothstep(0.6, 2.6, up)).mul(extra.mul(0.8).add(0.12)).mul(tone.mul(1.2).add(0.8)).toVar();
         const wash = base.mul(blotch.w.sub(0.5).mul(extra.mul(0.26).add(0.12)).add(run.y.sub(0.5).mul(extra.mul(0.16).add(0.03))).add(tone.mul(0.34)).add(grain.x.sub(0.5).mul(0.07)).add(1.03)).toVar();
         // (mended here and there with a lime of another day)
-        const mended = smoothstep(0.0, 0.014, blotch.z.mul(0.6).add(grain.y.mul(0.32)).add(lime.w.mul(0.05)).sub(0.61)).toVar();
-        wash.assign(mix(wash, mix(wash, color(0xe6dcc6), 0.34), mended));
+        const mended = smoothstep(0.0, far.mul(0.1).add(0.014), blotch.z.mul(0.6).add(grain.y.mul(0.32)).add(rag.y.sub(0.5).mul(0.07)).add(lime.w.mul(0.05)).sub(0.61)).toVar();
+        wash.assign(mix(wash, mix(wash, color(0xe6dcc6), 0.34), mended.mul(far.mul(-0.6).add(1.0))));
         const under = base.mul(color(0xddceb8)).mul(tone.mul(0.7).add(grain.x.sub(0.5).mul(0.24)).add(1.0));
         coat.assign(mix(wash, under, thin.mul(0.7)));
         coat.assign(mix(coat, coat.mul(color(0xa8906c)), rain.min(1.0).mul(0.75)));
+        coat.mulAssign(beside.mul(smoothstep(3.0, 0.5, below)).mul(0.07).add(1.0)); // (washed pale beside the streak, dark with dust and algae in it)
+        coat.assign(mix(coat, coat.mul(color(0x8f7c5c)), wet.mul(run.y.mul(0.7).add(0.45)).min(1.0).mul(sin(line.mul(4.7).add(age0)).mul(0.24).add(0.46))));
         // The colour of the street climbs the foot of a wall, and what splashes there; the damp leaves a rim of salt where it ends
         coat.assign(mix(coat, coat.mul(color(0xab9674)), smoothstep(1.0, -0.1, foot).mul(0.95)));
         coat.assign(mix(coat, color(0xe9e2d2), smoothstep(0.09, 0.0, abs(foot.sub(0.82))).mul(smoothstep(0.4, 0.8, grain.y)).mul(smoothstep(0.35, 0.9, shade)).mul(0.34)));
@@ -112,16 +129,64 @@ function periodMaterial({ moving = false, own = false } = {}) {
         rough.assign(mix(rough, float(0.95), bare));
       });
     }).ElseIf(is(KIND.wood), () => {
+      // What boats go through (tint.w, from boats.js): 0.2 planks of a hull, 0.4 its bottom under tallow, 0.6 a deck, 0.8 a rail
+      const use = tint.w.toVar(), isHull = step(0.1, use).mul(step(use, 0.3)).toVar(), isBottom = step(0.3, use).mul(step(use, 0.5)).toVar(), isDeck = step(0.5, use).mul(step(use, 0.7)).toVar(), isRail = step(0.7, use).toVar();
+      through.assign(0.0);
+      at.x.addAssign(isDeck.mul(sin(at.x.mul(2.4)).mul(0.2).add(sin(at.x.mul(1.13)).mul(0.24)))); // (no two planks of a deck are as wide)
       const board = floor(at.x).toVar(), f = fract(at.x).toVar(), own = tableCell(vec2(board, 5.0)).toVar(), seen = smoothstep(0.5, 0.12, px.x).toVar(), gap = filteredPulse(f, 0.0, 0.035, px.x).toVar();
       const g = look(GRAIN.wood, vec2(f.mul(0.55).add(own.x), at.y.div(2.4).add(own.y.mul(7.0))), vec2(0.55, 1 / 2.4)).toVar();
       const worn = smoothstep(0.42, 0.75, grain.y.mul(0.5).add(blotch.x.mul(0.5)).add(g.w.mul(0.2))).toVar(), silver = mix(base, color(0xa39a8a), extra.mul(worn.mul(0.5).add(0.45)).mul(0.85)).toVar();
       // Sun, salt and hands: the ridges of the grain bleach and are rubbed, the pores and cracks stay dark
-      albedo.assign(silver.mul(own.z.sub(0.5).mul(0.3).add(g.w.mul(0.92)).add(blotch.y.sub(0.5).mul(0.24)).add(1.0).max(0.12)).mul(float(1.0).sub(gap.mul(0.72))));
+      const seam = gap.mul(mix(float(0.72), smoothstep(0.3, 0.6, grain.z).mul(0.4).add(0.34), isHull)).toVar();
+      albedo.assign(silver.mul(own.z.sub(0.5).mul(0.3).add(g.w.mul(0.92)).add(blotch.y.sub(0.5).mul(0.24)).add(1.0).max(0.12)).mul(float(1.0).sub(seam)));
       albedo.mulAssign(smoothstep(0.1, 0.0, min(f, float(1.0).sub(f))).mul(seen).mul(-0.22).add(1.0));
       slope.assign(g.xy.mul(vec2(mix(0.9, 1.5, extra), 1.0)));
       slope.x.addAssign(smoothstep(0.075, 0.0, f).sub(smoothstep(0.925, 1.0, f)).mul(seen).mul(0.09)); // (the edges of the boards are not sharp)
       If(near.greaterThan(0.01), () => { const h = look(GRAIN.wood, vec2(at.x.mul(2.3).add(own.w), at.y.mul(1.7)), vec2(2.3, 1.7)); albedo.mulAssign(h.w.mul(near).mul(0.5).add(1.0)); slope.addAssign(h.xy.mul(near).mul(0.16)); });
       rough.assign(mix(float(0.5), float(0.88), extra).sub(g.w.mul(0.35)).add(worn.sub(0.5).mul(0.16)).clamp(0.3, 1.0));
+      If(use.greaterThan(0.1), () => {
+        // Each plank is of another tree and ends somewhere: three to four metres of it, then the next
+        const way = at.y.div(3.4).add(own.y.mul(5.0)).toVar(), piece = tableCell(vec2(board.add(31.0), floor(way))).toVar(), butt = filteredPulse(fract(way), 0.0, 0.0035, px.y.div(3.4)).toVar();
+        const tone = piece.x.sub(0.5).mul(mix(float(0.42), float(0.13), isBottom)).toVar(), warm = piece.y.sub(0.5).mul(0.12).toVar();
+        albedo.mulAssign(vec3(tone.add(1.0).add(warm), tone.add(1.0), tone.add(1.0).sub(warm)));
+        albedo.mulAssign(float(1.0).sub(butt.mul(0.6).mul(float(1.0).sub(isRail))));
+        slope.x.addAssign(piece.z.sub(0.5).mul(0.07).mul(seen).mul(float(1.0).sub(isRail)));
+        const lie2 = tableNoise(at.mul(vec2(0.45, 0.9)).add(3.3)).toVar(), smear = tableNoise(at.mul(vec2(3.1, 0.55)).add(8.1)).toVar();
+        // Iron nails, two to every frame, and the rust that weeps from some of them
+        const frames = at.y.div(0.37).toVar(), nail = tableCell(vec2(board.mul(3.0).add(7.0), floor(frames))).toVar(), across = fract(frames).sub(0.5).sub(nail.x.sub(0.5).mul(0.2)).mul(0.37).toVar();
+        const low = f.sub(0.17).sub(nail.y.sub(0.5).mul(0.06)).mul(0.2).toVar(), top = f.sub(0.83).sub(nail.z.sub(0.5).mul(0.06)).mul(0.2).toVar();
+        const head = (up) => smoothstep(0.014, 0.008, length(vec2(across, up))), tear = (up) => smoothstep(0.016, 0.003, abs(across.add(up.mul(nail.w.sub(0.5)).mul(0.2)))).mul(smoothstep(-0.17, -0.01, up)).mul(step(up, 0.004));
+        const iron = max(head(low), head(top)).mul(smoothstep(0.009, 0.003, px.y)).mul(float(1.0).sub(isRail)).mul(float(1.0).sub(isBottom)).toVar();
+        const weeps = max(tear(low), tear(top).mul(1.1)).mul(smoothstep(0.35, 0.8, nail.w)).mul(isHull.add(isBottom.mul(0.45))).mul(smoothstep(0.012, 0.004, px.y)).toVar();
+        albedo.assign(mix(albedo, color(0x5a2f17).mul(0.8), weeps.min(1.0).mul(0.62)));
+        albedo.assign(mix(albedo, color(0x33261d), iron.mul(0.85)));
+        // Shark oil, rubbed in with a rag: it lies dark and shining here, dried out there; salt has bloomed on what the spray reaches
+        const oil = smoothstep(0.38, 0.64, lie2.x.mul(0.6).add(smear.x.mul(0.4))).mul(isHull).toVar(), salt = smoothstep(0.5, 0.78, lie2.y.mul(0.5).add(smear.y.mul(0.35)).add(grain.x.mul(0.15))).mul(isHull.add(isRail.mul(0.35))).toVar();
+        albedo.mulAssign(oil.mul(-0.24).add(1.0));
+        albedo.assign(mix(albedo, color(0xc9c1b0), salt.mul(float(1.0).sub(oil.mul(0.7))).mul(0.3)));
+        rough.assign(mix(rough, float(0.34), oil.mul(0.75)));
+        rough.assign(mix(rough, float(0.92), salt.mul(0.6)));
+        // Tallow and lime, smeared on with the hand, rubbed thin by sand and weed until the wood looks through
+        const thinned = smoothstep(0.5, 0.72, smear.x.mul(0.5).add(lie2.z.mul(0.35)).add(g.w.mul(0.3)).add(0.02)).mul(isBottom).toVar();
+        albedo.assign(mix(albedo, color(0x6d5a45).mul(g.w.mul(0.9).add(1.0)), thinned.mul(0.42)));
+        albedo.mulAssign(smear.y.sub(0.5).mul(isBottom).mul(0.2).add(1.0));
+        slope.addAssign(smear.zw.sub(0.5).mul(vec2(0.5, 0.12)).mul(isBottom).mul(near));
+        rough.assign(mix(rough, mix(float(0.55), float(0.85), thinned), isBottom));
+        // A deck: pale and smooth where feet go, grey and rough where they do not, dark where something wet has lain, white dust of shells in the grain
+        const path = smoothstep(0.36, 0.6, tableNoise(vec2(at.x.mul(0.085), at.y.mul(0.13)).add(1.7)).x.mul(0.7).add(lie2.w.mul(0.3))).mul(isDeck).toVar(), damp = smoothstep(0.6, 0.67, tableNoise(at.mul(vec2(0.17, 1.0)).mul(0.62).add(5.9)).y.mul(0.72).add(grain.y.mul(0.28))).mul(isDeck).toVar();
+        const dust = smoothstep(0.52, 0.8, tableNoise(at.mul(vec2(0.17, 1.0)).mul(0.8).add(21.3)).z.mul(0.7).add(grain.w.mul(0.3))).mul(isDeck).mul(float(1.0).sub(damp)).toVar();
+        albedo.assign(mix(albedo, mix(base, vec3(dot(base, vec3(0.33))), 0.25).mul(g.w.mul(0.45).add(1.14)), path.mul(0.6)));
+        albedo.assign(mix(albedo, color(0xd8d1c0), dust.mul(smoothstep(0.25, -0.1, g.w).mul(0.5).add(0.2)).mul(0.6)));
+        albedo.mulAssign(damp.mul(-0.42).add(1.0));
+        rough.assign(mix(rough, float(0.62), path.mul(0.6)));
+        rough.assign(mix(rough, float(0.2), damp.mul(0.85)));
+        slope.mulAssign(float(1.0).sub(path.mul(0.45)).mul(float(1.0).sub(damp.mul(0.5))));
+        // A rail: forty years of hands and ropes have polished it
+        const held = smoothstep(0.3, 0.62, lie2.x.mul(0.55).add(grain.x.mul(0.45))).mul(isRail).toVar();
+        albedo.assign(mix(albedo, base.mul(vec3(0.98, 0.85, 0.7)).mul(g.w.mul(0.5).add(0.98)), held.mul(0.6)));
+        rough.assign(mix(rough, float(0.36), held.mul(0.8)));
+        slope.mulAssign(held.mul(-0.4).add(1.0));
+      });
     }).ElseIf(is(KIND.pole), () => {
       const g = look(GRAIN.wood, vec2(at.x.mul(0.8).add(p.x.mul(0.31)), at.y.div(1.7).add(p.z.mul(0.27))), vec2(0.8, 1 / 1.7)).toVar(), knots = smoothstep(0.7, 0.85, tableNoise(vec2(at.x.mul(3.0), at.y.mul(1.4).add(p.z))).x);
       albedo.assign(base.mul(g.w.mul(extra.mul(0.7).add(0.7)).add(grain.x.sub(0.5).mul(0.3)).add(1.0).max(0.15)).mul(float(1.0).sub(knots.mul(0.34))));
@@ -265,4 +330,4 @@ function periodMaterial({ moving = false, own = false } = {}) {
   return mat;
 }
 
-export { periodMaterial };
+export { periodMaterial, spoutsOn };
