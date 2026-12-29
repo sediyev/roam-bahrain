@@ -122,11 +122,20 @@ function build(material) {
 }
 
 /** Stars, as many as one sees over a town without lights */
-function stars() {
+function stars(band = 0) {
   const rand = mulberry32(1330), p = [], c = [], index = [], v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < (PHONE ? 420 : 700); i++) {
-    const t = rand() * TAU, h = 0.06 + 0.94 * rand(), r = Math.sqrt(1 - h * h), bright = 0.12 + 1.5 * rand() ** 5, size = 0.6 + 0.75 * bright, warm = rand();
-    v.set(Math.cos(t) * r, h, Math.sin(t) * r).multiplyScalar(900);
+  const many = PHONE ? 420 : 700, pole = new THREE.Vector3(0.42, 0.55, 0.72).normalize();
+  for (let i = 0; i < many + band; i++) {
+    const t = rand() * TAU, h = 0.06 + 0.94 * rand(), r = Math.sqrt(1 - h * h), dust = i >= many, bright = dust ? 0.08 + 0.42 * rand() ** 3 : 0.12 + 1.5 * rand() ** 5, size = dust ? 0.45 + rand() * 0.3 : 0.6 + 0.75 * bright, warm = rand();
+    v.set(Math.cos(t) * r, h, Math.sin(t) * r);
+    // (band: so many faint ones more in the Milky Way, which engine/sky.js draws round the same pole: in clouds, with a dark rift along the middle)
+    if (dust) {
+      const wide = (rand() + rand() + rand() - 1.5) * 0.24, along = Math.atan2(v.dot(b.set(pole.z, 0, -pole.x).normalize()), v.y);
+      if (Math.abs(wide - 0.03 * Math.sin(along * 5)) < 0.022 + 0.02 * Math.sin(along * 3 + 1) || rand() > 0.62 + 0.38 * Math.sin(along * 7 + wide * 20)) continue;
+      v.addScaledVector(pole, wide - v.dot(pole)).normalize();
+      if (v.y < 0.06) continue;
+    }
+    v.multiplyScalar(900);
     a.crossVectors(up, v).normalize().multiplyScalar(size);
     b.crossVectors(v, a).normalize().multiplyScalar(size);
     const n = p.length / 3;

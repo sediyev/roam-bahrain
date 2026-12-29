@@ -10,7 +10,7 @@ import { createPeople } from '../people.js';
 import { createFarShore } from '../farshore.js';
 import { waterJar } from '../jar.js';
 import { PHONE } from '../stage.js';
-import { LOOK, PLACES, createSteps } from '../toddler.js';
+import { LOOK, PLACES, createSteps, reach } from '../toddler.js';
 
 // July: the men are at sea since May, and the town belongs to the women. One day of the diver's wife, from first light to the stars: the rice
 // that is left, sweet water from the bed of the sea, bread on a hot iron, what of it to sell, and the first steps of the little one.
@@ -237,8 +237,8 @@ export async function create(tale) {
       bakery.right.group.visible = bakery.left.group.visible = true;
       bakery.stacked(2);
       // The two who wait for it
-      court.put(daughter, 0.6, 1.68, -Math.PI / 2 - 0.12, 'sits', [[0.12, 0.34, 0.4], [0.12, 0.34, 0.4]], 0.24, 0.06);
-      court.put(son, 0.5, 1.12, -Math.PI / 2 + 0.3, 'sits', [[0.2, 0.2, 0.42], [0.14, 0.26, 0.4]], 0.5, -0.1);
+      court.put(daughter, 0.6, 1.74, -Math.PI / 2 - 0.12, 'sits', [[0.12, 0.34, 0.4], [0.12, 0.34, 0.4]], 0.24, 0.06);
+      court.put(son, 0.36, 1.36, -Math.PI / 2 + 0.12, 'sits', [[0.2, 0.2, 0.42], [0.14, 0.26, 0.4]], 0.5, -0.1);
       // (they look at the bread, the little one leaning over; she has a dish ready for it)
       daughter.gaze = son.gaze = court.at(HEARTH.x + 0.05, 0.42, HEARTH.z);
       son.mood = 'smile';
@@ -277,12 +277,12 @@ export async function create(tale) {
       court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
-      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.25, 'sits', [[0.12, 0.25, 0.3], [0.2, 0.17, 0.7]], 0.4, 0.2);
+      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.25, 'sits', [[0.12, 0.25, 0.3], [0.2, 0.17, 0.7]], 0.5, 0.2);
       from(2.25, 0.66, 0.42, 0.74, 0.34, -1.05, 50);
       to('night');
     }
   };
-  const BEDSIDE = { x: 0.4, z: -1.2 };
+  const BEDSIDE = { x: 0.5, z: -1.14 };
   const squats = { pelvis: [0.215, -0.17], tilt: 0.36, chest: 0.52, feet: [[0.13, 0, 0.05], [0.13, 0, 0.02]], knee: [0.55, 1, 0.7], hands: [[0.12, 0.4, 0.46], [0.13, 0.2, 0.5]], elbow: [0.9, -0.3, 0], head: 0.15 };
 
   /** The camera beside the row: close to her at first, then far back, low over the water, with the whole row before the sun */
@@ -371,7 +371,7 @@ export async function create(tale) {
       } else if (s === 'lifts') {
         hud.offer('');
         // A thread of steam from the hot sheet
-        if (bakery.t > 0.6 && bakery.t < 3.2 && Math.random() < dt * 22) court.fires.puff(_w.copy(at3).add({ x: 0.16 - 0.05 * Math.random(), y: 0.16 + bakery.height * 0.95, z: -0.03 + 0.05 * Math.sin(clock * 0.9) }), { steam: 1, dense: 0.1, wide: 0.022, all: 1.3, up: 0.34, lit: 0.1 });
+        if (bakery.t > 0.6 && bakery.t < 3.2 && Math.random() < dt * 22) court.fires.puff(_w.copy(at3).add({ x: 0.16 - 0.05 * Math.random(), y: 0.16 + bakery.height * 0.95, z: -0.03 + 0.05 * Math.sin(clock * 0.9) }), { steam: 1, dense: 0.17, wide: 0.014, all: 0.85, up: 0.3, lit: 0.1 });
         if (bakery.t > 1.0) once('thin', 'Thin as paper. Held up, it lets the sun through.', 4.5);
       } else if (s === 'laid') {
         if (bakery.t > 0.25) {
@@ -421,8 +421,8 @@ export async function create(tale) {
       // She looks at the children, then up, and one looks where she looks
       const up = span(4.5, 10, t), looks = span(2.6, 5, t);
       wife.way.head = lerp(0.34, -0.42, looks);
-      wife.way.chest = lerp(0.16, 0, looks);
-      wife.way.hands[1][1] = 0.17 + 0.008 * Math.sin(t * 1.55 * 1); // (her hand on the sheet goes with the breath)
+      wife.way.chest = lerp(0.5, 0.36, looks);
+      reach(wife, 1, _w.copy(son.rig.headAt).add({ x: -0.055, y: 0.078 + 0.004 * Math.sin(t * 2.0), z: -0.02 }), wife.way.hands[1]); // (her hand lies on his hair)
       from(2.25, 0.66, 0.42, 0.74, lerp(0.34, 2.7, up), -1.05, lerp(50, 62, up), 0.5);
       if (t > 7.5) once('stars', 'The same stars stand over the pearl bank.', 6);
       if (t > 11) hud.offer('Go on');

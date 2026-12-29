@@ -82,7 +82,7 @@ const TIME_PRESETS = {
     hemiSky: 0xc4b6ba, hemiGround: 0xcf9f7c, hemiIntensity: 1.1, skyHorizon: 0xe8bd98,
     fogColor: 0xd8b496, fogDensity: 0.0011, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
     skyTint: 0xffdf96, nightFactor: 0, lamps: 0.3, glowZenith: 0x56668f, glowHorizon: 0xb8887a,
-    cirrus: 0.5, bands: 0.6, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0055, glare: 0.8
+    cirrus: 0.5, bands: 0.6, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0042, glare: 0.8
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,

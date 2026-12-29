@@ -20,7 +20,7 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z), _m = new THREE.Matrix4(), _p 
 const SIDES = [1, -1], LEVEL = 0.8, FEET = 0.092; // how high the hips are (m in the rig's measures: grown people's are at 0.96), how far each foot stands out (m)
 
 /** A place in the world as a hand's place in the measures of somebody who sits or stands: [out, up, ahead] */
-function reach(p, i, at, out) {
+export function reach(p, i, at, out) {
   const dx = at.x - p.x, dz = at.z - p.z, c = Math.cos(p.facing), s = Math.sin(p.facing), k = p.rig.s;
   out[0] = SIDES[i] * (dx * c - dz * s) / k;
   out[1] = at.y / k;

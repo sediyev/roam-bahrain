@@ -418,7 +418,8 @@ function silhouettes(objects, sand) {
   for (const o of found) {
     if (!whole.has(o.material)) whole.set(o.material, material(o.material));
     const twin = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, whole.get(o.material), 1) : new THREE.Mesh(o.geometry, whole.get(o.material));
-    if (o.isInstancedMesh) { twin.instanceMatrix = o.instanceMatrix; Object.defineProperty(twin, 'count', { get: () => o.count, set() {} }); }
+    if (o.isInstancedMesh) twin.instanceMatrix = o.instanceMatrix;
+    Object.defineProperty(twin, 'count', { get: () => o.count, set() {} });
     Object.assign(twin, { name: `${o.name}Mirrored`, renderOrder: -1.8, frustumCulled: o.frustumCulled });
     twin.userData.mirror = true;
     o.add(twin);
