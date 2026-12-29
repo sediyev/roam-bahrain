@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { abs, attribute, cameraPosition, cos, float, max, mix, normalize, positionLocal, positionWorld, sin, smoothstep, uv, vec2, vec3 } from 'three/tsl';
 import { KIND, Masonry, boxRing, lerp, look, meshOf, outlineCollider, pt, roundCollider, wallCollider } from './engine/shapes.js';
-import { skyUniforms } from './engine/shading.js';
+import { skyUniforms, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
 import { smooth } from './land.js';
 import { FORT, SPRING, bed, mirrorMaterial, noise, tide } from './flats.js';
@@ -506,13 +506,13 @@ class Splashes {
     const plane = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), wave = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false }), age = attribute('aAge', 'vec2');
     this.ages = new THREE.InstancedBufferAttribute(new Float32Array(RINGS * 2), 2).setUsage(THREE.DynamicDrawUsage);
     plane.setAttribute('aAge', this.ages);
-    // Three or four low waves run out together. The flank that leans away from the eye shows the bright sky low over the horizon, the other
-    // the dark water; and where one leans to the sun it glitters
-    const from = uv().sub(0.5).mul(vec2(2, -2)).toVar(), r = from.length().toVar(), out = from.div(max(r, 0.001)).toVar(), lead = age.x.sqrt().mul(0.82);
-    const packet = smoothstep(0.34, 0, abs(r.sub(lead))).mul(smoothstep(1, 0.8, r)).toVar(), slope = cos(r.sub(lead).mul(24)).mul(packet).toVar(), eye = normalize(positionWorld.xz.sub(cameraPosition.xz));
+    // Two or three low waves run out together, broken by the ripples that are there already, and are gone after half a metre. The flank that
+    // leans away from the eye mirrors the sky a little higher up, the other the dark water; and where one leans to the sun it glitters
+    const from = uv().sub(0.5).mul(vec2(2, -2)).toVar(), r = from.length().toVar(), out = from.div(max(r, 0.001)).toVar(), lead = age.x.sqrt().mul(0.8), torn = tableNoise(positionWorld.xz.mul(4.3)).toVar(), ragged = r.add(torn.x.sub(0.5).mul(0.16));
+    const packet = smoothstep(0.24, 0, abs(r.sub(lead))).mul(smoothstep(1, 0.7, r)).mul(smoothstep(0.36, 0.62, torn.y)).toVar(), slope = cos(ragged.sub(lead).mul(34)).mul(packet).toVar(), eye = normalize(positionWorld.xz.sub(cameraPosition.xz));
     const tilt = slope.mul(out.dot(eye)).toVar(), glint = smoothstep(0.55, 0.95, slope.mul(out.dot(skyUniforms.uSunDir.xz)).negate());
-    wave.colorNode = mix(mix(vec3(0.08, 0.11, 0.11), skyUniforms.uHorizon.mul(1.15), smoothstep(-0.12, 0.12, tilt)), skyUniforms.uSunColor.mul(1.4), glint.mul(0.8));
-    wave.opacityNode = abs(tilt).mul(0.55).add(glint.mul(0.6)).mul(float(1).sub(age.x)).mul(age.y).clamp(0, 0.8);
+    wave.colorNode = mix(mix(vec3(0.08, 0.11, 0.11), mix(skyUniforms.uHorizon, vec3(0.3, 0.38, 0.5), 0.45).mul(0.72), smoothstep(-0.12, 0.12, tilt)), skyUniforms.uSunColor.mul(1.2), glint.mul(0.6));
+    wave.opacityNode = abs(tilt).mul(0.34).add(glint.mul(0.3)).mul(float(1).sub(age.x).pow(1.6)).mul(age.y).clamp(0, 0.4);
     wave.name = 'SplashRings';
     this.rings = new THREE.InstancedMesh(plane, wave, RINGS);
     const drop = new THREE.MeshStandardNodeMaterial({ color: 0xdfe3e2, roughness: 0.12, metalness: 0, transparent: true, opacity: 0.75, depthWrite: false });
@@ -538,7 +538,7 @@ class Splashes {
     const deep = this.depth(x, z), { rand } = this;
     if (deep < 0.004) return;
     const r = this.ring[this.nextRing++ % RINGS];
-    Object.assign(r, { t: 0, long: 1.1 + much * 1.2, x, z, wide: 0.35 + much * 0.95, much: Math.min(1, 0.3 + much) * Math.min(1, deep / 0.02) });
+    Object.assign(r, { t: 0, long: 0.8 + much * 0.6, x, z, wide: 0.26 + much * 0.3, much: Math.min(1, 0.3 + much) * Math.min(1, deep / 0.02) });
     const n = Math.round(drops * Math.min(1, deep / 0.05));
     for (let i = 0; i < n; i++) {
       const d = this.drop[this.nextDrop++ % DROPS], a = rand() * TAU, out = 0.3 + rand() * 1.1 * much;

@@ -7,6 +7,7 @@ import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js';
 import { uYard, under } from '../covers.js';
 import { NearShadow, NearShadowNode } from './near-shadow.js';
+import { skyUniforms } from './shading.js';
 
 // The sun's shadows on computers: three maps side by side, each fitted to a piece of what the camera sees (three.js has two that share
 // the distance evenly, which leaves 3 cm to a point right before one's feet; here it is 6 mm). A shadow is sharp where it begins and
@@ -232,11 +233,13 @@ class CascadesNode extends SunShadowNode {
     builder.observer.hasNode = true;
     const { shadow, shadowMap } = this, bias = uniform(0).setGroup(renderGroup).onRenderUpdate(() => shadow.normalBias);
     const position = shadowPositionWorld, normal = normalWorld, depth = positionView.z.negate().toVar(), value = float(1).toVar('shadowValue');
+    // (more of it where the sun runs along the cloth: there the points of the map are longer than its folds are deep, and it would throw spots on itself)
+    const past = max(dot(normal, skyUniforms.uSunDir), 0).oneMinus(), slant = past.mul(past).mul(2.4).add(1).toVar();
     for (let i = COUNT - 1; i >= 0; i--) {
       const matrix = uniform('mat4').setGroup(renderGroup).onRenderUpdate(() => shadow.getMatrix(i)), range = uniform('vec4').setGroup(renderGroup).onRenderUpdate(() => shadow._cascadeData[i]);
       If(depth.greaterThanEqual(range.x).and(depth.lessThan(range.y)), () => {
         // (the closer the map, the closer to the thing its shadow may begin)
-        const at = this.setupShadowCoord(builder, matrix.mul(vec4(position.add(normal.mul(bias.mul([0.35, 0.7, 1.6][i]))), 1)));
+        const at = this.setupShadowCoord(builder, matrix.mul(vec4(position.add(normal.mul(bias.mul([0.35, 0.7, 1.6][i]).mul(slant))), 1)));
         value.assign(mix(this.setupShadowFilter(builder, { depthTexture: shadowMap.depthTexture, shadowCoord: at.toVar(), i }), value, smoothstep(range.z, range.y, depth)));
       });
     }

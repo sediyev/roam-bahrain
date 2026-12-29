@@ -364,7 +364,11 @@ async function createUpperRoom(tale, origin) {
   const hemi = new THREE.HemisphereLight(0xe8ecf4, 0xb8866a, 4.1);
   hemi.position.set(-0.5, 1, -0.3); // (more of it from the windows: so that faces and cloth have a light and a dark side)
   hemi.updateMatrixWorld(); // (it is in no scene: without this its direction is nowhere)
-  const both = lights([hemi, light.sun]), free = lights([hemi, light.shaded]);
+  // People get it from the side of the windows: a face has a light half and one in the brown of the room
+  const side = new THREE.HemisphereLight(0xf4f6fa, 0x4a3124, 5.0);
+  side.position.set(-1, 0.42, -0.12);
+  side.updateMatrixWorld();
+  const both = lights([hemi, light.sun]), free = lights([hemi, light.shaded]), folk = lights([side, light.shaded]);
   await tale.step('Opening the shutters');
   const m = new Masonry({ x: 0, z: 0 });
   m.casting = false;
@@ -390,7 +394,7 @@ async function createUpperRoom(tale, origin) {
   const table = new THREE.Mesh(new THREE.BoxGeometry(TABLE.x[1] - TABLE.x[0], 0.09, TABLE.z[1] - TABLE.z[0]).translate((TABLE.x[0] + TABLE.x[1]) / 2, TABLE.y - 0.047, (TABLE.z[0] + TABLE.z[1]) / 2), new THREE.MeshStandardNodeMaterial({ color: 0x1a0d08 }));
   group.add(mesh, cloth, glass, view, beams.group);
   return {
-    group, light, hemi, both, free, material, cloth, beams, mesh, triangles: m.triangles, table,
+    group, light, hemi, side, both, free, folk, material, cloth, beams, mesh, triangles: m.triangles, table,
     /** What shines in the brass and lights the shadows is the room itself, seen from `at`: it takes the place of the sky for as long as one is in here */
     bake(sky, at = [0, 0.72, -0.3]) {
       const scene = new THREE.Scene(), shown = beams.group.visible, was = group.parent;

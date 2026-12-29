@@ -1,9 +1,10 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, float, int, interleavedGradientNoise, ivec2, length, max, min, mix, normalWorld, positionWorld, renderGroup, screenCoordinate, shadowPositionWorld, smoothstep, texture, textureLoad, textureSize, uniform, vec2, vec4, vogelDiskSample
+  Fn, If, dot, float, int, interleavedGradientNoise, ivec2, length, max, min, mix, normalWorld, positionWorld, renderGroup, screenCoordinate, shadowPositionWorld, smoothstep, texture, textureLoad, textureSize, uniform, vec2, vec4, vogelDiskSample
 } from 'three/tsl';
 import { SunLightShadow } from 'three/addons/lights/SunLightShadow.js';
 import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js';
+import { skyUniforms } from './shading.js';
 
 // The one shadow map of phones: only what moves or stands close by throws a shadow into it (people in their simplest shape, animals, boats,
 // jars), on the ground just before the camera. The houses' shade is worked out once and costs nothing (engine/shade.js). Every shader looks
@@ -113,7 +114,8 @@ class NearShadowNode extends SunShadowNode {
     If(strength.greaterThan(0), () => {
       const here = smoothstep(1, 0.8, length(positionWorld.xz.sub(round.xz)).div(round.w)).mul(strength).toVar();
       If(here.greaterThan(0), () => {
-        const at = this.setupShadowCoord(builder, matrix.mul(vec4(place.add(facing.mul(0.022)), 1))).toVar(), metre = vec2(1).div(size.xy).toVar(), turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853).toVar();
+        const slant = max(dot(facing, skyUniforms.uSunDir), 0).oneMinus().toVar(); // (cloth along the sun would throw spots on itself: the points of the map are longer on it than its folds are deep)
+        const at = this.setupShadowCoord(builder, matrix.mul(vec4(place.add(facing.mul(slant.mul(slant).mul(0.045).add(0.022))), 1))).toVar(), metre = vec2(1).div(size.xy).toVar(), turn = interleavedGradientNoise(screenCoordinate.xy).mul(6.2831853).toVar();
         // How far off what stands in the sun is: the further, the softer its edge
         const sum = float(0).toVar(), many = float(0).toVar(), points = vec2(textureSize(textureLoad(map, ivec2(0))));
         for (let i = 0; i < LOOKS; i++) {

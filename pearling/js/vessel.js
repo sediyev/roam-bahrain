@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, mrt, normalLocal, normalView, normalize, positionGeometry, property,
+  Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, mrt, normalLocal, normalView, normalWorldGeometry, normalize, positionGeometry, property,
   sin, smoothstep, time, uniform, varying, varyingProperty, vec2, vec3, vec4
 } from 'three/tsl';
 import { BOATS, HELM, RIGS, RUDDER, YARD_SLING, boatGeometry, deckHeight, hullProfile, railAt, rudderGeometry, wheelGeometry, yardGeometry, yardSag } from './boats.js';
@@ -130,6 +130,8 @@ function clothMaterial() {
     return bumpNormal(slack.add(fold(clew, 6.5).add(fold(tack, 5.5)).mul(0.05)).add(pucker).add(ridge).mul(sail));
   })();
   mat.setupLightingModel = () => new ClothLight();
+  // Where the sun runs along the sail it gives next to no light, and its shadow, however far it is moved, still lies on it in spots
+  mat.receivedShadowNode = Fn(([shadow]) => mix(shadow, 1, smoothstep(0.24, 0.08, dot(normalWorldGeometry, skyUniforms.uSunDir).abs())));
   return (_cloth = mat);
 }
 

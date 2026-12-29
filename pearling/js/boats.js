@@ -248,7 +248,7 @@ function lashing(m, at, way, r, turns, s = ROPE) {
     return;
   }
   // (round a mast it needs more sides than round a yard, and must stand clear of the wood on the flats between its corners, or the mast looks through it in patches)
-  const big = r > 0.12, n = !PHONE ? (big ? 14 : 8) : big || aboard > 1 ? 8 : 6, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
+  const big = r > 0.12, n = !PHONE ? (big ? 14 : 8) : big ? 12 : aboard > 1 ? 8 : 6, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
   const P = rows.map(([e, lift]) => range(n + 1, (k) => round(k / n * Math.PI * 2, out + lift, e * turns * 0.036)));
   surface(m, P, P.map(() => range(n + 1, (k) => add(round(k / n * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [(rows[i][0] + 0.5) * turns, j / n * r * 6]);
 }

@@ -67,6 +67,10 @@ function createOpening() {
   right.pose('knife');
   tool.add(knife, right.group);
   group.add(holder, tool);
+  // In the first pictures, behind the page of the chapter, all of it is drawn once wherever it lies: the flesh, the knife and a pearl
+  const spare = pearlMesh({ kind: 'seed', size: 1.5, tone: 'white' }, 1), all = (on) => group.traverse((o) => { if (o.isMesh && !(o.userData.always ??= !o.frustumCulled)) o.frustumCulled = !on; });
+  let early = 6;
+  group.add(spare);
 
   const q = new THREE.Quaternion(), r = new THREE.Quaternion(), p = V(0, 0, 0), w = V(0, 0, 0), tip = V(0, 0, 0), from = V(0, 0, 0), speed = V(0, 0, 0), k = [0, 0, 0, 0, 0, 0], X = V(1, 0, 0), Z = V(0, 0, 1);
   const heap = V(-0.3, -0.42, 0.02), empties = V(0.34, -0.42, 0.05); // where the closed shells and the empty ones lie
@@ -111,6 +115,8 @@ function createOpening() {
     },
     /** One picture: stage: comes, closed, opens, empty, frees (the pearl), pearl, lifts, goes, over; t: seconds since it began */
     play(stage, t, dt) {
+      if (early > 0) all(--early > 0);
+      spare.visible = early > 0;
       age += dt;
       const first = stage !== stageWas && stageWas !== '';
       if (stage !== stageWas) { stageWas = stage; since = dt; if (stage === 'goes') held = true; } else since += dt;
@@ -189,7 +195,7 @@ function createOpening() {
       if (grip > 0.01) left.pose(TIGHT, grip);
       if (oyster) {
         oyster.open(lid);
-        flesh.visible = lid > 0.004;
+        flesh.visible = lid > 0.004 || early > 0;
         if (gem) {
           gem.visible = lid > 0.02 || out;
           if (out) { gem.position.copy(BED).setY(BED.y + spot.radius).applyQuaternion(tool.quaternion).add(tool.position); if (t > TIMES.lifts - 0.05 || stage === 'goes') gem.visible = false; }

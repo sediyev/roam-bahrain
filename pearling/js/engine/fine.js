@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, cameraPosition, clamp, cos, cross, dFdx, dFdy, depthToViewZ, diffuseColor, dot, exp, float, floor, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sign, sin, smoothstep,
+  Fn, If, cameraPosition, clamp, cos, cross, depthToViewZ, diffuseColor, dot, exp, float, floor, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sin, smoothstep,
   sqrt, uniform, uv, vec2, vec3, vec4
 } from 'three/tsl';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
@@ -102,17 +102,22 @@ function createFine({ renderer, camera, scenePass, sky }) {
       // (and it has to stand out of the surface itself: flat sand far away, a point of which is half a metre deep, must not shade itself)
       const above = smoothstep(dist.mul(0.0006).add(0.002), dist.mul(0.0018).add(0.008), dot(there.sub(place), facing));
       const hit = smoothstep(dist.mul(0.0012).add(0.002), dist.mul(0.0024).add(0.005), front).mul(smoothstep(long, long.mul(0.6), front)).mul(above);
-      out.assign(min(out, float(1).sub(hit.mul(float(1).sub(s.mul(s))))));
+      out.assign(min(out, float(1).sub(hit.mul(float(1).sub(s.mul(s))).mul(0.82))));
     }
     return out;
   });
 
   const color = rtt(Fn(() => {
-    const at = uv(), all = light.sample(at).rgb.toVar(), d = depth.sample(at).r.toVar(), place = placeAt(at, d).toVar(), dist = length(place).toVar(), across = cross(dFdx(place), dFdy(place)), facing = normalize(across.mul(sign(dot(across, place).negate()))).toVar();
+    const at = uv(), all = light.sample(at).rgb.toVar(), d = depth.sample(at).r.toVar(), place = placeAt(at, d).toVar(), dist = length(place).toVar();
     If(d.lessThan(1), () => {
       const mine = own.sample(at).toVar(), falls = mine.a.oneMinus().toVar(), clear = exp(dist.mul(murk.negate())).toVar();
-      const sun = min(mine.rgb.mul(sunColor).mul(falls).mul(clear.div(Math.PI)), all).toVar(), rest = all.sub(sun).toVar();
+      // (some light gets everywhere: without the sun nothing is quite black)
+      const sun = min(mine.rgb.mul(sunColor).mul(falls).mul(clear.div(Math.PI)), all.mul(0.88)).toVar(), rest = all.sub(sun).toVar();
       If(falls.greaterThan(0.01).and(dist.lessThan(45)).and(amount.contact.greaterThan(0)), () => {
+        // How the surface lies there, from the nearer of the two points beside it each way: across the edge of a chin or a fold it would be nonsense, and leave a row of black dots
+        const step = vec2(1).div(vec2(light.size())).toVar(), beside = (x, y) => { const q = at.add(step.mul(vec2(x, y))); return placeAt(q, depth.sample(q).r).toVar(); };
+        const towards = (a, b) => a.z.sub(place.z).abs().lessThan(b.z.sub(place.z).abs()).select(place.sub(a), b.sub(place));
+        const across = cross(towards(beside(-1, 0), beside(1, 0)), towards(beside(0, -1), beside(0, 1))).toVar(), facing = normalize(across).mul(dot(across, place).greaterThan(0).select(-1, 1)).toVar();
         sun.mulAssign(mix(1, contactAt(place, dist, facing), amount.contact.mul(smoothstep(45, 25, dist))));
       });
       // (it is worked out for every second point only: taken from the four beside this one, and from those above all that are as far
