@@ -88,7 +88,7 @@ const TIME_PRESETS = {
     hemiSky: 0xc4b6ba, hemiGround: 0xcf9f7c, hemiIntensity: 0.84, skyHorizon: 0xe8bd98,
     fogColor: 0xd8b496, fogDensity: 0.0011, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
     skyTint: 0xffdf96, nightFactor: 0, lamps: 0.3, glowZenith: 0x40568e, glowHorizon: 0xb08676,
-    cirrus: 0.4, bands: 0.45, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0042, glare: 0.8, puffs: 0.5
+    cirrus: 0.26, bands: 0.4, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0042, glare: 0.8, puffs: 0.5
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 7.2,
@@ -109,22 +109,22 @@ const TIME_PRESETS = {
     hemiSky: 0xdcc8b6, hemiGround: 0xd8a878, hemiIntensity: 0.95, skyHorizon: 0xe6c6a2,
     fogColor: 0xd9bd9c, fogDensity: 0.0004, envIntensity: 0.58, bounce: 0.5, mieCoefficient: 0.006, skyExposure: 0.3,
     skyTint: 0xffe48a, nightFactor: 0, lamps: 0.6, glowZenith: 0x465e94, glowHorizon: 0xa48c76,
-    cirrus: 0.36, bands: 0.4, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0026, glare: 0.7, puffs: 0.7
+    cirrus: 0.24, bands: 0.34, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0026, glare: 0.7, puffs: 0.7
   },
   // The evening of the return in the middle of August: the sun goes down a little north of west (declination 14°)
   evening: { // half an hour before sunset
     id: 'evening', sunDir: skyDirection(4.6, 283), lightColor: 0xffa85c, lightIntensity: 4.3,
     hemiSky: 0xd0bbb0, hemiGround: 0xd2a076, hemiIntensity: 0.86, skyHorizon: 0xe6bd94,
     fogColor: 0xd6b490, fogDensity: 0.0004, envIntensity: 0.56, bounce: 0.46, mieCoefficient: 0.007, skyExposure: 0.34,
-    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x36508c, glowHorizon: 0x988470,
-    cirrus: 0.26, bands: 0.36, cloudLit: 0xff9850, cloudShade: 0x6a7090, cloudLight: 1.05, dust: 0.0022, glare: 0.72, puffs: 0.95
+    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x2a4a88, glowHorizon: 0x848876,
+    cirrus: 0.13, bands: 0.26, cloudLit: 0xff9850, cloudShade: 0x6a7090, cloudLight: 1.05, dust: 0.0022, glare: 0.72, puffs: 0.95
   },
   afterglow: { // ten minutes after it: no sunlight any more, only the sky in the west
     id: 'afterglow', sunDir: skyDirection(-1.4, 286), lightColor: 0xff8a4a, lightIntensity: 0,
     hemiSky: 0x9a93a4, hemiGround: 0x8a7464, hemiIntensity: 1.0, skyHorizon: 0xb87c5c,
     fogColor: 0x7d6a68, fogDensity: 0.00042, envIntensity: 0.5, bounce: 0.24, mieCoefficient: 0.0095, skyExposure: 1.25,
-    skyTint: 0xffc987, nightFactor: 0, lamps: 1, glowZenith: 0x24386c, glowHorizon: 0x806a62,
-    cirrus: 0.34, bands: 0.5, cloudLit: 0xff7a52, cloudShade: 0x3c3a58, cloudLight: 0.95, dust: 0.0018, glare: 0.55, puffs: 0.8
+    skyTint: 0xffc987, nightFactor: 0, lamps: 1, glowZenith: 0x1c3468, glowHorizon: 0x6e685e,
+    cirrus: 0.18, bands: 0.4, cloudLit: 0xff7a52, cloudShade: 0x3c3a58, cloudLight: 0.95, dust: 0.0018, glare: 0.55, puffs: 0.8
   },
   night: { // of the new moon, with which the month of the fast begins; what light there is comes from the stars and from lamps
     id: 'night', sunDir: skyDirection(-30, 310), lightColor: 0x8fa4d0, lightIntensity: 0,
@@ -346,7 +346,7 @@ class Sky {
         const floors = log2(up.div(0.03)).mul(1.7).toVar(), row = floor(floors), f = fract(floors).toVar(), size = pow(2.0, row.div(1.7)).mul(0.034).toVar(), along = turn.div(size).add(row.mul(17.3)).add(time.mul(0.004)).toVar();
         const head = tableNoise(vec2(along.mul(0.42), row.mul(3.7).add(0.5))).x.sub(0.52).mul(2.6).add(tableNoise(vec2(along.mul(1.9), f.mul(2.6).add(row.mul(7.1)))).y.sub(0.5).mul(0.75)).add(tableNoise(vec2(along.mul(5.3), f.mul(7.0))).z.sub(0.5).mul(0.35)).toVar();
         const body = smoothstep(0.0, 0.34, min(head.sub(f.mul(0.95)), f.mul(3.4).add(head.mul(0.3)))).mul(smoothstep(0.0, 0.12, f)).mul(smoothstep(1.0, 0.8, f)).mul(smoothstep(0.03, 0.055, up)).mul(smoothstep(0.21, 0.15, up)).toVar();
-        const below = smoothstep(0.42, 0.12, uCloudSun.y), base = exp(f.mul(-4.2)), rim = smoothstep(0.7, 0.0, body), glow = mix(smoothstep(0.1, 0.8, f).mul(0.75).add(0.35), base.mul(0.9).add(rim.mul(0.55)), below).mul(near.mul(1.7).add(mix(float(0.75), 0.16, below)));
+        const below = smoothstep(0.42, 0.12, uCloudSun.y), base = exp(f.mul(-4.2)), rim = smoothstep(0.7, 0.0, body), glow = mix(smoothstep(0.1, 0.8, f).mul(0.75).add(0.35), base.mul(0.9).add(rim.mul(0.55)), below).mul(near.mul(1.7).add(mix(float(0.75), 0.36, below)));
         out.assign(mix(out, uCloudShade.mul(uCloud.z).mul(0.42).add(out.mul(0.3)).add(uCloudLit.mul(uCloud.z).mul(glow)), body.mul(uCloud.w).mul(0.86)));
       });
     });

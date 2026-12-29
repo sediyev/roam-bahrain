@@ -29,7 +29,7 @@ const CHEST = { a: [-0.91, -0.01], o: [-0.59, -0.11], y: [0, 0.33] };
 /** How much of the evening (0 .. 1) and of the lamp (0 .. 1) arrives at a point that looks along n; both in the room's coordinates */
 function lightAt([a, y, o], [na, ny, no]) {
   // The evening comes in from the lane: less of it further in, and into corners
-  let sky = lerp(0.13, 1, Math.min(1, Math.max(0, (o + 2) / 2.5)) ** 1.5) * (0.62 + 0.38 * no);
+  let sky = lerp(0.17, 1, Math.min(1, Math.max(0, (o + 2) / 2.5)) ** 1.5) * (0.62 + 0.38 * no);
   const corner = (d, n) => { sky *= 1 - 0.5 * Math.exp(-Math.max(0, d) / 0.22) * (1 - Math.abs(n)); };
   if (o < 0) { corner(WIDE - Math.abs(a), na); corner(HIGH - y, ny); corner(y, ny); corner(o + DEEP, no); }
   for (const [ba, by, bo, r] of BODIES) {
@@ -205,7 +205,7 @@ function roomMaterial({ hemi, lamp }) {
 
 /** The flame: a warm light that flickers, one for the room with its painted shadows and one for the people */
 function createLamp(position) {
-  const power = uniform(1), tone = uniform(new THREE.Color(0xffa65c)), make = (node) => {
+  const power = uniform(1), tone = uniform(new THREE.Color(0xffb06c)), make = (node) => {
     const light = new THREE.PointLight(0xffffff, 1, 5, 2.6);
     light.position.copy(position);
     light.updateMatrixWorld();

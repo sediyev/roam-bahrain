@@ -305,7 +305,14 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
       const others = walker ? [...people, walker] : people;
       crowd.begin();
       let spot = 0;
-      const stands = (x, z) => spots?.setMatrixAt(spot++, _spot.makeTranslation(x, heightAt(x, z) + 0.02, z));
+      const stands = (x, z) => {
+        if (!spots) return;
+        const y = heightAt(x, z), at = _spot.makeTranslation(x, y + 0.02, z).elements;
+        // (lying as the ground lies: flat, half of it would be under a beach)
+        at[1] = (heightAt(x + 0.5, z) - y) * 2;
+        at[9] = (heightAt(x, z + 0.5) - y) * 2;
+        spots.setMatrixAt(spot++, _spot);
+      };
       camera.getWorldDirection(view);
       // Who stands outside the picture is not drawn: how far to the side it reaches, and a little more (from above it reaches further)
       const steep = Math.abs(view.y) > 0.55 || !camera.aspect, wide = steep ? 0.2 : Math.max(0.2, Math.cos(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) + 0.36));
