@@ -35,8 +35,11 @@ class Film {
     if (full) { for (let k = 0; k < N * N; k++) if (this.inside[k] > 0) { this.thick[k] = 0.62; this.heat[k] = 0.62; } this.show(); }
   }
 
-  /** Where the bread may reach: a circle nobody drew with a compass */
-  rim(a) { return this.edge.reduce((s, [p, k], i) => s + k * Math.sin(a * (i + 2) + p), 0.92); }
+  /** Where the bread may reach: a circle nobody drew with a compass, drawn out a little at the two places where she will take hold of it */
+  rim(a) {
+    const r = this.edge.reduce((s, [p, k], i) => s + k * Math.sin(a * (i + 2) + p), 0.92), off = Math.abs(Math.atan2(Math.sin(a + Math.PI / 2), Math.cos(a + Math.PI / 2)));
+    return r + (0.985 - r) * Math.exp(-(((off - 0.6) / 0.3) ** 2));
+  }
 
   clear() {
     this.thick.fill(0);
@@ -243,7 +246,7 @@ const HOLD = { thumb: [0.506, 0.412, -0.602, 0.299, 0.035], index: [0.186, 0.581
 // (fitted so that the thumb meets two fingers with the thickness of a bread between them; in the right hand's metres: where, and the way from the thumb to the fingers)
 const MEET = V(0.016, -0.0572, 0.1085), THROUGH = V(-0.19, -0.74, 0.65).normalize();
 const SIZE = 1; // (a woman's hand is small as it is: see hands.js)
-const GRAB = 0.112, RIM = 0.034; // m: how far to each side of the middle they hold it, and how far below its highest point that is
+const GRAB = 0.112, RIM = 0.045; // m: how far to each side of the middle they hold it, and how far below its highest point that is
 
 /**
  * The bakery: { group, right, left, film, take(), rub(dt, at), play(...) }. material: for what stands there; worn: for the sleeves.
