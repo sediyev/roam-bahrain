@@ -28,17 +28,16 @@ async function main() {
   for (const chapter of list) {
     const began = Date.now(), { page, say, fault, close } = await open(`index.html?light&chapter=${chapter}`, { width: 393, height: 852, quiet: spoiled, before: spoiled ? (p) => p.addInitScript(spoil, what) : null });
     if (spoiled) {
-      const want = { shadows: { spared: '1', map: false, page: null }, edges: { spared: '2', map: false, samples: 0, page: null }, all: { spared: '2', page: 'The picture is too dark here' } }[what];
+      const want = { shadows: { spared: '1', map: false, page: null }, edges: { spared: '2', map: false, samples: 0, page: null }, all: { spared: '1', page: null } }[what]; // (all: that is not darkness, it is no picture at all, see pulse.cjs)
       let now = null;
       for (let i = 0; i < 40; i++) {
         now = await page.evaluate(state).catch(() => null);
-        if (now?.spared === want.spared && now.kept.length && (want.page ? now.page : true) && (what !== 'edges' || now.samples === 0)) break;
+        if (now?.spared === want.spared && (now.kept.length || what === 'all') && (what !== 'edges' || now.samples === 0)) break;
         await page.waitForTimeout(1000).catch(() => {});
       }
       if (what === 'edges') { await ready(page); now = await page.evaluate(state); }
       say(JSON.stringify(now));
       for (const [key, value] of Object.entries(want)) if (now?.[key] !== value) fault(`${what}: ${key} is ${now?.[key]}, not ${value}`);
-      if (want.page) say(await page.evaluate(() => document.querySelector('#page').innerText));
     } else {
       await ready(page);
       const now = await page.evaluate(state);
