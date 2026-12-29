@@ -35,7 +35,9 @@ Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=
 On phones and tablets the shade of the houses is worked out once (`js/engine/shade.js`), and one small shadow map takes people, animals and
 boats close by (`js/engine/near-shadow.js`). With larger ones an iPhone 17 gave up in Roam Bahrain: where the graphics stop, or the
 browser closes the page, it starts again by itself in the same chapter and does without the map from then on, and after a second time also
-without smoothed edges (`js/revive.js`, `tests/revive.cjs`); `?flat` leaves the map out by hand. How much of the sky a lane sees, and how much sun is thrown
+without smoothed edges (`js/revive.js`, `tests/revive.cjs`); `?flat` leaves the map out by hand. Phones by Apple begin without both, as an iPhone lost its
+graphics with them; the menu offers the finer picture. Safari does not always say when the graphics have stopped, so the page looks for itself whether a picture reaches the screen (`Pulse` in
+`js/check.js`, `tests/pulse.cjs`), and behind the cover phones get their first pictures in small portions. How much of the sky a lane sees, and how much sun is thrown
 back into its shade, is worked out once for all devices (`js/engine/daylight.js`). `?light` shows a computer the same. Computers get three shadow maps (`js/engine/cascades.js`), light thrown
 back into the shade, dust in the sun and a lens (`js/engine/fine.js`). Where a device cannot keep up, a computer first leaves these out one
 after the other, then the picture gets less sharp by steps, and a phone that has time to spare gets it sharper (`Pace` in `js/stage.js`);
@@ -132,6 +134,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
 - `node tests/revive.cjs` makes the browser fail on purpose, first its graphics, then the whole page: it has to be back in the same chapter by itself, with less to do.
+- `node tests/pulse.cjs empty | mute | destroyed | throws | finer` lets a make-believe iPhone lose its graphics without a word: the page has to notice it, start again, and say why if that does not help.
 - `node tests/bright.cjs [chapter ...]` measures how bright a chapter's first picture is on a phone (the numbers in `js/check.js`); `node tests/bright.cjs break shadows | edges | all` spoils the graphics on purpose, and the page has to notice it and leave out what makes it dark. `?report` in the address shows what a device's graphics do.
 - `node tests/loading.cjs [cover | broken | later | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
   `--measure souq` shows how long each step takes; `make` and `draw` in `js/journey.js` are set by it
