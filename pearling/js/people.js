@@ -266,7 +266,7 @@ function feetSpots(count) {
  */
 export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 2.1 : 4, front: PHONE ? 2 : 6, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 6, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);

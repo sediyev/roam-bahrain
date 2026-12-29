@@ -248,7 +248,7 @@ class Sky {
       // that still has a colour, and only the sun itself is brighter, in the colour of its light (SkyMesh's is white however low it stands)
       const seen = this.clouds(dir, finalSky).toVar(), peak = max(max(max(seen.r, seen.g), seen.b), 1e-4).toVar(), above = max(peak.div(this.uGlare).sub(1.0), 0.0);
       seen.mulAssign(select(above.greaterThan(0.0), this.uGlare.mul(float(1.0).add(float(0.75).mul(float(1.0).sub(exp(above.div(-0.75)))))).div(peak), 1.0));
-      return vec4(seen.add(this.uDisc.mul(smoothstep(0.99990, 0.99996, dot(dir, this.uCloudSun))).mul(smoothstep(-0.002, 0.002, dir.y))), float(1.0));
+      return vec4(seen.add(this.uDisc.mul(smoothstep(0.99990, 0.99996, dot(dir, this.uCloudSun))).mul(smoothstep(-0.002, 0.002, dir.y)).mul(this.sky.showSunDisc)), float(1.0));
     })();
 
     this.scene.add(this.sky);
@@ -358,13 +358,17 @@ class Sky {
     if (!this.pmremGenerator) return;
     // Bake physical SkyMesh (without solar disc) into scene.environment for realistic canyon IBL.
     // Reuses a single RenderTarget so texture identity never changes.
+    // (the light things get from the sky is that of the whole sky, as bright as it is round the sun)
+    const glare = this.uGlare.value;
     this.sky.showSunDisc.value = 0;
+    this.uGlare.value = 1e4;
     this.envScene.add(this.sky);
     this.envRenderTarget = this.pmremGenerator.fromScene(this.envScene, 0, 0.1, 100, {
       renderTarget: this.envRenderTarget
     });
     this.scene.environment = this.envRenderTarget.texture;
     this.sky.showSunDisc.value = 1;
+    this.uGlare.value = glare;
     this.scene.add(this.sky);
   }
 

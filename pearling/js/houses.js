@@ -306,8 +306,9 @@ function plainHouse(m, outline, seed, ground, away) {
       for (let u = 1.2 + rand(); u < w.l - 0.8; u += 2.2 + rand() * 1.8) {
         if (rand() < 0.3) continue;
         const h = storeys > 1 && rand() < 0.6 ? foot + 4.2 : foot + 2.3, half = 0.22 + rand() * 0.2, high = h > foot + 3 ? 1.5 : 0.55;
-        if (close) openings.push({ at: u, w: half * 2, sill: h, spring: h + high, depth: 0.2, ...(high > 1 || own() < 0.5 ? { fill: look(TEAK[Math.floor(own() * TEAK.length)], KIND.wood, { extra: 0.55 + own() * 0.3, shade: 0.75 }), eyes: 4, up: 1 } : { fill: dark }) });
-        else m.wall(w.at(u - half, 0.01), w.at(u + half, 0.01), h, h + high, dark);
+        const shut = high > 1 || own() < 0.5, fill = shut ? look(TEAK[Math.floor(own() * TEAK.length)], KIND.wood, { extra: 0.55 + own() * 0.3, shade: 0.75 }) : dark;
+        if (close) openings.push({ at: u, w: half * 2, sill: h, spring: h + high, depth: 0.2, fill, ...(shut && { eyes: 4, up: 1 }) });
+        else m.wall(w.at(u - half, 0.01), w.at(u + half, 0.01), h, h + high, fill);
       }
     }
     if (!close) continue;

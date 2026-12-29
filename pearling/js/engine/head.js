@@ -394,7 +394,8 @@ function hairs(part, bone, detail, hairline, lean) {
     way.set(x * 34 + (random() - 0.5) * 0.4, -1, 0.28 + random() * 0.2).normalize();
     hair(root, way, 0.005 + random() * 0.0055 + 0.003 * k, 0.0008, KIND.MOUSTACHE);
   }
-  for (const side of [1, -1]) {
+  // (hairs as fine as those of the brows and lids flicker on a phone, which draws no edges smooth: there they are only painted)
+  if (!lean) for (const side of [1, -1]) {
     for (let i = 0; i < 130 * many * (detail > 1 ? 1 : 1.3); i++) {
       const k = random(), off = random() * 2 - 1, x = lerp(0.0115, 0.0515, k), y = browAt(k) + off * 0.0044 * (1 - 0.68 * k);
       spot(Math.atan2(side * x, lerp(0.099, 0.082, k)), y, root);
@@ -566,6 +567,7 @@ function faceTile(n) {
   // (what depends on how far out or how far up alone is worked out once for a column or a row)
   const tone = new Float32Array(n * n), over = (make) => Float32Array.from({ length: n }, (_, i) => make(i)), U = over((i) => Math.abs((i / n - 0.5) * S)), Y = over((j) => SKIN.y + (j / n) * S);
   const [uCheek, uNose, uEye] = [[0.042, 0.022], [0, 0.014], [0.032, 0.017]].map(([at, wide]) => over((i) => bell(U[i], at, wide))), [yCheek, yNose, yBrow, yEye, yJaw] = [[1.592, 0.02], [1.597, 0.02], [1.665, 0.02], [1.621, 0.013], [1.545, 0.02]].map(([at, wide]) => over((j) => bell(Y[j], at, wide)));
+  let freckles = 0; // (worked out for every other point)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const u = U[i], y = Y[j];
     let v = h[j * n + i];
@@ -576,8 +578,9 @@ function faceTile(n) {
     v += (noise(i * 0.42, j * 0.42) - 0.5) * 0.00016 + (noise(i * 0.95 + 9, j * 0.95) - 0.5) * 0.0001; // pores
     h[j * n + i] = v;
     // Blood near the surface: cheeks, nose, ears; sun: the bridge of the nose, cheekbones and brow; and freckles of both
+    if (!(i & 1)) freckles = (noise(i * 0.022, j * 0.022) - 0.5) * 0.2 + (noise(i * 0.09, j * 0.09) - 0.5) * 0.13;
     tone[j * n + i] = 0.5 + 0.2 * uCheek[i] * yCheek[j] + 0.2 * uNose[i] * yNose[j] + 0.07 * yBrow[j]
-      - 0.16 * uEye[i] * yEye[j] - 0.08 * yJaw[j] + (noise(i * 0.022, j * 0.022) - 0.5) * 0.2 + (noise(i * 0.09, j * 0.09) - 0.5) * 0.13;
+      - 0.16 * uEye[i] * yEye[j] - 0.08 * yJaw[j] + freckles;
   }
   const data = new Uint8Array(n * n * 4), byte = (v) => Math.round(255 * clamp01(v)), at = (x, y) => h[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))], step1 = S / n;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
@@ -611,7 +614,7 @@ function eyeColour(q, yaw, pitch, soft, fine) {
   const w = float(0.05).toVar();
   const iris = smoothstep(float(0.5).add(w), float(0.5).sub(w), off).toVar(), pupil = smoothstep(0.21, 0.16, off);
   const ring = smoothstep(0.34, 0.5, off), rays = sin(d.x.sub(look.x).atan(d.y.sub(look.y)).mul(23.0)).mul(0.14).mul(fine).add(1.0);
-  const brown = mix(vec3(0.078, 0.038, 0.017), vec3(0.022, 0.011, 0.007), ring).mul(rays);
+  const brown = mix(vec3(0.05, 0.028, 0.016), vec3(0.017, 0.01, 0.007), ring).mul(rays);
   const white = mix(vec3(0.47, 0.425, 0.385), vec3(0.38, 0.27, 0.215), smoothstep(0.65, 1.25, abs(d.x)).mul(0.35));
   return { colour: mix(white, mix(brown, vec3(0.004), pupil), iris), iris };
 }
