@@ -1319,7 +1319,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             const most = (a, b, k) => { const h = max(float(k).sub(abs(a.sub(b))), 0.0).div(k); return max(a, b).add(h.mul(h).mul(k * 0.25)); };
             const cover = (at) => limbs.reduce((high, { a, b, ra, rb }) => {
               const way = b.xz.sub(a.xz), u = clamp(dot(at.sub(a.xz), way).div(max(dot(way, way), 1e-4)), 0.0, 1.0).toVar(), off = length(at.sub(mix(a.xz, b.xz, u)));
-              const tent = mix(a.y, b.y, u).add(mix(float(ra), float(rb), u).add(0.02).sub(sqrt(off.mul(off).div(s.mul(s)).add(0.0064)).sub(0.08).mul(2.9)).mul(s));
+              const tent = mix(a.y, b.y, u).add(mix(float(ra), float(rb), u).add(0.02).sub(sqrt(off.mul(off).div(s.mul(s)).add(0.0144)).sub(0.12).mul(3.0)).mul(s));
               return most(high, tent, 0.07).toVar();
             }, ground.add(0.004));
             // How far out the hem lies: beyond the knees, the feet and the seat, round
