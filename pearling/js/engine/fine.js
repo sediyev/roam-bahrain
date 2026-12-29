@@ -180,6 +180,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
     /** focus: m to what is sharp; blur: how open the lens is, 0 .. 1; plain: no light thrown back, for things as small as a pearl. Without anything: all sharp */
     lens({ focus: at = null, blur: much = 0, plain = false } = {}) {
       small = plain;
+      if (small) amount.bounce.value = 0; // (at once: a chapter asks for it in the dark)
       wanted.lens = much > 0 ? 1 : 0;
       if (at) focus.value = at;
       if (much) blur.value = much * 0.012;

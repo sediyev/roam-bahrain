@@ -218,7 +218,11 @@ async function createParis(tale, origin, hero) {
   shades.material.opacityNode = smoothstep(1, 0.25, length(uv().sub(0.5).mul(2))).mul(0.85);
   shades.material.polygonOffset = true; shades.material.polygonOffsetFactor = -4; shades.material.polygonOffsetUnits = -4;
   shades.frustumCulled = false;
-  lie.forEach(([x, y, z, r2], i) => shades.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y - r2 * 0.75, z - r2 * 0.86), q.identity(), new THREE.Vector3(r2 * 1.5, r2 * 1.7, 1))));
+  lie.forEach(([x, y, , r2], i) => {
+    // (flat on the slope of the bust, or its belly would cut them off)
+    const front = (up) => BUST.z + frontAt(x - BUST.x, y - BUST.y + up * r2), low = front(-2.45), high = front(0.95);
+    shades.setMatrixAt(i, m4.compose(new THREE.Vector3(x, y - r2 * 0.75, Math.max((low + high) / 2, front(-0.75)) + r2 * 0.1), q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.atan((low - high) / (3.4 * r2))), new THREE.Vector3(r2 * 1.5, r2 * 1.7, 1)));
+  });
   group.add(pearls, best, shades);
 
   // The bulbs themselves: a carbon thread that glows, and the round of light about it
