@@ -1,9 +1,9 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, atan, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, color, cos, cross, dot, float, floor, fract, frontFacing, fwidth, length, max, min, mix, mod, mrt, normalView, normalize,
-  pmremTexture, positionGeometry, positionLocal, positionView, positionWorld, pow, select, sin, smoothstep, sqrt, step, texture, uniform, uv, varying, normalGeometry, normalWorldGeometry, vec2, vec3, vec4
+  Fn, abs, atan, attribute, cameraPosition, cameraViewMatrix, cameraWorldMatrix, color, cos, cross, diffuseColor, dot, float, floor, fract, frontFacing, fwidth, length, max, min, mix, mod, mrt, normalView, normalize,
+  pmremTexture, positionGeometry, positionLocal, positionView, positionWorld, pow, property, select, sin, smoothstep, sqrt, step, texture, uniform, uv, varying, normalGeometry, normalWorldGeometry, vec2, vec3, vec4
 } from 'three/tsl';
-import { getWaterWaveTexture, tableCell, tableNoise } from './engine/shading.js';
+import { getWaterWaveTexture, skyUniforms, tableNoise } from './engine/shading.js';
 import { mulberry32, prand } from './engine/random.js';
 import { haze, veil, water, waterLight, wet } from './engine/underwater.js';
 import { PHONE } from './stage.js';
@@ -35,7 +35,12 @@ const CENTRE = { x: 1, z: 5 }, REACH = 62; // the middle of what one sees, and h
 /** The bed under one mooring of the boat: how deep, and how much of it is rock */
 function layOf({ deep, seed, rock: much }) {
   const ox = prand(seed, 1) * 300, oz = prand(seed, 2) * 300;
-  const rock = (x, z) => smooth(0.57 - much * 0.26, 0.72 - much * 0.26, layers((x + ox) * 0.17, (z + oz) * 0.17, 11, 3) + 0.08 * Math.exp(-((x - CENTRE.x) ** 2 + (z - CENTRE.z) ** 2) / 60));
+  // Reef in dark patches with lanes of pale sand winding between them, and a clearing of sand where the stone lands
+  const rock = (x, z) => {
+    const d = Math.hypot(x - CENTRE.x, z - CENTRE.z), whole = smooth(0.56 - much * 0.26, 0.66 - much * 0.26, layers((x + ox) * 0.17, (z + oz) * 0.17, 11, 3) + 0.13 * Math.exp(-((d - 3.2) ** 2) / 5));
+    const lane = Math.abs(layers((x + ox) * 0.3 + 9, (z + oz) * 0.3, 91, 2) - 0.5) + 0.05 * (valueNoise((x + ox) * 1.6, (z + oz) * 1.6, 95) - 0.5);
+    return whole * smooth(0.018, 0.075, lane) * smooth(0.45, 1.25, d + 0.5 * (valueNoise(x * 1.3 + ox, z * 1.3, 97) - 0.5));
+  };
   const height = (x, z) => {
     const r = rock(x, z), broad = layers((x + ox) * 0.05, (z + oz) * 0.05, 31, 2) - 0.5, rough = layers((x + ox) * 0.7, (z + oz) * 0.7, 51, 3);
     // Ledges: the reef lies in low steps, broken along their edges
@@ -73,11 +78,14 @@ function bedMesh() {
 }
 
 /** A bump from a height in metres like shading.js's bumpNormal, but never steeper than `most`: on small broken stones the plain one leaves black edges */
-const relief = (height, most = 0.8, plain = normalView) => Fn(() => {
+const relief = (height, most = 0.8, plain = normalView, step = null) => Fn(() => { // (step: how much it rises from one point of the picture to the next, where one knows it better than from the picture)
   const n = vec3(plain).toVar(), h = float(height).toVar(), dx = positionView.dFdx().toVar(), dy = positionView.dFdy().toVar(), r1 = dy.cross(n).toVar(), r2 = n.cross(dx).toVar(), det = dx.dot(r1).toVar();
-  const slope = h.dFdx().mul(r1).add(h.dFdy().mul(r2)).mul(det.sign()).div(max(abs(det), 1e-12)).toVar();
+  const slope = (step ? step.x : h.dFdx()).mul(r1).add((step ? step.y : h.dFdy()).mul(r2)).mul(det.sign()).div(max(abs(det), 1e-12)).toVar();
   return normalize(n.sub(slope.mul(min(1, float(most).div(max(length(slope), 1e-6))))));
 })();
+
+/** Where a thing under water asks the shadow map for the sun: a hand's breadth above itself. At its own edges it would else show the squares of the map, and water blurs the shadows of small things anyway */
+const unshaded = () => positionWorld.add(normalWorldGeometry.mul(0.02)).add(vec3(0, 0.05, 0));
 
 /** Noise without the squares of a single table: two of them, turned against each other (four numbers around 0.5) */
 const clouds = (p) => tableNoise(p).mul(0.56).add(tableNoise(vec2(p.x.mul(1.34).sub(p.y.mul(1.71)), p.x.mul(1.71).add(p.y.mul(1.34))).add(7.3)).mul(0.44));
@@ -172,7 +180,7 @@ const crusted = (m) => {
 function bedMaterial() {
   const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.95 });
   mat.name = 'SeaBed';
-  const p = positionWorld.xz.toVar(), rock = attribute('aRock', 'float'), spin = (a) => { const c = Math.cos(a), s = Math.sin(a); return vec2(p.x.mul(c).sub(p.y.mul(s)), p.x.mul(s).add(p.y.mul(c))); };
+  const p = positionWorld.xz.toVar(), rock = attribute('aRock', 'float'), spin = (a, v = p) => { const c = Math.cos(a), s = Math.sin(a); return vec2(v.x.mul(c).sub(v.y.mul(s)), v.x.mul(s).add(v.y.mul(c))); }, rises = property('vec2', 'vBedRises');
   const both = Fn(() => {
     const px = max(fwidth(p.x), fwidth(p.y)), near = smoothstep(0.006, 0.0012, px).toVar(), mid = smoothstep(0.12, 0.02, px).toVar();
     const broad = tableNoise(p.mul(0.31)).toVar(), patch = clouds(p.mul(1.7)).toVar(), bent = broad.xy.sub(0.5).mul(0.5);
@@ -181,24 +189,41 @@ function bedMaterial() {
     const s = texture(sandMap(), p.add(bent).div(1.1)).toVar(), grit = texture(sandMap(), spin(1.2).div(0.31)).toVar();
     const rise = a.a.sub(0.3).add(wide.a.sub(0.3).mul(0.7)).toVar();
     // The sand lies in the hollows, and the higher pieces look out of it
-    const crust = smoothstep(0.34, 0.5, rock.add(rise.mul(0.75)).add(patch.y.sub(0.5).mul(0.55))).toVar();
+    const crust = smoothstep(0.36, 0.47, rock.add(rise.mul(0.75)).add(patch.y.sub(0.5).mul(0.42))).toVar();
     const way = p.x.mul(0.86).add(p.y.mul(0.5)).add(broad.x.mul(1.6)).add(patch.x.mul(0.3)), wave = abs(fract(way.mul(4.6)).sub(0.5)).mul(2).toVar(), ripple = wave.mul(wave).mul(float(3).sub(wave.mul(2))).mul(smoothstep(0.75, 0.3, broad.z)).toVar();
-    const sand = mix(color(0x5c4e36), color(0xdccfae), s.r.add(grit.r.sub(0.55).mul(near).mul(0.7)).add(ripple.mul(0.16)).sub(0.09)).toVar();
+    const sand = mix(color(0x75664a), color(0xf0e4c6), s.r.add(grit.r.sub(0.55).mul(near).mul(0.7)).add(ripple.mul(0.16)).sub(0.09)).toVar();
     // (coarse dark grain and broken shell gather in the troughs of the ripples, the fine pale sand lies on their backs)
     sand.assign(mix(sand, mix(color(0x5a4a34), color(0xc4b18c), grit.r.mul(1.2).sub(0.1).add(s.r.sub(0.55))), ripple.oneMinus().pow(2).mul(mid).mul(smoothstep(0.8, 0.45, broad.z)).mul(0.55)));
     sand.assign(mix(sand, sand.mul(color(0xc98f84)).mul(1.2), max(s.b, grit.b.mul(near).mul(0.6)).mul(0.6)));
-    sand.assign(mix(sand, color(0x7d6c40), smoothstep(0.42, 0.74, patch.w.mul(0.6).add(broad.y.mul(0.4))).mul(0.4))); // a film of weed
+    sand.assign(mix(sand, color(0x8d7c50), smoothstep(0.5, 0.78, patch.w.mul(0.6).add(broad.y.mul(0.4))).mul(0.3))); // a film of weed
     const stone = crusted(a).mul(fine.r.sub(0.36).mul(near).mul(1.3).add(1)).mul(wide.r.mul(1.7).add(0.3)).mul(smoothstep(0.12, 0.5, wide.a).mul(0.5).add(0.62)).toVar();
     // Whole patches lie under weed, others are bare and pale
     stone.assign(mix(stone, stone.mul(color(0x9a8a4a)).mul(1.15), smoothstep(0.45, 0.68, patch.x.mul(0.55).add(wide.g.mul(0.35)).add(0.1)).mul(0.75)));
-    stone.assign(mix(stone, stone.mul(1.25).add(vec3(0.05, 0.042, 0.03)), smoothstep(0.62, 0.85, patch.z.add(a.r.sub(0.36).mul(0.5))).mul(0.8)));
+    stone.assign(mix(stone, stone.mul(1.25).add(vec3(0.05, 0.042, 0.03)), smoothstep(0.62, 0.85, patch.z.add(a.r.sub(0.36).mul(0.5))).mul(0.6)));
+    // Seen from further off the reef is a dark shape on the pale sand, darkest where the weed is thick, with bald heads of lime in it
+    const thick = smoothstep(0.4, 0.62, broad.x.mul(0.6).add(patch.w.mul(0.4))).toVar();
+    stone.mulAssign(mix(vec3(1.28, 1.2, 1.08), vec3(0.62, 0.58, 0.42), thick));
+    // Crusts as wide as a hand or two lie on it, each with its own ragged edge: pink lime, ochre and rust sponges
+    const rag = a.r.sub(0.36).mul(0.3).add(fine.r.sub(0.36).mul(near).mul(0.24)).toVar(), skin = clouds(p.mul(2.9).add(3.1)).toVar(), lies = (of, from, to, amount, least = 0.59) => stone.assign(mix(stone, mix(color(from), color(to), a.r.mul(0.9).add(fine.r.sub(0.36).mul(near).mul(0.5)).add(skin.w.sub(0.5).mul(0.6))), smoothstep(least, least + 0.05, of.add(rag)).mul(amount)));
+    lies(skin.x, 0x6a363a, 0xd9a09a, 0.72); lies(skin.y, 0x6b3f17, 0xd29a50, 0.62); lies(skin.z, 0x7d7458, 0xcfc4a4, 0.5, 0.67);
     const tone = mix(sand, stone.mul(1.22), crust).mul(broad.w.mul(0.35).add(0.82)).toVar();
     tone.mulAssign(smoothstep(0.0, 0.16, abs(crust.sub(0.22))).mul(0.32).add(0.68)); // (where the two meet, the sand lies in the shade)
-    const high = smoothstep(0.012, 0.0015, px).mul(0.42).add(0.04).mul(mix(ripple.mul(0.03).mul(mid).add(s.a.mul(HIGH)).add(grit.a.mul(near).mul(HIGH * 0.28)), a.a.mul(HIGH * 1.5).add(wide.a.mul(HIGH * 5)).add(fine.a.mul(near).mul(HIGH * 0.2)).add(patch.y.mul(0.05)).add(0.02), crust));
-    return vec4(tone, high);
+    const seen = smoothstep(0.012, 0.0015, px).mul(0.42).add(0.04).toVar();
+    const heap = (hs, hg, ripples, ha, hw, hf, knolls, k) => mix(ripples.mul(0.03).mul(mid).add(hs.mul(HIGH)).add(hg.mul(near).mul(HIGH * 0.2)), ha.mul(HIGH * 1.6).add(hw.mul(HIGH * 5)).add(hf.mul(near).mul(HIGH * 0.24)).add(knolls.mul(0.05)).add(0.02), k);
+    if (PHONE) return vec4(tone, seen.mul(heap(s.a, grit.a, ripple, a.a, wide.a, fine.a, patch.y, crust)));
+    // The slope from the heights at this point, one to the right and one below, all worked out here: taken from the picture it comes in squares of two by two points
+    const gx = p.dFdx().toVar(), gy = p.dFdy().toVar(), tall = (q) => {
+      const of = (map, at, size, turn = 0) => texture(map, at.div(size)).grad(spin(turn, gx).mul(1.5 / size), spin(turn, gy).mul(1.5 / size)).a.toVar(), c = clouds(q.mul(1.7)).toVar();
+      const ha = of(reefMap(), q.add(bent), 1.5), hw = of(reefMap(), spin(2.1, q).sub(bent), 6.3, 2.1), w = abs(fract(q.x.mul(0.86).add(q.y.mul(0.5)).add(broad.x.mul(1.6)).add(c.x.mul(0.3)).mul(4.6)).sub(0.5)).mul(2).toVar();
+      const k = smoothstep(0.36, 0.47, rock.add(ha.sub(0.3).add(hw.sub(0.3).mul(0.7)).mul(0.75)).add(c.y.sub(0.5).mul(0.42)));
+      return heap(of(sandMap(), q.add(bent), 1.1), of(sandMap(), spin(1.2, q), 0.31, 1.2), w.mul(w).mul(float(3).sub(w.mul(2))).mul(smoothstep(0.75, 0.3, broad.z)), ha, hw, of(reefMap(), spin(0.9, q), 0.47, 0.9), c.y, k);
+    };
+    rises.assign(vec2(tall(p.add(gx)), tall(p.add(gy))).sub(tall(p)).mul(seen));
+    return vec4(tone, 0);
   })().toVar();
   mat.colorNode = both.xyz;
-  mat.normalNode = relief(both.w, 0.5);
+  mat.receivedShadowPositionNode = unshaded();
+  mat.normalNode = relief(both.w, 0.5, normalView, PHONE ? null : rises);
   return mat;
 }
 
@@ -218,15 +243,16 @@ class Growth {
   /** f(u, v) => [x, y, z] over rows x columns; the front is where the columns run to the right as the rows rise */
   sheet(rows, columns, f, { tint, sway = () => 0, sort = 0 }) {
     const first = this.position.length / 3;
-    for (let i = 0; i <= rows; i++) for (let j = 0; j <= columns; j++) { const p = f(j / columns, i / rows); this.point(p, typeof tint === 'function' ? tint(j / columns, i / rows, p) : tint, sway(p), sort); }
+    for (let i = 0; i <= rows; i++) for (let j = 0; j <= columns; j++) { const p = f(j / columns, i / rows); this.point(p, typeof tint === 'function' ? tint(j / columns, i / rows, p) : tint, sway(p), typeof sort === 'function' ? sort(j / columns, i / rows) : sort); }
     for (let i = 0; i < rows; i++) for (let j = 0; j < columns; j++) { const a = first + i * (columns + 1) + j, b = a + 1, c = a + columns + 1; this.index.push(a, b, c, b, c + 1, c); }
   }
 
-  /** A round stalk through points */
+  /** A round stalk through points; its sides are carried along the bends, so that it does not wring itself */
   stalk(points, radius, sides, options) {
-    const P = points.map((p) => V(...p)), n = P.length;
+    const P = points.map((p) => V(...p)), n = P.length, ways = P.map((_, i) => P[Math.min(n - 1, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize()), beside = [V(ways[0].y, -ways[0].x, 0.01).normalize()];
+    for (let i = 1; i < n; i++) beside.push(beside[i - 1].clone().addScaledVector(ways[i], -beside[i - 1].dot(ways[i])).normalize());
     this.sheet(n - 1, sides, (u, v) => {
-      const i = Math.round(v * (n - 1)), way = P[Math.min(n - 1, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize(), side = V(way.y, -way.x, 0.01).normalize(), up = way.clone().cross(side), a = -u * TAU, r = radius(v);
+      const i = Math.round(v * (n - 1)), side = beside[i], up = ways[i].clone().cross(side), a = -u * TAU, r = radius(v);
       return P[i].clone().addScaledVector(side, Math.cos(a) * r).addScaledVector(up, Math.sin(a) * r).toArray();
     }, options);
   }
@@ -265,6 +291,21 @@ const block = (g, rows, columns, seed, options, squash, rough = 0.3) => {
   }, options);
 };
 
+/** n points on a smooth line through a few given ones */
+const curve = (points, n) => new THREE.CatmullRomCurve3(points.map((p) => V(...p)), false, 'centripetal').getPoints(n - 1).map((p) => p.toArray());
+
+/** A head of coral as Porites builds it: round lobes grown into one another, flat below */
+const lobes = (g, rows, columns, seed, options) => {
+  const rand = mulberry32(seed), balls = Array.from({ length: 15 }, (_, i) => { const y = 0.05 + 0.92 * ((i + 0.5) / 15), a = i * 2.4 + rand() * 0.7, r = Math.sqrt(1 - y * y) * (0.5 + rand() * 0.14); return [Math.cos(a) * r, y * (0.34 + rand() * 0.16), Math.sin(a) * r, 0.27 + rand() * 0.14]; });
+  g.sheet(rows, columns, (u, v) => {
+    const a = -u * TAU, b = lerp(-0.4, Math.PI / 2, v), d = [Math.cos(a) * Math.cos(b), Math.sin(b), Math.sin(a) * Math.cos(b)];
+    let sum = Math.exp(0.42 * 26);
+    for (const [x, y, z, r] of balls) { const along = x * d[0] + y * d[1] + z * d[2], off = r * r - (x * x + y * y + z * z - along * along); if (off > 0) sum += Math.exp(26 * (along + Math.sqrt(off))); }
+    const k = Math.log(sum) / 26;
+    return d.map((q) => q * k);
+  }, options);
+};
+
 /** The outline of a pearl oyster, its hinge a straight edge at the origin and its mouth at y 1: u once along it, v from the hinge outwards */
 const outlineOf = (u, way, v) => {
   const a = (u - 0.5) * Math.PI, c = Math.cos(a), q = Math.sin(a), r = 1 + way * 0.035 * Math.sin(u * 31) * v ** 3 + 0.03 * Math.sin(u * 13 + way);
@@ -288,14 +329,44 @@ const LIFE = {
   },
   rock: {
     count: [130, 64], rock: [0.25, 1], size: [0.12, 0.5], spread: 0.68, sink: 0.1, tints: [0xffffff, 0xe2dac8, 0xc9c1ae], tilt: 0.5, solid: 0.85,
-    make(g) { block(g, many(15, 8), many(26, 14), 5, { tint: (u, v) => tone(0x877555, 0.35 + 0.65 * smooth(0, 0.45, v)), sort: SORT.stone }, 0.62, 0.22); }
+    make(g) { block(g, many(13, 8), many(22, 14), 5, { tint: (u, v) => tone(0x877555, 0.35 + 0.65 * smooth(0, 0.45, v)), sort: SORT.stone }, 0.62, 0.22); }
+  },
+  // Coral of round lobes; `near` stands by hand: across, ahead and size, from where the stone lands
+  dome: {
+    count: [9, 6], rock: [0.4, 1], size: [0.3, 0.75], spread: 0.8, sink: 0.12, tints: [0xc2a468, 0xb39a5c, 0xc9ad7c, 0xa8985e], tilt: 0.14, solid: 0.8, clear: 3, near: [[-1.75, -2.1, 0.58]],
+    make(g) { lobes(g, many(17, 12), many(34, 22), 9, { tint: (u, v) => tone(0xffffff, 0.3 + 0.7 * smooth(0, 0.45, v)), sort: SORT.pores }); }
+  },
+  // Coral in thin curled plates, one over the other like the leaves of a cabbage (Turbinaria), pale along the growing edge
+  plates: {
+    count: [9, 5], rock: [0.35, 1], size: [0.2, 0.42], spread: 0.8, sink: 0.06, tints: [0xb9964c, 0xa89048, 0xb08a58], tilt: 0.2, solid: 0.6, clear: 2.4, near: [[1.55, -2.6, 0.44], [-2.6, -3.9, 0.36]],
+    make(g) {
+      const rand = mulberry32(61), n = many(8, 6);
+      for (let k = 0; k < n; k++) {
+        const t = k / (n - 1), a0 = k * 2.4, open = 1.0 + 0.55 * rand(), long = lerp(1.0, 0.5, t) * (0.85 + 0.3 * rand()), rise = lerp(0.3, 0.95, t), foot = 0.1 * t, own = rand() * 9;
+        g.sheet(many(6, 4), many(17, 10), (u, v) => {
+          const q = u * 2 - 1, a = a0 - q * open, reach = long * (1 - 0.32 * Math.abs(q) ** 2.6) * (1 + 0.05 * Math.sin(q * 9 + own)), r = 0.06 + reach * v, wave = 0.085 * v * v * Math.sin(q * 6.2 + own) + 0.03 * v ** 3 * Math.sin(q * 15 + own * 2);
+          return [Math.cos(a) * r, foot + reach * rise * (0.25 * v + 0.6 * v * v) + wave, Math.sin(a) * r];
+        }, { tint: (u, v) => tone(0xffffff, (0.34 + 0.5 * v) * (v > 0.9 ? 1.75 : 1)), sort: SORT.pores });
+      }
+    }
+  },
+  // A sponge like a vase: thick walls with ribs, a round lip and the dark inside
+  vase: {
+    count: [12, 6], rock: [0.3, 1], size: [0.1, 0.24], spread: 0.74, sink: 0.05, tints: [0xd08a5c, 0xc08a80, 0xd8ac68, 0xb07a68], tilt: 0.22, clear: 2, near: [[0.5, -3.3, 0.24], [0.8, -3.42, 0.16], [-0.95, -2.5, 0.15]],
+    make(g) {
+      const outline = many([[0.3, 0], [0.36, 0.12], [0.44, 0.35], [0.52, 0.62], [0.56, 0.88], [0.57, 1.05], [0.55, 1.15], [0.49, 1.19], [0.42, 1.15], [0.38, 1.0], [0.33, 0.7], [0.2, 0.42], [0.02, 0.36]], [[0.3, 0], [0.42, 0.35], [0.56, 0.88], [0.55, 1.15], [0.46, 1.18], [0.38, 1.0], [0.02, 0.4]]), n = outline.length - 1;
+      g.sheet(n, many(30, 14), (u, v) => {
+        const [r0, y] = outline[Math.round(v * n)], a = -u * TAU, out = v < 0.5 ? 1 : 0.4, r = r0 * (1 + out * (0.07 * Math.cos(a * 9 + y * 1.5) + 0.05 * Math.sin(a * 2 + 1) + 0.03 * Math.sin(a * 5 + y * 6)));
+        return [Math.cos(a) * r + 0.1 * y * y, y * (1 + 0.07 * Math.sin(a * 2 + 2) + 0.03 * Math.sin(a * 5)), Math.sin(a) * r];
+      }, { tint: (u, v) => { const [r, y] = outline[Math.round(v * n)]; return tone(0xffffff, v > 0.62 ? 0.12 + 0.3 * smooth(0.6, 1.15, y) : (0.5 + 0.5 * y) * (1 + 0.16 * Math.cos(-u * TAU * 9 + y * 1.5))); }, sort: SORT.pores });
+    }
   },
   brain: {
-    count: [26, 14], rock: [0.4, 1], size: [0.14, 0.46], spread: 0.78, sink: 0.18, tints: [0xb39a63, 0x9a9258, 0xb48c58, 0xa3905e], tilt: 0.2, solid: 0.95, clear: 1.4,
-    make(g) { lump(g, many(14, 9), many(26, 16), 1, 8, { tint: (u, v) => tone(0xffffff, 0.4 + 0.6 * smooth(0, 0.45, v)), sort: SORT.maze }, 0.78, 0.14); }
+    count: [22, 13], rock: [0.4, 1], size: [0.14, 0.46], spread: 0.78, sink: 0.18, tints: [0xb39a63, 0x9a9258, 0xb48c58, 0xa3905e], tilt: 0.2, solid: 0.95, clear: 1.6, near: [[2.5, -1.2, 0.34]],
+    make(g) { lump(g, many(15, 10), many(29, 18), 1, 8, { tint: (u, v) => tone(0xffffff, 0.4 + 0.6 * smooth(0, 0.45, v)), sort: SORT.maze }, 0.78, 0.14); }
   },
   tubes: {
-    count: [40, 16], rock: [0.3, 1], size: [0.65, 1.3], spread: 0.76, sink: 0, tints: [0xc98a4a, 0xcfae62, 0xa8976a, 0xb87646], tilt: 0.25,
+    count: [30, 16], rock: [0.3, 1], size: [0.65, 1.3], spread: 0.76, sink: 0, tints: [0xc98a4a, 0xcfae62, 0xa8976a, 0xb87646], tilt: 0.25, near: [[-1.35, -1.35, 1.5], [1.15, -1.9, 1.7]],
     make(g) {
       // Chimneys of all heights grown together at the foot, each bent its own way, with a dark mouth
       const rand = mulberry32(41);
@@ -313,61 +384,98 @@ const LIFE = {
     count: [44, 18], rock: [0.3, 1], size: [0.06, 0.17], spread: 0.76, sink: 0.15, tints: [0x9c5a30, 0x86603a, 0x4c3f36, 0x9a7a4a], tilt: 0.2, shadow: false,
     make(g) { lump(g, many(8, 6), many(16, 10), 1, 12, { tint: (u, v) => tone(0xffffff, 0.5 + 0.5 * v), sort: SORT.pores }, 1.05, 0.8); }
   },
+  // A sea whip: long round rods that fork low down, curve up side by side and taper, with short soft twigs
   whip: {
-    count: [44, 18], rock: [0.25, 1], size: [0.45, 1.0], spread: 0.74, sink: 0, tints: [0x8a5630, 0x9a7638, 0x7c4a3c, 0x9c8d6c], tilt: 0.12, shadow: false,
+    count: [36, 18], rock: [0.25, 1], size: [0.45, 1.0], spread: 0.74, sink: 0, tints: [0x9a4a2a, 0xa87432, 0x8a3f34, 0x9a8450], tilt: 0.12, shadow: false, thin: true, near: [[-0.75, -3.6, 0.95], [2.1, -3.3, 1.0]],
     make(g) {
-      const rand = mulberry32(17), grow = (from, way, length, deep) => {
-        const points = [from], n = many(7, 5);
-        for (let i = 1; i <= n; i++) {
-          way = [way[0] * 0.84 + (rand() - 0.5) * 0.34, way[1] + 0.14, way[2] * 0.84 + (rand() - 0.5) * 0.34];
+      const rand = mulberry32(17), rod = (from, way, length, r, n, sides, light) => {
+        const points = [from], bend = [(rand() - 0.5) * 0.34, 0, (rand() - 0.5) * 0.34];
+        for (let i = 1; i <= 5; i++) {
           const l = Math.hypot(...way), p = points[i - 1];
-          points.push([p[0] + way[0] / l * length / n, p[1] + way[1] / l * length / n, p[2] + way[2] / l * length / n]);
+          points.push(p.map((c, k) => c + way[k] / l * length / 5));
+          way = [way[0] * 0.56 + bend[0] * (0.2 + 0.1 * i), way[1] + 0.34, way[2] * 0.56 + bend[2] * (0.2 + 0.1 * i)];
         }
-        g.stalk(points, (v) => (deep ? 0.0034 : 0.0044) * (1 - 0.6 * v) * (1 + 0.3 * Math.sin(v * 37 + deep)), many(5, 4), { tint: (u, v) => tone(0xffffff, (deep ? 0.8 : 0.5) + 0.5 * v + 0.18 * Math.sin(v * 37 + u * 9)), sway: (p) => Math.max(0, p[1]) ** 1.6 });
-        if (deep < 2) for (let k = 0; k < 2 - deep + many(1, 0); k++) { const p = points[1 + Math.floor(rand() * (n - 3))], a = rand() * TAU; grow(p, [Math.cos(a) * 0.9, 0.5, Math.sin(a) * 0.9], length * (0.45 + rand() * 0.3), deep + 1); }
+        const line = curve(points, n);
+        g.stalk(line, (v) => r * (1 - 0.7 * v) * (v > 0.99 ? 0.4 : 1), sides, { tint: (u, v) => tone(0xffffff, light * (0.6 + 0.5 * v)), sway: (p) => Math.max(0, p[1]) ** 1.6 });
+        return line;
       };
-      grow([0, -0.02, 0], [0.05, 1, 0.05], 0.62, 0);
+      const twigs = (line, count) => { for (let k = 0; k < count; k++) { const a = rand() * TAU, i = Math.floor((0.25 + 0.65 * (k + rand()) / count) * (line.length - 1)); rod(line[i], [Math.cos(a), 0.7, Math.sin(a)], 0.035 + rand() * 0.05, 0.0026, 5, many(4, 3), 1.05); } };
+      const main = rod([0, -0.02, 0], [0.05, 1, 0.05], 0.66, 0.0072, many(18, 9), many(7, 5), 0.85);
+      twigs(main, many(6, 0));
+      for (let k = 0; k < many(6, 4); k++) {
+        const a = k * 2.4 + rand() * 0.6, at = main[Math.floor((0.12 + 0.09 * k) * (main.length - 1)) + 1];
+        const line = rod(at, [Math.cos(a) * 1.1, 0.42, Math.sin(a) * 1.1], 0.5 - 0.045 * k + rand() * 0.08, 0.0056, many(12, 7), many(6, 4), 0.95);
+        twigs(line, many(2, 0));
+      }
     }
   },
-  // Brown weed (Sargassum): stalks with leaves and little bladders
+  // Brown weed (Sargassum): stalks with long wavy leaves that hang over, and little bladders full of air
   weed: {
-    count: [96, 52], rock: [0.2, 1], size: [0.4, 1.15], spread: 0.7, sink: 0, tints: [0x7c5f2c, 0x6c5a30, 0x8a6834, 0x625a34], tilt: 0.15, shadow: false,
+    count: [62, 52], rock: [0.2, 1], size: [0.55, 1.3], spread: 0.6, sink: 0, tints: [0xb0822f, 0x9a7830, 0xbc8c3a, 0x8f7d38], tilt: 0.15, shadow: false, thin: true, near: [[-0.72, -1.75, 1.2], [1.75, -1.75, 1.3], [0.15, -2.6, 1.1], [-1.5, -0.9, 1.1]],
     make(g) {
-      const rand = mulberry32(23);
+      const rand = mulberry32(23), sway = (p) => Math.max(0, p[1]) * 1.3, leaves = many(14, 9);
       for (let k = 0; k < many(5, 4); k++) {
-        const a = rand() * TAU, lean = 0.2 + rand() * 0.5, h = 0.2 + rand() * 0.17, bent = (t) => [Math.cos(a) * lean * h * t * t + Math.cos(a) * 0.015, h * t * (1 - 0.18 * lean * t) - 0.01, Math.sin(a) * lean * h * t * t + Math.sin(a) * 0.015];
-        g.stalk([0, 0.33, 0.66, 1].map(bent), () => 0.0022, 3, { tint: tone(0xb09a70), sway: (p) => p[1] * 1.5 });
-        for (let i = 0; i < many(13, 9); i++) {
-          const t = 0.12 + 0.88 * (i + rand() * 0.6) / many(13, 9), p = bent(t), b = rand() * TAU, up = 0.3 + rand() * 0.9, l = 0.026 + rand() * 0.03, w = 0.0042 + rand() * 0.0034, shade = 0.35 + 0.5 * t + 0.4 * rand();
-          const way = [Math.cos(b), up, Math.sin(b)], q0 = Math.hypot(...way), side = [-Math.sin(b), 0, Math.cos(b)];
-          // (narrow, wavy, folded along the rib, hanging over at the tip and turned a little about itself)
-          g.sheet(many(6, 2), many(2, 1), (u, v) => {
-            const q = (u - 0.5) * 2, wide = w * Math.sin(Math.PI * (0.1 + 0.88 * v ** 0.8)) * (1 + 0.24 * Math.sin(v * 23 + i)), turned = (prand(i, k + 3) - 0.5) * 2.4 * v, s = q * wide * Math.cos(turned), lift = q * wide * Math.sin(turned) + Math.abs(q) * wide * 0.55 + 0.0022 * Math.sin(v * 11 + i * 2 + q);
-            return [0, 1, 2].map((c) => p[c] + way[c] / q0 * l * v + side[c] * s + (c === 1 ? lift - 0.018 * v * v : 0));
-          }, { tint: (u, v) => tone(0xffffff, shade * (0.62 + 0.45 * v) * (PHONE ? 1 : 0.82 + 0.5 * Math.abs(u - 0.5) + 0.12 * Math.sin(v * 31 + i))), sway: (r) => r[1] * 1.5 + 0.012 });
+        const a = k * 1.257 + rand() * 0.8, lean = 0.25 + rand() * 0.5, h = 0.22 + rand() * 0.2, snake = rand() * 6, x = Math.cos(a), z = Math.sin(a);
+        const bent = (t) => { const out = 0.014 + lean * h * t * t, off = 0.02 * Math.sin(t * 5 + snake) * t; return [x * out - z * off, h * t * (1 - 0.2 * lean * t) - 0.01, z * out + x * off]; };
+        g.stalk(Array.from({ length: many(9, 5) }, (_, i) => bent(i / many(8, 4))), (v) => 0.0021 * (1 - 0.6 * v), many(4, 3), { tint: tone(0xc8a878, 0.7), sway, sort: 0.2 });
+        for (let i = 0; i < leaves; i++) {
+          const t = 0.1 + 0.9 * (i + rand() * 0.6) / leaves, p = bent(t), b = i * 2.4 + rand(), rise = 0.35 + rand() * 0.75, l = (0.05 + rand() * 0.04) * (1 - 0.3 * t), w = 0.0052 + rand() * 0.0034, own = rand() * 6, turned = (rand() - 0.5) * 1.8, droop = 0.35 + rand() * 0.5, shade = 0.5 + 0.45 * t + 0.25 * rand();
+          const out = [Math.cos(b), 0, Math.sin(b)], side = [-Math.sin(b), 0, Math.cos(b)];
+          g.sheet(many(8, 3), many(2, 1), (u, v) => {
+            // (out and up, over in a bow, broad in the middle, the edges in waves and out of step with each other)
+            const q = (u - 0.5) * 2, wide = w * Math.sin(Math.PI * (0.07 + 0.9 * v ** 0.75)) ** 0.8 * (1 + 0.2 * Math.sin(v * 14 + own + q)), twist = turned * v, s = q * wide * Math.cos(twist), up = q * wide * Math.sin(twist) + Math.abs(q) * wide * 0.4 + 0.3 * w * Math.sin(v * 12 + own + q * 1.7) * v;
+            const along = l * (v - 0.2 * droop * v * v), high = l * (rise * v - droop * v * v);
+            return [p[0] + out[0] * along + side[0] * s, p[1] + high + up, p[2] + out[2] * along + side[2] * s];
+          }, { tint: (u, v) => tone(0xffffff, shade * (0.72 + 0.4 * v)), sway: (r) => sway(r) + 0.012, sort: (u) => (PHONE ? 0.25 : u) });
+          if (i % 3 === 1 && k < 4) { const c = p.map((q, j) => q + out[j] * 0.008 + (j === 1 ? 0.004 : 0)); g.sheet(many(4, 2), many(6, 4), (u, v) => { const e = -u * TAU, f = (v - 0.5) * Math.PI; return [c[0] + Math.cos(e) * Math.cos(f) * 0.0034, c[1] + Math.sin(f) * 0.0038, c[2] + Math.sin(e) * Math.cos(f) * 0.0034]; }, { tint: (u, v) => tone(0xe0c080, 0.7 + 0.5 * v), sway, sort: 0.25 }); }
         }
+      }
+    }
+  },
+  // Fans of thin weed curled at the rim, with pale rings (Padina)
+  fans: {
+    count: [84, 48], rock: [0.3, 1], size: [0.036, 0.085], spread: 0.5, sink: 0, tints: [0xc4a878, 0xb5976a, 0xd2bd92, 0xa88c62], tilt: 0.3, shadow: false, thin: true, near: [[0.62, -1.25, 0.08], [-0.35, -1.6, 0.085], [-1.05, -1.9, 0.09], [1.3, -1.5, 0.08], [0.72, -1.36, 0.06]],
+    make(g) {
+      const rand = mulberry32(29), rows = many(5, 2), columns = many(26, 7);
+      for (let k = 0; k < many(5, 4); k++) {
+        const a0 = k * 2.4 + rand(), open = 0.95 + 0.4 * rand(), r = 0.65 + 0.4 * rand(), lean = 0.25 + 0.5 * rand(), foot = [Math.cos(a0) * 0.12, 0, Math.sin(a0) * 0.12], own = rand() * 6;
+        g.sheet(rows, columns, (u, v) => {
+          const q = (u * 2 - 1) * open, reach = r * v * (1 - 0.14 * Math.abs(u * 2 - 1) ** 3 + 0.045 * Math.sin(q * 6 + own) + many(0.022, 0) * Math.sin(q * 13 + own * 3)), across = Math.sin(q) * reach, high = Math.cos(q) * reach, curl = lean * v * v + 0.22 * (Math.abs(q) ** 2) * v + 0.1 * v * v * Math.sin(q * 6 + own) + many(0.04, 0) * v ** 3 * Math.sin(q * 12 + own);
+          return [foot[0] + Math.cos(a0) * r * curl - Math.sin(a0) * across, high * (1 - 0.3 * v * lean), foot[2] + Math.sin(a0) * r * curl + Math.cos(a0) * across];
+        }, { tint: (u, v) => tone(0xffffff, 0.55 + 0.5 * v), sway: (p) => Math.max(0, p[1]) * 0.05, sort: (u, v) => 10 + v });
+      }
+    }
+  },
+  // Sea grass in the sand between the reefs: narrow ribbons, all combed one way
+  ribbons: {
+    count: [130, 54], rock: [0, 0.3], size: [0.6, 1.25], spread: 0.5, sink: 0, tints: [0x6f8a3c, 0x7f9444, 0x5f7a38, 0x8a8f48], tilt: 0.2, shadow: false, thin: true, clear: 1.2,
+    make(g) {
+      const rand = mulberry32(31);
+      for (let k = 0; k < many(11, 7); k++) {
+        const a = rand() * TAU, r = 0.07 * Math.sqrt(rand()), x = Math.cos(a) * r, z = Math.sin(a) * r, h = 0.09 + rand() * 0.11, lean = 0.3 + rand() * 0.9, b = a + (rand() - 0.5), turn = rand() * TAU, w = 0.0017 + rand() * 0.0009, own = rand() * 6;
+        g.sheet(many(7, 4), 1, (u, v) => { const s = (u - 0.5) * 2 * w * (v > 0.99 ? 0.35 : 1), t = turn + v * 1.2, out = lean * h * v * v * 0.7, off = 0.006 * Math.sin(v * 6 + own); return [x + Math.cos(b) * out - Math.sin(b) * off + Math.cos(t) * s, h * v * (1 - 0.28 * lean * v) - 0.004, z + Math.sin(b) * out + Math.cos(b) * off + Math.sin(t) * s]; }, { tint: (u, v) => tone(0xffffff, 0.5 + 0.6 * v), sway: (p) => Math.max(0, p[1]) * 1.6, sort: 0.25 });
       }
     }
   },
   // Short tufts all over the rock
   turf: {
-    count: [1700, 560], rock: [0.3, 1], size: [0.5, 1.5], spread: 0.4, sink: 0, tints: [0x7a6530, 0x6b6232, 0x8f7438, 0x5c5a34, 0x93603f], tilt: 0.3, shadow: false,
+    count: [1250, 560], rock: [0.3, 1], size: [0.5, 1.4], spread: 0.4, sink: 0, tints: [0x7a6530, 0x6b6232, 0x8f7438, 0x5c5a34, 0x93603f], tilt: 0.3, shadow: false, thin: true,
     make(g) {
       for (let i = 0; i < many(17, 11); i++) {
         const a = i * 2.4, r = 0.03 * Math.sqrt(prand(i, 1)), l = 0.014 + 0.024 * prand(i, 2), x = Math.cos(a) * r, z = Math.sin(a) * r, lean = 0.15 + prand(i, 3) * 0.6, w = 0.0011 + 0.0012 * prand(i, 4);
-        g.sheet(1, 1, (u, v) => { const s = (u - 0.5) * 2 * w * (1 - 0.7 * v); return [x + Math.cos(a) * l * lean * v - Math.sin(a) * s, l * v - 0.004, z + Math.sin(a) * l * lean * v + Math.cos(a) * s]; }, { tint: (u, v) => tone(0xffffff, 0.6 + 0.5 * v), sway: (p) => Math.max(0, p[1]) * 0.8 });
+        g.sheet(many(2, 1), 1, (u, v) => { const s = (u - 0.5) * 2 * w * (1 - 0.7 * v), out = l * lean * 1.5 * v * v; return [x + Math.cos(a) * out - Math.sin(a) * s, l * v * (1 - 0.3 * lean * v) - 0.004, z + Math.sin(a) * out + Math.cos(a) * s]; }, { tint: (u, v) => tone(0xffffff, 0.6 + 0.5 * v), sway: (p) => Math.max(0, p[1]) * 0.8, sort: 0.25 });
       }
     }
   },
-  // Coral of blunt fingers in a clump
+  // Coral of blunt fingers in a clump, each forked once or twice, with pale tips
   fingers: {
-    count: [46, 20], rock: [0.4, 1], size: [0.7, 1.5], spread: 0.66, sink: 0, tints: [0xd0ac62, 0xbb9450, 0xc8a270, 0xa89c50], tilt: 0.25, shadow: false,
+    count: [46, 20], rock: [0.4, 1], size: [0.8, 1.9], spread: 0.66, sink: 0, tints: [0xd0ac62, 0xbb9450, 0xc8a270, 0xa89c50], tilt: 0.25, shadow: false, near: [[-0.2, -2.75, 2.1], [2.0, -2.0, 1.8]],
     make(g) {
-      const n = many(13, 8);
+      const n = many(10, 8), rand = mulberry32(43), finger = (from, way, long, w, sides, dark) => g.stalk([0, 0.3, 0.6, 0.86, 0.97, 1].map((v) => from.map((c, k) => c + way[k] * long * v + (k === 1 ? 0.16 * long * v * v : 0))), (v) => w * [1.12, 1, 0.94, 0.84, 0.58, 0.06][Math.round(v * 5)], sides, { tint: (u, v) => tone(0xffffff, dark + (1 - dark) * v + (v > 0.7 ? 0.3 : 0)), sort: SORT.pores });
       for (let i = 0; i < n; i++) {
-        const t = Math.sqrt(i / n), a = i * 2.4, r = 0.075 * t, h = 0.085 * (1 - 0.45 * t * t) * (0.8 + 0.4 * prand(i, 6)), w = 0.0125 + 0.004 * prand(i, 7), lean = 0.9 * t;
-        const to = (v) => [Math.cos(a) * (r + lean * h * v), h * v * (1 - 0.2 * t) - 0.01, Math.sin(a) * (r + lean * h * v)];
-        g.stalk([0, 0.35, 0.68, 0.88, 0.97, 1].map(to), (v) => w * [1.1, 1, 0.98, 0.86, 0.6, 0.06][Math.round(v * 5)], many(7, 5), { tint: (u, v) => tone(0xffffff, 0.55 + 0.6 * v), sort: SORT.pores });
+        const t = Math.sqrt(i / n), a = i * 2.4, lean = 1.05 * t, l = Math.hypot(1, lean), way = [Math.cos(a) * lean / l, 1 / l, Math.sin(a) * lean / l], long = 0.095 * (1 - 0.3 * t * t) * (0.8 + 0.4 * rand()), from = [Math.cos(a) * 0.055 * t, -0.012, Math.sin(a) * 0.055 * t], w = 0.0105 + 0.003 * rand();
+        finger(from, way, long, w, many(7, 5), 0.42);
+        for (let k = 0; k < many(2, 0); k++) { const b = a + (k ? 1.3 : -1.1) + rand() * 0.6, s = 0.35 + 0.25 * k + 0.1 * rand(); finger(from.map((c, j) => c + way[j] * long * s), [Math.cos(b) * 0.75, 0.62, Math.sin(b) * 0.75], long * (0.42 + 0.2 * rand()), w * 0.74, 5, 0.7); }
       }
     }
   },
@@ -448,16 +556,19 @@ function lifeMaterial() {
     const off = p.xz.sub(cameraPosition.xz).toVar(), far = max(length(off), 0.05).toVar(), aside = smoothstep(1.05, 0.35, far).mul(min(tint.w.mul(5), 1)).mul(step(sort, 3.5));
     return p.add(vec3(push.x, dot(push, push).mul(-1.2), push.y)).add(vec3(off.x.div(far).mul(0.32), -0.16, off.y.div(far).mul(0.32)).mul(aside));
   })();
+  const rises = property('vec2', 'vRises');
   const skin = Fn(() => {
     // Laid on from the side each face looks to, in the world's metres so that a large stone is no coarser than a small one
     const travels = step(3.5, sort), P = mix(positionWorld, positionGeometry, travels).toVar(), way = abs(mix(normalWorldGeometry, normalGeometry, travels)).toVar();
-    const p = select(way.y.greaterThan(max(way.x, way.z)), P.xz, select(way.x.greaterThan(way.z), P.zy, P.xy)).toVar();
+    const side = (v) => select(way.y.greaterThan(max(way.x, way.z)), v.xz, select(way.x.greaterThan(way.z), v.zy, v.xy)), p = side(P).toVar();
+    // (how far p moves from one point of the picture to the next, along the side this point has chosen: where its neighbour looks to another side, the difference of the two would be a wild step)
+    const gx = side(P.dFdx()).toVar(), gy = side(P.dFdy()).toVar();
     const most = max(way.x, max(way.y, way.z)), least = min(way.x, min(way.y, way.z)), edge = smoothstep(0.08, 0.26, most.mul(2).add(least).sub(way.x).sub(way.y).sub(way.z)); // (0 where one side passes into the next)
     const px = fwidth(positionWorld.x).add(fwidth(positionWorld.y)).add(fwidth(positionWorld.z)).toVar(), near = smoothstep(0.02, 0.003, px).toVar();
     const n0 = clouds(p.mul(5.3)).toVar(), n1 = clouds(p.mul(21)).toVar();
     const c = vec3(tint.rgb).toVar(), high = float(0).toVar();
     const is = (k) => step(abs(sort.sub(k)), 0.5), stone = is(SORT.stone).add(is(SORT.sinker).mul(0.6)).toVar(), maze = is(SORT.maze), pores = is(SORT.pores).toVar(), rope = is(SORT.rope).toVar();
-    const n2 = clouds(p.mul(mix(float(77), float(230), pores))).toVar(), m = texture(reefMap(), p.add(n0.xy.mul(0.1)).div(mix(float(0.85), float(0.3), pores))).toVar();
+    const n2 = clouds(p.mul(mix(float(77), float(230), pores))).toVar(), size = mix(float(0.85), float(0.3), pores).toVar(), at = p.add(n0.xy.mul(0.1)).div(size).toVar(), m = texture(reefMap(), at).grad(gx.mul(0.9).div(size), gy.mul(0.9).div(size)).toVar(), rough = m.a;
     // Old stone under turf and crusts, bored through
     const old = crusted(m).mul(mix(vec3(dot(c, vec3(0.3, 0.5, 0.2))), c, 0.4).mul(5.6)).mul(n1.w.mul(0.8).add(0.65)).toVar();
     old.assign(mix(old, old.mul(color(0x9a8a4a)).mul(1.5), smoothstep(0.36, 0.7, n0.x.mul(0.6).add(n1.x.mul(0.4))).mul(smoothstep(-0.2, 0.7, normalWorldGeometry.y)).mul(0.6))); // (weed likes the light)
@@ -465,7 +576,7 @@ function lifeMaterial() {
     const rag = n1.y.sub(0.5).mul(0.5).add(m.r.sub(0.4).mul(0.24)), crust = (of, from, to, amount) => old.assign(mix(old, mix(color(from), color(to), m.r.mul(0.8).add(n2.x.mul(0.45))).mul(0.8), smoothstep(0.6, 0.64, of.add(rag)).mul(amount)));
     crust(n0.y, 0x5a2c30, 0xc98d8b, 0.62); crust(n0.z, 0x5f3513, 0xc58a44, 0.5); crust(n0.w, 0x14210f, 0x59703a, 0.6);
     // Brain coral: ridges that wind about, of one breadth everywhere
-    const ridge = texture(mazeTexture(), p.mul(6.4).add(n0.xy.sub(0.5).mul(0.24))).r.toVar();
+    const ridge = texture(mazeTexture(), p.mul(6.4).add(n0.xy.sub(0.5).mul(0.24))).grad(gx.mul(8), gy.mul(8)).r.toVar();
     c.assign(mix(c, old, min(stone, 1)));
     c.assign(mix(c, c.mul(ridge.mul(0.4).add(0.52)).mul(n0.z.mul(0.5).add(n1.x.mul(0.5)).add(0.4)), maze));
     c.assign(mix(c, mix(c, c.mul(m.r.mul(1.3).add(0.45)), 0.75).mul(smoothstep(0.52, 0.74, n2.z).mul(near).mul(-0.5).add(1)).mul(n1.x.mul(0.7).add(0.65)), pores));
@@ -475,13 +586,53 @@ function lifeMaterial() {
     const lay = strand(tint.w, n2.x);
     c.assign(mix(c, c.mul(lay.y), rope));
     c.assign(mix(c, c.mul(n2.y.mul(0.5).add(n1.y.mul(0.7)).add(0.4)), step(sort, 0.5)));
-    high.assign(rope.mul(lay.x).mul(0.0011).add(is(SORT.stone).mul(m.a.mul(HIGH * 0.4).mul(near).add(n0.z.mul(0.03))).add(maze.mul(ridge).mul(0.0017)).add(pores.mul(n2.z.mul(-0.0009).add(n1.x.mul(0.01)).add(m.a.mul(HIGH * 0.12)))).mul(smoothstep(0.03, 0.004, px)).mul(max(edge, rope))));
+    high.assign(rope.mul(lay.x).mul(0.0011).add(is(SORT.stone).mul(rough.mul(HIGH * 0.5).mul(near).add(n0.z.mul(0.03))).add(maze.mul(ridge).mul(0.0017)).add(pores.mul(n2.z.mul(-0.0009).add(n1.x.mul(0.01)).add(rough.mul(HIGH * 0.12)))).mul(smoothstep(0.03, 0.004, px)).mul(max(edge, rope))));
+    if (!PHONE) {
+      // The slope from the heights at this point, one to the right and one below, all three worked out here. Taken from the picture itself it comes in squares of two by two points
+      const tall = (q) => {
+        const soft = 1.6, broad = clouds(q.mul(5.3)).toVar(), r = texture(reefMap(), q.add(broad.xy.mul(0.1)).div(size)).grad(gx.mul(soft).div(size), gy.mul(soft).div(size)).a.toVar();
+        return is(SORT.stone).mul(r.mul(HIGH * 0.5).mul(near).add(broad.z.mul(0.03)))
+          .add(maze.mul(texture(mazeTexture(), q.mul(6.4).add(broad.xy.sub(0.5).mul(0.24))).grad(gx.mul(9), gy.mul(9)).r).mul(0.0017))
+          .add(pores.mul(clouds(q.mul(230)).z.mul(-0.0009).mul(smoothstep(0.009, 0.003, px)).add(clouds(q.mul(21)).x.mul(0.01)).add(r.mul(HIGH * 0.12))));
+      };
+      const here = tall(p).toVar();
+      rises.assign(mix(vec2(tall(p.add(gx)), tall(p.add(gy))).sub(here).mul(smoothstep(0.03, 0.004, px)).mul(edge), vec2(high.dFdx(), high.dFdy()), rope));
+    }
     return vec4(c, high);
   })().toVar();
   mat.colorNode = skin.xyz;
+  mat.receivedShadowPositionNode = unshaded();
   // What is thin and sways lets the light through: its leaves are as bright as the light from above, whichever way they lie
-  mat.normalNode = mix(relief(skin.w), normalize(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).add(normalView.mul(1.1))), step(0.004, tint.w).mul(step(sort, 0.5)));
+  mat.normalNode = mix(relief(skin.w, 0.8, normalView, PHONE ? null : rises), normalize(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).add(normalView.mul(1.1))), step(0.004, tint.w).mul(step(sort, 0.5)));
   mat.roughness = 0.9;
+  return mat;
+}
+
+/** Leaves, blades and rods that go with the water: thin, so that the light from above shines through them. aSort: across the leaf, or 10 + how far out on a fan */
+function thinMaterial() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.62, side: THREE.DoubleSide });
+  mat.name = 'Weed';
+  const tint = attribute('aTint', 'vec4'), sort = attribute('aSort', 'float'), root = attribute('aRoot', 'vec3'), g = positionGeometry;
+  mat.positionNode = Fn(() => {
+    // Every plant moves as one, each at its own time, and its leaves flutter a little on their own
+    const p = positionLocal.toVar(), turn = water.clock.mul(0.85).add(root.x.mul(0.5)).add(root.z.mul(0.35)), small = vec2(sin(water.clock.mul(2.3).add(g.x.mul(60)).add(root.x.mul(5))), sin(water.clock.mul(1.9).add(g.z.mul(60)).add(root.z.mul(4)))).mul(0.022);
+    const push = vec2(sin(turn.sub(p.y.sub(root.y).mul(1.6))), sin(turn.mul(0.8).add(1.3)).mul(0.5)).mul(swell).add(drift).add(small).mul(tint.w);
+    // Before the diver a whole plant lies over, or it would hang right before his eyes
+    const off = root.xz.sub(cameraPosition.xz).toVar(), far = max(length(off), 0.05).toVar(), aside = smoothstep(1.05, 0.35, far).mul(smoothstep(0.05, 0.16, far)).mul(min(tint.w.mul(4), 1));
+    return p.add(vec3(push.x, dot(push, push).mul(-1.2), push.y)).add(vec3(off.x.div(far).mul(0.3), -0.14, off.y.div(far).mul(0.3)).mul(aside));
+  })();
+  const fan = step(5, sort), across = abs(sort.sub(0.5)).mul(2);
+  mat.colorNode = Fn(() => {
+    const n = clouds(g.xz.mul(31).add(g.y.mul(17)).add(root.xz.mul(3))).toVar(), c = tint.rgb.mul(n.x.mul(0.7).add(0.65)).toVar();
+    const rib = smoothstep(0.3, 0.05, across), rings = sin(sort.mul(52).add(n.z.mul(3))).mul(0.5).add(0.5);
+    c.mulAssign(mix(rib.mul(-0.32).add(across.mul(0.22)).add(0.95), rings.mul(rings).mul(0.42).add(0.72).mul(smoothstep(10.86, 10.98, sort).mul(0.5).add(1)), fan));
+    // (what has settled on old leaves: pale specks of lime)
+    return mix(c, vec3(dot(c, vec3(0.4, 0.5, 0.1)).add(0.2)), smoothstep(0.6, 0.72, n.y).mul(0.45));
+  })();
+  mat.normalNode = normalize(cameraViewMatrix.transformDirection(vec3(0, 1, 0)).mul(0.8).add(normalView.mul(1.1)));
+  // Against the light it glows
+  const against = smoothstep(-0.55, 0.95, dot(normalize(positionWorld.sub(cameraPosition)), water.sun)).toVar();
+  mat.emissiveNode = diffuseColor.rgb.mul(vec3(1.3, 1.2, 0.6)).mul(skyUniforms.uSunColor).mul(against.mul(0.26).add(0.045));
   return mat;
 }
 
@@ -489,10 +640,11 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _q2 = new THREE.Qua
 
 /** Everything that grows, one mesh to a sort; lay(lay, rand) strews it anew */
 function createLife(material) {
-  const group = new THREE.Group(), kinds = Object.entries(LIFE).map(([name, spec]) => {
+  const group = new THREE.Group(), thin = thinMaterial(), kinds = Object.entries(LIFE).map(([name, spec]) => {
     const g = new Growth();
     spec.make(g);
-    const mesh = new THREE.InstancedMesh(g.geometry(), material, spec.count[PHONE ? 1 : 0]);
+    const mesh = new THREE.InstancedMesh(g.geometry(), spec.thin ? thin : material, spec.count[PHONE ? 1 : 0]);
+    if (spec.thin) mesh.geometry.setAttribute('aRoot', new THREE.InstancedBufferAttribute(new Float32Array(mesh.count * 3), 3));
     mesh.name = name;
     mesh.castShadow = spec.shadow !== false;
     mesh.receiveShadow = true;
@@ -504,26 +656,29 @@ function createLife(material) {
   return {
     group, solids: [],
     lay(lay, seed) {
-      const rand = mulberry32(seed * 977 + 13), solids = (this.solids = []);
+      const rand = mulberry32(seed * 977 + 13), solids = (this.solids = []), hand = seed % 4 === 1 ? -1 : 1; // (what stands by hand is mirrored at another mooring)
       for (const { spec, mesh } of kinds) {
         for (let i = 0; i < mesh.count; i++) {
           let x, z, tries = 0;
-          do {
+          const near = spec.near?.[i];
+          if (near) { x = CENTRE.x + near[0] * hand; z = CENTRE.z + near[1]; } else do {
             const a = rand() * TAU, r = (spec.clear || 0.3) + 24 * Math.pow(rand(), spec.spread + 0.35);
             x = CENTRE.x + Math.cos(a) * r;
             z = CENTRE.z + Math.sin(a) * r;
             const k = lay.rock(x, z);
             if (k >= spec.rock[0] && k <= spec.rock[1]) break;
           } while (++tries < 14);
-          const size = lerp(spec.size[0], spec.size[1], rand() ** 1.7), y = lay.height(x, z), e = 0.12;
+          const by = rand() ** 1.7, size = near ? near[2] : lerp(spec.size[0], spec.size[1], by), y = lay.height(x, z), e = 0.12;
           _n.set(lay.height(x - e, z) - lay.height(x + e, z), 2 * e, lay.height(x, z - e) - lay.height(x, z + e)).normalize().lerp(_up, 0.4).normalize();
           _q.setFromUnitVectors(_up, _n).multiply(_q2.setFromEuler(_e.set((rand() - 0.5) * spec.tilt, rand() * TAU, (rand() - 0.5) * spec.tilt, 'YXZ')));
           const wide = size * (0.85 + rand() * 0.35);
           mesh.setMatrixAt(i, _m.compose(_p.set(x, y - spec.sink * size, z), _q, _s.set(wide, size * (0.85 + rand() * 0.3), size)));
           mesh.setColorAt(i, _c.setHex(spec.tints[Math.floor(rand() * spec.tints.length)]).multiplyScalar(0.8 + rand() * 0.35));
+          if (spec.thin) mesh.geometry.attributes.aRoot.setXYZ(i, x, y, z);
           if (spec.solid && size > 0.2) solids.push({ x, z, r: wide * spec.solid, top: y + size * 0.6 });
         }
         mesh.instanceMatrix.needsUpdate = mesh.instanceColor.needsUpdate = true;
+        if (spec.thin) mesh.geometry.attributes.aRoot.needsUpdate = true;
       }
     }
   };
@@ -577,18 +732,18 @@ function oysterMaterial() {
     const shift = vec2(own.z.mul(17), own.z.mul(31)), cloud = tableNoise(thing.xy.mul(4).add(shift)).toVar(), fine = tableNoise(vec2(a.mul(9), v.mul(34)).add(shift)).toVar(), m = texture(reefMap(), thing.xy.mul(0.07).add(own.z.mul(5))).toVar();
     // Scale over scale from the hinge outwards, each with a torn edge, crossed by paler rays
     const ring = fract(v.mul(8.5).add(cloud.x.mul(1.1)).add(abs(sin(a.mul(11).add(own.z.mul(9)))).mul(0.35))).toVar(), ray = smoothstep(0.55, 0.95, sin(a.mul(13).add(cloud.y.mul(3))).mul(0.5).add(0.5));
-    const c = mix(color(0x523b2f), color(0xa5815d), fine.x.mul(0.55).add(ring.mul(0.45))).toVar();
-    c.assign(mix(c, color(0xb79c74), ray.mul(fract(own.z.mul(5.7))).mul(0.55)));
+    const c = mix(color(0x5a3d2c), color(0xc79c6c), fine.x.mul(0.5).add(ring.mul(0.5))).toVar();
+    c.assign(mix(c, color(0xdcc494), ray.mul(fract(own.z.mul(5.7)).mul(0.6).add(0.4)).mul(0.6)));
     c.mulAssign(smoothstep(0.0, 0.22, ring).mul(smoothstep(1, 0.9, ring).mul(0.25).add(0.75)).mul(0.55).add(0.7));
     // Whatever has settled there: the same weed, lime and pink crust as on the rock around it, on some nearly everything
     const over = smoothstep(0.62, 0.36, cloud.z.add(v.sub(0.55).mul(0.3)).add(fract(own.z.mul(11.3)).sub(0.5).mul(0.35))).toVar();
-    c.assign(mix(c, crusted(m).mul(1.45).add(0.012), over.mul(0.75)));
+    c.assign(mix(c, crusted(m).mul(1.45).add(0.012), over.mul(0.42))); // (not so much that one could not tell it from the stones)
     c.assign(mix(c, color(0x8f8262).mul(fine.w.mul(0.4).add(0.7)), smoothstep(0.3, 0.85, normalize(normal).y).mul(smoothstep(0.4, 0.62, cloud.w)).mul(0.6))); // (silt lies on what looks up)
-    c.assign(mix(c, color(0xb9a67c), smoothstep(0.92, 0.99, v.add(fine.y.sub(0.5).mul(0.06))).mul(0.6))); // the thin new edge
+    c.assign(mix(c, color(0xd8c698), smoothstep(0.88, 0.96, v.add(fine.y.sub(0.5).mul(0.09))).mul(0.7))); // the thin pale new edge
     c.mulAssign(smoothstep(-0.1, 0.45, v).mul(0.65).add(0.6)); // (its foot stands in the shade)
     // Inside, where one stands open: the dark mantle, and mother-of-pearl behind it
     const lip = ring.mul(smoothstep(1, 0.75, ring)).mul(smoothstep(0.03, 0.006, fwidth(v))), high = mix(lip.mul(0.02).add(ray.mul(0.006)).add(fine.x.mul(0.004)), m.a.mul(0.05).add(lip.mul(0.01)), over);
-    return vec4(mix(mix(color(0xcfd2c4), color(0x15100f), smoothstep(0.45, 0.7, v)), c.mul(own.w), step(0.5, frontFacing.toFloat())), high.mul(0.07));
+    return vec4(mix(mix(color(0x2a1c18), color(0xdad8ca), smoothstep(0.66, 0.84, v)), c.mul(own.w), step(0.5, frontFacing.toFloat())), high.mul(0.07));
   })().toVar();
   mat.colorNode = skin.xyz;
   mat.normalNode = relief(skin.w, 0.75, cameraViewMatrix.transformDirection(normalize(normal)).mul(step(0.5, frontFacing.toFloat()).mul(2).sub(1)));
@@ -597,6 +752,7 @@ function oysterMaterial() {
   return mat;
 }
 
+const FIRST = [[0.28, -1.35], [-0.5, -1.15], [0.95, -1.05], [-0.15, -2.15]]; // m across and ahead
 /** The oysters of the place that can be gathered. Each: { x, y, z, size, open, taken } */
 function createOysters() {
   const max = 300, geometry = oysterGeometry(), make = (name, n) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(max * n), n); a.setUsage(THREE.DynamicDrawUsage); geometry.setAttribute(name, a); return a; };
@@ -613,9 +769,10 @@ function createOysters() {
       let guard = 0;
       while (list.length < count && guard++ < 4000) {
         // In clumps on the rock and along its edge
-        const a = rand() * TAU, r = 0.7 + 14.5 * Math.pow(rand(), 0.9), cx = CENTRE.x + Math.cos(a) * r, cz = CENTRE.z + Math.sin(a) * r, k = lay.rock(cx, cz);
-        if (k < 0.18 + rand() * 0.3 || solids.some((s) => Math.hypot(s.x - cx, s.z - cz) < s.r + 0.08)) continue; // (nor inside a coral)
-        const n = 1 + Math.floor(rand() ** 1.5 * 7.5);
+        // (the first few lie where the diver comes down, before his eyes)
+        const a = rand() * TAU, r = 0.7 + 14.5 * Math.pow(rand(), 0.9), first = guard <= FIRST.length ? FIRST[guard - 1] : null, cx = CENTRE.x + (first ? first[0] : Math.cos(a) * r), cz = CENTRE.z + (first ? first[1] : Math.sin(a) * r), k = lay.rock(cx, cz);
+        if ((!first && k < 0.18 + rand() * 0.3) || solids.some((s) => Math.hypot(s.x - cx, s.z - cz) < s.r + 0.08)) continue; // (nor inside a coral)
+        const n = (first ? 4 : 1) + Math.floor(rand() ** 1.5 * (first ? 3 : 7.5));
         for (let i = 0; i < n && list.length < count; i++) {
           const b = rand() * TAU, d = i ? 0.03 + 0.045 * Math.sqrt(i) * (0.6 + rand() * 0.6) : 0, x = cx + Math.cos(b) * d, z = cz + Math.sin(b) * d, size = 0.056 + 0.03 * rand();
           const q = new THREE.Quaternion().setFromEuler(new THREE.Euler((rand() - 0.5) * 1.7, rand() * TAU, (rand() - 0.5) * 1.5, 'YXZ'));
@@ -999,7 +1156,7 @@ function createRopes(count) {
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = 'Ropes';
   mesh.frustumCulled = false;
-  mesh.castShadow = true;
+  mesh.castShadow = false; // (thinner than the water leaves a shadow of: it fell as a line of dots)
   return {
     mesh,
     set(i, a, b, sag = null, radius = 0.009) {
