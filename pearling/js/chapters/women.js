@@ -1,12 +1,16 @@
 import * as THREE from 'three/webgpu';
-import { bed, mirror, sandMesh, seaBeds, setTide } from '../flats.js';
+import { bed, mirror, sandMesh, seaBeds, setTide, silhouettes } from '../flats.js';
 import { Birds, Splashes } from '../flats-life.js';
 import { COUNT, HEARTH, createCourtyard } from '../courtyard.js';
 import { R, clamp, ease, lerp, near, span } from '../bread.js';
+import { uYard } from '../covers.js';
 import { KIND, Masonry, look, meshOf } from '../engine/shapes.js';
 import { periodMaterial } from '../engine/surfaces.js';
 import { createPeople } from '../people.js';
+import { createFarShore } from '../farshore.js';
+import { waterJar } from '../jar.js';
 import { PHONE } from '../stage.js';
+import { LOOK, PLACES, createSteps } from '../toddler.js';
 
 // July: the men are at sea since May, and the town belongs to the women. One day of the diver's wife, from first light to the stars: the rice
 // that is left, sweet water from the bed of the sea, bread on a hot iron, what of it to sell, and the first steps of the little one.
@@ -25,11 +29,9 @@ const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
 /** Her jar, wet from the belly down, water standing in its neck */
 function jarMesh(material) {
-  const m = new Masonry({ x: 0, z: 0 }), clay = look(0xb07a55, KIND.clay, { extra: 0.45 });
-  m.lathe(0, 0, [[0.03, 0], [0.09, 0.015], [0.13, 0.065], [0.155, 0.12], [0.172, 0.17], [0.175, 0.21], [0.168, 0.265], [0.15, 0.31], [0.11, 0.35], [0.08, 0.375], [0.066, 0.395], [0.062, 0.41], [0.07, 0.43], [0.082, 0.445], [0.078, 0.452], [0.068, 0.448], [0.055, 0.42]], PHONE ? 26 : 40, clay);
-  m.lathe(0, 0, [[0.056, 0.424], [0.02, 0.425], [0.001, 0.425]], 20, look(0x2a3236, KIND.metal, { extra: 0.05 }));
-  for (const e of [-1, 1]) m.tube([[e * 0.066, 0.405, 0], [e * 0.105, 0.4, 0], [e * 0.128, 0.365, 0], [e * 0.135, 0.33, 0]], 0.011, 7, clay);
-  for (let i = 0; i < m.position.length / 3; i++) { const y = m.position[i * 3 + 1], wet = 1 - 0.34 * clamp((0.3 + 0.03 * Math.sin(i * 1.7) - y) / 0.1); for (let c = 0; c < 3; c++) m.tint[i * 4 + c] = Math.round(m.tint[i * 4 + c] * wet); }
+  const m = new Masonry({ x: 0, z: 0 });
+  waterJar(m, PHONE ? 26 : 56, 8);
+  m.lathe(0, 0, [[0.06, 0.424], [0.02, 0.425], [0.001, 0.425]], 20, look(0x2a3236, KIND.metal, { extra: 0.05 }));
   const o = meshOf(m, material, 'Jar');
   o.castShadow = o.receiveShadow = true;
   o.frustumCulled = false;
@@ -69,10 +71,15 @@ export async function create(tale) {
   flat.add(sand, well, crowd.group, jar, birds.group, splashes.group);
   group.add(court.group, flat);
   const small = (o) => PHONE && !/^(People|wader|jar|Jar)/.test(o.name);
-  for (const o of [well, jar, ...crowd.group.children.filter((c) => !small(c))]) mirror(o);
+  mirror(well);
+  const { under } = silhouettes([crowd.group, jar], sand);
+  sand.add(under);
   for (const o of birds.group.children.filter((c) => !small(c))) mirror(o, birds.image);
   const skyline = [];
   town.group.traverse((o) => { if (o.isMesh && o.name.startsWith('Town_f')) skyline.push(o); });
+  const shore = createFarShore(material, WELL, Math.PI - HEAD);
+  flat.add(shore);
+  mirror(shore);
   const images = skyline.flatMap((o) => mirror(o)), spots = [];
   crowd.group.traverse((o) => { if (o.name === 'Feet') spots.push(o); });
 
@@ -141,6 +148,8 @@ export async function create(tale) {
       if (dt && strides[i] > 0.62) {
         strides[i] = 0;
         splashes.step(p.x + 0.09 * Math.sin(i + clock * 9), p.z, ALONG.x * 0.6, ALONG.z * 0.6, i < 2 ? 0.2 : 0.14, i < 4 ? 2 : 1);
+        // (water has slopped over the lip and drips from the belly of the jar)
+        if (i !== 1 && ROW[i - 2]?.[4] !== 'basket' && i < 6) { const a = Math.random() * 6.28, high = 1.86 * p.rig.s; splashes.drip(p.x + Math.cos(a) * 0.17, high, p.z + Math.sin(a) * 0.17, ALONG.x * PACE, ALONG.z * PACE); }
         if (i < 2) sound('step', { on: 'water', at: _w.set(p.x, 0, p.z), strength: i ? 0.35 : 0.5 });
       }
     });
@@ -150,8 +159,12 @@ export async function create(tale) {
     show('yard');
     lamps(hour);
     tale.shade(court.colliders, court.centre);
-    for (const p of [wife, daughter, son]) p.hidden = true;
-    court.asleep.visible = court.night.visible = false;
+    for (const p of [wife, daughter, son]) { Object.assign(p, { hidden: true, gaze: null, mood: null }); p.rig.grip = null; }
+    court.sleepers.on(false);
+    court.dish.visible = false;
+    court.night.visible = false;
+    court.house.castShadow = true;
+    uYard.value = 0;
     weeks.group.visible = false;
     bakery.group.visible = true;
     bakery.right.group.visible = bakery.left.group.visible = false;
@@ -162,7 +175,7 @@ export async function create(tale) {
   const scenes = {
     wake() {
       enterYard(['dawn', 'dawn', 0]);
-      court.asleep.visible = true;
+      court.sleepers.on(true);
       weeks.group.visible = true;
       weeks.hand.group.visible = false;
       weeks.serve();
@@ -176,8 +189,11 @@ export async function create(tale) {
     count() {
       wife.hidden = true;
       weeks.hand.group.visible = true;
-      lamps(['dawn', 'morning', 0.8]); // (the sun has come over the wall)
-      from(COUNT.x + 0.0, 0.86, COUNT.z + 0.66, COUNT.x + 0.0, 0.0, COUNT.z - 0.05, 58);
+      // The sun has come over the wall, and its light still lies flat over the cloth (flatter than the wall would let it in: that throws no shadow now)
+      lamps(['dawn', 'morning', 0.28]);
+      court.house.castShadow = false;
+      tale.shade([], court.centre);
+      from(COUNT.x - 0.01, 0.5, COUNT.z + 0.6, COUNT.x + 0.0, 0.0, COUNT.z - 0.1, 61);
       to('count');
     },
     well() {
@@ -221,8 +237,12 @@ export async function create(tale) {
       bakery.right.group.visible = bakery.left.group.visible = true;
       bakery.stacked(2);
       // The two who wait for it
-      court.put(daughter, 0.72, 1.62, -Math.PI / 2 - 0.1, 'sits', [[0.12, 0.26, 0.3], [0.1, 0.27, 0.32]], 0.22, 0.12);
-      court.put(son, 0.86, 1.02, -Math.PI / 2 + 0.35, 'sits', [[0.14, 0.24, 0.3], [0.1, 0.25, 0.32]], 0.24, 0.1);
+      court.put(daughter, 0.6, 1.68, -Math.PI / 2 - 0.12, 'sits', [[0.12, 0.34, 0.4], [0.12, 0.34, 0.4]], 0.24, 0.06);
+      court.put(son, 0.5, 1.12, -Math.PI / 2 + 0.3, 'sits', [[0.2, 0.2, 0.42], [0.14, 0.26, 0.4]], 0.5, -0.1);
+      // (they look at the bread, the little one leaning over; she has a dish ready for it)
+      daughter.gaze = son.gaze = court.at(HEARTH.x + 0.05, 0.42, HEARTH.z);
+      son.mood = 'smile';
+      court.dish.visible = true;
       court.burn(0.75);
       bakery.take();
       breads = 0;
@@ -230,7 +250,8 @@ export async function create(tale) {
       to('bread');
     },
     choice() {
-      enterYard(['morning', 'noon', 0.3]);
+      enterYard(['morning', 'noon', 0.85]);
+      uYard.value = 1; // (a mat of palm ribs hangs over the place now)
       weeks.group.visible = weeks.hand.group.visible = true;
       weeks.set(4);
       weeks.serve({ breads: 6, fishes: true });
@@ -238,26 +259,30 @@ export async function create(tale) {
       to('choice');
     },
     steps() {
-      enterYard(['noon', 'evening', 0.9]);
-      court.burn(0.25);
-      court.put(wife, 2.6, 0.78, Math.PI, 'open', LAP, 0.18, 0.05);
-      court.put(daughter, 2.66, -1.46, 0.05, 'open', [[0.2, 0.5, 0.34], [0.16, 0.54, 0.34]], 0.16, 0.05);
-      court.put(son, A.x, A.z, WAY);
-      son.rig.hold = [{ at: [0.3, 1.0, -0.12], elbow: [1, -0.4, -0.3] }, { at: [0.3, 1.0, -0.12], elbow: [1, -0.4, -0.3] }];
+      enterYard(['evening', 'dusk', 0.6]);
+      court.burn(0.12);
+      court.put(wife, SPOTS.her.x, SPOTS.her.z, Math.PI - 0.95, 'sits');
+      court.put(son, SPOTS.from.x, SPOTS.from.z, 0);
+      court.put(daughter, -3.75, -0.62, 1.05, 'sits', [[0.12, 0.26, 0.3], [0.1, 0.27, 0.32]], 0.2, 0.05);
+      daughter.gaze = son.rig.headAt;
+      daughter.mood = 'smile';
+      court.bounce(MIDDLE.x + 1.6, 1.25, MIDDLE.z + 0.5, 1.1);
+      steps.start(0.5);
       beside(0);
       to('steps');
     },
     night() {
       enterYard(['night', 'night', 0]);
-      court.asleep.visible = court.night.visible = true;
+      court.sleepers.on(true);
+      court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
-      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.5, 'sits', [[0.2, 0.24, 0.24], [0.1, 0.23, 0.36]], 0.16, 0.34);
-      from(3.3, 0.86, 1.3, 0.69, 0.46, -1.18, 50);
+      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.25, 'sits', [[0.12, 0.25, 0.3], [0.2, 0.17, 0.7]], 0.4, 0.2);
+      from(2.25, 0.66, 0.42, 0.74, 0.34, -1.05, 50);
       to('night');
     }
   };
-  const BEDSIDE = { x: 0.3, z: -1.3 }, LAP = [[0.16, 0.34, 0.28], [0.16, 0.34, 0.28]], OPEN = [[0.34, 0.56, 0.44], [0.34, 0.6, 0.42]], HUG = [[0.03, 0.46, 0.4], [0.05, 0.34, 0.4]];
+  const BEDSIDE = { x: 0.4, z: -1.2 };
   const squats = { pelvis: [0.215, -0.17], tilt: 0.36, chest: 0.52, feet: [[0.13, 0, 0.05], [0.13, 0, 0.02]], knee: [0.55, 1, 0.7], hands: [[0.12, 0.4, 0.46], [0.13, 0.2, 0.5]], elbow: [0.9, -0.3, 0], head: 0.15 };
 
   /** The camera beside the row: close to her at first, then far back, low over the water, with the whole row before the sun */
@@ -273,12 +298,6 @@ export async function create(tale) {
     // (the baker looks along +x: her x is the yard's z, her z the yard's -x)
     const P = (x, y, z) => [HEARTH.x - z, HEARTH.y + y, HEARTH.z + x], a = P(0.02, lerp(0.64 - 0.04 * k, 0.5, up), lerp(0.6 - 0.02 * k, 0.72, up)), b = P(-0.03, lerp(0.1 - 0.02 * k, 0.24, up), lerp(-0.26 + 0.05 * k, -0.2, up));
     from(...a, ...b, lerp(64 - 2 * k, 58, up), slow);
-  };
-
-  /** Before the wall to the lane, with the low sun on it: the two and the gap between them, closer as it closes */
-  const beside = (slow) => {
-    const z = lerp(A.z, B.z, steps.d / LONG), gap = 0.78 - z, away = (gap / 2 + 0.44) / 0.262, mid = z + gap * 0.5;
-    from(A.x - away, 0.62, mid + 0.24 * away, A.x, lerp(0.72, 1.12, clamp((gap - 0.4) / 1.3)), mid, 50, slow);
   };
 
   const play = {
@@ -351,6 +370,8 @@ export async function create(tale) {
         if (Math.random() < dt * 9) court.fires.puff(_w.copy(at3).add({ x: (Math.random() - 0.5) * 0.26, y: 0.17, z: (Math.random() - 0.5) * 0.26 }), { steam: 0.9, dense: 0.12, wide: 0.08, all: 1.1, up: 0.55, lit: 0.1 });
       } else if (s === 'lifts') {
         hud.offer('');
+        // A thread of steam from the hot sheet
+        if (bakery.t > 0.6 && bakery.t < 3.2 && Math.random() < dt * 22) court.fires.puff(_w.copy(at3).add({ x: 0.16 - 0.05 * Math.random(), y: 0.16 + bakery.height * 0.95, z: -0.03 + 0.05 * Math.sin(clock * 0.9) }), { steam: 1, dense: 0.1, wide: 0.022, all: 1.3, up: 0.34, lit: 0.1 });
         if (bakery.t > 1.0) once('thin', 'Thin as paper. Held up, it lets the sun through.', 4.5);
       } else if (s === 'laid') {
         if (bakery.t > 0.25) {
@@ -387,10 +408,13 @@ export async function create(tale) {
       once('stands', 'In the evening the little one stands, and will not sit down again.', 5);
       if (!steps.on) {
         if (t > 1.8) hud.offer('Hold out your arms', 'arms');
-        if ((input.acted() && t > 1.8) || t > 9) { steps.on = 1; t = 0; hud.offer(''); }
+        if ((input.acted() && t > 1.8) || t > 9) { steps.go(); hud.offer(''); }
       }
-      if (steps.on) toddle(dt);
-      beside(steps.on ? 0.6 : 0.3);
+      steps.update(dt);
+      if (steps.t > 0.8) once('lets', 'He lets go.', 2.6);
+      if (steps.t > 6.4) once('father', 'His first steps. His father does not know it yet.', 5);
+      if (steps.t > 11.6) cut(scenes.night, 1.0);
+      beside(steps.on ? 0.7 : 0.3);
     },
     night(dt) {
       once('sings', 'Next door a neighbour sings until her children sleep.', 5);
@@ -398,7 +422,8 @@ export async function create(tale) {
       const up = span(4.5, 10, t), looks = span(2.6, 5, t);
       wife.way.head = lerp(0.34, -0.42, looks);
       wife.way.chest = lerp(0.16, 0, looks);
-      from(3.3, 0.86, 1.3, 0.69, lerp(0.46, 3.1, up), -1.18, lerp(50, 60, up), 0.5);
+      wife.way.hands[1][1] = 0.17 + 0.008 * Math.sin(t * 1.55 * 1); // (her hand on the sheet goes with the breath)
+      from(2.25, 0.66, 0.42, 0.74, lerp(0.34, 2.7, up), -1.05, lerp(50, 62, up), 0.5);
       if (t > 7.5) once('stars', 'The same stars stand over the pearl bank.', 6);
       if (t > 11) hud.offer('Go on');
       if ((t > 11 && input.acted()) || t > 15) { to('over'); tale.next(); }
@@ -407,35 +432,13 @@ export async function create(tale) {
   };
 
   // --- The first steps ----------------------------------------------------------------------------------------------------------------
-  const steps = { on: 0, d: 0, v: 0, held: 0 }, A = { x: 2.6, z: -0.95 }, B = { x: 2.6, z: 0.36 }, LONG = Math.hypot(B.x - A.x, B.z - A.z), WAY = Math.atan2(B.x - A.x, B.z - A.z);
-  const hands = (p, way, k) => p.way && p.way.hands.forEach((h, i) => { for (let c = 0; c < 3; c++) h[c] += (way[i][c] - h[c]) * k; });
-  function toddle(dt) {
-    hands(wife, steps.d > LONG - 0.12 ? HUG : OPEN, near(dt, steps.d > LONG - 0.12 ? 0.22 : 0.3));
-    wife.way.chest += ((steps.d > LONG - 0.12 ? 0.34 : 0.26) - wife.way.chest) * near(dt, 0.4);
-    // He lets go, stands, takes two steps, stops and sways, and then runs the rest because he is falling
-    const half = LONG * 0.5, want = t < 1.3 ? 0 : steps.d < half ? 0.42 * (0.55 + 0.45 * Math.sin(t * 5.2)) : steps.held < 1.5 ? 0 : 0.85;
-    if (t > 0.5) once('lets', 'He lets go.', 2.6);
-    if (steps.d >= half) steps.held += dt;
-    steps.v += (want - steps.v) * near(dt, 0.16);
-    if (steps.d < LONG) steps.d = Math.min(LONG, steps.d + steps.v * dt);
-    const f = steps.d / LONG, sway = 0.05 * Math.sin(t * 2.9) * (steps.d < LONG - 0.05 ? 1 : 0);
-    son.x = court.at(0, 0, 0).x + lerp(A.x, B.x, f) + Math.cos(WAY) * sway;
-    son.z = court.at(0, 0, 0).z + lerp(A.z, B.z, f) - Math.sin(WAY) * sway;
-    son.facing = WAY + 0.2 * Math.sin(t * 2.3) * (1 - f);
-    // The arms go up and out, one higher than the other, whichever way he is about to fall
-    const free = span(0.6, 1.4, t), arrive = span(LONG - 0.35, LONG, steps.d);
-    son.rig.hold.forEach((h, i) => {
-      const e = i ? 1 : -1, w = 0.13 * Math.sin(t * 2.9 + 0.5) * e;
-      h.at[0] = lerp(lerp(0.3, 0.46, free), 0.16, arrive);
-      h.at[1] = lerp(lerp(1.0, 1.3 + w, free), 1.36, arrive);
-      h.at[2] = lerp(lerp(-0.12, 0.1, free), 0.4, arrive);
-    });
-    if (steps.d >= LONG - 0.01) {
-      steps.done = (steps.done || 0) + dt;
-      if (steps.done > 0.6) once('father', 'His first steps. His father does not know it yet.', 5);
-      if (steps.done > 5.6) cut(scenes.night, 1.0);
-    }
-  }
+  // They have the gap in the fence behind them, and in it the sun; both turn a little to the one who looks on
+  const MIDDLE = { x: -2.3, z: 0.1 }, SPOTS = PLACES(MIDDLE.x, MIDDLE.z), steps = createSteps(wife, son, (x, z) => court.at(x, 0, z), SPOTS);
+  /** At the height of the child's eyes, closer as he comes closer to her */
+  const beside = (slow) => {
+    const k = steps.apart, done = span(5.4, 7.5, steps.t), away = lerp(1.36, 1.92, k) - 0.12 * done, c = Math.cos(LOOK), n = Math.sin(LOOK), aside = lerp(0.2, 0.02, k);
+    from(MIDDLE.x + c * away - n * aside, lerp(0.62, 0.56, k), MIDDLE.z + n * away + c * aside, MIDDLE.x - n * aside, lerp(0.56, 0.52, k) + 0.02 * done, MIDDLE.z + c * aside, 50, slow);
+  };
 
   /** What one hears: birds over the wet sand, the fire, the lane, at night a voice */
   function listen() {

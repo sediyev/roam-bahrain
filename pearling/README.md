@@ -96,7 +96,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
-- `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night; `js/courtyard.js`: the yard in summer, the rice and the six weeks; `js/bread.js`: two hands, dough and a hot iron
+- `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night; `js/courtyard.js`: the yard in summer, the rice and the six weeks; `js/bread.js`: two hands, dough and a hot iron; `js/toddler.js`: a child of one year and his first steps; `js/sleepers.js`: children asleep under the stars; `js/farshore.js`: the edge of the town from the flats; `js/jar.js`: the water jar
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other
 - `js/vessel.js` is the boat one sails and dives from, `js/flats.js` the sand at low water, `js/bank.js` the pearl bank

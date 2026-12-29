@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, cameraViewMatrix, dot, faceDirection, float, floor, max, min, mix, modelNormalMatrix, normalView, normalWorld, positionGeometry, positionLocal, sin, smoothstep, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
+import { Fn, attribute, cameraViewMatrix, cos, dot, exp, faceDirection, float, floor, max, min, mix, modelNormalMatrix, normalView, normalWorld, positionGeometry, positionLocal, sin, smoothstep, texture, uniform, varying, vec2, vec3 } from 'three/tsl';
 import { createHand } from './hands.js';
 import { bumpNormal, skyUniforms, tableNoise } from './engine/shading.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
@@ -107,10 +107,14 @@ function breadMaterial(film, { lies = false } = {}) {
     // It hangs from its far edge; what has not been lifted yet still sticks to the iron
     const foot = min(float(-R).add(up).add(arc).sub(rho), float(R).sub(rho)).toVar(), out = max(s.sub(up).sub(arc), 0).toVar(), on = min(max(s.sub(up), 0), arc).toVar(), turn = on.div(max(rho, 0.0001)).toVar();
     const down = min(s, up), y = H.sub(down).sub(sin(turn).mul(rho)), z = foot.add(rho.mul(float(1).sub(turn.cos()))).add(out), loose = smoothstep(0.0, 0.12, y).toVar();
+    // Between the two hands it sags, and outside them it droops; folds hang down from where it is held
+    const g = p.x.div(GRAB).toVar(), high = smoothstep(0.02, 0.2, H).mul(smoothstep(0.02, 0.1, y)).toVar(), below = s.sub(RIM).max(0).toVar();
+    const sag = g.mul(g).oneMinus().max(0).mul(exp(below.mul(-5.5))).mul(0.05).add(g.abs().sub(1).max(0).mul(0.05)).mul(high).toVar();
+    const drape = sin(g.mul(4.4).add(0.6)).mul(smoothstep(0.0, 0.16, below)).mul(0.022).add(sin(g.abs().mul(9).sub(below.mul(16))).mul(0.006).mul(smoothstep(0.015, 0.07, below))).mul(high).toVar(), held = smoothstep(0.0, 0.07, g.abs().sub(1).mul(GRAB).abs().add(below)).toVar();
     const wave = sin(p.x.mul(31).add(s.mul(9)).add(sway.mul(5))).mul(0.006).add(sin(p.x.mul(17).sub(s.mul(23)).add(sway.mul(3.1))).mul(0.007)).add(sin(sway.mul(2)).mul(s).mul(0.05));
     const blister = tableNoise(p.xz.mul(14)).x.sub(0.5).mul(0.0022).add(smoothstep(0.86, 1.0, q.length()).mul(texture(film.map, at).level(0).g).mul(0.006).mul(sin(p.x.mul(90).add(p.z.mul(70))).add(1)));
-    n.assign(vec3(p.x.mul(31).add(s.mul(9)).add(sway.mul(5)).cos().mul(-0.18).mul(loose), turn.sin(), turn.cos().mul(H.greaterThan(0.001).select(1, 0)).add(sin(sway.mul(2)).mul(0.12).mul(loose))).add(vec3(0, out.greaterThan(0).select(1, 0), 0)).normalize());
-    return vec3(p.x, y.add(blister).add(0.0016).sub(k.mul(loose).mul(0.012)), z.add(wave.mul(loose)));
+    n.assign(vec3(p.x.mul(31).add(s.mul(9)).add(sway.mul(5)).cos().mul(-0.18).mul(loose).sub(cos(g.mul(4.4).add(0.6)).mul(smoothstep(0.0, 0.16, below)).mul(0.85).mul(high)), turn.sin(), turn.cos().mul(H.greaterThan(0.001).select(1, 0)).add(sin(sway.mul(2)).mul(0.12).mul(loose))).add(vec3(0, out.greaterThan(0).select(1, 0), 0)).normalize());
+    return vec3(p.x.mul(high.mul(-0.05).add(1)), y.add(blister).add(0.0016).sub(sag), z.add(wave.mul(loose).mul(held)).add(drape));
   })();
   const m = cubic(film.map, at).toVar();
   const all = Fn(() => {
@@ -178,10 +182,10 @@ function sleeve(m, seed) {
 
 /** Single grains of rice, `n` of them, each where at(i) says ([x, y, z]), lying as they fell */
 function grains(m, n, at, rand) {
-  const tones = [0xe6d9ba, 0xd6c59c, 0xf0e6cc].map((c) => look(c, KIND.plain, { extra: 0.2 })), w = 0.00115;
+  const tones = [0xe6d9ba, 0xd6c59c, 0xf0e6cc].map((c) => look(c, KIND.plain, { extra: 0.2 })), w = 0.00058;
   for (let i = 0; i < n; i++) {
-    const [x, y, z] = at(i), turn = rand() * 3.2, a = Math.cos(turn), b = Math.sin(turn), long = 0.0034, up = (rand() - 0.5) * 0.0024;
-    m.skin([-1, 1].map((e) => [[1, 0], [-0.5, 0.8], [-0.5, -0.8], [1, 0]].map(([side, h]) => [x + e * a * long - b * w * side, y + 0.0009 + e * up + h * w, z + e * b * long + a * w * side])), tones[i % 3], { closed: true });
+    const [x, y, z] = at(i), turn = rand() * 3.2, a = Math.cos(turn), b = Math.sin(turn), long = 0.0018, up = (rand() - 0.5) * 0.0009;
+    m.skin([-1, 1].map((e) => [[1, 0], [-0.5, 0.8], [-0.5, -0.8], [1, 0]].map(([side, h]) => [x + e * a * long - b * w * side, y + 0.0004 + e * up + h * w, z + e * b * long + a * w * side])), tones[i % 3], { closed: true });
   }
 }
 
@@ -235,8 +239,11 @@ function hearth(material) {
 
 // What the fingers do: spread over the dough and pressing it down, and holding the edge of a bread between finger tips
 const RUB = { thumb: [0.12, 0.3, -0.2, 0.3, 0.3], index: [-0.08, 0.34, 0.42, 0.24], middle: [-0.01, 0.42, 0.44, 0.24], ring: [0.05, 0.46, 0.46, 0.26], little: [0.12, 0.5, 0.46, 0.28] };
-const HOLD = { thumb: [0.32, 0.46, -0.48, 0.2, 0.3], index: [0.02, 0.66, 0.5, 0.3], middle: [0.02, 0.72, 0.52, 0.3], ring: [0.03, 0.72, 0.62, 0.34], little: [0.05, 0.68, 0.66, 0.36] };
-const SIZE = 0.9; // (a woman's hand)
+const HOLD = { thumb: [0.506, 0.412, -0.602, 0.299, 0.035], index: [0.186, 0.581, 0.482, 0.804], middle: [-0.08, 0.595, 0.899, 0.573], ring: [0.02, 0.62, 0.7, 0.4], little: [0.04, 0.55, 0.62, 0.35] };
+// (fitted so that the thumb meets two fingers with the thickness of a bread between them; in the right hand's metres: where, and the way from the thumb to the fingers)
+const MEET = V(0.016, -0.0572, 0.1085), THROUGH = V(-0.19, -0.74, 0.65).normalize();
+const SIZE = 1; // (a woman's hand is small as it is: see hands.js)
+const GRAB = 0.112, RIM = 0.034; // m: how far to each side of the middle they hold it, and how far below its highest point that is
 
 /**
  * The bakery: { group, right, left, film, take(), rub(dt, at), play(...) }. material: for what stands there; worn: for the sleeves.
@@ -252,7 +259,8 @@ function createBakery(material, worn) {
   const stuff = hearth(material), wet = doughMaterial(), mass = new THREE.Mesh(dough(0.088, 1), wet), ball = new THREE.Mesh(dough(0.05, 2.4), wet);
   mass.position.set(BOWL.x, -0.118, BOWL.z);
   mass.scale.set(1.08, 0.72, 1.08);
-  const right = createHand(-1, { caps: false }), left = createHand(1, { caps: false });
+  const right = createHand(-1, { who: 'woman' }), left = createHand(1, { who: 'woman' });
+  right.dust = left.dust = 0.3;
   [right, left].forEach((h, i) => {
     h.group.scale.setScalar(SIZE);
     sleeve(dress[i], 5 + i * 8);
@@ -272,10 +280,24 @@ function createBakery(material, worn) {
   const lay = (i, x, y, z, pitch, yaw, roll, how) => { goal[i].set(x, y, z); aim[i][0] = pitch; aim[i][1] = yaw; aim[i][2] = roll; pose[i] = how; };
   const REST_L = () => lay(1, -0.27, -0.1, 0.43, 0.15, Math.PI - 0.55, 0.1, 'rest');
   /** Both hands at the far edge of the bread, wherever it is */
+  const local = new THREE.Matrix4(), world = new THREE.Matrix4(), turned = new THREE.Quaternion(), tip = V(0, 0, 0), U = V(0, 0, 0), W = V(0, 0, 0), X = V(0, 0, 0);
+  /** A frame from the way through the sheet and the way from the wrist to where it is held */
+  const framed = (m, u, w) => { X.crossVectors(u, w).normalize(); w.crossVectors(X, u); return m.makeBasis(u, w, X); };
   const atEdge = (H, base) => {
-    const rho = Math.min(H, BEND), up = Math.max(H - rho, 0), z = Math.min(-R + up + rho * (Math.PI / 2 - 1), R - rho);
-    lay(0, base.x + 0.128, base.y + H + 0.082, base.z + z + 0.098, 0.5, Math.PI + 0.5, 0.5, HOLD);
-    lay(1, base.x - 0.128, base.y + H + 0.082, base.z + z + 0.098, 0.5, Math.PI - 0.5, -0.5, HOLD);
+    // Where the sheet is at the two places (as in breadMaterial)
+    const s = RIM, rho = Math.min(H, BEND), up = Math.max(H - rho, 0), arc = rho * Math.PI / 2, foot = Math.min(-R + up + arc - rho, R - rho), on = clamp(s - up, 0, arc), turn = on / Math.max(rho, 1e-4), k = span(0.02, 0.2, H);
+    const y = H - Math.min(s, up) - Math.sin(turn) * rho, z = foot + rho * (1 - Math.cos(turn)) + Math.max(s - up - arc, 0);
+    for (let i = 0; i < 2; i++) {
+      const e = i ? -1 : 1, by = MEET.clone().setX(MEET.x * e), through = THROUGH.clone().setX(THROUGH.x * e);
+      framed(local, U.copy(through), W.copy(by).normalize());
+      // (the thumb on her side, the fingers behind it, the wrists below and outside)
+      framed(world, U.set(0.1 * e, lerp(-0.8, -0.22, k), -1).normalize(), W.set(-0.72 * e, lerp(0.05, 0.42, k), lerp(-0.6, -0.34, k)).normalize());
+      turned.setFromRotationMatrix(world.multiply(local.transpose()));
+      _e.setFromQuaternion(turned, 'YXZ');
+      tip.copy(by).multiplyScalar(SIZE).applyQuaternion(turned);
+      const yaw = _e.y < 0 ? _e.y + TAU : _e.y;
+      lay(i, base.x + e * GRAB * (1 - 0.05 * k) - tip.x, base.y + y + 0.002 - tip.y, base.z + z - tip.z, _e.x, yaw, _e.z, HOLD);
+    }
   };
   const ZERO = V(0, 0, 0), away = V(STACK.x, STACK.y + 0.006, STACK.z), base = V(0, 0, 0);
 
@@ -345,13 +367,13 @@ function createBakery(material, worn) {
       skin.H.value = H;
       bread.castShadow = H > 0.01; // (what lies on the iron has none)
       skin.sway.value = sway;
-      const quick = stage === 'rubs' ? 0.035 : stage === 'lifts' ? 0.075 : 0.13;
+      const holds = stage === 'lifts' && t > 0.42 && t < 3.66, quick = stage === 'rubs' ? 0.035 : stage === 'lifts' ? lerp(0.1, 0.004, clamp((t - 0.2) / 0.24)) : 0.13;
       [right, left].forEach((h, i) => {
         wrist[i].lerp(goal[i], near(dt, quick));
-        for (let k = 0; k < 3; k++) angle[i][k] += (aim[i][k] - angle[i][k]) * near(dt, 0.12);
+        for (let k = 0; k < 3; k++) angle[i][k] += (aim[i][k] - angle[i][k]) * near(dt, holds ? 0.004 : 0.09);
         h.group.position.copy(wrist[i]);
         h.group.rotation.set(angle[i][0], angle[i][1], angle[i][2], 'YXZ');
-        h.pose(pose[i], near(dt, 0.09));
+        h.pose(pose[i], near(dt, holds ? 0.03 : 0.09));
         h.group.updateWorldMatrix(true, true);
         h.elbow(group.localToWorld(_w.copy(elbow[i]).add({ x: wrist[i].x * 0.35, y: Math.max(0, wrist[i].y) * 0.3, z: 0 })), i ? 0.2 : -0.2);
       });
