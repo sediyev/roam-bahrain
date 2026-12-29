@@ -278,6 +278,11 @@ function headRows(detail, lean) {
     if (i <= lips + 1) v.jaw = lerp(v.jaw, Math.min(v.jaw, 0.5 * corner), near);
     if (i >= lipsLow - 1) v.jaw = lerp(v.jaw, Math.max(v.jaw, lerp(1, 0.5, corner)), near * smooth(1.52, 1.53, v.p.y));
   }));
+  // (from the corners outwards both sides of that line move as one, or a hair's breadth of a gap runs over the cheeks)
+  for (let c = 0; c < columns; c++) {
+    const rims = ['topRim', 'topIn', 'lowIn', 'lowRim'].map((k) => marked[k][c]), both = (rims[0].jaw + rims[3].jaw) / 2, out = smooth(0.0215, 0.0245, Math.abs(rims[0].p.x));
+    for (const v of rims) { v.jaw = lerp(v.jaw, both, out); if (out === 1) { v.p.copy(rims[0].p); v.n.copy(rims[0].n); } }
+  }
   return rows;
 }
 
