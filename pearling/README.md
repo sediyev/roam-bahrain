@@ -102,7 +102,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
-- `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case, the cloth under which one bargains; `js/paris.js`: the way there, the window, hats, a suit of 1912
+- `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case, the cloth under which one bargains; `js/paris.js`: the way there, the window, hats, a suit of 1912; `js/coats.js`: sleeves that crease, and the overcoats of that winter; `js/listener.js`: the daughter with the shell on the beach
 - `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other

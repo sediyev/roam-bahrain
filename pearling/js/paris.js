@@ -6,6 +6,7 @@ import { KIND, Masonry, look, lerp } from './engine/shapes.js';
 import { hash2D, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
 import { periodMaterial } from './engine/surfaces.js';
+import { ladyCoat, overcoat, sleeves, wears } from './coats.js';
 import { createPeople } from './people.js';
 import { roomMaterial } from './room.js';
 import { TONES, nacre } from './sieves.js';
@@ -20,7 +21,7 @@ import { PHONE } from './stage.js';
 const TAU = Math.PI * 2, clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 const PANE = { x: [-0.92, 0.92], y: [0.7, 1.94] }, DESK = 0.8, BULBS = [-0.72, -0.36, 0, 0.36, 0.72], BULB = { y: 1.82, z: -0.12 };
 const BIG = 1.6, BUST = { x: 0, y: DESK + 0.075, z: -0.32 }; // (it stands on a low step of velvet, near the glass)
-const LADY = { x: -0.64, z: 0.36 }; // where she stands, close to the glass
+const LADY = { x: -0.7, z: 0.38 }; // where she stands, close to the glass
 const _V = new THREE.Vector3();
 
 // --- The bust and what hangs on it --------------------------------------------------------------------------------------------------------
@@ -260,9 +261,9 @@ async function createParis(tale, origin, hero) {
     // Drops: each cell of a fine grid may hold one, with a bright rim below and a spot of the lamps
     const cell = p.xy.mul(vec2(34, 26)).toVar(), i = floor(cell), h = hash2D(i).toVar(), k = hash2D(i.add(17)), c = fract(cell).sub(vec2(h.mul(0.5).add(0.25), k.mul(0.5).add(0.25))).toVar(), size = h.mul(k).mul(0.3).add(0.05), l = length(c.mul(vec2(1, 1.25))).div(size).toVar(), wet = step(0.42, hash2D(i.add(5)));
     const drop = smoothstep(1, 0.7, l).mul(wet).mul(smoothstep(-0.2, 0.9, c.y.negate().div(size)).mul(0.5).add(smoothstep(0.35, 0.1, length(c.div(size).sub(vec2(-0.3, 0.35)))).mul(0.7)));
-    // The lady who stands close to it sees herself: a pale face under the hat, the fur below
-    const she = p.add(r.mul(float(LADY.z + 0.05).sub(p.z).div(r.z.max(0.02)))).xy.sub(vec2(LADY.x + 0.05, 1.5)).toVar(), face = smoothstep(0.1, 0.055, length(she.mul(vec2(1.25, 0.86)))), eyes = smoothstep(0.02, 0.006, length(vec2(abs(she.x.sub(0.012)).sub(0.03), she.y.sub(0.012)).mul(vec2(0.8, 1.5)))).add(smoothstep(0.022, 0.008, length(she.sub(vec2(0.014, -0.052)).mul(vec2(0.8, 2.4)))).mul(0.6));
-    const collar = smoothstep(0.17, 0.1, length(she.add(vec2(0, 0.17)).mul(vec2(0.9, 1.6)))), brim = smoothstep(0.012, -0.012, abs(she.y.sub(0.085)).sub(0.02)).mul(smoothstep(0.18, 0.15, abs(she.x))), self2 = vec3(0.62, 0.4, 0.28).mul(face).mul(eyes.mul(0.65).oneMinus()).add(vec3(0.24, 0.16, 0.1).mul(collar)).mul(brim.oneMinus()).mul(u.glow).mul(0.2);
+    // Of the lady who stands close to it no more than an outline: the wide hat and a shoulder, where the light of the window runs along them
+    const she = p.add(r.mul(float(LADY.z + 0.05).sub(p.z).div(r.z.max(0.02)))).xy.sub(vec2(LADY.x + 0.04, 1.52)).toVar(), hat = length(she.sub(vec2(0, 0.115)).mul(vec2(0.42, 1.9))).sub(0.075), crown2 = length(she.sub(vec2(0.005, 0.16)).mul(vec2(0.8, 1.1))).sub(0.082), head = length(she.mul(vec2(1.2, 0.9))).sub(0.095), shoulder = length(she.add(vec2(0, 0.42)).mul(vec2(0.95, 0.72))).sub(0.2), shape = min(min(hat, crown2), min(head, shoulder)).toVar();
+    const self2 = vec3(1.0, 0.7, 0.42).mul(exp(abs(shape).mul(-75)).mul(0.032).add(exp(abs(shape).mul(-14)).mul(0.009))).mul(smoothstep(-0.5, -0.05, she.y)).mul(u.glow);
     const edge = float(1).sub(abs(v.z)).pow(3).mul(0.5).add(1), gone = smoothstep(0.05, 0.3, eyeLocal.z); // (one goes through it)
     return vec4(vec3(1.0, 0.72, 0.42).mul(street).mul(0.5).add(vec3(0.5, 0.66, 1.0).mul(sky)).mul(dark.oneMinus()).mul(u.street).mul(0.55).mul(edge).mul(smoothstep(0.7, 2.2, eyeLocal.z)).add(self2).add(vec3(1.0, 0.8, 0.56).mul(drop).mul(u.glow.mul(0.13).add(u.street.mul(0.02)))).mul(gone), 1);
   })();
@@ -314,15 +315,49 @@ async function createParis(tale, origin, hero) {
 
   // Who stops, and who goes by: coats and hats of that winter, seen from behind against the light
   const cloth = periodMaterial({ own: true }), looks = (x, z) => Math.atan2(at0[0] - x, at0[2] - z), cast = [
-    { outfit: 'passer', seed: 31, pose: 'stand', x: origin.x + 1.3, z: origin.z + 0.62, facing: looks(1.3, 0.62) }, { outfit: 'lady', seed: 32, pose: 'stand', x: origin.x + LADY.x, z: origin.z + LADY.z, facing: looks(LADY.x, LADY.z) - 0.16, mood: 'smile' },
+    { outfit: 'passer', seed: 31, pose: 'stand', x: origin.x + 1.02, z: origin.z + 0.66, facing: looks(1.02, 0.66) }, { outfit: 'lady', seed: 32, pose: 'stand', x: origin.x + LADY.x, z: origin.z + LADY.z, facing: looks(LADY.x, LADY.z) - 0.42, mood: 'smile' },
     { outfit: 'passer', seed: 35, pose: 'walk', path: [[origin.x - 5.2, origin.z + 1.75], [origin.x + 6, origin.z + 1.75]], speed: 1.05, x: origin.x + 1.5, z: origin.z + 1.75, facing: Math.PI / 2 }
   ];
   const crowd = createPeople(cast, { heightAt: () => origin.y, material: cloth });
   for (const { material } of crowd.group.children) if (material?.isMeshStandardNodeMaterial) material.lightsNode = outside;
   const worn = hats(crowd, [['bowler', 0x17140f], ['wide', 0x1b1620], ['bowler', 0x1a1713]], outside);
-  const pelt = fur(crowd.people[1], worn.material);
-  crowd.group.add(pelt.mesh);
+  const dressed = [...overcoat(crowd.people[0], worn.material, { floor: origin.y }), ...ladyCoat(crowd.people[1], worn.material), ...overcoat(crowd.people[2], worn.material, { cloth: 0x2c2620, trousers: 0x2a2a2e, umbrella: false, walks: true })];
+  crowd.group.add(...dressed.map((d) => d.mesh));
   for (const i of [0, 1]) crowd.people[i].gaze = { x: origin.x + at0[0], y: origin.y + at0[1] + 0.05, z: origin.z + at0[2] };
+
+  // Breath in the cold: each of the two lets out a small cloud that drifts from the mouth, grows and is gone. aWhich: whose, and when in the round
+  const mouths = uniformArray([0, 1].map(() => new THREE.Vector3(0, -9, 0)), 'vec3'), ahead = uniformArray([0, 1].map(() => new THREE.Vector3(0, 0, -1)), 'vec3'), PUFFS = 4, breath = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+  breath.name = 'Breath';
+  {
+    const who = which.x.toInt(), n2 = positionLocal.x, round = fract(u.time.mul(0.27).add(which.x.mul(0.43))).mul(1.9).sub(n2.mul(0.09)).toVar(), age = varying(round.clamp(0, 1)), way = ahead.element(who), rise = round.max(0).toVar();
+    const middle = mouths.element(who).add(way.mul(rise.sqrt().mul(0.2))).add(vec3(sin(n2.mul(2.4)).mul(0.02), rise.mul(0.075).add(n2.mul(0.008)).sub(0.01), sin(n2.mul(1.7)).mul(0.015))).toVar(), [right, up] = facing(middle);
+    breath.positionNode = middle.add(right.mul(uv().x).add(up.mul(uv().y)).mul(rise.mul(0.085).add(0.018)));
+    const r = length(uv()), curl = tableNoise(uv().mul(0.55).add(vec2(varying(n2).mul(3.1), u.time.mul(-0.05)))), lit = varying(exp(middle.z.mul(-1.4)).mul(1.5).add(0.25));
+    breath.colorNode = vec3(1.0, 0.74, 0.5).mul(lit).mul(u.glow).mul(0.62).add(vec3(0.16, 0.21, 0.32).mul(u.street));
+    breath.opacityNode = smoothstep(1, 0.05, r.add(curl.x.sub(0.5).mul(0.7))).mul(smoothstep(0, 0.08, age)).mul(age.oneMinus().pow(1.5)).mul(0.34);
+  }
+  const clouds = new THREE.Mesh(quads(Array.from({ length: PUFFS * 2 }, (_, i) => [i % PUFFS, 0, 0, Math.floor(i / PUFFS)]), 1), breath);
+  clouds.name = 'Breath';
+  clouds.renderOrder = 5;
+  clouds.frustumCulled = false;
+  group.add(clouds);
+
+  // What the two look at: down the dark street first; then her eyes follow the lamps as they go on, one after the other, and come to rest on the pearl
+  const [man, lady] = crowd.people, watched = [man.gaze, lady.gaze], goal = new THREE.Vector3(), before = new Float32Array(BULBS.length), last = { lamp: -1, since: 9 };
+  const watch = (dt) => {
+    last.since += dt;
+    for (let i = 0; i < BULBS.length; i++) { if (on.array[i] > 0.25 && before[i] <= 0.25) { last.lamp = i; last.since = 0; } before[i] = on.array[i]; }
+    watched.forEach((g, i) => {
+      const lamp = last.lamp < 0 ? null : BULBS[last.lamp];
+      if (u.glow.value < 0.02) goal.set(i ? 1.6 : -2.6, i ? 1.35 : 1.5, i ? 0.5 : 1.6); else if (lamp !== null && last.since < (i ? 1.5 : 1.1)) goal.set(lamp, BULB.y, BULB.z); else goal.set(at0[0], at0[1] + 0.03, at0[2]);
+      g.x += (goal.x + origin.x - g.x) * Math.min(1, dt / (i ? 0.28 : 0.4)); g.y += (goal.y + origin.y - g.y) * Math.min(1, dt / 0.3); g.z += (goal.z + origin.z - g.z) * Math.min(1, dt / 0.3);
+    });
+    // From one foot to the other, more often than people do who wait in the warm
+    for (const [i, p] of [man, lady].entries()) { const { rig } = p; if (rig.leanAt - rig.time > 3.4 + i) rig.leanAt = rig.time + 3.4 + i; }
+  }, breathe = () => [man, lady].forEach(({ rig }, i) => {
+    const m = mouths.array[i], a = ahead.array[i], s = rig.s ?? 1;
+    m.set(0, 0.026, 0.112).multiplyScalar(s).applyQuaternion(rig.headQ).add(rig.headAt).sub(origin); a.set(0, -0.08, 1).applyQuaternion(rig.headQ);
+  });
 
   const paris = {
     group, best, u, crowd, hats: worn, hemi,
@@ -348,13 +383,25 @@ async function createParis(tale, origin, hero) {
       for (const [o, v] of off) o.visible = v;
       if (was) was.add(group);
     },
-    update(dt, elapsed, camera) { u.time.value = elapsed; crowd.update(dt, elapsed, camera, null); worn.update(); pelt.update(); }
+    update(dt, elapsed, camera) { u.time.value = elapsed; watch(dt); crowd.update(dt, elapsed, camera, null); breathe(); worn.update(); for (const d of dressed) d.update(); }
   };
   paris.lamps([0, 0, 0, 0, 0], 0);
   return paris;
 }
 
 // --- Hats ------------------------------------------------------------------------------------------------------------------------------------------------
+
+/** An ostrich feather that rises from the band of a hat, leans back and falls over at its tip: a quill, and barbs that hang from it on both sides */
+function plume(m, s0) {
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), quill = new THREE.CatmullRomCurve3([V(-0.088, 0.03, 0.03), V(-0.104, 0.14, 0.01), V(-0.098, 0.245, -0.04), V(-0.07, 0.31, -0.115), V(-0.03, 0.3, -0.195), V(-0.008, 0.24, -0.235)]), n = PHONE ? 60 : 110, rand = mulberry32(77), p = V(0, 0, 0), along = V(0, 0, 0), side = V(0, 0, 0), up = V(0, 0, 0), d = V(0, 0, 0), wide = V(0, 0, 0);
+  m.tube(quill.getSpacedPoints(24).map((q) => q.toArray()), (t) => 0.0028 * (1 - t * 0.8), 5, s0);
+  for (let i = 0; i < n; i++) for (const e of [-1, 1]) {
+    const t = 0.1 + 0.9 * (i + rand()) / n, long = 0.092 * Math.sin(Math.PI * Math.min(1, 0.2 + t * 0.8)) ** 0.6 * (0.8 + 0.4 * rand()) + 0.015;
+    quill.getPointAt(Math.min(1, t), p); quill.getTangentAt(Math.min(1, t), along); side.set(1, 0, 0).addScaledVector(along, -along.x).normalize(); up.crossVectors(side, along);
+    d.copy(side).multiplyScalar(e).addScaledVector(along, 0.55 + 0.4 * rand()).addScaledVector(up, (rand() - 0.4) * 0.5).normalize(); wide.copy(along).multiplyScalar(0.0022);
+    m.skin(Array.from({ length: 5 }, (_, k) => { const q = k / 4, x = p.x + d.x * long * q, y = p.y + d.y * long * q - 0.055 * q * q * long / 0.075, z = p.z + d.z * long * q, w = 1 - 0.75 * q; return [[x - wide.x * w, y - wide.y * w, z - wide.z * w], [x + wide.x * w, y + wide.y * w, z + wide.z * w]]; }), s0, { at: (a, b) => [a * 0.02, b * 0.01], both: true });
+  }
+}
 
 /** Hats of Europe on the heads of a crowd: a list of [shape, colour, band] in the order of its people, null for none. They are moved on by update() */
 function hats(crowd, list, lightsNode) {
@@ -377,7 +424,7 @@ function hats(crowd, list, lightsNode) {
     m.skin(h.crown.map((p, k) => ring(p).map(([x, y, z]) => (shape === 'panama' && k > 3 ? [x, y - 0.012 * Math.max(0, 1 - Math.abs(x) / 0.03) * (z > -0.03 ? 1 : 0.4), z] : [x, y, z]))), straw, at(h.crown));
     const [b0, b1] = h.band, rOf = (y) => { const c = h.crown; let k = 0; while (k < c.length - 2 && y > c[k + 1][1]) k++; return lerp(c[k][0], c[k + 1][0], clamp((y - c[k][1]) / (c[k + 1][1] - c[k][1]))) + 0.0014; };
     m.skin([[b0], [b0 + 0.001, 1], [b1 - 0.001, 1], [b1]].map(([y, o]) => ring([rOf(y) + (o ? 0.0006 : -0.001), y])), look(bandHex, KIND.cloth, { extra: 1 }), { at: (a, j) => [j * 0.016, a * 0.01] });
-    if (shape === 'wide') for (let k = 0; k < 5; k++) m.tube(Array.from({ length: 7 }, (_, j) => { const t = j / 6, a = 2.2 + k * 0.28 + t * 1.1; return [Math.cos(a) * (0.094 + t * 0.05), 0.045 + 0.06 * Math.sin(t * 2.4) + k * 0.004, Math.sin(a) * (0.094 + t * 0.05)]; }), (t) => 0.012 * (1 - t * 0.75), 6, look(0x2a2430, KIND.cloth, { extra: 0.4 }));
+    if (shape === 'wide') plume(m, look(0x0d0b10, KIND.cloth, { extra: 0.8 }));
     for (let k = 0; k < m.position.length / 3; k++) { m.tint[k * 4 + 3] = 255; m.kind[k * 4 + 2] = 215; }
     const mesh = new THREE.Mesh(m.geometry(), material);
     mesh.name = 'Hat';
@@ -409,16 +456,6 @@ function hats(crowd, list, lightsNode) {
 // The trunk as the garment of engine/pedestrians.js has it (TORSO there): height, half width, depth to the front and to the back, middle
 const TRUNK = [[1.56, 0.053, 0.05, 0.055, -0.01], [1.53, 0.057, 0.052, 0.057, -0.013], [1.5, 0.098, 0.062, 0.07, -0.018], [1.47, 0.16, 0.078, 0.082, -0.02], [1.44, 0.185, 0.092, 0.089, -0.018], [1.4, 0.183, 0.105, 0.093, -0.014], [1.34, 0.173, 0.112, 0.096, -0.01], [1.27, 0.161, 0.108, 0.093, -0.006], [1.2, 0.149, 0.101, 0.088, -0.002], [1.13, 0.142, 0.096, 0.084, 0], [1.06, 0.146, 0.095, 0.086, 0]];
 const soft = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
-/** Something that a person of a crowd wears, moving with one of its bones (0 the pelvis, 1 the chest, 4 and 6 the forearms): { mesh, update() } */
-function wears(m, person, material, name, bone = 1, thick = 185) {
-  for (let i = 0; i < m.position.length / 3; i++) { m.tint[i * 4 + 3] = 255; if (!m.kind[i * 4 + 2]) m.kind[i * 4 + 2] = thick; }
-  const mesh = new THREE.Mesh(m.geometry(), material), o = bone * 8;
-  mesh.name = name;
-  mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
-  return { mesh, update() { const p = person.rig.pose; mesh.visible = !person.hidden; mesh.quaternion.set(p[o], p[o + 1], p[o + 2], p[o + 3]); mesh.position.set(p[o + 4], p[o + 5], p[o + 6]); mesh.scale.setScalar(p[o + 7]); } };
-}
-
 /**
  * A suit of 1912 over the plain garment of engine/pedestrians.js: a jacket of linen that stands open, a waistcoat a tone darker with the chain
  * of a watch, a shirt with a high stiff collar and cuffs, a tie. A list of parts { mesh, update() }
@@ -465,7 +502,7 @@ function suit(person, material, { linen = 0x66717d, vest = 0x3f4752, tie = 0x5a1
   }
   m.skin(grid(3, 6, (i, j) => { const x = 0.112 + (j - 0.5) * 0.04, y = 1.366 + i * (0.014 + 0.012 * Math.abs(Math.sin(j * 6 + 0.6))) + (j - 0.5) * 0.005; return front(x, y, 0.0045 + 0.002 * Math.sin(j * 11)); }), white, { at: (i, j) => [j * 0.05, i * 0.02], both: true });
   m.skin(grid(1, 6, (i, j) => { const x = 0.112 + (j - 0.5) * 0.048, y = 1.358 + i * 0.011 + (j - 0.5) * 0.005; return front(x, y, 0.0062); }), shade, { at: (i, j) => [j * 0.05, i * 0.02], both: true });
-  const parts = [wears(m, person, material, 'Suit')];
+  const parts = [wears(m, person, material, 'Suit'), ...sleeves(person, material, cloth, { wide: 0.96 * Math.max(1, girth), long: 0.507, cuff: 0.041 })];
   // The cuffs of the shirt, a finger's breadth of them out of the sleeve
   for (const s of [1, -1]) {
     const c = new Masonry({ x: 0, z: 0 }), sin = Math.sin(0.14) * s, cos = -Math.cos(0.14), side = [cos, -sin]; // (the arm hangs 0.14 rad off, from the shoulder at 0.185, 1.43)
@@ -474,18 +511,6 @@ function suit(person, material, { linen = 0x66717d, vest = 0x3f4752, tie = 0x5a1
     parts.push(wears(c, person, material, 'Cuff', s > 0 ? 4 : 6));
   }
   return parts;
-}
-
-/** A collar of fur, for the lady: { mesh, update() } */
-function fur(person, material, hex = 0x8a6a4c) {
-  const m = new Masonry({ x: 0, z: 0 }), n = PHONE ? 60 : 110, k = PHONE ? 14 : 22, rand = mulberry32(5), hair = look(hex, KIND.cloth, { extra: 0.9 });
-  m.casting = false;
-  m.skin(Array.from({ length: k + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => {
-    // A thick ring round the neck that hangs down in front; single tufts stand out of it
-    const a = (j % n) / n * TAU, b = i / k * TAU, q = Math.cos(a), tuft = 0.75 + 0.5 * Math.abs(Math.sin(a * 23 + i * 1.7) * Math.sin(i * 2.9 + a * 7)) + (i && i < k && j && j < n ? (rand() - 0.5) * 0.3 : 0), r = 0.036 * tuft * (1 + 0.25 * Math.max(0, q)), R = 0.105;
-    return [Math.sin(a) * (R * 1.12 + Math.cos(b) * r), 1.497 - 0.05 * Math.max(0, q) ** 2 + Math.sin(b) * r * 0.95 + 0.012 * Math.max(0, -q), -0.014 + q * (R * 0.95 + Math.cos(b) * r)];
-  })), hair, { at: (i, j) => [j * 0.02, i * 0.02], closed: true, both: true });
-  return wears(m, person, material, 'Fur');
 }
 
 // --- The way there, stitched ----------------------------------------------------------------------------------------------------------------------------------
@@ -554,4 +579,4 @@ function createVoyage(origin) {
   return { group, u, stops, at: (k, v = new THREE.Vector3()) => { const f = clamp(k) * 420, i = Math.min(419, Math.floor(f)); return v.copy(way[i]).lerp(way[i + 1], f - i).add(origin); }, draw(k) { u.drawn.value = k; } };
 }
 
-export { BULBS, createParis, createVoyage, fur, hats, suit };
+export { BULBS, createParis, createVoyage, hats, suit };
