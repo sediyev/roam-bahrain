@@ -24,13 +24,10 @@ async function main() {
     let now = null, since = 0;
     const behind = () => { renderer._nodes.nodeFrame.update(); sky.update(); path.render(1 / 60); };
     const draw = async () => {
-      // (what is drawn once behind the page of a chapter, so that nothing has to be built later, is no burden on the way)
-      while (sky.near?.fresh > 0) behind();
       // (without the animation loop nobody else begins a new frame: the scene would not be drawn again, and the counts would only grow)
-      renderer.info.reset();
-      renderer._nodes.nodeFrame.update();
-      sky.update();
-      path.render(1 / 60);
+      // (at a new place everything is drawn once into the shadow map, behind a page, so that nothing has to be built later: that is no burden on the way)
+      let left;
+      do { left = sky.near?.fresh ?? 0; renderer.info.reset(); behind(); } while (left > 0 && sky.near.fresh < left);
       await new Promise((r) => setTimeout(r));
       const shade = sky.near?.drawn ?? { calls: 0, triangles: 0 }, { drawCalls } = renderer.info.render, triangles = renderer.info.render.triangles - shade.triangles;
       now.calls = Math.max(now.calls, drawCalls);
