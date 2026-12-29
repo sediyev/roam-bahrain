@@ -184,7 +184,13 @@ function jawShare(x, y, z) {
 function headRows(detail, lean) {
   const { columns, warp, between, top } = CUT[detail > 1 && lean ? 3 : detail], rows = [], E = detail > 1 ? 0.0006 : 0.0014;
   const angles = Array.from({ length: columns }, (_, i) => { const s = (i / columns) * Math.PI * 2; return s - warp * Math.sin(s - FRONT); });
-  const point = (p, more = {}) => ({ p: p.clone(), n: slope(p, E, new THREE.Vector3()), lidU: 0, lidL: 0, jaw: jawShare(p.x, p.y, p.z), code: 0, ...more });
+  // (beside the corners of the mouth the light goes over a wider piece of skin, and under a fine nose some of it comes back from the lip: else a corner frays and the whole underside is one dark block)
+  const facing = (p) => {
+    const n = slope(p, E, new THREE.Vector3()), x = Math.abs(p.x), round = p.z > 0.05 ? Math.min(1, 1.2 * bell(x, 0.0265, 0.0085) * bell(p.y, 1.5655, 0.0095)) : 0;
+    if (round > 0.02) n.lerp(slopeFine(p, 0.0048, _g), round).normalize();
+    return n;
+  };
+  const point = (p, more = {}) => ({ p: p.clone(), n: facing(p), lidU: 0, lidL: 0, jaw: jawShare(p.x, p.y, p.z), code: 0, ...more });
   // (one half is worked out, the other is the same in the mirror)
   const half = (make) => {
     const row = [];
@@ -222,8 +228,9 @@ function headRows(detail, lean) {
           v.p.z = Math.min(v.p.z, EYE.z + (r2 < ball * ball ? Math.sqrt(ball * ball - r2) : 0) - 0.0012 * smooth(0.6, 1, Math.abs(across(v.p.x))));
         }
         if (kind === 'topIn' || kind === 'lowIn') {
-          const k = Math.abs(v.p.x) / MOUTH.half, open = smooth(1.02, 0.8, k) * smooth(1.2, 0.9, off);
+          const k = Math.abs(v.p.x) / MOUTH.half, open = smooth(1.0, 0.72, k) * smooth(1.2, 0.9, off);
           v.p.z -= 0.0135 * open; v.code = 0.6 * open;
+          v.p.y = lerp(seam(v.p.x), v.p.y, open); // (in the corners upper and lower lip meet in one line, or the one would lie over the other as a step)
         }
         return v;
       });
@@ -248,8 +255,17 @@ function headRows(detail, lean) {
       }
     }
     for (const row of free) for (const v of row) slopeFine(v.p, E * 1.4, v.n);
+    if (fair) for (const row of rows) for (const v of row) {
+      const under = v.p.z > 0.07 ? smooth(0.021, 0.013, Math.abs(v.p.x)) * Math.min(1, 1.25 * bell(v.p.y, 1.588, 0.0065)) : 0;
+      if (under > 0.02) { v.n.y += 0.95 * under * Math.max(0, -v.n.y + 0.25); v.n.z += 0.45 * under; v.n.normalize(); }
+    }
   }
   if (!detail) return rows;
+  // Where the lips touch lies the bottom of a groove, and which wall of it a point is on is chance: they take their light from the lip beside them, or it would change in steps
+  for (const [kind, beside, y] of [['topRim', -1, -0.35], ['lowRim', 1, 0.3]]) {
+    const i = rows.indexOf(marked[kind]);
+    rows[i].forEach((v, c) => { if (v.p.z > 0.06) v.n.lerp(_q.copy(rows[i + beside][c].n).add(_n.set(0, y, 0)).normalize(), smooth(0.032, 0.024, Math.abs(v.p.x))).normalize(); });
+  }
   // What the lids and the jaw take along
   const rim = rows.indexOf(marked.upperRim), low = rows.indexOf(marked.lowerRim), lips = rows.indexOf(marked.topRim), lipsLow = rows.indexOf(marked.lowRim);
   const crease = rows.findIndex((r) => r.line === 1), pouch = rows.findIndex((r) => r.line === 6);
@@ -557,7 +573,7 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, hooded, inner }) {
       const g = exp(dot(d, d).negate()).mul(much).mul(v[0] ? smoothstep(0.0, 0.009, at.x) : 1).toVar(), way = vec3(...v);
       q.addAssign(way.mul(g));
       // (the surface turns against the slope of the push)
-      m.addAssign(d.div(wide).mul(g.mul(2.0).mul(dot(way, n.mul(vec3(s, 1.0, 1.0))))));
+      m.addAssign(d.div(wide).mul(g.mul(key === 'smile' ? 1.2 : 2.0).mul(dot(way, n.mul(vec3(s, 1.0, 1.0))))));
     }
   }
   // The whole of it: broad or narrow in the face, high or low in the skull
