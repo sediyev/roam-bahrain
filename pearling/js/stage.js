@@ -103,7 +103,7 @@ class Pace {
 
   /** For the menu, so that whoever tries it can tell how it runs */
   says() {
-    return this.ms ? `On this device: ${Math.round(1000 / this.ms)} pictures a second, sharpness ${Math.round(this.rungs[this.at].share * 100)} %` : '';
+    return this.ms ? `On this device: ${Math.round(1000 / this.ms)} pictures a second, sharpness ${Math.round(this.rungs[this.at].share * 100)} %${this.thrift ? `, lighter graphics, step ${this.thrift}` : ''}` : '';
   }
 }
 
@@ -143,6 +143,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
     path.fine.set('bounce', l < 3);
     path.fine.set('contact', l < 3);
   }, PHONE ? { more: thrift > 1 ? [] : globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1), less: sky.near ? FEWER : 0 } : { less: path.fine && !query.has('fine') ? LESS : 0 });
+  pace.thrift = thrift;
   const fit = () => {
     const width = innerWidth, height = innerHeight;
     size();
