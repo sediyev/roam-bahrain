@@ -200,8 +200,8 @@ class Fleet {
       const turn = Math.atan2(_at.z - b.z, _at.x - b.x), rate = wrap((Math.hypot(_at.x - b.x, _at.z - b.z) > 0.02 ? turn : b.turn) - b.turn);
       b.turn = wrap(b.turn + rate * near(dt, 1.4));
       b.x = _at.x; b.z = _at.z;
-      const c = Math.cos(b.turn), e = Math.sin(b.turn), a = Math.abs(b.sailing.off), fore = sea.heightAt(b.x + c * 4, b.z + e * 4), aft = sea.heightAt(b.x - c * 4, b.z - e * 4), kk = near(dt, 0.4);
-      const heel = b.sailing.lee * _w.speed ** 2 * (0.03 + 0.13 * Math.sin(Math.min(a, 2.6)) ** 1.5), side = sea.heightAt(b.x - e * 2, b.z + c * 2) - sea.heightAt(b.x + e * 2, b.z - c * 2);
+      const c = Math.cos(b.turn), e = Math.sin(b.turn), a = Math.abs(b.sailing.off), fore = sea.heightAt(b.x + c * 4, b.z + e * 4, 9), aft = sea.heightAt(b.x - c * 4, b.z - e * 4, 9), kk = near(dt, 0.4);
+      const heel = b.sailing.lee * _w.speed ** 2 * (0.03 + 0.13 * Math.sin(Math.min(a, 2.6)) ** 1.5), side = sea.heightAt(b.x - e * 2, b.z + c * 2, 9) - sea.heightAt(b.x + e * 2, b.z - c * 2, 9);
       b.heave += ((fore + aft) / 2 - b.heave) * kk;
       b.pitch += (Math.atan2(fore - aft, 8) * 0.85 + 0.008 * Math.sin(t * 1.5 + b.phase) - b.pitch) * kk;
       b.roll += (heel - Math.atan2(side, 4) * 0.55 + 0.016 * Math.sin(t * 1.15 + b.phase) - b.roll) * kk;
@@ -500,7 +500,7 @@ export async function create(tale) {
       if (Math.abs(off) > 0.07) held.add(off > 0 ? 'KeyD' : 'KeyA');
     },
     enter() {
-      sea.setBed(home);
+      sea.setBed(home, null, { waves: true });
       course.at(S0, 0, at);
       Object.assign(boat, { x: at.x, z: at.z, turn: at.turn, speed: 3.4 });
       for (let i = 0; i < 80; i++) boat.sailing.update(0.1, wrap(LAND.from - boat.turn), LAND.speed);

@@ -183,7 +183,9 @@ function bedMaterial() {
     // The sand lies in the hollows, and the higher pieces look out of it
     const crust = smoothstep(0.34, 0.5, rock.add(rise.mul(0.75)).add(patch.y.sub(0.5).mul(0.55))).toVar();
     const way = p.x.mul(0.86).add(p.y.mul(0.5)).add(broad.x.mul(1.6)).add(patch.x.mul(0.3)), wave = abs(fract(way.mul(4.6)).sub(0.5)).mul(2).toVar(), ripple = wave.mul(wave).mul(float(3).sub(wave.mul(2))).mul(smoothstep(0.75, 0.3, broad.z)).toVar();
-    const sand = mix(color(0x5c4e36), color(0xdccfae), s.r.add(grit.r.sub(0.55).mul(near).mul(0.7)).add(ripple.mul(0.12)).sub(0.06)).toVar();
+    const sand = mix(color(0x5c4e36), color(0xdccfae), s.r.add(grit.r.sub(0.55).mul(near).mul(0.7)).add(ripple.mul(0.16)).sub(0.09)).toVar();
+    // (coarse dark grain and broken shell gather in the troughs of the ripples, the fine pale sand lies on their backs)
+    sand.assign(mix(sand, mix(color(0x5a4a34), color(0xc4b18c), grit.r.mul(1.2).sub(0.1).add(s.r.sub(0.55))), ripple.oneMinus().pow(2).mul(mid).mul(smoothstep(0.8, 0.45, broad.z)).mul(0.55)));
     sand.assign(mix(sand, sand.mul(color(0xc98f84)).mul(1.2), max(s.b, grit.b.mul(near).mul(0.6)).mul(0.6)));
     sand.assign(mix(sand, color(0x7d6c40), smoothstep(0.42, 0.74, patch.w.mul(0.6).add(broad.y.mul(0.4))).mul(0.4))); // a film of weed
     const stone = crusted(a).mul(fine.r.sub(0.36).mul(near).mul(1.3).add(1)).mul(wide.r.mul(1.7).add(0.3)).mul(smoothstep(0.12, 0.5, wide.a).mul(0.5).add(0.62)).toVar();
@@ -192,7 +194,7 @@ function bedMaterial() {
     stone.assign(mix(stone, stone.mul(1.25).add(vec3(0.05, 0.042, 0.03)), smoothstep(0.62, 0.85, patch.z.add(a.r.sub(0.36).mul(0.5))).mul(0.8)));
     const tone = mix(sand, stone.mul(1.22), crust).mul(broad.w.mul(0.35).add(0.82)).toVar();
     tone.mulAssign(smoothstep(0.0, 0.16, abs(crust.sub(0.22))).mul(0.32).add(0.68)); // (where the two meet, the sand lies in the shade)
-    const high = smoothstep(0.012, 0.0015, px).mul(0.42).add(0.04).mul(mix(ripple.mul(0.02).mul(mid).add(s.a.mul(HIGH)).add(grit.a.mul(near).mul(HIGH * 0.28)), a.a.mul(HIGH * 1.5).add(wide.a.mul(HIGH * 5)).add(fine.a.mul(near).mul(HIGH * 0.2)).add(patch.y.mul(0.05)).add(0.02), crust));
+    const high = smoothstep(0.012, 0.0015, px).mul(0.42).add(0.04).mul(mix(ripple.mul(0.03).mul(mid).add(s.a.mul(HIGH)).add(grit.a.mul(near).mul(HIGH * 0.28)), a.a.mul(HIGH * 1.5).add(wide.a.mul(HIGH * 5)).add(fine.a.mul(near).mul(HIGH * 0.2)).add(patch.y.mul(0.05)).add(0.02), crust));
     return vec4(tone, high);
   })().toVar();
   mat.colorNode = both.xyz;
@@ -312,16 +314,16 @@ const LIFE = {
     make(g) { lump(g, many(8, 6), many(16, 10), 1, 12, { tint: (u, v) => tone(0xffffff, 0.5 + 0.5 * v), sort: SORT.pores }, 1.05, 0.8); }
   },
   whip: {
-    count: [40, 16], rock: [0.25, 1], size: [0.7, 1.3], spread: 0.74, sink: 0, tints: [0x7e3c22, 0x8a6228, 0x70302a, 0x8e7f62], tilt: 0.12, shadow: false,
+    count: [44, 18], rock: [0.25, 1], size: [0.45, 1.0], spread: 0.74, sink: 0, tints: [0x8a5630, 0x9a7638, 0x7c4a3c, 0x9c8d6c], tilt: 0.12, shadow: false,
     make(g) {
       const rand = mulberry32(17), grow = (from, way, length, deep) => {
         const points = [from], n = many(7, 5);
         for (let i = 1; i <= n; i++) {
-          way = [way[0] * 0.86 + (rand() - 0.5) * 0.12, way[1] + 0.12, way[2] * 0.86 + (rand() - 0.5) * 0.12];
+          way = [way[0] * 0.84 + (rand() - 0.5) * 0.34, way[1] + 0.14, way[2] * 0.84 + (rand() - 0.5) * 0.34];
           const l = Math.hypot(...way), p = points[i - 1];
           points.push([p[0] + way[0] / l * length / n, p[1] + way[1] / l * length / n, p[2] + way[2] / l * length / n]);
         }
-        g.stalk(points, (v) => (deep ? 0.0036 : 0.0048) * (1 - 0.45 * v), 4, { tint: (u, v) => tone(0xffffff, deep ? 0.9 : 0.55 + 0.4 * v), sway: (p) => Math.max(0, p[1]) ** 1.6 });
+        g.stalk(points, (v) => (deep ? 0.0034 : 0.0044) * (1 - 0.6 * v) * (1 + 0.3 * Math.sin(v * 37 + deep)), many(5, 4), { tint: (u, v) => tone(0xffffff, (deep ? 0.8 : 0.5) + 0.5 * v + 0.18 * Math.sin(v * 37 + u * 9)), sway: (p) => Math.max(0, p[1]) ** 1.6 });
         if (deep < 2) for (let k = 0; k < 2 - deep + many(1, 0); k++) { const p = points[1 + Math.floor(rand() * (n - 3))], a = rand() * TAU; grow(p, [Math.cos(a) * 0.9, 0.5, Math.sin(a) * 0.9], length * (0.45 + rand() * 0.3), deep + 1); }
       };
       grow([0, -0.02, 0], [0.05, 1, 0.05], 0.62, 0);
@@ -338,8 +340,11 @@ const LIFE = {
         for (let i = 0; i < many(13, 9); i++) {
           const t = 0.12 + 0.88 * (i + rand() * 0.6) / many(13, 9), p = bent(t), b = rand() * TAU, up = 0.3 + rand() * 0.9, l = 0.026 + rand() * 0.03, w = 0.0042 + rand() * 0.0034, shade = 0.35 + 0.5 * t + 0.4 * rand();
           const way = [Math.cos(b), up, Math.sin(b)], q0 = Math.hypot(...way), side = [-Math.sin(b), 0, Math.cos(b)];
-          // (narrow, wavy, hanging over at the tip)
-          g.sheet(many(3, 2), 1, (u, v) => { const q = (u - 0.5) * 2, s = q * w * Math.sin(Math.PI * (0.1 + 0.88 * v ** 0.8)) * (1 + 0.22 * Math.sin(v * 17 + i)); return [0, 1, 2].map((c) => p[c] + way[c] / q0 * l * v + side[c] * s - (c === 1 ? 0.018 * v * v : 0)); }, { tint: (u, v) => tone(0xffffff, shade * (0.7 + 0.45 * v)), sway: (r) => r[1] * 1.5 + 0.012 });
+          // (narrow, wavy, folded along the rib, hanging over at the tip and turned a little about itself)
+          g.sheet(many(6, 2), many(2, 1), (u, v) => {
+            const q = (u - 0.5) * 2, wide = w * Math.sin(Math.PI * (0.1 + 0.88 * v ** 0.8)) * (1 + 0.24 * Math.sin(v * 23 + i)), turned = (prand(i, k + 3) - 0.5) * 2.4 * v, s = q * wide * Math.cos(turned), lift = q * wide * Math.sin(turned) + Math.abs(q) * wide * 0.55 + 0.0022 * Math.sin(v * 11 + i * 2 + q);
+            return [0, 1, 2].map((c) => p[c] + way[c] / q0 * l * v + side[c] * s + (c === 1 ? lift - 0.018 * v * v : 0));
+          }, { tint: (u, v) => tone(0xffffff, shade * (0.62 + 0.45 * v) * (PHONE ? 1 : 0.82 + 0.5 * Math.abs(u - 0.5) + 0.12 * Math.sin(v * 31 + i))), sway: (r) => r[1] * 1.5 + 0.012 });
         }
       }
     }
@@ -456,11 +461,16 @@ function lifeMaterial() {
     // Old stone under turf and crusts, bored through
     const old = crusted(m).mul(mix(vec3(dot(c, vec3(0.3, 0.5, 0.2))), c, 0.4).mul(5.6)).mul(n1.w.mul(0.8).add(0.65)).toVar();
     old.assign(mix(old, old.mul(color(0x9a8a4a)).mul(1.5), smoothstep(0.36, 0.7, n0.x.mul(0.6).add(n1.x.mul(0.4))).mul(smoothstep(-0.2, 0.7, normalWorldGeometry.y)).mul(0.6))); // (weed likes the light)
+    // Crusts of many colours, each with its own ragged edge: pink lime, ochre and rust sponges, dark green felt
+    const rag = n1.y.sub(0.5).mul(0.5).add(m.r.sub(0.4).mul(0.24)), crust = (of, from, to, amount) => old.assign(mix(old, mix(color(from), color(to), m.r.mul(0.8).add(n2.x.mul(0.45))).mul(0.8), smoothstep(0.6, 0.64, of.add(rag)).mul(amount)));
+    crust(n0.y, 0x5a2c30, 0xc98d8b, 0.62); crust(n0.z, 0x5f3513, 0xc58a44, 0.5); crust(n0.w, 0x14210f, 0x59703a, 0.6);
     // Brain coral: ridges that wind about, of one breadth everywhere
     const ridge = texture(mazeTexture(), p.mul(6.4).add(n0.xy.sub(0.5).mul(0.24))).r.toVar();
     c.assign(mix(c, old, min(stone, 1)));
     c.assign(mix(c, c.mul(ridge.mul(0.4).add(0.52)).mul(n0.z.mul(0.5).add(n1.x.mul(0.5)).add(0.4)), maze));
     c.assign(mix(c, mix(c, c.mul(m.r.mul(1.3).add(0.45)), 0.75).mul(smoothstep(0.52, 0.74, n2.z).mul(near).mul(-0.5).add(1)).mul(n1.x.mul(0.7).add(0.65)), pores));
+    // Silt has settled on whatever looks up and does not move
+    c.assign(mix(c, color(0x8f8262).mul(n2.z.mul(0.5).add(0.6)), smoothstep(0.62, 0.95, normalWorldGeometry.y).mul(smoothstep(0.42, 0.66, n0.x.mul(0.5).add(n1.z.mul(0.5)))).mul(min(stone.add(pores).add(maze), 1)).mul(travels.oneMinus()).mul(0.55)));
     // (a rope's fourth number counts its strands)
     const lay = strand(tint.w, n2.x);
     c.assign(mix(c, c.mul(lay.y), rope));
@@ -573,6 +583,7 @@ function oysterMaterial() {
     // Whatever has settled there: the same weed, lime and pink crust as on the rock around it, on some nearly everything
     const over = smoothstep(0.62, 0.36, cloud.z.add(v.sub(0.55).mul(0.3)).add(fract(own.z.mul(11.3)).sub(0.5).mul(0.35))).toVar();
     c.assign(mix(c, crusted(m).mul(1.45).add(0.012), over.mul(0.75)));
+    c.assign(mix(c, color(0x8f8262).mul(fine.w.mul(0.4).add(0.7)), smoothstep(0.3, 0.85, normalize(normal).y).mul(smoothstep(0.4, 0.62, cloud.w)).mul(0.6))); // (silt lies on what looks up)
     c.assign(mix(c, color(0xb9a67c), smoothstep(0.92, 0.99, v.add(fine.y.sub(0.5).mul(0.06))).mul(0.6))); // the thin new edge
     c.mulAssign(smoothstep(-0.1, 0.45, v).mul(0.65).add(0.6)); // (its foot stands in the shade)
     // Inside, where one stands open: the dark mantle, and mother-of-pearl behind it

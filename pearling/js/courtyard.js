@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu';
-import { dot, normalView, positionViewDirection, vec3 } from 'three/tsl';
+import { attribute, dot, floor, fract, normalView, positionGeometry, positionViewDirection, vec2, vec3 } from 'three/tsl';
 import { createHand } from './hands.js';
 import { KIND, Masonry, boxRing, look, meshOf, outlineCollider } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
+import { bumpNormal, tableNoise } from './engine/shading.js';
 import { periodMaterial } from './engine/surfaces.js';
 import { SIZE, clamp, createBakery, ease, grains, lerp, near, sleeve, span } from './bread.js';
 import { Fires } from './fire.js';
@@ -10,7 +11,7 @@ import { createPeople } from './people.js';
 import * as goods from './props.js';
 import { createSleepers } from './sleepers.js';
 import { PHONE } from './stage.js';
-import { BABY, LONG, createBangles } from './toddler.js';
+import { BABY, LONG, createBangles, createSkirt } from './toddler.js';
 import { sits } from './yard.js';
 
 // The yard of the diver's house in summer, while he is away: they sleep on mats under the sky, bake over three stones, and count. Kin to
@@ -26,7 +27,7 @@ const near2 = (x, z, a, b, r) => Math.exp(-((x - a) ** 2 + (z - b) ** 2) / (r * 
 /** What one sees through the gap: the sand down to the water, the harbour under the low sun, a boat drawn up, and on the far shore palms */
 function beyond(m, grid) {
   const sand = look(0xb29a72, KIND.plain, { extra: 0.05 });
-  grid(10, 12, (i, j) => { const x = lerp(-5.1, -15, i), z = lerp(-9, 7, j); return [x, 0.03 * Math.sin(z * 1.3 + x) - 0.55 * ease((-5.5 - x) / 9), z]; }, sand, (i, j) => [j * 30, i * 40]);
+  grid(10, 12, (i, j) => { const x = lerp(-5.1, -15, i), z = lerp(-9, 7, j); return [x, 0.03 * Math.sin(z * 1.3 + x) - 0.55 * ease((-5.5 - x) / 9), z]; }, sand, (i, j) => [j * 16, i * 10]);
   grid(1, 1, (i, j) => [lerp(-12, -420, i), -0.5, lerp(-1, 1, j) * lerp(20, 300, i)], look(0x4d6266, KIND.metal, { extra: 0.02 }), (i, j) => [j, i]);
   // A small boat on the sand, leaning on its side, the sand washed up against it
   const wood = look(0x4a3a2c, KIND.wood, { extra: 0.75 }), inner = look(0x2c2119, KIND.wood, { extra: 0.4 }), hull = (u, a, r = 1) => { const w = 0.52 * (1 - Math.abs(u) ** 2.6), y = 0.4 * (1 - Math.cos(a)) * (0.55 + 0.9 * w) * r + 0.2 * u ** 4, x = Math.sin(a) * w * r; return [-9.9 + x * 0.93 - y * 0.36 + 0.1 * u, -0.33 + y * 0.93 + x * 0.36, -2.0 + u * 1.75]; };
@@ -48,7 +49,7 @@ function build(material) {
   const waves = Array.from({ length: 6 }, () => [rand() * 5 - 2.5, rand() * 5 - 2.5, rand() * 6]), low = (x, z) => waves.reduce((sum, [a, b, c]) => sum + 0.006 * Math.sin(x * a + z * b + c), 0);
   // Trodden earth, darker where one goes and round the fire, sand blown along the fence
   const first = m.position.length / 3;
-  grid(84, 84, (i, j) => { const x = lerp(-5.2, 4.4, j), z = lerp(5.4, -4.6, i); return [x, low(x, z) - 0.014, z]; }, look(0xab9068, KIND.plain, { extra: 0.05 }), (i, j) => [j * 60, i * 62]);
+  grid(84, 84, (i, j) => { const x = lerp(-5.2, 4.4, j), z = lerp(5.4, -4.6, i); return [x, low(x, z) - 0.014, z]; }, look(0xab9068, KIND.earth, { extra: 0.3 }), (i, j) => { const x = j * 9.6, z = i * 10; return [x + 0.45 * Math.sin(z * 0.8 + 1) + 0.2 * Math.sin(z * 1.9 + x), z + 0.45 * Math.sin(x * 0.7 + 2) + 0.2 * Math.sin(x * 2.1 - z)]; });
   for (let i = first; i < m.position.length / 3; i++) {
     const x = m.position[i * 3], z = m.position[i * 3 + 2];
     const k = (1 - 0.6 * near2(x, z, HEARTH.x, HEARTH.z, 0.42)) * (1 - 0.13 * Math.exp(-((z - DOOR - 0.25 * Math.sin(x)) ** 2) / 0.5)) * (0.94 + 0.09 * Math.sin(x * 2.3 + 1.7 * Math.sin(z * 1.9)) * Math.sin(z * 2.7 + x)) * (1 + 0.1 * clamp((-3.6 - x) / 1.2));
@@ -113,11 +114,40 @@ function build(material) {
   return Object.assign(meshOf(m, material, 'Courtyard'), { castShadow: true, receiveShadow: true });
 }
 
+/** What stands against the stars to both sides of the gate: the neighbours' houses, a parapet, a wind tower, a palm. Only by night, when nobody sees more of them than that */
+function neighbours(material) {
+  const m = new Masonry({ x: 0, z: 0 }), wall = look(0x5d5142, KIND.plaster, { extra: 0.6 }), dark = look(0x17120d, KIND.dark), leaf = look(0x1b1c14, KIND.plain, { extra: 0.1 }), lit = look(0xe8923c, KIND.flame, { extra: 0.07 });
+  for (const [x, z, w, d, h] of [[-13.6, -4.6, 2.4, 1.9, 2.75], [-16.5, -2.9, 1.6, 1.2, 2.2], [-15.5, 4.2, 2.6, 2.2, 2.5], [-19, 1.9, 2.2, 1.0, 1.9]]) {
+    m.box(x, z, 0.06, w, d, -0.8, h, wall);
+    m.box(x, z, 0.06, w + 0.04, d + 0.04, h, h + 0.09, wall);
+    for (let i = 0; i < 3; i++) m.box(x + w, z + (i - 1) * d * 0.62, 0.06, 0.05, 0.16, h - 1.05, h - 0.45, z === 1.9 && i === 1 ? lit : dark); // (where the neighbour sings a lamp still burns)
+  }
+  m.box(-14.4, -5.4, 0.06, 0.62, 0.62, 2.7, 4.7, wall);
+  for (const e of [-1, 0, 1]) m.box(-13.76, -5.4 + e * 0.36, 0.06, 0.03, 0.11, 3.3, 4.45, dark);
+  const P = V(-14.2, 4.6, 0.75), rand = mulberry32(6);
+  m.tube([[P.x + 0.5, -0.8, P.z + 0.3], [P.x + 0.24, 1.6, P.z + 0.1], [P.x, P.y, P.z]], (t) => lerp(0.15, 0.1, t), 7, leaf);
+  for (let i = 0; i < 17; i++) {
+    const a = i * 2.4, up = 0.25 + 0.9 * rand(), long = 1.45 + 0.3 * rand(), at = (t) => [P.x + Math.cos(a) * long * t, P.y + up * t * 1.1 - 1.35 * t * t, P.z + Math.sin(a) * long * t], s = [-Math.sin(a), Math.cos(a)];
+    m.skin([-1, 0, 1].map((e) => Array.from({ length: 13 }, (_, j) => { const t = j / 12, p = at(t), w = 0.17 * Math.sin(Math.PI * Math.min(1, 0.1 + t * 0.93)) * (j % 2 ? 1 : 0.55); return [p[0] + s[0] * e * w, p[1] - Math.abs(e) * w * 0.7, p[2] + s[1] * e * w]; })), leaf, { both: true });
+  }
+  return meshOf(m, material, 'Neighbours');
+}
+
 const STONES = Array.from({ length: 6 }, (_, i) => { const a = lerp(0.62, -0.72, i / 5); return V(-0.12 + 0.3 * (1 - Math.cos(a)) * 1.5, 0, 0.03 + Math.sin(a) * 0.44); });
 const WHOLE = 0.04; // m, how far across a week's rice lies
 // A handful carried, and how it runs out between the fingers
 const CUP = { thumb: [0.3, 0.42, -0.42, 0.25, 0.3], index: [-0.02, 0.78, 0.95, 0.5], middle: [0, 0.86, 1.0, 0.52], ring: [0.02, 0.92, 1.0, 0.52], little: [0.02, 0.95, 0.95, 0.5] };
 const POUR = { thumb: [0.12, 0.05, -0.2, 0.1, 0.15], index: [-0.14, 0.16, 0.3, 0.16], middle: [-0.03, 0.24, 0.34, 0.18], ring: [0.08, 0.3, 0.36, 0.2], little: [0.2, 0.32, 0.36, 0.2] };
+
+/** Fish out of the water an hour ago: silver, wet, small scales in rows that catch the light one by one */
+function wetFish() {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0.35 }), p = positionGeometry, k = 340, row = p.x.mul(k), col = p.z.mul(k * 0.8).add(floor(row).mul(0.5)), scale = vec2(fract(row).sub(0.5), fract(col).sub(0.5)).length();
+  mat.name = 'WetFish';
+  mat.colorNode = attribute('aTint', 'vec4').rgb.mul(tableNoise(p.xz.mul(130)).x.mul(0.35).add(0.85));
+  mat.roughnessNode = tableNoise(p.xz.mul(90)).y.mul(0.14).add(0.17);
+  mat.normalNode = bumpNormal(scale.mul(-0.0007).add(tableNoise(p.xz.mul(150)).z.mul(0.0008)));
+  return mat;
+}
 
 /** Six flat stones for the six weeks until August, a heap of rice at each as far as it lasts, the sack, and a hand that counts it out */
 function createWeeks(material, worn, bakery) {
@@ -146,11 +176,11 @@ function createWeeks(material, worn, bakery) {
     still.skin(Array.from({ length: n / 2 + 1 }, (_, a) => Array.from({ length: n + 1 }, (_, j) => point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU))), s, { closed: true, at: (a, j) => { const [x, , z] = point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU); return [x * 1.7 + i, z * 1.7]; } });
   });
   // One heap: a hill with a rough surface and single grains all over and round it
-  const rice = look(PHONE ? 0xc4b189 : 0xa28f68, KIND.plain, { extra: 0.05, shade: 0.8 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
+  const rice = look(PHONE ? 0xccba94 : 0xb8a67d, KIND.plain, { extra: 0.05, shade: 0.9 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
   const [rings, sides] = PHONE ? [8, 28] : [18, 64], bumps = Array.from({ length: sides * (rings + 1) }, () => rand() * 0.0016);
   grain.skin(Array.from({ length: rings }, (_, i) => { const t = 1 - i / (rings - 1) * 0.99; return Array.from({ length: sides + 1 }, (_, j) => { const [x, y, z] = hill(t, -j / sides * TAU), q = i === rings - 1 ? 0 : bumps[i * sides + j % sides]; return [x * (1 + q * 9), y - 0.0008 - q * (t > 0.97 ? 3 : 1), z * (1 + q * 9)]; }); }), rice, { closed: true });
   // (single grains all over it, and round it fewer and fewer the further they have rolled)
-  grains(grain, PHONE ? 380 : 1500, (i) => { const a = rand() * TAU, t = i % 6 ? Math.sqrt(rand()) * 1.0 : 0.95 - Math.log(1 - 0.95 * rand()) * 0.11, p = hill(Math.min(t, 1), a), o = Math.max(1, t); return [p[0] * o, t > 1 ? 0.0062 : p[1], p[2] * o]; }, rand);
+  grains(grain, PHONE ? 480 : 3200, (i) => { const a = rand() * TAU, t = i % 9 ? rand() ** 0.42 : 0.95 - Math.log(1 - 0.95 * rand()) * 0.11, p = hill(Math.min(t, 1), a), o = Math.max(1, t); return [p[0] * o, t > 1 ? 0.0062 : p[1], p[2] * o]; }, rand);
   const heaps = new THREE.InstancedMesh(meshOf(grain, material, 'Heap').geometry, material, 6), size = [0, 0, 0, 0, 0, 0], _m = new THREE.Matrix4(), _p = V(0, 0, 0), _q = new THREE.Quaternion(), _s = V(1, 1, 1), UP = V(0, 1, 0);
   Object.assign(heaps, { name: 'Heaps', castShadow: true, receiveShadow: true, frustumCulled: false });
   // The grains that fall out of the hand
@@ -190,19 +220,23 @@ function createWeeks(material, worn, bakery) {
   sack.position.set(0.15, 0.004, -0.4);
   sack.scale.setScalar(0.86);
   // Fish on the tray beside the bread
-  const plates = new Masonry({ x: 0, z: 0 }), T = V(-0.14, 0, -0.76);
-  plates.lathe(T.x, T.z, [[0.01, 0.02], [0.2, 0.018], [0.245, 0.032], [0.25, 0.038], [0.24, 0.035], [0.197, 0.024], [0.01, 0.026]], 40, look(0xb39a66, KIND.basket, { extra: 0.5 }));
+  const plates = new Masonry({ x: 0, z: 0 }), T = V(-0.1, 0, -0.88), D = V(-0.225, 0.006, -0.5);
+  plates.lathe(T.x, T.z, [[0.01, 0.02], [0.2, 0.018], [0.245, 0.032], [0.25, 0.038], [0.24, 0.035], [0.197, 0.024], [0.01, 0.026]], 40, look(0x9a865c, KIND.basket, { extra: 0.75 }));
+  // (a round plate of tinned copper, its tin worn, the rim rolled over)
+  const tinned = look(0x7f7970, KIND.metal, { extra: 0.5 });
+  plates.lathe(D.x, D.z, [[0.004, 0.001], [0.088, 0.001], [0.1, 0.005], [0.112, 0.016], [0.124, 0.0205], [0.1275, 0.0225], [0.1272, 0.0255], [0.1235, 0.026], [0.111, 0.0195], [0.099, 0.0085], [0.087, 0.0045], [0.004, 0.0042]].map(([r, y]) => [r, y + D.y]), PHONE ? 36 : 72, tinned, { ribs: 0.5 });
   const tray = meshOf(plates, material, 'Tray'), catch3 = new Masonry({ x: 0, z: 0 });
-  goods.catchOf(catch3, { x: 0, y: 0, z: 0 }, { n: 3, long: 0.2, seed: 5 });
-  const fish = meshOf(catch3, material, 'Fish'), pile = bakery.pile(6);
+  goods.catchOf(catch3, { x: 0, y: 0, z: 0 }, { n: 3, long: 0.165, seed: 5 });
+  const fish = meshOf(catch3, wetFish(), 'Fish'), pile = bakery.pile(6);
   pile.position.set(T.x, 0.028, T.z);
   pile.scale.setScalar(0.9);
-  fish.position.set(T.x + 0.02, 0.064, T.z + 0.01);
+  fish.position.set(D.x, D.y + 0.001, D.z);
+  fish.rotation.y = 0.35;
   // Two small coins: annas
   const money = new Masonry({ x: 0, z: 0 });
   for (const [x, z, k] of [[0.02, 0.0, 0], [0.055, 0.014, 1], [0.036, 0.04, 2]]) { const c = look(0x9c958a, KIND.metal, { extra: 0.35 }); money.lathe(x, z, [[0.004, 0.0065 + k * 0.0012], [0.0125, 0.0068 + k * 0.0012], [0.013, 0.0086 + k * 0.0012], [0.011, 0.0092 + k * 0.0012], [0.002, 0.0088 + k * 0.0012]], 20, c); }
   const coins = meshOf(money, material, 'Coins');
-  coins.position.set(-0.24, 0.004, -0.5);
+  coins.position.set(D.x + 0.02, D.y, D.z + 0.02);
   const solid = meshOf(still, material, 'Cloth'), hand = createHand(-1, { who: 'woman' }), dress = new Masonry({ x: 0, z: 0 });
   sleeve(dress, 5);
   const arm = meshOf(dress, worn, 'Sleeve');
@@ -288,10 +322,14 @@ export async function createCourtyard(sky, step) {
   bakery.group.position.copy(HEARTH);
   bakery.group.rotation.y = -Math.PI / 2; // (she looks to the east, into the sun)
   weeks.group.position.copy(COUNT);
-  // A lantern on the mat, for the night: tin, a glass one sees the flame through, and the wick
-  const box = new Masonry({ x: 0, z: 0 }), LAMP = V(1.04, 0.03, -0.37), L = (r, y, a) => [LAMP.x + Math.cos(a) * r, LAMP.y + y, LAMP.z + Math.sin(a) * r];
-  goods.lantern(box, { x: LAMP.x, y: LAMP.y + 0.42, z: LAMP.z }, { seed: 5 });
-  for (let i = 0; i < box.position.length / 3; i++) if (box.kind[i * 4] === KIND.flame) box.position.splice(i * 3, 3, ...L(0, 0.1, 0));
+  // A lantern on the mat, for the night: a round tank of tin with a burner on it, a glass one sees the flame through, a hood, two tubes that hold it, a bail
+  const box = new Masonry({ x: 0, z: 0 }), LAMP = V(2.05, 0.034, -0.97), L = (r, y, a) => [LAMP.x + Math.cos(a) * r, LAMP.y + y, LAMP.z + Math.sin(a) * r], tin = look(0x6b5b45, KIND.metal, { extra: 0.4 }), brass = look(0x8a6a35, KIND.metal, { extra: 0.35 });
+  const turned = (rows, s) => box.lathe(LAMP.x, LAMP.z, rows.map(([r, y]) => [r, LAMP.y + y]), PHONE ? 20 : 40, s, { ribs: 0.5 }), TURN = 0.5;
+  turned([[0.058, 0], [0.063, 0.003], [0.065, 0.01], [0.065, 0.036], [0.063, 0.043], [0.052, 0.052], [0.034, 0.058], [0.024, 0.062]], tin);
+  turned([[0.024, 0.062], [0.025, 0.074], [0.036, 0.081], [0.046, 0.088], [0.047, 0.094], [0.041, 0.097], [0.012, 0.099]], brass);
+  turned([[0.037, 0.216], [0.044, 0.219], [0.045, 0.224], [0.038, 0.229], [0.032, 0.24], [0.034, 0.25], [0.044, 0.254], [0.045, 0.258], [0.034, 0.268], [0.018, 0.276], [0.003, 0.279]], tin);
+  for (const e of [0, Math.PI]) box.tube(Array.from({ length: 17 }, (_, i) => { const t = i / 16; return L(0.06 + 0.026 * Math.min(1, Math.sin(Math.PI * clamp(t * 1.02)) * 2.6) - 0.02 * t ** 6, lerp(0.03, 0.262, t), TURN + e); }), 0.0042, 8, tin);
+  box.tube(Array.from({ length: 29 }, (_, i) => { const a = i / 28 * Math.PI, r = 0.084 * Math.cos(a); return [LAMP.x + Math.cos(TURN) * r - Math.sin(TURN) * 0.028 * Math.sin(a), LAMP.y + 0.2 + 0.15 * Math.sin(a) ** 0.9, LAMP.z + Math.sin(TURN) * r + Math.cos(TURN) * 0.028 * Math.sin(a)]; }), 0.0017, 6, tin);
   box.tube([L(0, 0.096, 0), L(0, 0.118, 0)], 0.0055, 8, look(0x1c130c, KIND.plain, { extra: 0.1 }));
   for (const [wide, y0, tall, tint, extra] of [[0.0135, 0.112, 0.052, 0xff7a1e, 0.34], [0.0095, 0.116, 0.036, 0xffc061, 0.7], [0.0112, 0.111, 0.012, 0x27437e, 0.2]]) {
     box.skin(Array.from({ length: 9 }, (_, i) => Array.from({ length: 13 }, (_, k) => { const t = i / 8, r = wide * Math.sin(Math.PI * Math.min(1, 0.12 + t * 0.88)) ** 0.8 * (1 - 0.55 * t) + 0.0002, a = -k / 12 * TAU, p = L(r, y0 + tall * t, a); return [p[0] + 0.002 * t * t, p[1], LAMP.z + (p[2] - LAMP.z) * 0.62]; })), look(tint, KIND.flame, { extra }), { closed: true });
@@ -303,7 +341,8 @@ export async function createCourtyard(sky, step) {
   clear.opacityNode = rim.pow(2.2).mul(0.6).add(0.07);
   const lantern = meshOf(box, material, 'Lantern');
   lantern.add(Object.assign(new THREE.Mesh(meshOf(globe, material, 'Glass').geometry, clear), { name: 'LampGlass', renderOrder: 3 }));
-  frame.add(house, bakery.group, weeks.group, lantern);
+  const night = neighbours(material);
+  frame.add(house, night, bakery.group, weeks.group, lantern);
   frame.updateMatrixWorld(true);
   const role = (outfit, seed, x, z, facing, more) => ({ outfit, seed, x: AWAY.x + x, z: AWAY.z + z, facing, ...more });
   const cast = [
@@ -314,6 +353,8 @@ export async function createCourtyard(sky, step) {
   const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial() }), [wife, daughter, son] = crowd.people, group = new THREE.Group();
   son.rig.dress(Object.assign(son.o, BABY));
   wife.rig.cuffs(LONG, 0.088);
+  const skirt = createSkirt(material);
+  frame.add(skirt);
   const bangles = createBangles(material), sleepers = createSleepers(material, daughter, son, at);
   sleepers.on(false);
   frame.add(sleepers.group);
@@ -321,6 +362,12 @@ export async function createCourtyard(sky, step) {
   const plaited = new Masonry({ x: 0, z: 0 });
   plaited.lathe(0, 0, [[0.004, 0], [0.12, 0.001], [0.15, 0.012], [0.158, 0.022], [0.15, 0.019], [0.118, 0.008], [0.004, 0.007]], 36, look(0xb39a66, KIND.basket, { extra: 0.6 }));
   const dish = Object.assign(meshOf(plaited, material, 'Dish'), { castShadow: true, receiveShadow: true, visible: false }), _a = V(0, 0, 0), _b = V(0, 0, 0);
+  // A blanket folded in four, for the little one to sit on
+  const wool = new Masonry({ x: 0, z: 0 }), fold = (i, j, y0, y1, k) => { const u = i * 2 - 1, v = j * 2 - 1, e = Math.max(Math.abs(u), Math.abs(v)); return [0.19 * u + 0.006 * Math.sin(v * 5 + k), lerp(y0, y1, Math.sqrt(Math.max(0, 1 - e ** 7))) - 0.018 * Math.exp(-(u * u + v * v) * 3) * (k > 2 ? 1 : 0), 0.17 * v + 0.006 * Math.sin(u * 6 + k * 2)]; };
+  for (let k = 0; k < 4; k++) wool.skin(Array.from({ length: 21 }, (_, i) => Array.from({ length: 21 }, (_, j) => fold(i / 20, 1 - j / 20, k * 0.03 + 0.004, (k + 1) * 0.033, k))), look(k % 2 ? 0x74503a : 0x8a7a5e, KIND.cloth, { extra: 0.9 }), { both: true });
+  const blanket = Object.assign(meshOf(wool, material, 'Blanket'), { castShadow: true, receiveShadow: true, visible: false });
+  blanket.position.set(0.42, 0, 1.33);
+  blanket.rotation.y = 0.2;
   const fires = new Fires({ fires: 3, lamps: 2, sparks: 10, smoke: PHONE ? 12 : 22 });
   const fire = fires.add({ at: at(HEARTH.x, 0.045, HEARTH.z), high: 0.17, wide: 0.13, tongues: 7, smokes: 0.5, strong: 0.7, lamp: 1.2 });
   // (the ends of the palm ribs that stick out on her side burn as well)
@@ -331,11 +378,12 @@ export async function createCourtyard(sky, step) {
   const people = new Set(crowd.group.children.map((o) => o.material));
   fires.shine([material, ...people].filter((m) => m?.isMeshStandardNodeMaterial), sky.sunLight, sky.hemiLight);
   group.name = 'Courtyard';
-  group.add(frame, crowd.group, fires.group, bangles.mesh, sleepers.plaits, dish);
+  frame.add(blanket);
+  group.add(frame, crowd.group, fires.group, bangles.mesh, ...sleepers.worn, dish);
   const ring = (x, z, w, d, h) => outlineCollider(boxRing(AWAY.x + x, AWAY.z + z, 0, w, d), -1, h);
   const colliders = [ring(WALL + 0.21, -2.3, 0.21, 2.3, 2.45), ring(WALL + 0.21, 3.2, 0.21, 2.2, 2.45), ring(WALL + 0.21, DOOR, 0.21, 0.6, 2.45), ring(-1.15, -3.35, 2.4, 1.25, 2.2), ring(2.7, -4.05, 1.3, 0.14, 2.0), ring(-4.72, -2.75, 0.12, 1.4, 1.75), ring(-4.78, 2.68, 0.12, 2.4, 1.75), ring(-0.4, 5.1, 4.4, 0.14, 1.8)];
   return {
-    group, frame, crowd, colliders, bakery, weeks, fires, fire, house, sleepers, dish, wife, daughter, son, bangles, at, centre: { x: AWAY.x, z: AWAY.z },
+    group, frame, crowd, colliders, bakery, weeks, fires, fire, house, sleepers, dish, blanket, skirt, night, wife, daughter, son, bangles, at, centre: { x: AWAY.x, z: AWAY.z },
     /** Somebody sits or stands here from now on. how: 'sits' | 'open' | null for on one's feet */
     put(p, x, z, facing, how = null, hands = REST, chest, head) {
       Object.assign(p, { x: AWAY.x + x, z: AWAY.z + z, facing, hidden: false });

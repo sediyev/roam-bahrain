@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { createGround } from './ground.js';
+import { createStrand } from './strand.js';
 import { createSea } from './sea.js';
 import { heightAt } from './land.js';
 import { createLane, createTown } from './lane.js';
@@ -88,7 +89,7 @@ const CHAPTERS = [
 
 // How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
 // have to be right against each other: the bar goes by them
-const PARTS = { ground: [900], town: [900, 2100], souq: [4000] };
+const PARTS = { folk: [600, 400, 30, 300, 270, 30], ground: [900], town: [900, 2100], souq: [4000] };
 const PICTURES = [0.6, 0.55, 0.45, 0.45]; // of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most
 
 class Journey {
@@ -103,7 +104,8 @@ class Journey {
     this.free = { on: false }; // (the pictures of tests/look.cjs place the camera themselves)
     this.tale = {
       stage, scene, camera, renderer, sky, sea, walker, input, hud, record: null,
-      ground: () => this.part('ground', async () => ({ group: createGround() })),
+      folk: () => this.part('folk', async () => { await (await import('./people.js')).preparePeople(() => this.step('Dressing the people')); return { group: new THREE.Group() }; }),
+      ground: () => this.part('ground', async () => { const group = createGround(); group.add(createStrand()); return { group }; }),
       town: () => this.part('town', async () => {
         const lane = createLane();
         await this.step('Building the houses');
@@ -158,7 +160,7 @@ class Journey {
   async go(id, { quiet = false } = {}) {
     if (this.going) return;
     this.going = true;
-    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0], bar = quiet ? cover : new Bar();
+    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0], bar = quiet ? cover : new Bar(), needs = ['folk', ...chapter.parts];
     this.wanted = chapter.id;
     try {
       await hud.dim(1, this.at ? 0.8 : 0);
@@ -166,11 +168,11 @@ class Journey {
       let ready;
       const wait = new Promise((resolve, reject) => { ready = resolve; this.failed = reject; });
       const read = quiet ? null : hud.page({ ...chapter, choices: [['Go on', true]], wait, bar, solid: true });
-      this.steps = new Steps(bar, [...chapter.parts.flatMap((name) => (this.built[name] ? [] : PARTS[name])), ...chapter.make, ...PICTURES.map((k) => k * chapter.draw)], quiet && !this.begun ? FETCHED + 0.04 : 0);
+      this.steps = new Steps(bar, [...needs.flatMap((name) => (this.built[name] ? [] : PARTS[name])), ...chapter.make, ...PICTURES.map((k) => k * chapter.draw)], quiet && !this.begun ? FETCHED + 0.04 : 0);
       this.begun = true;
       const parts = {};
-      for (const name of chapter.parts) {
-        if (!this.built[name]) await this.step({ ground: 'Laying out the shore', town: 'Drawing the lanes', souq: 'Filling the shops' }[name]);
+      for (const name of needs) {
+        if (!this.built[name]) await this.step({ folk: 'Dressing the people', ground: 'Laying out the shore', town: 'Drawing the lanes', souq: 'Filling the shops' }[name]);
         parts[name] = await tale[name]();
       }
       await this.step(chapter.words);

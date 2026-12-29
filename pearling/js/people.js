@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { smoothstep, uv } from 'three/tsl';
-import { PersonCrowd, PersonRig } from './engine/pedestrians.js';
+import { PersonCrowd, PersonRig, pieces } from './engine/pedestrians.js';
 import { prand } from './engine/random.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
 import { waterJar } from './jar.js';
@@ -20,21 +20,21 @@ const near = (dt, seconds) => 1 - Math.exp(-dt / seconds);
 const WAYS = { bench: ['bench', 'benchForward', 'benchTucked'], crossLegged: ['crossLegged', 'crossLeggedLap'], squat: ['squat', 'squatReach'] };
 
 /** How tall, how heavy and how upright somebody is, and what their hands do, by what they are and their seed */
-function build({ outfit, seed, pose, load, bears, size = 0.68 }) {
+function build({ outfit, seed, pose, load, bears, size = 0.68, who = null }) {
   const t = (salt) => prand(seed, salt + 200), pick = (list, salt) => list[Math.floor(t(salt) * list.length) % list.length];
   const o = {
-    seed, outfit, scale: 0.935 + 0.065 * t(1), girth: 0.95 + 0.08 * t(2), armSwing: 0.8 + 0.3 * t(3), stride: 0.88 + 0.1 * t(4), stoop: 0.02 * t(5)
+    seed, outfit, who, scale: 0.935 + 0.065 * t(1), girth: 0.95 + 0.08 * t(2), armSwing: 0.8 + 0.3 * t(3), stride: 0.88 + 0.1 * t(4), stoop: 0.02 * t(5)
   };
   if (outfit === 'woman') Object.assign(o, { scale: 0.88 + 0.05 * t(1), girth: 0.95 });
   if (outfit === 'merchant') o.girth = 1.02 + 0.1 * t(2);
   if (outfit === 'diver' || outfit === 'porter') o.girth = 0.92 + 0.06 * t(2);
-  if (outfit === 'elder') Object.assign(o, { scale: 0.92 + 0.04 * t(1), stoop: 0.09 + 0.1 * t(5), stride: 0.8 });
+  if (outfit === 'elder') Object.assign(o, { scale: 0.92 + 0.04 * t(1), stoop: 0.09 + 0.1 * t(5), stride: 0.72, armSwing: 0.7 });
   if (outfit === 'player') Object.assign(o, { scale: 0.97, girth: 0.97, armSwing: 1, stride: 1 });
   if (outfit === 'shorewoman' || outfit === 'wife') Object.assign(o, { scale: outfit === 'wife' ? 0.905 : 0.875 + 0.06 * t(1), girth: 0.94 + 0.06 * t(2), armSwing: 0.8 });
   if (outfit === 'girl' || outfit === 'boy') Object.assign(o, { scale: size, girth: 0.94, headScale: 1 + (1 - size) * 0.78, armSwing: 1.1, stride: 1 }); // (a child's head has grown before the rest)
   if (load) o.stride *= 0.9; // (short steps, so that it does not sway)
   if (pose === 'talk') o.manner = 'talk';
-  else if (load && (pose === 'walk' || bears)) o.manner = pick(load === 'bundle' ? ['bundle', 'bundles'] : ['head', 'heads'], 6);
+  else if (load && (pose === 'walk' || bears)) o.manner = pick({ bundle: ['bundle', 'bundles'], basket: ['basket', 'baskets'] }[load] || ['head', 'heads'], 6);
   else if (outfit === 'elder') o.manner = 'staff';
   else if (pose === 'walk') o.manner = outfit === 'merchant' ? 'hold' : 'hang';
   else if (outfit === 'merchant') o.manner = pick(['behind', 'hold', 'belt'], 6);
@@ -257,13 +257,14 @@ function feetSpots(count) {
  * frame: an Object3D they are all aboard of, such as a boat's. Everything in the cast, heightAt and the walker are then in its own
  * metres, and the caller adds the group to it. The people made are in `people`, in the order of the cast.
  *
+ * who: one of the people one meets again (KNOWN in engine/pedestrians.js: 'captain', 'merchant' ...), whatever the seed; those of the casts are known by it.
  * mood, wet: of a role from the start, and `mood`, `gaze`, `wet` of the people made at any time (see Person).
  *
  * outfit: what the player wears (OUTFITS in engine/pedestrians.js). bears: true in a role: the load is on the head of who stands, too.
  */
 export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 6, shadows: PHONE ? 26 : 60, lean: PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 4, shadows: PHONE ? 26 : 60, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);
@@ -350,6 +351,11 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
       }
     }
   };
+}
+
+/** What all people are made of, built once before the first of them: `step` is awaited between the pieces, so that the bar can go on */
+export async function preparePeople(step) {
+  for (const [i, make] of pieces(PHONE).entries()) { if (i) await step(); make(); }
 }
 
 /** Everybody in every pose, for tests/studio.html?show=people */

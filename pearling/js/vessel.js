@@ -9,6 +9,7 @@ import { bumpNormal, hash2D, skyUniforms, tableNoise } from './engine/shading.js
 import { KIND, Masonry, look } from './engine/shapes.js';
 import { periodMaterial } from './engine/surfaces.js';
 import { Trail } from './sea.js';
+import { PHONE } from './stage.js';
 
 // The boat of the story, the sambuk one sails and dives from. Everything aboard is a child of `frame`, whose metres are the boat's
 // own: the bow along +x, starboard +z, height 0 the water line.
@@ -312,7 +313,7 @@ const _turn = Float32Array.from({ length: RING * 2 }, (_, i) => (i % 2 ? Math.si
 
 /** Water thrown up by the bow: soft drops that fly and fall by themselves once they are thrown. Everything in the boat's metres */
 class Spray {
-  constructor(count = 72) {
+  constructor(count = PHONE ? 60 : 130) {
     const geometry = new THREE.InstancedBufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
     geometry.setIndex([0, 1, 2, 0, 2, 3]);
@@ -326,7 +327,7 @@ class Spray {
     const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     mat.name = 'Spray'; // (light added to what is behind: ordinary blending left dark squares round the drops where edges are smoothed)
     const age = this.clock.sub(from.w), life = flies.w.mul(0.55).add(0.6), t = clamp(age.div(life), 0, 1);
-    const wide = mix(float(0.08), float(0.36), t.sqrt()).mul(flies.w.mul(0.8).add(0.5)).mul(t.lessThan(1).select(1, 0));
+    const wide = mix(float(0.07), float(0.3), t.sqrt()).mul(flies.w.mul(0.8).add(0.5)).mul(t.lessThan(1).select(1, 0));
     // (turned to whichever camera draws it)
     const faces = modelWorldMatrixInverse.mul(cameraWorldMatrix.mul(vec4(positionGeometry.xy, 0, 0))).xyz;
     mat.positionNode = from.xyz.add(flies.xyz.mul(age)).add(vec3(0, -4.4, 0).mul(age.mul(age))).add(faces.mul(wide));
@@ -336,7 +337,7 @@ class Spray {
       // Drops that thin out as they fall, in a little mist; nothing of it reaches the edge of the square
       const round = smoothstep(0.98, 0.3, at.length()).toVar(), grain = tableNoise(at.mul(4.3).add(own.x)).x.mul(0.42).add(tableNoise(at.mul(15).add(own.x.mul(1.7))).y.mul(0.58));
       const low = mix(float(0.3), float(0.62), own.y).add(round.oneMinus().mul(0.3));
-      return smoothstep(low, low.add(0.22), grain).mul(0.8).add(own.y.oneMinus().mul(0.16)).mul(round).mul(own.y.oneMinus().sqrt());
+      return smoothstep(low, low.add(0.4), grain).mul(0.6).add(own.y.oneMinus().mul(0.26)).mul(round).mul(own.y.oneMinus().sqrt());
     })();
     this.mesh = new THREE.Mesh(geometry, mat);
     Object.assign(this.mesh, { name: 'Spray', frustumCulled: false, renderOrder: 7 });
@@ -386,7 +387,7 @@ function createVessel({ type = 'sambuk', sail = 'set', crew = [], anchored = fal
     speed: 0, run: 0, // m/s, and metres sailed
     /** Lets the sea lift, pitch and roll it; heel: rad the wind presses it over */
     ride(dt, sea, heel = 0) {
-      const c = Math.cos(this.turn), s = Math.sin(this.turn), at = (along, across) => sea.heightAt(this.x + c * along - s * across, this.z + s * along + c * across);
+      const c = Math.cos(this.turn), s = Math.sin(this.turn), at = (along, across) => sea.heightAt(this.x + c * along - s * across, this.z + s * along + c * across, 7);
       const fore = (at(5, 0) + at(2.5, 0)) / 2, aft = (at(-5, 0) + at(-2.5, 0)) / 2, right = at(0, 2), left = at(0, -2), k = 1 - Math.exp(-dt / 0.35);
       this.heave += ((fore + aft + right + left) / 4 - this.heave) * k;
       this.pitch += (Math.atan2(fore - aft, 7.5) * 0.8 - this.pitch) * k;
@@ -469,11 +470,10 @@ function setSail(vessel, part, material) {
   function splash(dt, sea, c, s) {
     const at = 5.6, under = sea.heightAt(vessel.x + c * at, vessel.z + s * at) - (vessel.heave + Math.sin(vessel.pitch) * at), falls = (under - dip) / Math.max(dt, 1e-3);
     dip = under;
-    const v = vessel.speed, hit = Math.max(0, falls - 0.3) * (v > 1 ? 1 : 0), much = Math.min(46, 2.2 * Math.max(0, v - 2.2) + hit * 70);
-    if (Math.random() > much * dt) return;
-    for (let n = 1 + Math.floor(hit * 5); n--;) {
-      const e = Math.random() < 0.5 ? 1 : -1, r = Math.random(), k = 0.7 + Math.min(1.3, hit * 1.6);
-      spray.throw(5.3 - r * 1.5, under * 0.6 + 0.12, e * (beamAt[0] + (beamAt[1] - beamAt[0]) * r + 0.1), -v * 0.5 + Math.random() * 1.1, (1.2 + Math.random() * 1.7) * k, e * (0.9 + Math.random() * 1.7) * k, Math.random() * Math.min(1, 0.25 + hit));
+    const v = vessel.speed, hit = Math.max(0, falls - 0.3) * (v > 1 ? 1 : 0), much = Math.min(PHONE ? 46 : 80, (PHONE ? 7 : 14) * Math.max(0, v - 1.6) + hit * 90), all = much * dt;
+    for (let n = Math.floor(all + Math.random()) + Math.floor(Math.random() * Math.min(1, all) + 0.5) * Math.floor(hit * 5); n-- > 0;) {
+      const e = Math.random() < 0.5 ? 1 : -1, r = Math.random(), k = 0.5 + Math.min(1.5, hit * 1.9); // (a low curl all the time, a burst where she comes down)
+      spray.throw(5.3 - r * 1.5, under * 0.6 + 0.12, e * (beamAt[0] + (beamAt[1] - beamAt[0]) * r + 0.1), -v * 0.5 + Math.random() * 1.1, (1.2 + Math.random() * 1.7) * k, e * (0.9 + Math.random() * 1.7) * k, Math.random() * Math.min(1, 0.12 + hit));
     }
   }
 

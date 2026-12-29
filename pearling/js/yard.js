@@ -5,6 +5,9 @@ import { periodMaterial } from './engine/surfaces.js';
 import { Fires } from './fire.js';
 import { createPeople } from './people.js';
 import * as goods from './props.js';
+import { bedding, layDown, rise } from './sleepers.js';
+import { PHONE } from './stage.js';
+import { BABY } from './toddler.js';
 
 // The yard of the diver's house at night, where the season ends: a hut of palm fronds with a fence round it, as the divers had them, a
 // wall and a door towards the lane, a mat, a lantern and a tray of rice with fish. It stands at a place of its own where nothing else
@@ -24,41 +27,16 @@ const BODIES = Object.entries(SEATS).flatMap(([who, [x, z]]) => {
 }).concat([[0.0, 0.02, 0.0, 0.24], [CHILD.x, 0.1, CHILD.z, 0.2]]);
 
 /** How much of the lantern (0 .. 1) arrives at [x, y, z] */
-function lit(x, y, z) {
+function lit(x, y, z, bodies = BODIES) {
   const f = [LANTERN[0] - x, LANTERN[1] - y, LANTERN[2] - z], far = Math.hypot(...f) || 1e-3, w = f.map((v) => v / far);
   let light = 1;
-  for (const [bx, by, bz, r] of BODIES) {
+  for (const [bx, by, bz, r] of bodies) {
     const b = [bx - x, by - y, bz - z], t = b[0] * w[0] + b[1] * w[1] + b[2] * w[2];
     if (t < r * 0.4 || t > far - 0.05) continue;
     const miss = Math.sqrt(Math.max(0, b[0] ** 2 + b[1] ** 2 + b[2] ** 2 - t * t)), soft = 0.03 + 0.12 * t;
     light *= Math.min(1, Math.max(0.05, (miss - r * 0.85) / soft + 0.5));
   }
   return light * (1 - 0.88 * Math.max(0, 1 - Math.hypot(f[0], f[2]) / 0.46)); // (under its own foot, and beside what it stands on)
-}
-
-/** A child asleep on its side under a cotton sheet, and what of it shows. size: against a grown person; big: how much larger the head is than a grown one's at that size */
-function sleeper(m, at, turn, size = 0.7, cotton = 0x8d8478, seed = 7, big = 1) {
-  const c = Math.cos(turn), s = Math.sin(turn), P = (x, y, z) => [at.x + (x * c + z * s) * size, 0.035 + (y - 0.035) * size, at.z + (z * c - x * s) * size], sheet = look(cotton, KIND.cloth, { extra: 0.25 }), rand = mulberry32(seed), p = [rand() * 6, rand() * 6];
-  const along = [[-0.47, 0.03], [-0.4, 0.055], [-0.28, 0.07], [-0.12, 0.1], [0.05, 0.135], [0.2, 0.15], [0.33, 0.155], [0.42, 0.12]], n = 14; // how high it lies along it, feet to shoulder
-  m.skin(along.map(([x, h], i) => Array.from({ length: n + 1 }, (_, j) => {
-    const v = j / n * 2 - 1, wide = lerp(0.17, 0.235, i / 7), knees = 0.07 * Math.exp(-((x + 0.08) ** 2) / 0.02) * (v > 0 ? 1 : 0.4);
-    const body = Math.max(0, 1 - Math.abs(v * 1.18 - 0.1) ** 2.3), y = 0.035 + (h + knees * 0.6) * body + 0.006 * Math.sin(x * 34 + v * 9 + p[0]) * body + 0.005 * Math.sin(v * 15 + x * 11 + p[1]);
-    return P(x + 0.012 * Math.sin(v * 7), 0.035 + (y - 0.035) * (1 + (big - 1) * 0.8), (v * wide * 1.25 + knees * (v > 0.2 ? 1 : 0)));
-  })), sheet, { both: true });
-  const ball = (x, y, z, r, tint, squash = [1, 1, 1]) => {
-    x = 0.45 + (x - 0.45) * big; y = 0.035 + (y - 0.035) * big; z *= big; r *= big;
-    const rows = Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return Array.from({ length: 13 }, (_, j) => { const b = j / 12 * TAU; return P(x + Math.sin(a) * Math.cos(b) * r * squash[0], y + Math.cos(a) * r * squash[1], z + Math.sin(a) * Math.sin(b) * r * squash[2]); }); });
-    m.skin(rows, tint, { closed: true });
-  };
-  const skin = look(0xa9805f, KIND.plain, { extra: 0.2 }), hair = look(0x17110e, KIND.plain, { extra: 0.35 });
-  // A pillow, the head on it with the face turned to the others, so that one sees the hair, an ear and the nape of the neck; one hand lies above the sheet
-  ball(0.6, 0.04, 0, 0.17, look(0x8b4a35, KIND.cloth, { extra: 0.5 }), [0.75, 0.32, 1.2]);
-  ball(0.49, 0.118, 0.004, 0.05, skin, [1.5, 0.95, 0.95]);
-  ball(0.585, 0.135, -0.02, 0.08, skin, [1.16, 0.94, 1]);
-  ball(0.607, 0.142, 0.012, 0.086, hair, [1.14, 0.98, 1]);
-  ball(0.64, 0.128, 0.03, 0.062, hair, [1, 1.05, 1.05]);
-  ball(0.57, 0.216, -0.012, 0.02, skin, [1.05, 0.55, 0.75]);
-  ball(0.42, 0.215, 0.05, 0.027, skin, [1.35, 0.5, 0.8]);
 }
 
 /** The still parts, and the light painted on them */
@@ -88,7 +66,6 @@ function build(material) {
   // Where they sit, and what stands about
   goods.mat(m, at(0, -0.12, 0.08), { w: 2.9, d: 2.3, seed: 63 });
   goods.mat(m, at(CHILD.x - 0.02, CHILD.z + 0.02, CHILD.turn), { w: 1.3, d: 0.72, seed: 66 });
-  sleeper(m, { x: CHILD.x - 0.05, z: CHILD.z }, CHILD.turn);
   goods.meal(m, { x: TRAY[0], y: 0.03, z: TRAY[2] }, { seed: 4 });
   const crate = look(0x2e2115, KIND.wood, { extra: 0.6 }); // (dark, or its top would burn out so near the light)
   m.box(LANTERN[0], LANTERN[2], 0.4, 0.15, 0.12, 0, 0.3, crate, { bottom: true });
@@ -132,11 +109,22 @@ export function createYard(sky) {
   frame.updateMatrixWorld(true);
   const place = (x, z) => ({ x: AWAY.x + x, z: AWAY.z + z }), house = build(material);
   frame.add(house);
+  // The little one lies on his side before them, his face to the lamp
+  const cover = new Masonry({ x: 0, z: 0 }), LIES = { x: CHILD.x + 0.42, z: CHILD.z - 0.03, turn: -Math.PI / 2 + CHILD.turn };
+  bedding(cover, { how: 'side', size: BABY.scale * 1.12, tint: 0x5f6a72, cushion: 0x8b4a35, seed: 21 });
+  const bed = Object.assign(meshOf(cover, material, 'Bed'), { castShadow: false, receiveShadow: false }), tint = bed.geometry.attributes.aTint, where = bed.geometry.attributes.position, _w = new THREE.Vector3();
+  bed.position.set(LIES.x, 0, LIES.z);
+  bed.rotation.y = LIES.turn - Math.PI / 2;
+  bed.updateMatrix();
+  for (let i = 0; i < where.count; i++) { _w.fromBufferAttribute(where, i).applyMatrix4(bed.matrix); const own = lerp(0.2, 1, lit(_w.x, _w.y, _w.z, BODIES.slice(0, -1))); for (let c = 0; c < 3; c++) tint.array[i * 4 + c] = Math.round(tint.array[i * 4 + c] * own); }
+  frame.add(bed);
   const role = (outfit, seed, [x, z, facing], more) => ({ outfit, seed, ...place(x, z), facing, pose: 'custom', way: sits(REST.map((h) => [...h])), ...more });
   const cast = [
-    role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1359, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old)
+    role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1359, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old), role('boy', 1307, [LIES.x, LIES.z, 0], { size: 0.42 })
   ];
-  const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial() }), [he, wife, daughter, old] = crowd.people, group = new THREE.Group();
+  const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial() }), [he, wife, daughter, old, little] = crowd.people, group = new THREE.Group();
+  little.rig.dress(Object.assign(little.o, BABY, { scale: BABY.scale * 1.12 }));
+  layDown(little, place(LIES.x, LIES.z), LIES.turn, 'side', () => t);
   he.other = daughter;
   wife.other = he;
   daughter.other = he;
@@ -166,6 +154,7 @@ export function createYard(sky) {
     give() { gives = 1e-6; },
     update(dt, elapsed, camera, walker) {
       t += dt;
+      bed.scale.y = rise(t, 'side', place(LIES.x, 0).x);
       if (gives) gives += dt;
       // Out of the bundle, over to her, and into her two hands
       const k = (a, b) => { const v = Math.min(1, Math.max(0, (gives - a) / (b - a))); return v * v * (3 - 2 * v); }, reach = k(0.2, 1.6) * (1 - k(3.1, 4.3)), takes = k(1.1, 2.3), eats = gives ? 0 : 0.5 + 0.5 * Math.sin(t * 0.9);
@@ -191,4 +180,4 @@ export function createYard(sky) {
   };
 }
 
-export { sits, sleeper };
+export { sits };

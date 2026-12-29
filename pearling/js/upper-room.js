@@ -17,7 +17,7 @@ import { BEAM, WALL, WINDOW, createBeams, createWindowLight } from './window-lig
 
 const TAU = Math.PI * 2, HIGH = WALL.y1, BACK = 1.75, [X0, X1] = [WALL.x0, WALL.x1];
 const TABLE = { x: [-0.5, 0.5], z: [-0.64, -0.02], y: 0.34, cloth: 0.346 };
-const SEATS = { master: [-0.66, -1.04], buyer: [0.44, -1.04], broker: [0.03, -2.02], me: [0, 0.4] };
+const SEATS = { master: [-0.59, -1.04], buyer: [0.41, -1.04], broker: [-0.06, -1.86], me: [0, 0.4] };
 const DOOR = { z: [-1.05, -0.17], high: 1.95 };
 const SHUT = ['slats', 'open', 'half', 'slats'], WAY = { open: 1, half: 0.55, slats: 0.22 };
 
@@ -207,7 +207,7 @@ function furnish(m) {
   // What the two who bargain sit on, and one for me
   cushion(SEATS.master[0], 0.05, SEATS.master[1], [0.29, 0.045, 0.27], 0, 0.2, look(0x6d1c18, KIND.cloth, { extra: 0.5 }));
   cushion(SEATS.buyer[0], 0.07, SEATS.buyer[1], [0.27, 0.065, 0.25], 0, -0.15, look(0x3a5580, KIND.cloth, { extra: 0.5 }));
-  cushion(SEATS.broker[0], 0.05, SEATS.broker[1], [0.27, 0.045, 0.24], 0, 0.1, look(0x6e2a1e, KIND.cloth, { extra: 0.5 }));
+  for (const y of [0.05, 0.14]) cushion(SEATS.broker[0], y, SEATS.broker[1], [0.27 + y * 0.1, 0.045, 0.25], 0, 0.1 - y, look(y < 0.1 ? 0x23405a : 0x6e2a1e, KIND.cloth, { extra: 0.5 })); // (he sits a little higher, so that one sees him between the two)
 
   // ---- The low table ----
   const [t0, t1] = TABLE.x, [z0, z1] = TABLE.z, top = TABLE.y;
@@ -307,15 +307,20 @@ function outside(light) {
   return mesh;
 }
 
+const fold = (d, w) => Math.exp(-((d / w) ** 2));
+/** How far the red cloth stands off the table at x, z (m): laid away folded in eight, soft ridges stay; and it is pushed together a little where nobody works on it */
+function clothUp(a, z) {
+  const calm = 1 - 0.75 * fold(Math.hypot(a, z + 0.3), 0.16);
+  return (0.0016 * (fold(a - 0.155, 0.006) + fold(a + 0.16, 0.006)) + 0.0014 * fold(z + 0.33, 0.006) + 0.0022 * Math.sin(a * 21 + z * 9 + 1) * Math.sin(z * 17 - a * 6) + 0.006 * Math.max(0, Math.sin(a * 9 - z * 13 + 2)) ** 9 + 0.005 * Math.max(0, Math.sin(a * 6 + z * 15 - 0.6)) ** 10) * calm
+    + 0.013 * fold(z + 0.13 + 0.05 * Math.sin(a * 5 + 0.4) + a * 0.3, 0.014) * fold(a + 0.2, 0.075) + 0.008 * fold(z + 0.085 - 0.04 * Math.sin(a * 7) - a * 0.2, 0.011) * fold(a + 0.22, 0.08); // (pushed together towards the one who works)
+}
+
 /** The red cloth over the table: fine wool with a nap, a border of gold thread, and the folds it was laid away in */
 function redCloth(light, hemi) {
   const [x0, x1] = TABLE.x, [z0, z1] = TABLE.z, y = TABLE.cloth, W = 0.94, over = 0.16, n = 96, k = 84, long = z1 - z0 + 2 * over, position = [], at = [], index = [], ao = [];
-  const fold = (d, w) => Math.exp(-((d / w) ** 2));
   for (let i = 0; i <= k; i++) for (let j = 0; j <= n; j++) {
     const a = (j / n - 0.5) * W, s = i / k * long, d = s - over, drop = Math.max(0, -d, d - (z1 - z0)), z = Math.min(z1 + 0.012, Math.max(z0 - 0.012, z0 + d)), side = d < 0 ? -1 : 1, hang = Math.min(1, drop / 0.05);
-    // (laid away folded in eight: soft ridges stay; and it is pushed together a little where nobody works on it)
-    const calm = 1 - 0.75 * fold(Math.hypot(a, z + 0.3), 0.16), up = (0.0016 * (fold(a - 0.155, 0.006) + fold(a + 0.16, 0.006)) + 0.0014 * fold(z + 0.33, 0.006) + 0.0022 * Math.sin(a * 21 + z * 9 + 1) * Math.sin(z * 17 - a * 6) + 0.006 * Math.max(0, Math.sin(a * 9 - z * 13 + 2)) ** 9 + 0.005 * Math.max(0, Math.sin(a * 6 + z * 15 - 0.6)) ** 10) * calm
-      + 0.013 * fold(z + 0.13 + 0.05 * Math.sin(a * 5 + 0.4) + a * 0.3, 0.014) * fold(a + 0.2, 0.075) + 0.008 * fold(z + 0.085 - 0.04 * Math.sin(a * 7) - a * 0.2, 0.011) * fold(a + 0.22, 0.08); // (pushed together towards the one who works)
+    const up = clothUp(a, z);
     const wave = 0.016 * Math.sin(a * 24 + side) * hang + 0.008 * Math.sin(a * 41 + 2) * hang;
     position.push(a + 0.01 * Math.sin(i * 0.3) * 0.4, y + up * (1 - hang) - drop, z + side * (0.012 * Math.min(1, drop / 0.012) + wave * Math.min(1, drop / 0.08) + drop * 0.05));
     at.push(a, s);
@@ -401,4 +406,4 @@ async function createUpperRoom(tale, origin) {
   };
 }
 
-export { DOOR, SEATS, TABLE, createUpperRoom };
+export { DOOR, SEATS, TABLE, clothUp, createUpperRoom };
