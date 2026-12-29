@@ -1,14 +1,18 @@
 import * as THREE from 'three/webgpu';
-import { Fn, abs, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, exp, float, fract, length, max, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, step, uniform, uv, varying, vec2, vec3 } from 'three/tsl';
+import {
+  Fn, abs, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, exp, float, fract, length, max, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, step, texture,
+  uniform, uv, varying, vec2, vec3
+} from 'three/tsl';
 import { Growth, flatless, relief, tone } from './bank.js';
 import { RUDDER, hullOf } from './boats.js';
 import { tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
-import { steady, water } from './engine/underwater.js';
+import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
+import { netTexture, steady, water } from './engine/underwater.js';
 import { PHONE } from './stage.js';
 
 // What belongs to the boat's side in the chapter of the spring: its planks as a diver sees them from below, the last jar on its deck, the
-// peg on a diver's nose, and the water that a sea cow's tail throws up and leaves behind.
+// hair and the peg on a diver's nose, what lies in the dark of its half deck, and the water that a sea cow's tail throws up and leaves behind.
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), TAU = Math.PI * 2, many = (desk, phone) => (PHONE ? phone : desk), lerp = (a, b, t) => a + (b - a) * t;
 
@@ -58,9 +62,35 @@ function createKeel(type = 'sambuk') {
     return mix(c.mul(paint), paint.mul(0.5), smoothstep(0.0, 0.01, hair));
   })();
   mat.colorNode = Fn(() => { steady.assign(0.5); return wood; })();
-  mat.emissiveNode = vec3(-0.03, -0.11, -0.12); // (against the bright surface the eye sees a hull darker than the haze alone would leave it)
+  // (the pale sand throws light up against it, by which one sees its planks)
+  // (the farther away, the more the water takes from the difference between plank and growth: so much more of it is put in)
+  const off = smoothstep(0.8, 5, length(positionWorld.sub(cameraPosition)));
+  mat.emissiveNode = mix(wood.mul(vec3(1.3, 2.0, 1.8)), wood.mul(vec3(5.2, 7.4, 6.6)).sub(vec3(0.1, 0.17, 0.15)).max(0), off);
   const mesh = new THREE.Mesh(rounded(g.geometry()), mat);
   mesh.name = 'Keel';
+  // Round the hull the skin of the water climbs and breaks: from below a band of silver, torn at its outer edge
+  const line2 = [], lie = [], index = [], n2 = many(110, 60);
+  for (const side of [1, -1]) for (let i = 0; i <= n2; i++) {
+    const t = i / n2, s = Math.max(0.05, hull.level(t, 0.0)), p = hull.at(t, s, side), q = hull.normal(t, s, side), l = Math.hypot(q[0], q[2]) || 1, first = line2.length / 3;
+    for (let j = 0; j < 4; j++) { const o = 0.01 + 0.42 * (j / 3) ** 1.3; line2.push(p[0] + q[0] / l * o, -0.05, p[2] + q[2] / l * o); lie.push(i / n2 * 11, j / 3); }
+    if (i < n2) for (let j = 0; j < 3; j++) index.push(first + j, first + j + 1, first + j + 4, first + j + 1, first + j + 5, first + j + 4);
+  }
+  const b = new THREE.BufferGeometry();
+  b.setAttribute('position', new THREE.Float32BufferAttribute(line2, 3));
+  b.setAttribute('normal', new THREE.Float32BufferAttribute(line2.map((_, i) => (i % 3 === 1 ? -1 : 0)), 3));
+  b.setAttribute('aLie', new THREE.Float32BufferAttribute(lie, 2));
+  b.setIndex(index);
+  const skin2 = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }), on = attribute('aLie', 'vec2'), T = water.clock;
+  skin2.name = 'WaterLine';
+  skin2.positionNode = positionGeometry.add(vec3(0, sin(on.x.mul(5).add(T.mul(1.7))).mul(0.018).add(sin(on.x.mul(11).sub(T.mul(2.3))).mul(0.01)), 0));
+  const rough = tableNoise(vec2(on.x.mul(1.3).add(T.mul(0.21)), on.y.mul(0.8).sub(T.mul(0.35)))).toVar(), lace = texture(netTexture(), vec2(on.x.mul(0.5), on.y.mul(0.19).sub(T.mul(0.05)))).r;
+  skin2.colorNode = mix(vec3(0.32, 0.72, 0.74), vec3(1.35, 1.5, 1.42), smoothstep(0.2, 0.62, lace.add(rough.y.mul(0.35)).sub(on.y.mul(0.2))));
+  skin2.opacityNode = smoothstep(0.25, 0.7, rough.x.mul(0.8).add(float(1).sub(on.y).mul(0.75))).mul(smoothstep(1.0, 0.55, on.y)).mul(0.85);
+  flatless(skin2);
+  const edge = new THREE.Mesh(b, skin2);
+  edge.name = 'WaterLine';
+  edge.renderOrder = 4;
+  mesh.add(edge);
   return mesh;
 }
 
@@ -153,7 +183,9 @@ function createSplash() {
   const from = varying(vec3(positionGeometry.xz.mul(FAR).mul(lie.x), lie.x)), age = varying(ring.w);
   pool.positionNode = Fn(() => { const p = positionGeometry.xz.mul(FAR).mul(lie.x).toVar(), r = length(p); return vec3(p.x, high(r.div(lie.x), ring.w).mul(lie.x).add(dot(p, lie.yz)).add(0.03).add(r.mul(0.004)), p.y).add(ring.xyz); })();
   const R = length(from.xy).div(from.z).toVar(), slope = high(R.add(0.02), age).sub(high(R.sub(0.02), age)).div(0.04).toVar(), dir = from.xy.div(max(length(from.xy), 0.01)), small = tableNoise(positionWorld.xz.mul(2.3).add(vec2(water.clock.mul(0.4), water.clock.mul(-0.3)))).xy.sub(0.5).add(tableNoise(positionWorld.xz.mul(7.1).sub(vec2(water.clock.mul(0.7), 0))).xy.sub(0.5).mul(0.6)).mul(smoothstep(0.1, 1.6, R).mul(0.24).add(0.09)).toVar();
-  const froth = tableNoise(from.xy.mul(9).add(vec2(age.mul(0.3), 0))).x.mul(0.5).add(tableNoise(from.xy.mul(37)).y.mul(0.5)), white = smoothstep(0.52, 0.66, froth.add(smoothstep(0.75, 0.1, R).mul(0.2))).mul(smoothstep(0.95, 0.5, R)).mul(smoothstep(0, 0.2, age)).mul(smoothstep(2.6, 0.9, age)).toVar();
+  // Foam lies as lace: thin threads round holes that grow as it dies (the threads of the net of light, much smaller)
+  const spun = from.xy.add(tableNoise(from.xy.mul(1.3).add(age.mul(0.1))).xy.sub(0.5).mul(0.35)).toVar(), threads = max(smoothstep(0.2, 0.5, texture(netTexture(), spun.div(0.58)).r), smoothstep(0.24, 0.5, texture(netTexture(), vec2(spun.x.mul(0.6).sub(spun.y.mul(0.8)), spun.x.mul(0.8).add(spun.y.mul(0.6))).div(0.33)).g).mul(0.8)).toVar();
+  const patches = tableNoise(from.xy.mul(0.9).add(vec2(age.mul(0.06), 3))).x.mul(0.7).add(tableNoise(from.xy.mul(2.3)).y.mul(0.3)), white = threads.mul(smoothstep(0.3, 0.6, patches.add(smoothstep(0.9, 0.1, R).mul(0.3)))).mul(smoothstep(1.5, 0.45, R)).mul(smoothstep(0, 0.25, age)).mul(smoothstep(4.2, 1.2, age)).toVar();
   pool.colorNode = mix(vec3(0.012, 0.05, 0.055), vec3(0.8, 0.83, 0.82), white.mul(0.8));
   pool.roughnessNode = mix(float(0.15), 0.85, white);
   pool.normalNode = cameraViewMatrix.transformDirection(normalize(vec3(dir.x.mul(slope).negate().add(small.x), 1, dir.y.mul(slope).negate().add(small.y))));
@@ -163,12 +195,44 @@ function createSplash() {
   pools.frustumCulled = false;
   pools.receiveShadow = true;
   pools.renderOrder = 6;
-  const group = new THREE.Group();
-  group.add(pools, drops);
+  // Sheets: what runs off the hind edge of a tail hangs under it like a torn curtain. Each row is the water that left the edge a little earlier
+  const C = many(30, 18), W = many(12, 8), KEEP = 40, STEP = 0.042, sheets = new THREE.BufferGeometry(), cloth = new Float32Array(2 * C * W * 3), wetAt = new Float32Array(2 * C * W * 3), knit = [], was = [0, 1].map(() => ({ at: new Float32Array(KEEP * C * 3), much: new Float32Array(KEEP), time: new Float32Array(KEEP).fill(-9), n: 0, clock: 0 }));
+  for (let i = 0; i < 2; i++) for (let r2 = 0; r2 < W; r2++) for (let c = 0; c < C; c++) { const k = (i * W + r2) * C + c; wetAt[k * 3] = c / (C - 1) * 2 - 1 + i * 7; wetAt[k * 3 + 1] = r2 / (W - 1); if (r2 < W - 1 && c < C - 1) knit.push(k, k + C, k + 1, k + 1, k + C, k + C + 1); }
+  sheets.setAttribute('position', new THREE.BufferAttribute(cloth, 3).setUsage(THREE.DynamicDrawUsage));
+  sheets.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(cloth.length).fill(0.577), 3));
+  sheets.setAttribute('aWet', new THREE.BufferAttribute(wetAt, 3).setUsage(THREE.DynamicDrawUsage));
+  sheets.setIndex(knit);
+  const run = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide }), wetness = attribute('aWet', 'vec3'), T3 = water.clock;
+  run.name = 'Curtain';
+  const strand = tableNoise(vec2(wetness.x.mul(15), wetness.y.mul(0.9).sub(T3.mul(1.1)))).x.mul(0.55).add(tableNoise(vec2(wetness.x.mul(47), wetness.y.mul(2.6).sub(T3.mul(2.1)))).y.mul(0.45)).toVar(), hangs = smoothstep(mix(float(0.22), 0.62, wetness.y), mix(float(0.5), 0.74, wetness.y), strand.add(wetness.z.sub(1).mul(0.3))).toVar();
+  const seen2 = varying(normalize(positionWorld.sub(cameraPosition))), lit2 = pow(max(dot(seen2, sun), 0), 3);
+  run.colorNode = mix(vec3(0.15, 0.2, 0.2), vec3(0.6, 0.57, 0.5), smoothstep(0.5, 0.8, strand)).add(vec3(2.2, 1.6, 0.9).mul(lit2));
+  run.opacityNode = hangs.mul(smoothstep(0, 0.12, wetness.z)).mul(smoothstep(1, 0.7, wetness.y)).mul(mix(float(0.24), 0.58, smoothstep(0.52, 0.78, strand)));
+  flatless(run);
+  const curtain = new THREE.Mesh(sheets, run);
+  curtain.name = 'Curtain';
+  curtain.frustumCulled = false;
+  curtain.renderOrder = 7;
+  const group = new THREE.Group(), edgeAt = V();
+  group.add(pools, curtain, drops);
   let next = 0;
   const it = {
     group, sun,
-    clear() { data.fill(0); way.fill(0); for (let i = 0; i < count; i++) data[i * 8 + 1] = -90; woven.needsUpdate = true; rings.array.fill(0); rings.array[1] = rings.array[9] = -90; rings.needsUpdate = true; },
+    /** Water off tail i: edge(u, out) gives its hind edge, u from tip to tip; much: 0 to 1; down to `level` */
+    sheet(i, dt, much, level, edge) {
+      const h = was[i];
+      h.clock += dt;
+      if (h.clock - h.time[h.n] > 0.012) { h.n = (h.n + 1) % KEEP; h.time[h.n] = h.clock; h.much[h.n] = much; for (let c = 0; c < C; c++) { edge(c / (C - 1) * 2 - 1, edgeAt); const k = (h.n * C + c) * 3; h.at[k] = edgeAt.x; h.at[k + 1] = edgeAt.y; h.at[k + 2] = edgeAt.z; } }
+      let f = h.n, steps = 0;
+      for (let r2 = 0; r2 < W; r2++) {
+        const late = r2 * STEP, drop = 4.4 * late * late;
+        while (steps < KEEP - 1 && h.clock - h.time[f] < late) { f = (f + KEEP - 1) % KEEP; steps++; }
+        const full = steps < KEEP - 1 && h.clock - h.time[f] < 1 ? h.much[f] : 0;
+        for (let c = 0; c < C; c++) { const k = ((i * W + r2) * C + c) * 3, q = (f * C + c) * 3, y = h.at[q + 1] - drop; cloth[k] = h.at[q]; cloth[k + 1] = Math.max(level, y); cloth[k + 2] = h.at[q + 2]; wetAt[k + 2] = h.at[q + 1] > level + 0.01 && y > level - 0.05 ? full : 0; }
+      }
+      sheets.attributes.position.needsUpdate = sheets.attributes.aWet.needsUpdate = true;
+    },
+    clear() { cloth.fill(-90); for (let k = 2; k < wetAt.length; k += 3) wetAt[k] = 0; for (const h of was) { h.time.fill(-9); h.much.fill(0); h.clock = 0; } sheets.attributes.position.needsUpdate = sheets.attributes.aWet.needsUpdate = true; data.fill(0); way.fill(0); for (let i = 0; i < count; i++) data[i * 8 + 1] = -90; woven.needsUpdate = true; rings.array.fill(0); rings.array[1] = rings.array[9] = -90; rings.needsUpdate = true; },
     throwOff(p, v, size, life, drawn = 0.012) {
       const i = next, k = i * 8, w = i * 5;
       next = (next + 1) % count;
@@ -192,4 +256,72 @@ function createSplash() {
   return it;
 }
 
-export { createJar, createKeel, createPeg, createSplash };
+// --- Hair and cloth that float ----------------------------------------------------------------------------------------------------------
+
+/** Dyed cotton and hair in the water: what is free of it swings after every movement */
+function floatingMaterial(name, swing) {
+  const mat = new THREE.MeshStandardNodeMaterial({ metalness: 0, roughness: 0.92, side: THREE.DoubleSide }), tint = attribute('aTint', 'vec4'), t = water.clock, p = positionGeometry, k = tint.w;
+  mat.name = name;
+  mat.positionNode = p.add(vec3(sin(t.mul(1.9).add(p.y.mul(swing)).add(p.x.mul(31))), sin(t.mul(1.3).add(p.z.mul(swing)).add(1.7)).mul(0.5), sin(t.mul(1.55).add(p.y.mul(swing * 0.8)).add(p.x.mul(17)).add(0.6))).mul(k));
+  mat.colorNode = Fn(() => { steady.assign(0.6); return tint.xyz.mul(tableNoise(vec2(p.x.mul(60), p.y.mul(90))).x.mul(0.6).add(0.7)); })();
+  return mat;
+}
+
+/** Short hair that stands off a diver's head in the water, in the space of his head's joint */
+function createHair() {
+  const g = new Growth(), rand = mulberry32(27), black = tone(0x17100c);
+  for (let i = 0; i < many(520, 210); i++) {
+    const a = rand() * TAU, y = 1 - 1.12 * rand(), s = Math.sqrt(Math.max(0, 1 - y * y)), d = [Math.cos(a) * s, y, Math.sin(a) * s];
+    if (d[2] > 0.5 && y < 0.72) continue; // (the forehead)
+    const l = 0.024 + 0.03 * rand(), w = 0.0016 + 0.0012 * rand(), at = [d[0] * 0.077, 0.147 + d[1] * 0.086, -0.008 + d[2] * 0.097], turn = rand() * TAU, side = [Math.cos(turn) * w, 0, Math.sin(turn) * w], lean = [(rand() - 0.5) * 0.9, 0.25 + 0.5 * rand(), -0.35 - 0.5 * rand()];
+    g.sheet(many(4, 2), 1, (u, v) => { const k = (u - 0.5) * 2 * (1 - v * 0.8); return [0, 1, 2].map((j) => at[j] + (d[j] * (0.75 - 0.25 * v) + lean[j] * v * 0.7) * l * v + side[j] * k); }, { tint: black, sway: (p) => 0.0025 + 0.2 * Math.max(0, Math.hypot(p[0] / 0.077, (p[1] - 0.147) / 0.086, (p[2] + 0.008) / 0.097) - 1) * 0.08 });
+  }
+  const mesh = new THREE.Mesh(g.geometry(), floatingMaterial('FloatingHair', 60));
+  mesh.name = 'FloatingHair';
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+/** What closes his waistband (whoever floats head down shows its inside), and the loose end of the cloth, that streams behind it */
+function createSash() {
+  const g = new Growth(), blue = tone(0x27304a), rows = many(20, 12);
+  g.sheet(many(10, 6), many(20, 14), (u, v) => { const a = -u * TAU, b = v * Math.PI; return [Math.cos(a) * Math.sin(b) * 0.156, Math.cos(b) * 0.05, Math.sin(a) * Math.sin(b) * 0.12]; }, { tint: tone(0x1c1a22), sway: () => 0 });
+  for (const [x, z, long, wide, way] of [[0.15, 0.03, 0.5, 0.075, 0.5], [0.12, 0.09, 0.34, 0.055, 0.9]]) g.sheet(rows, 5, (u, v) => { const k = (u - 0.5) * wide * (1 + 0.35 * Math.sin(v * 3)), s = long * v; return [x + 0.05 * v + 0.13 * v * v * way + 0.02 * Math.sin(v * 7), 0.02 - s * 0.92 + k * 0.3, z + k + 0.05 * Math.sin(v * 5 + x * 20) * v + 0.012 * Math.sin(u * 9 + v * 8) * v]; }, { tint: (u, v) => blue.map((c) => c * (Math.abs(v - 0.9) < 0.03 ? 2.6 : 1)), sway: (p) => 0.075 * Math.max(0, 0.02 - p[1]) / long });
+  const mesh = new THREE.Mesh(g.geometry(), floatingMaterial('Sash', 13));
+  mesh.name = 'Sash';
+  mesh.frustumCulled = false;
+  return mesh;
+}
+
+// --- Under the half deck ------------------------------------------------------------------------------------------------------------------
+
+/**
+ * Where the half deck goes on under the poop, and one would only look into the dark: boards at its end, ropes hung on pegs, bundles, and the
+ * mat and the blanket of a man who sleeps there, his head at `head` (the boat's metres) and his feet towards +z. material: the boat's own
+ */
+function createStow(material, head, floor) {
+  const m = new Masonry({ x: 0, z: 0 }), rand = mulberry32(8), rope = look(0x94794f, KIND.rope, { extra: 0.2 }), dark = (k) => look([0x5a4430, 0x634b34, 0x4d3a29][k % 3], KIND.wood, { extra: 0.45, shade: 0.8 });
+  for (let k = 0, z = -1.62; z < 1.62; k++) { const w = 0.15 + 0.05 * rand(); m.box(-3.885 + 0.008 * (k % 2), z + w / 2, 0, 0.012, w / 2 - 0.004, floor, floor + 0.62, dark(k)); z += w; }
+  for (const y of [0.14, 0.48]) m.box(-3.865, 0, 0, 0.018, 1.6, floor + y - 0.03, floor + y + 0.03, dark(1));
+  // Ropes: each hung over its peg in some turns
+  for (const [z, r, y, turns] of [[-0.02, 0.13, 0.37, 5], [0.34, 0.1, 0.4, 4], [-0.62, 0.12, 0.38, 4], [0.92, 0.12, 0.38, 5]]) {
+    m.tube([[-3.86, floor + y + r * 0.92, z], [-3.78, floor + y + r * 0.95, z]], 0.012, 6, dark(0));
+    m.tube(Array.from({ length: turns * 14 + 1 }, (_, i) => { const a = i / 14 * TAU, q = r * (1 + 0.06 * Math.sin(i * 0.37 + z * 9)); return [-3.835 + 0.05 * (i / (turns * 14)), floor + y + Math.cos(a) * q * 1.12 - 0.02, z + Math.sin(a) * q * 0.8]; }), 0.0095, 5, rope);
+  }
+  // Bundles: a man's clothes tied up in a cloth, a sack
+  for (const [x, z, r, hex] of [[-3.66, -1.0, 0.17, 0x7c5b48], [-3.7, -1.34, 0.15, 0x8d8468]]) m.skin(Array.from({ length: 9 }, (_, i) => Array.from({ length: 21 }, (_, j) => { const t = i / 8, a = -j / 20 * TAU, q = r * Math.sin(Math.PI * (0.08 + 0.88 * t)) ** 0.55 * (1 + 0.07 * Math.sin(a * 5 + z * 7) * t + 0.04 * Math.sin(a * 3)); return [x + Math.cos(a) * q, floor + 0.05 + (t * 1.5 - 0.05) * r + 0.02 * Math.sin(a * 2) * t, z + Math.sin(a) * q * 1.15]; })), look(hex, KIND.cloth, { extra: 0.7 }));
+  // His mat, a rolled cloth under his head, and the blanket: over the chest, the knees and the feet
+  const mat = look(0xa99060, KIND.matting, { extra: 0.5 }), x = head.x, z0 = head.z;
+  m.box(x, z0 + 0.62, 0, 0.27, 0.9, floor, floor + 0.022, mat);
+  m.tube([[x - 0.17, floor + 0.075, z0 - 0.02], [x, floor + 0.062, z0 - 0.03], [x + 0.17, floor + 0.075, z0 - 0.01]], (t) => 0.06 - 0.008 * Math.cos(t * 9), many(16, 9), look(0x8a7a5e, KIND.cloth, { extra: 0.6 }));
+  const n = many(46, 24), k = many(26, 14), bump = (v, a, w) => Math.exp(-(((v - a) / w) ** 2));
+  m.skin(Array.from({ length: n + 1 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => {
+    const u = i / n, v = 1 - j / k * 2, over = Math.max(0, 1 - Math.abs(v * 1.35) ** 2.6), high = 0.21 - 0.08 * u + 0.17 * bump(u, 0.5, 0.13) * bump(v, 0.25, 0.42) + 0.07 * bump(u, 0.95, 0.05) * bump(v, 0, 0.35), fold = 0.016 * Math.sin(v * 9 - u * 14) + 0.01 * Math.sin(v * 17 + u * 23);
+    return [x + v * (0.32 + 0.03 * Math.sin(u * 11)), floor + 0.028 + over * high + fold * (0.3 + over), z0 + 0.3 + u * 1.32 + 0.02 * Math.sin(v * 7)];
+  })), look(0x6e3f33, KIND.cloth, { extra: 0.55 }), { both: true });
+  const mesh = meshOf(m, material, 'Stow');
+  mesh.castShadow = mesh.receiveShadow = true;
+  return mesh;
+}
+
+export { createHair, createJar, createKeel, createPeg, createSash, createSplash, createStow };
