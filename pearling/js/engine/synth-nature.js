@@ -190,16 +190,16 @@ const NATURE = {
 
   // Water that runs out of a skin into a jar of clay: the stream, and the hollow voice of the jar round it
   pour: {
-    seconds: 9, loop: true, rms: 0.12,
+    seconds: 11, loop: true, rms: 0.12,
     *make(tape, rand) {
-      const wave = wander(rand, 9, 0.21), slow = wander(rand, 9, 1.1), F = tape.filter(1900, 0.6), G = tape.filter(420), H = tape.filter(330, 7), I = tape.filter(690, 6);
+      const wave = wander(rand, 11, 0.21), slow = wander(rand, 11, 1.1), F = tape.filter(1900, 0.6), G = tape.filter(420), H = tape.filter(330, 7), I = tape.filter(690, 6);
       let k = 0;
       yield* tape.bed((t, w) => {
         if ((k++ & 63) === 0) { F.tune(1500 + 1300 * wave(t), 0.6); H.tune(300 + 60 * slow(t), 7); I.tune(650 + 130 * slow(t), 6); }
         const x = F.run(w).low;
         return G.run(x).high * (0.08 + 0.14 * wave(t)) + (H.run(x).band * 0.5 + I.run(x).band * 0.3) * (0.4 + 0.6 * wave(t));
       });
-      for (let i = 0; i < 620; i++) { const at = rand() * 9; tape.bubble(at, rand.pitch(380, 1900), 0.3 * rand() ** 3 * (0.4 + wave(at)), rand.of(0, 0.3)); if ((i & 31) === 31) yield; }
+      for (let i = 0; i < 760; i++) { const at = rand() * 11; tape.bubble(at, rand.pitch(380, 1900), 0.3 * rand() ** 3 * (0.4 + wave(at)), rand.of(0, 0.3)); if ((i & 31) === 31) yield; }
     }
   },
 

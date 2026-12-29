@@ -55,7 +55,7 @@ const SCENES = {
   sail: { needs: ['rigging', 'run', 'lap', 'creak', ...SONG, 'gulls', 'flap', 'rope', 'call', 'cloth', 'thud', 'stepWood', 'anchor'], stands: { wind: 0.4, water: 0.6, creak: 0.3, gulls: 0.3 } },
   bank: { loud: 1.9, needs: ['lap', 'rigging', 'creak', 'drone', 'clap', 'breath', 'dive', 'under', 'bubbles', 'heart', 'surface', 'rope', 'shell', 'gulls', 'splash', 'jar', 'drum'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.12 } },
   shells: { loud: 1.75, needs: ['lap', 'creak', 'knife', 'open', 'shell', 'rigging', 'gulls', 'pearl', 'crowd', 'stepWood', 'call'], stands: { wind: 0.12, water: 0.25, creak: 0.3, gulls: 0.25 } },
-  spring: { loud: 1.7, needs: ['lap', 'rigging', 'creak', 'jar', 'gulls', 'breath', 'dive', 'under', 'bubbles', 'well', 'heart', 'surface', 'rope', 'splash', 'cloth', 'blow', 'pour'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.2 } },
+  spring: { loud: 1.45, needs: ['lap', 'rigging', 'creak', 'jar', 'gulls', 'breath', 'dive', 'under', 'bubbles', 'well', 'heart', 'surface', 'rope', 'splash', 'cloth', 'blow', 'pour'], stands: { wind: 0.14, water: 0.3, creak: 0.3, gulls: 0.2 } },
   home: { loud: 0.95, needs: ['surf', 'shout', 'step', 'women', 'fire', 'catch', 'hiss', 'cloth', 'stepWater', ...SONG, 'splash', 'gulls', 'call', 'wind'], stands: { wind: 0.12, gulls: 0.25 } },
   sale: { loud: 1.65, needs: ['wind', 'surf', 'step', 'crowd', 'gulls', 'cloth', 'coin', 'page', 'thumb', 'fire', 'stepWater', 'thud'], stands: { wind: 0.12, gulls: 0.18, bustle: 0.3 } }
 };
