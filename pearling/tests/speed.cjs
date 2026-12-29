@@ -29,6 +29,8 @@ async function main() {
       let left;
       do { left = sky.near?.fresh ?? 0; renderer.info.reset(); behind(); } while (left > 0 && sky.near.fresh < left);
       await new Promise((r) => setTimeout(r));
+      // (nor is what is drawn once while the picture is dark, as Paris and the beach of the last chapter)
+      if (document.getElementById('dim').style.opacity === '1') { made = []; return; }
       const shade = sky.near?.drawn ?? { calls: 0, triangles: 0 }, { drawCalls } = renderer.info.render, triangles = renderer.info.render.triangles - shade.triangles;
       now.calls = Math.max(now.calls, drawCalls);
       now.shadow = [Math.max(now.shadow[0], shade.calls), Math.max(now.shadow[1], shade.triangles)];
