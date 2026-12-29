@@ -408,7 +408,7 @@ const HOOD_EDGE = { finest: [0, 6, 13, 22, 32, 43, 54, 66, 78, 90, 102, 114, 126
 const HOOD_LOW = [[1.507, 0.127, 0.0855, 0.122, 0, 0, 1, 1], [1.4965, 0.135, 0.093, 0.126, 0.004, 0, 0, 1], [1.4865, 0.147, 0.088, 0.13, 0.012, 0.004, 0, 1], [1.4755, 0.171, 0.101, 0.134, 0.024, 0.012, 1, 0], [1.462, 0.199, 0.117, 0.139, 0.042, 0.026, 0, 1],
   [1.444, 0.217, 0.13, 0.145, 0.066, 0.052, 1, 0], [1.42, 0.2275, 0.14, 0.152, 0.098, 0.088, 0, 1], [1.394, 0.232, 0.146, 0.158, 0.137, 0.124, 0, 0], [1.37, 0.234, 0.15, 0.163, 0.178, 0.16, 0, 1], [1.352, 0.235, 0.152, 0.166, 0.21, 0.186, 1, 1]];
 function shaylaRows(detail, some, lean) {
-  const near = detail > 0, fine = detail > 1, finest = fine && !lean, outer = some(finest ? 60 : fine ? 34 : near ? 21 : 8), rows = [], inner = fine ? 3 : near ? 2 : 1;
+  const near = detail > 0, fine = detail > 1, finest = fine && !lean, outer = some(finest ? 60 : fine ? 34 : near ? 21 : 12), rows = [], inner = fine ? 3 : near ? 2 : 1, wide = near ? 1 : 1.045; // (wide: with few columns its flat faces would cut into the head)
   const round = (y) => profileAt(HOOD_AT, y), soft = (a) => 0.5 * Math.sin(a * 3 + 0.7) + 0.35 * Math.sin(a * 5 - 1.1) + 0.25 * Math.sin(a * 8 + 2.3);
   // front(s): 0 at an edge of the cloth .. 1 at the back of the head; open: the angle it leaves free either side of the front
   const ring = (at, along, skin, closed = false) => {
@@ -435,7 +435,7 @@ function shaylaRows(detail, some, lean) {
   for (const y of crown) {
     const [, rx, f, b] = round(y);
     ring((s) => {
-      const a = FRONT + s * Math.PI * 2, r = 1 + 0.024 * soft(a + y * 9) * smooth(0.04, 0.09, rx) * smooth(0, 0.12, Math.min(s, 1 - s));
+      const a = FRONT + s * Math.PI * 2, r = wide + 0.024 * soft(a + y * 9) * smooth(0.04, 0.09, rx) * smooth(0, 0.12, Math.min(s, 1 - s));
       const p = vec(Math.cos(a) * rx * r, y - 0.008 * smooth(0.05, 0.1, rx) * Math.max(0, Math.sin(a)), -0.013 + Math.sin(a) * (Math.sin(a) > 0 ? f : b) * r), drawn = finest ? smooth(0.2, 0, Math.min(s, 1 - s) * 2) * smooth(1.752, 1.694, y) : 0;
       p.x *= 1 - drawn; p.z += (0.0925 - p.z) * drawn; // (over the brow it is drawn together little by little)
       return { a, p };
@@ -448,7 +448,7 @@ function shaylaRows(detail, some, lean) {
       const side = s < 0.5 ? 1 : -1, k = Math.min(s, 1 - s) * 2, off = lerp(open, Math.PI, k), a = FRONT + side * off, y = lerp(ey, back, smooth(0, 0.85, k));
       const [, rx, f, b] = round(y), low = smooth(60, 170, deg);
       // (it is drawn from the chin up to the temples in long folds, and rolls over at its edge)
-      const r = 1 + (0.024 + 0.026 * low) * soft(a + y * 9) * smooth(0, 0.24, k) + 0.035 * bell(k, 0.09, 0.06) + 0.02 * low * Math.sin(off * 7 + y * 95) * smooth(0.05, 0.25, k), out = Math.sin(a);
+      const r = wide + (0.024 + 0.026 * low) * soft(a + y * 9) * smooth(0, 0.24, k) + 0.035 * bell(k, 0.09, 0.06) + 0.02 * low * Math.sin(off * 7 + y * 95) * smooth(0.05, 0.25, k), out = Math.sin(a);
       const p = vec(Math.cos(a) * rx * r, y, -0.013 + out * (out > 0 ? f : b) * r), edge = smooth(0.2, 0, k);
       p.x += (-side * ex - p.x) * edge; p.z += (ez - p.z) * edge;
       return { a, p };
@@ -459,7 +459,7 @@ function shaylaRows(detail, some, lean) {
     ring((s) => {
       // (its right end lies over the left one, further the lower down)
       const lap = 1.15 * smooth(1.507, 1.42, y), a = FRONT - lap * (1 - s) + s * Math.PI * 2, out = Math.sin(a), e = 2 / lerp(2.35, 2.12, deep), off = Math.abs(a - FRONT - Math.PI);
-      const r = 1 + 0.075 * smooth(0.3, 0.16, s) * Math.min(1, lap * 2) + 0.03 * Math.sin(a * 2.2 - y * 120) * smooth(1.44, 1.48, y) + (0.075 + 0.05 * smooth(FRONT + 1, FRONT + 2.2, a) * smooth(FRONT + 5.3, FRONT + 4.1, a)) * deep * pleats(a - Math.PI * 0.03) * smooth(0.04, 0.12, Math.min(s, 1 - s)) + (0.03 - 0.018 * deep) * soft(a * 1.3 + y * 60) + 0.022 * deep * soft(a * 2 + 1);
+      const r = wide + 0.075 * smooth(0.3, 0.16, s) * Math.min(1, lap * 2) + 0.03 * Math.sin(a * 2.2 - y * 120) * smooth(1.44, 1.48, y) + (0.075 + 0.05 * smooth(FRONT + 1, FRONT + 2.2, a) * smooth(FRONT + 5.3, FRONT + 4.1, a)) * deep * pleats(a - Math.PI * 0.03) * smooth(0.04, 0.12, Math.min(s, 1 - s)) + (0.03 - 0.018 * deep) * soft(a * 1.3 + y * 60) + 0.022 * deep * soft(a * 2 + 1);
       const p = vec(Math.sign(Math.cos(a)) * Math.abs(Math.cos(a)) ** e * rx * r, y, -0.012 + 0.012 * deep + Math.sign(out) * Math.abs(out) ** e * (out > 0 ? f : b) * r);
       p.y -= back * (1 - smooth(0.15, 1.75, off)) + ends * (lobe(a, FRONT - 0.5, 0.6) + 0.8 * lobe(a, FRONT + 0.75, 0.5)) + 0.05 * (back + ends) * pleats(a) + 0.42 * ends * Math.cos(a) ** 4; // (over the arms it hangs down too: no corner stands out there)
       if (finest) { const wave = deep * (0.0032 * Math.sin(a * 13 + y * 22) + 0.0022 * Math.sin(a * 21 - y * 31 + 1)) * smooth(0, 0.1, Math.min(s, 1 - s)); p.x += Math.cos(a) * wave; p.z += out * wave; }
@@ -1191,7 +1191,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       });
       if (detail) {
         If(P.HEAD.add(P.EYE).add(P.STRAND).greaterThan(0.5), () => {
-          shapeFace(p, n, face, { lids: extra.xy.mul(P.EYE.oneMinus()), jaw: extra.z, ball: P.EYE, ear: P.HEAD.mul(step(0.95, extra.w)), scarfed: look.scarfed, inner: P.HEAD.mul(step(abs(extra.w.sub(0.3)), 0.01)) });
+          shapeFace(p, n, face, { lids: extra.xy.mul(P.EYE.oneMinus()), jaw: extra.z, ball: P.EYE, ear: P.HEAD.mul(step(0.95, extra.w)), scarfed: look.scarfed, hooded: look.scarfed.mul(look.flag('soft')), inner: P.HEAD.mul(step(abs(extra.w.sub(0.3)), 0.01)) });
         });
       }
       n.assign(mix(n, vec3(p.x, 0.0, p.z.add(0.012)).mul(10.0), P.SCARF.mul(woman)));

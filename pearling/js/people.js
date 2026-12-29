@@ -260,11 +260,12 @@ function feetSpots(count) {
  * who: one of the people one meets again (KNOWN in engine/pedestrians.js: 'captain', 'merchant' ...), whatever the seed; those of the casts are known by it.
  * mood, wet: of a role from the start, and `mood`, `gaze`, `wet` of the people made at any time (see Person).
  *
+ * near (m): from there on they are drawn with the simple figure, without eyes; where few people sit together it can be further off.
  * outfit: what the player wears (OUTFITS in engine/pedestrians.js). bears: true in a role: the load is on the head of who stands, too.
  */
-export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
+export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player', near = PHONE ? 5.5 : 12 }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 4, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: near, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 4, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);

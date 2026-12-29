@@ -547,7 +547,7 @@ function faceNodes(row) {
  * lids: vec2 how far it goes with the upper and the lower lid; jaw: with the jaw; ball: 1 for the eyes themselves; inner: 1 for the inside of a lid,
  * which has to stay behind the ball however narrow the eye
  */
-function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, inner }) {
+function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, hooded, inner }) {
   const s = sign(p.x).toVar(), q = vec3(abs(p.x), p.y, p.z).toVar(), m = vec3(n.x.mul(s), n.y, n.z).toVar();
   const at = vec3(q).toVar(), still = ball.oneMinus().toVar();
   for (const [key, list] of Object.entries(PUSHES)) {
@@ -584,6 +584,9 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, inner }) {
   turn(q, null, float(HINGE.y), float(HINGE.z), jaw.mul(F.open.max(0.0)).mul(0.3));
   // Ears lie flat under a headcloth
   q.x.assign(mix(q.x, min(q.x, 0.0765), ear.mul(scarfed)));
+  // (and all a woman's cloth covers lies a little deeper, or the few flat faces of a figure far off come through it)
+  const round = vec2(q.x.div(0.0665), q.y.sub(1.605).div(0.0885)), under = max(smoothstep(1.12, 1.4, length(round)), smoothstep(0.015, -0.02, q.z)).mul(hooded).mul(max(ball, ear).oneMinus()).mul(0.13).oneMinus().toVar();
+  q.assign(vec3(q.x.mul(under), q.y.sub(1.605).mul(under.mul(0.4).add(0.6)).add(1.605), q.z.add(0.012).mul(under).sub(0.012)));
   // A child of one year (age below 0): the skull is large already, the face under it small and low, the eyes nearly as large as they will ever be
   const babe = F.age.negate().clamp(0.0, 1.0).toVar();
   If(babe.greaterThan(0.01), () => {

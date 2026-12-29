@@ -151,7 +151,7 @@ export function createYard(sky) {
   const cast = [
     role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1359, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old), role('boy', 1307, [LIES.x, LIES.z, 0], { size: 0.42 })
   ];
-  const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial() }), [he, wife, daughter, old, little] = crowd.people, group = new THREE.Group();
+  const crowd = createPeople(cast, { heightAt: ground, material: periodMaterial(), near: 12 }), [he, wife, daughter, old, little] = crowd.people, group = new THREE.Group();
   little.rig.dress(Object.assign(little.o, BABY, { scale: BABY.scale * 1.12 }));
   layDown(little, place(LIES.x, LIES.z), LIES.turn, 'side', () => t);
   he.other = daughter;
