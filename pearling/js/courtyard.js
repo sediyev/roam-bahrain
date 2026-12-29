@@ -146,7 +146,7 @@ function createWeeks(material, worn, bakery) {
     still.skin(Array.from({ length: n / 2 + 1 }, (_, a) => Array.from({ length: n + 1 }, (_, j) => point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU))), s, { closed: true, at: (a, j) => { const [x, , z] = point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU); return [x * 1.7 + i, z * 1.7]; } });
   });
   // One heap: a hill with a rough surface and single grains all over and round it
-  const rice = look(0x97845d, KIND.plain, { extra: 0.05, shade: 0.8 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
+  const rice = look(PHONE ? 0xc4b189 : 0xa28f68, KIND.plain, { extra: 0.05, shade: 0.8 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
   const rough = Array.from({ length: 400 }, () => rand() * 0.0022);
   grain.skin(Array.from({ length: PHONE ? 8 : 15 }, (_, i) => { const t = 1 - i / (PHONE ? 7 : 14) * 0.97; return Array.from({ length: 41 }, (_, j) => { const p = hill(t, -j / 40 * TAU); return [p[0], p[1] + (t < 0.98 ? rough[(i * 43 + (j % 40) * 7) % 400] : -0.001), p[2]]; }); }), rice, { closed: true });
   // (single grains all over it, and round it fewer and fewer the further they have rolled)
