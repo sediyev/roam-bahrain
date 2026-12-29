@@ -103,8 +103,10 @@ function createSkins(max) {
     const line = abs(p.x.add(cloud.x.sub(0.5).mul(0.008))).add(step(0, p.z).oneMinus()), on = near.mul(step(0.1, along)).mul(cordy.oneMinus()), seam = smoothstep(0.0045, 0.001, line).mul(on), beat = fract(p.y.mul(72)), stitch = smoothstep(0.012, 0.009, line).mul(smoothstep(0.42, 0.52, beat)).mul(smoothstep(0.98, 0.88, beat)).mul(on);
     // A pied goat's: brown, nearly black in places, one or two pale ones; hairs of another colour stand between
     const c = mix(vec3(0.15, 0.082, 0.045), vec3(0.4, 0.245, 0.135), smoothstep(0.25, 0.75, cloud.y.mul(0.6).add(wear.w.mul(0.4)))).toVar();
-    c.assign(mix(c, vec3(0.055, 0.036, 0.027), smoothstep(0.56, 0.66, cloud.x.add(wear.w.sub(0.5).mul(0.3))).mul(0.8)));
-    c.assign(mix(c, vec3(0.56, 0.46, 0.33), smoothstep(0.64, 0.71, cloud.z.add(wear.w.sub(0.5).mul(0.3))).mul(0.6)));
+    // (where two colours meet, hair of one lies over the other: no edge, but a fringe)
+    const fringe = hair.w.sub(0.5).mul(0.42).add(wear.w.sub(0.5).mul(0.3)).toVar();
+    c.assign(mix(c, vec3(0.055, 0.036, 0.027), smoothstep(0.48, 0.74, cloud.x.add(fringe)).mul(0.8)));
+    c.assign(mix(c, vec3(0.4, 0.31, 0.205), smoothstep(0.54, 0.86, cloud.z.add(fringe)).mul(0.62)));
     c.mulAssign(hair.w.sub(0.5).mul(1.7).add(1).max(0.25));
     c.mulAssign(float(1).sub(folds.mul(0.5)));
     c.assign(mix(c, vec3(0.42, 0.3, 0.17), stitch.mul(0.85)));
@@ -143,8 +145,11 @@ function stillMaterial() {
   const p = positionWorld.xz, t = water.clock, stir = uniform(0.15);
   const wave = tableNoise(p.mul(13).add(vec2(t.mul(1.1), t.mul(-0.7)))).x.add(tableNoise(p.mul(31).sub(vec2(t.mul(1.9), t.mul(1.3)))).y.mul(0.5)).mul(stir).mul(0.02);
   // Clear to the bottom, over which the light runs in bright threads
-  const v = tableNoise(p.mul(21).add(vec2(t.mul(0.5), t.mul(-0.36)))).toVar(), w = tableNoise(p.mul(34).add(v.xy.mul(0.8)).sub(vec2(t.mul(0.31), t.mul(0.44)))).toVar(), thread = smoothstep(0.13, 0, abs(v.x.sub(0.5))).add(smoothstep(0.1, 0, abs(w.y.sub(0.5))).mul(0.7));
-  mat.colorNode = mix(vec3(0.075, 0.06, 0.044), vec3(0.42, 0.37, 0.27), thread.mul(0.42).min(1));
+  const v = tableNoise(p.mul(37).add(vec2(t.mul(0.5), t.mul(-0.36)))).toVar(), w = tableNoise(p.mul(59).add(v.xy.mul(0.8)).sub(vec2(t.mul(0.31), t.mul(0.44)))).toVar(), thread = smoothstep(0.07, 0, abs(v.x.sub(0.5))).add(smoothstep(0.05, 0, abs(w.y.sub(0.5))).mul(0.6)).toVar();
+  const r = length(positionGeometry.xz), slant = float(1).sub(abs(normalize(cameraPosition.sub(positionWorld)).y)).toVar();
+  mat.colorNode = mix(mix(vec3(0.075, 0.046, 0.026), vec3(0.02, 0.013, 0.009), smoothstep(0.35, 1, r)), vec3(0.4, 0.33, 0.22), thread.mul(0.34).mul(smoothstep(1, 0.6, r)).min(1));
+  // (the sky in it: more the flatter one looks, broken by the ripples)
+  mat.emissiveNode = vec3(0.34, 0.45, 0.5).mul(pow(slant, 1.6).mul(0.9).add(0.04)).mul(smoothstep(0.32, 0.7, tableNoise(p.mul(9).add(v.yz.mul(0.35)).add(vec2(t.mul(0.21), t.mul(0.13)))).x).mul(0.8).add(0.2));
   mat.normalNode = relief(wave, 0.6);
   mat.userData.stir = stir;
   return mat;
@@ -152,7 +157,7 @@ function stillMaterial() {
 
 /** Half a coconut shell on a stick. The middle of its rim is the origin, the stick goes along +z and a little up; put(at, turn, how full) */
 function createLadle(material, still) {
-  const g = new Growth(), n = many(22, 14), shell = tone(0x4a3018), rim = tone(0x7a5a34);
+  const g = new Growth(), n = many(30, 24), shell = tone(0x4a3018), rim = tone(0x7a5a34);
   const bowl = (r, k) => (u, v) => { const a = -u * TAU, b = (1 - v) * Math.PI / 2; return [Math.cos(a) * r * Math.cos(b) * (1 + 0.02 * Math.sin(a * 3)), -Math.sin(b) * r * 0.86 * k, Math.sin(a) * r * Math.cos(b)]; };
   g.sheet(many(9, 6), n, bowl(0.062, 1), { tint: shell });
   g.sheet(many(9, 6), n, (u, v) => bowl(0.057, 1)(1 - u, v), { tint: shell.map((c) => c * 1.5) });
@@ -184,13 +189,13 @@ function createStream() {
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(position.map((v, i) => (i % 3 === 1 ? 0 : v)), 3));
   g.setIndex(index);
-  const from = uniform(new THREE.Vector3()), to = uniform(new THREE.Vector3()), leave = uniform(new THREE.Vector3()), flow = uniform(0), head = uniform(0), t = water.clock;
+  const from = uniform(new THREE.Vector3()), to = uniform(new THREE.Vector3()), leave = uniform(new THREE.Vector3()), flow = uniform(0), head = uniform(0), thick = uniform(1), t = water.clock;
   const mat = new THREE.MeshPhysicalNodeMaterial({ metalness: 0, roughness: 0.04, transparent: true, depthWrite: false });
   mat.name = 'Stream';
   const v = positionGeometry.y.mul(head), way = to.sub(from), line = (k) => from.add(way.mul(vec3(k, k.mul(k), k))).add(leave.mul(k.mul(float(1).sub(k))));
   const run = v.mul(5).sub(t.mul(9)), turn = varying(positionGeometry.xz), down = varying(v);
-  const radius = mix(0.017, 0.0085, pow(v, 0.6)).mul(flow.mul(0.6).add(0.4)).mul(tableNoise(vec2(run.mul(1.7), 3)).x.sub(0.5).mul(v).mul(1.5).add(1)).mul(step(0.001, flow));
-  mat.positionNode = Fn(() => { const p = line(v).toVar(), sway = tableNoise(vec2(run, 9)).xy.sub(0.5).mul(v.mul(v)).mul(0.028); return p.add(vec3(positionGeometry.x.mul(radius).mul(1.25).add(sway.x), 0, positionGeometry.z.mul(radius).add(sway.y))); })();
+  const radius = mix(0.017, 0.0085, pow(v, 0.6)).mul(flow.mul(0.6).add(0.4)).mul(tableNoise(vec2(run.mul(1.7), 3)).x.sub(0.5).mul(v).mul(1.5).add(1)).mul(step(0.001, flow)).mul(thick);
+  mat.positionNode = Fn(() => { const p = line(v).toVar(), sway = tableNoise(vec2(run, 9)).xy.sub(0.5).mul(v.mul(v)).mul(thick.mul(0.028)); return p.add(vec3(positionGeometry.x.mul(radius).mul(1.25).add(sway.x), 0, positionGeometry.z.mul(radius).add(sway.y))); })();
   const N = varying(vec3(positionGeometry.x, 0.08, positionGeometry.z)), ripple = tableNoise(vec2(turn.x.mul(2.2).add(down.mul(3)), down.mul(11).sub(t.mul(17)))).toVar(), fine = tableNoise(vec2(turn.y.mul(4).sub(down.mul(5)), down.mul(29).sub(t.mul(34)))).toVar();
   const n = normalize(cameraViewMatrix.transformDirection(normalize(N.add(vec3(ripple.x.sub(0.5), ripple.z.sub(0.5), ripple.y.sub(0.5)).mul(1.5)).add(vec3(fine.x.sub(0.5), 0, fine.y.sub(0.5)).mul(0.9))))), rim = pow(float(1).sub(abs(n.z)), 2);
   mat.colorNode = vec3(0.62, 0.78, 0.8);
@@ -222,7 +227,7 @@ function createStream() {
   drops.renderOrder = 7;
   const group = new THREE.Group();
   group.add(mesh, drops);
-  return { group, set(p, q, much, reached = 1, out = null) { from.value.copy(p); to.value.copy(q); flow.value = much; head.value = reached; leave.value.copy(out || from.value.clone().set(0, 0, 0)); group.visible = much > 0.001; } };
+  return { group, set(p, q, much, reached = 1, out = null, wide = 1) { thick.value = wide; from.value.copy(p); to.value.copy(q); flow.value = much; head.value = reached; leave.value.copy(out || from.value.clone().set(0, 0, 0)); group.visible = much > 0.001; } };
 }
 
 export { createSkins, createLadle, createStream, plainMaterial, stillMaterial };

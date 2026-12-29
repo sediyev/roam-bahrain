@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, attribute, cameraPosition, cameraViewMatrix, color, cos, cross, dot, float, fwidth, length, max, min, mix, normalize, positionGeometry, positionWorld, sin, smoothstep, sqrt, step, uniform, varying, vec2, vec3, vec4
+  Fn, abs, attribute, cameraPosition, cameraViewMatrix, color, cos, cross, dot, float, fwidth, length, max, min, mix, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, sqrt, step, uniform, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { clouds } from './bank.js';
 import { skinOf } from './hands.js';
@@ -282,6 +282,8 @@ function hideMaterial() {
   const across = [0, 1].map((i) => seen.reduce((sum, { w, steep }) => sum.add(steep[i].mul(w)), i ? hide.w.dFdy() : hide.w.dFdx()).mul(hairless));
   mat.normalNode = leaned(across[0], across[1], cameraViewMatrix.transformDirection(normalize(N)), 0.8);
   mat.roughnessNode = mix(mix(mix(float(0.66), float(0.2), wetness), 0.8, hair), mix(float(0.08), 0.5, ball.w), eyes);
+  // (out of the water its outline burns: the low sun in the film of water that runs over the edge)
+  mat.emissiveNode = vec3(1.5, 1.15, 0.72).mul(pow(float(1).sub(abs(dot(normalize(N), normalize(cameraPosition.sub(positionWorld))))), 3.5)).mul(wetness).mul(0.9);
   return mat;
 }
 

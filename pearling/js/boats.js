@@ -549,7 +549,9 @@ const GEAR = {
   },
   mat: (m, x, y, z, a) => {
     const c = Math.cos(a) * 0.8, d = Math.sin(a) * 0.8;
-    m.tube([[x - c, y + 0.09, z - d], [x + c, y + 0.09, z + d]], 0.09, 8, MAT);
+    // (round, a little pressed, and one sees at its ends how it is rolled)
+    m.tube(range(9, (i) => { const t = i / 4 - 1; return [x + c * t, y + 0.09 + 0.004 * Math.sin(i * 2.1 + a), z + d * t]; }), (t) => 0.09 + 0.003 * Math.sin(t * 23), 22, MAT);
+    for (const e of [1, -1]) m.tube(range(40, (i) => { const b = i / 39 * Math.PI * 7, r = 0.012 + 0.071 * i / 39, w = Math.cos(b) * r; return [x + c * 1.006 * e - w * Math.sin(a), y + 0.09 + Math.sin(b) * r, z + d * 1.006 * e + w * Math.cos(a)]; }), 0.0042, 4, MAT);
   },
   stone: (m, x, y, z) => {
     m.lathe(x, z, [[0.01, y], [0.08, y + 0.02], [0.09, y + 0.1], [0.05, y + 0.2], [0.01, y + 0.22]], 7, look(0x8c8474, KIND.plain, { extra: 0.55 }));

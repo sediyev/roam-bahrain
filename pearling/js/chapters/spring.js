@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { createVessel } from '../vessel.js';
 import { createHand, soaked } from '../hands.js';
 import { createSpring, GRAZED, VENT, height } from '../spring.js';
-import { createJar, createKeel, createPeg, createSplash } from '../alongside.js';
+import { createHair, createJar, createKeel, createPeg, createSash, createSplash, createStow } from '../alongside.js';
 import { createDugongs, wetness } from '../dugong.js';
 import { createLadle, createSkins, createStream, plainMaterial, stillMaterial } from '../waterskin.js';
 import { abyss, above, beam, loss, setUnder, side as sideways, sink, water } from '../engine/underwater.js';
@@ -24,12 +24,15 @@ const toward = (dt, s) => 1 - Math.exp(-dt / s), wrap = (a) => Math.atan2(Math.s
 const UP = V(0, 1, 0), HALF = new THREE.Quaternion().setFromAxisAngle(UP, Math.PI);
 
 const SWUNG = 0.95; // rad: how the boat lies while one is on deck
-const DECK = { x: -1.55, z: -0.04, up: 1.42 }, JAR = { x: -2.56, z: -0.02, h: 0.5, up: 0.08 }; // where one kneels on deck, how high the eyes are; the last jar
+const DECK = { x: -1.72, z: -0.02, up: 1.42 }, JAR = { x: -2.92, z: 0.1, h: 0.44, up: 0.06 }; // where one kneels on deck, how high the eyes are; the last jar
 const START = V(2.3, -1.5, 3.7), DOWN = V(2.32, VENT.y + 0.7, 7.1); // under water: where one begins to swim, and where one stops before the spring
 const HIS = { x: 1.0, z: 8.5, facing: 2.9, y: VENT.y + 0.1 }; // where one's friend floats, across the spring and a little to the left
 const NECK = V(VENT.x, VENT.y + 0.2, VENT.z); // where the mouth of the skin is held
 const FULL = 6.2; // s a skin takes to fill
 const BREATH = 58; // s
+// Where the sea cows breathe: one has come up a good way off the boat, so that it lies whole behind their tails, and the low sun stands to the left.
+// LOOK: the way one looks there, ASIDE: the way to one's right, OFF: how far off the boat lies, TURNED: how it lies
+const LOOK = V(-0.2, 0, -0.98).normalize(), ASIDE = V(0.98, 0, -0.2).normalize(), OFF = 34, TURNED = -0.6, ALONG = Math.atan2(LOOK.x, LOOK.z);
 const BEAM = new THREE.Color().setRGB(1.55, 1.3, 0.85); // the light of the low sun in the water
 
 // Postures (see PersonRig.rest)
@@ -52,23 +55,34 @@ const blend = (out, a, b, k) => {
 };
 
 const crew = () => [
-  { name: 'elder', outfit: 'elder', seed: 702, pose: 'custom', way: copy(SEATED), x: -2.78, z: -0.42, facing: 1.33 },
+  { name: 'elder', outfit: 'elder', seed: 702, pose: 'custom', way: copy(SEATED), x: -2.74, z: -0.5, facing: 0.95 },
   { name: 'captain', outfit: 'captain', seed: 811, pose: 'custom', way: copy(LOOKOUT), x: -4.75, z: 0.62, facing: -1.0 },
   { name: 'friend', outfit: 'diver', seed: 1110, pose: 'custom', way: copy(SQUAT), x: -1.62, z: 1.18, facing: 2.35 },
   { name: 'lead', outfit: 'boatman', seed: 946, pose: 'custom', way: copy(HAULING), x: -3.35, z: 1.2, facing: 0 },
-  { name: 'boatman', outfit: 'porter', seed: 958, pose: 'custom', way: copy(SEATED), x: -3.36, z: -0.18, facing: 1.75 },
+  { name: 'boatman', outfit: 'porter', seed: 958, pose: 'custom', way: copy(SEATED), x: -3.42, z: 0.2, facing: 2.05 },
+  { name: 'sleeper', outfit: 'diver', seed: 977, pose: 'custom', way: copy(SEATED), x: -3.64, z: -0.3, facing: 0 },
   // The same two men again as they are in the water, and he who takes the skins from them
   { name: 'swimmer', outfit: 'diver', seed: 1110, pose: 'custom', way: copy(FALLING), x: 1.2, z: 4.6, facing: 0.4, y: -1, wet: true },
   { name: 'own', outfit: 'diver', seed: 929, pose: 'custom', way: copy(FALLING), x: 2.6, z: 4.2, facing: 0.2, y: -1, wet: true },
   { name: 'saib', outfit: 'boatman', seed: 913, pose: 'custom', way: copy(HAULING), x: 2.0, z: 1.22, y: 0.62, facing: 0, wet: true }
 ];
 
-const waistMaterial = () => { const mat = new THREE.MeshStandardNodeMaterial({ color: 0x2a2228, roughness: 0.95, metalness: 0 }); mat.name = 'Waist'; return mat; };
-
 export async function create(tale) {
   const { sea, sky, camera, input, hud } = tale, group = new THREE.Group();
   const cast = crew(), vessel = createVessel({ sail: 'none', crew: cast, anchored: true }), { frame } = vessel, who = Object.fromEntries(vessel.people.people.map((p) => [p.role.name, p]));
   group.add(frame);
+  // The old man has rolled up his sleeves and wears his shirt loose. While he drinks his lids sink, and he looks down into the ladle
+  const lids = { k: 0 }, { rig: his2 } = who.elder, feel = his2.feel;
+  his2.dress({ ...who.elder.o, wears: { belt: false, sleeve: 0.29, cuff: 0.074, loose: 0.2 } });
+  his2.feel = function (dt) { feel.call(this, dt); const p = this.pose, n = p.length, { k } = lids; p[n - 5] = Math.max(p[n - 5], 0.6 * k); p[n - 3] = lerp(p[n - 3], -0.36, k); p[n - 4] *= 1 - k; p[n - 7] = Math.max(p[n - 7], 0.1 * k); }; // (the last eight numbers of a pose: smile, open, worry, blink, the way of the eyes, up and down, wet, age)
+  // One of the watch below sleeps through it, under the half deck
+  const half = vessel.deckAt(-3.64, -0.3), pillow = V(-3.64, half + 0.175, -0.3), { sleeper } = who;
+  sleeper.update = (dt) => sleeper.rig.lie(dt, pillow, 0, -0.35, -0.7, [[0.3, 1.0, 0.03], [0.1, 1.08, 0.19]]);
+  frame.add(createStow(vessel.hull.material, pillow, half));
+  // (what his cloth does in the water is written after the rig has hung it as on land)
+  const { swimmer: afloat } = who, swims2 = afloat.update;
+  let drift = 0;
+  afloat.update = function (...all) { swims2.apply(this, all); if (onDeck) return; drift += all[0]; const p = this.rig.pose; p[138] = 0.07 * Math.sin(drift * 1.1) + 0.03 * Math.sin(drift * 2.7 + 1); p[139] = 0.09 * Math.sin(drift * 0.9 + 2) + 0.03 * Math.sin(drift * 2.3); }; // (how far the hem trails along x and z)
   await tale.step('Emptying the last jar');
   const floor = vessel.deckAt(JAR.x, JAR.z), pot = createJar(JAR.h, JAR.up);
   pot.position.set(JAR.x, floor, JAR.z);
@@ -80,16 +94,15 @@ export async function create(tale) {
   frame.add(inJar);
   group.add(ladle.group, stream.group, skins.mesh);
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
-  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; h.above.scale.z = 1.5; } // (long enough that its end never comes into the picture)
+  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; h.above.scale.z = 1.5; h.above.position.z += 0.07; } // (long enough that its end never comes into the picture, and pushed well into the forearm, so that no step shows at the elbow)
   await tale.step('Looking for the spring');
   const spring = await createSpring({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, bubbles, dust, shoals, press } = spring;
   group.add(spring.group);
   const keel = createKeel(), splash = createSplash(), peg = createPeg(wood);
   frame.add(keel);
-  // (whoever floats head down shows the inside of his waistband: something of its cloth must be there)
-  const waist = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12).scale(0.156, 0.05, 0.12), waistMaterial());
-  peg.frustumCulled = waist.frustumCulled = false;
-  group.add(splash.group, peg, waist);
+  const waist = createSash(), hair = createHair(), floats = [peg, waist, hair];
+  peg.frustumCulled = false;
+  group.add(splash.group, ...floats);
   await tale.step('Waiting for the sea cows');
   const herd = createDugongs(2);
   group.add(herd.mesh);
@@ -192,15 +205,18 @@ export async function create(tale) {
     along() { say('They have to breathe, as you do.', 4); },
     blows() {
       hud.breath(null);
-      // (one comes up between the boat and the sea cows, the low sun before one)
-      eye.set(3.0, water.level.value + 0.24, 3.3);
-      lookAt(a.set(-1, eye.y + 0.1, 3.5));
+      // (it has grown late: the sun stands low at one's left hand, and shines through the water they throw up)
+      hour(0.8);
+      splash.sun.value.copy(sky.sunLight.position).normalize();
+      vessel.turn = TURNED;
+      eye.copy(LOOK).multiplyScalar(-OFF).setY(water.level.value + 0.24);
+      lookAt(by(6, -1.2, eye.y + 0.55, a));
       yaw = aim.yaw; pitch = aim.pitch; silent = 9;
       splash.clear();
       gone[0] = gone[1] = 0;
       cow.beat = 0.6; calf.beat = 1.2;
     },
-    pours() { onDeck = true; vessel.turn = SWUNG; setUnder(false); full = 0; hud.goal('Fill the jar'); hud.offer('Pour', 'skin'); scoop.by = 1; scoop.full = 0; say('Four skins, and the jar will be full.', 4); },
+    pours() { onDeck = true; vessel.turn = SWUNG; setUnder(false); hour(0.74); full = 0; hud.goal('Fill the jar'); hud.offer('Pour', 'skin'); scoop.by = 1; scoop.full = 0; say('Four skins, and the jar will be full.', 4); },
     offered() { hud.goal('Drink'); hud.offer('Drink', 'ladle'); say('This time the oldest man gives the ladle to you first.', 5); },
     drinks() { hud.offer(''); hud.goal(''); },
     round() { say('One ladle goes round. Everybody drinks, and then everybody washes the salt off his face.', 6); }
@@ -208,6 +224,12 @@ export async function create(tale) {
 
   /** The rest of the way in one's own time: the view goes back to what matters when nobody turns it */
   const guide = (dt, toYaw, toPitch, s, after = 1.4) => { if (silent < after) return; const k = toward(dt, s); if (toYaw !== null) yaw += wrap(toYaw - yaw) * k; if (toPitch !== null) pitch += (toPitch - pitch) * k; };
+
+  // (the light that comes from the whole sky is taken from a picture of it: under water it is hidden, and all would turn black)
+  const hour = (k) => { sky.sky.visible = true; tale.light('noon', 'dusk', k); };
+
+  /** Before one's eyes where the sea cows breathe: so far ahead, so far to the right */
+  const by = (ahead, right2, y, out) => out.copy(LOOK).multiplyScalar(ahead - OFF).addScaledVector(ASIDE, right2).setY(y);
 
   /** Lays a dugong into the world by where it is, the way it goes, and how its nose is tipped (less than 0: down) */
   const lay = (o, x, y, z) => { o.at.set(x, y, z); o.turn.setFromEuler(turned(-o.nose, o.heading, o.tip, 'YXZ')); };
@@ -279,8 +301,8 @@ export async function create(tale) {
     } else if (stage === 'blows') {
       // Two snouts come out of the water, blow, and go under again; as they go down they turn away from one, and their tails stand against the light
       for (const [o, i] of [[cow, 0], [calf, 1]]) {
-        const T = t - i * 0.85, rise = span(0.1, 1.0, T), roll2 = span(2.3, 3.7, T), x = 0.35 - i * 0.65 - T * 0.3, z = 3.85 - i * 0.62 + T * 0.03, y = sea.heightAt(x, z);
-        o.heading = lerp(-0.95, -1.32, span(1.9, 3.4, T)) + 0.2 * i; o.head = -0.06; o.look = 0; o.arch = 0.95 * span(2.3, 3.3, T) * span(4.9, 3.9, T) + 0.25 * roll2; o.hard = lerp(0.35, 0.1, roll2); o.beat -= dt * 2; o.tip = 0; o.flap[0] = o.flap[1] = 0.1; o.sweep[0] = o.sweep[1] = 0;
+        const T = t - i * 0.85, rise = span(0.1, 1.0, T), roll2 = span(2.3, 3.7, T), { x, z } = by(2.6 + i * 0.95 + T * 0.27, -0.98 + i * 0.5 - T * 0.05, 0, V1), y = sea.heightAt(x, z);
+        o.heading = ALONG + lerp(0.62, 0.25, span(1.9, 3.4, T)) + 0.2 * i; o.head = -0.06; o.look = 0; o.arch = 0.95 * span(2.3, 3.3, T) * span(4.9, 3.9, T) + 0.25 * roll2; o.hard = lerp(0.35, 0.1, roll2); o.beat -= dt * 2; o.tip = 0; o.flap[0] = o.flap[1] = 0.1; o.sweep[0] = o.sweep[1] = 0;
         o.nose = lerp(0.24, -1.02, roll2);
         o.breath = span(0.75, 0.95, T) * span(2.3, 1.9, T);
         lay(o, x, y - lerp(0.7, 0.17 * o.size, rise) - 0.62 * o.size * span(2.4, 3.4, T) - 1.7 * span(3.7, 5.0, T), z);
@@ -296,18 +318,18 @@ export async function create(tale) {
   };
 
   /** What runs off the tails while they stand over the water, and the rings where they went down */
+  const edges = [cow, calf].map((o) => (k, out) => herd.tail(o, k * 0.97, 0.97, out));
   const last = [V(), V(), V(), V()], gone = [0, 0], where = [V(0, -90, 0), V(0, -90, 0)];
   const pours2 = (dt) => {
     for (const [o, i] of [[cow, 0], [calf, 1]]) {
       const T = t - i * 0.85;
-      let over = 0;
+      splash.sheet(i, dt, span(2.2, 2.7, T) * span(5.4, 4.2, T), water.level.value, edges[i]);
       if (T > 2.2 && T < 5.6) for (const side of [-1, 1]) {
         herd.tail(o, side * 0.5, 0.5, a);
         const was = last[i * 2 + (side + 1) / 2], level = sea.heightAt(a.x, a.z);
         d.subVectors(a, was).divideScalar(Math.max(dt, 0.004)).clampLength(0, 3);
         was.copy(a);
         if (a.y < level + 0.02 || T < 2.3) continue;
-        over = 1;
         // First sheets of it, then strings from the hind edge, at last single drops
         const wet = Math.exp(-(T - 2.6) * 0.9) * (0.6 + 0.4 * o.size), n = (PHONE ? 130 : 420) * wet * dt;
         for (let k = 0; k < n; k++) if (k + 1 <= n || Math.random() < n % 1) {
@@ -339,19 +361,24 @@ export async function create(tale) {
     const { elder, captain, friend, lead, swimmer, own, saib } = who;
     if (onDeck) {
       // The old man: holds out his hands, drinks, gives it back
-      const w = elder.role.way, drink = stage === 'gives' ? span(1.5, 2.5, t) * span(5.4, 4.6, t) : stage === 'round' ? span(0.4, 1.4, t) * span(5.4, 4.6, t) : 0, ask = stage === 'last' ? 0.6 * span(2, 4, t) : stage === 'gives' ? span(0, 0.8, t) * span(6, 5.2, t) : stage === 'offered' || (stage === 'pours' && full >= 1) ? 1 : 0;
+      const w = elder.role.way, drink = stage === 'gives' ? span(1.5, 2.5, t) * span(5.6, 4.8, t) : stage === 'round' ? span(0.4, 1.4, t) * span(5.4, 4.6, t) : 0, ask = stage === 'last' ? 0.6 * span(2, 4, t) : stage === 'gives' ? span(0, 0.8, t) * span(6, 5.2, t) : stage === 'offered' || (stage === 'pours' && full >= 1) ? 1 : 0;
+      // (to drink he turns to the side, so that nothing falls on whoever gives it to him)
+      elder.facing = lerp(0.95, 0.24, stage === 'gives' ? span(0.9, 2.1, t) * span(6.4, 5.5, t) : stage === 'round' ? span(0, 1, t) * span(6.2, 5.4, t) : 0);
       const lay2 = (i, x, y, z) => { w.hands[i][0] += (x - w.hands[i][0]) * toward(dt, 0.22); w.hands[i][1] += (y - w.hands[i][1]) * toward(dt, 0.22); w.hands[i][2] += (z - w.hands[i][2]) * toward(dt, 0.22); };
-      // (the shell comes to his lips, and his old hands lie round it)
-      lips(elder, a).sub(V0.set(elder.x, vessel.deckAt(elder.x, elder.z), elder.z));
-      const before2 = a.x * Math.sin(elder.facing) + a.z * Math.cos(elder.facing);
-      lay2(0, lerp(lerp(0.1, 0.07, ask), 0.062, drink), lerp(lerp(0.22, 0.52, ask), a.y + 0.012, drink), lerp(lerp(0.26, 0.42, ask), before2 + 0.05, drink));
-      lay2(1, lerp(lerp(0.08, 0.05, ask), 0.062, drink), lerp(lerp(0.24, 0.5, ask), a.y + 0.006, drink), lerp(lerp(0.27, 0.45, ask), before2 + 0.06, drink));
-      w.head = lerp(0.04, -0.2 - 0.1 * span(3, 4.4, t), drink);
-      w.chest = lerp(0.16, lerp(0.26, 0.06, drink), Math.max(ask, drink));
-      elder.gaze = stage === 'last' || stage === 'offered' || (stage === 'gives' && t < 1.2) ? eye : null;
+      // (as he drinks one hand lies under the shell, the other lifts its stick)
+      const under2 = own2(elder, a.set(0.006, -0.066, -0.004), a), stick2 = own2(elder, b.set(0, 0.05, 0.285), b);
+      lay2(0, lerp(lerp(0.12, 0.1, ask), under2.x, drink), lerp(lerp(0.22, 0.5, ask), under2.y, drink), lerp(lerp(0.26, 0.4, ask), under2.z, drink));
+      lay2(1, lerp(lerp(0.12, 0.1, ask), -stick2.x, drink), lerp(lerp(0.24, 0.48, ask), stick2.y, drink), lerp(lerp(0.27, 0.43, ask), stick2.z, drink));
+      w.elbow[0] = lerp(1, 0.6, drink); w.elbow[1] = lerp(-0.5, -1, drink); w.elbow[2] = lerp(-0.3, -0.05, drink);
+      elder.rig.grip = holds; holds[0] = lerp(0.3, 0.42, drink); holds[1] = lerp(0.3, 0.9, drink);
+      w.head = lerp(0.06, lerp(0.17, -0.02, span(3, 4.6, t)), drink);
+      w.chest = lerp(0.16, lerp(0.26, 0.12, drink), Math.max(ask, drink));
+      lids.k = drink;
+      elder.mood = ['offered', 'drinks', 'round'].includes(stage) || (stage === 'gives' && t > 5.4) ? 'smile' : null;
+      elder.gaze = stage === 'last' ? scoop.at : stage === 'offered' || (stage === 'gives' && (t < 1.1 || t > 5.6)) ? eye : null;
       // The next man waits, and has eyes for nothing but the ladle
       const next2 = who.boatman, waits = stage === 'gives' ? span(0.6, 2.4, t) : stage === 'last' ? 0.35 : 0, n = next2.role.way;
-      next2.gaze = stage === 'last' || stage === 'gives' || stage === 'offered' ? scoop.at : null;
+      next2.gaze = ['last', 'gives', 'offered', 'pours'].includes(stage) ? (stage === 'pours' ? MOUTH : scoop.at) : null;
       n.chest = lerp(0.16, 0.36, waits);
       if (stage !== 'round') { n.hands[0][1] = lerp(0.22, 0.34, waits); n.hands[0][2] = lerp(0.26, 0.36, waits); n.hands[1][1] = lerp(0.24, 0.38, waits); n.hands[1][2] = lerp(0.27, 0.38, waits); }
       captain.role.way.head = -0.06 + 0.04 * Math.sin(elapsed * 0.4);
@@ -370,7 +397,7 @@ export async function create(tale) {
     // Hauling at the rail while a skin comes up
     const haul = stage === 'air' ? 1 : 0, g = saib.role.way, w = elapsed * 5;
     // While the sea cows breathe he stands at the stern and points
-    if (stage === 'blows') { seat(saib, -3.05, 1.5, 0.3, vessel.deckAt(-3.2, 1.42)); blend(g, POINTING, POINTING, 0); g.hands[1][1] += 0.03 * Math.sin(elapsed * 2.1); saib.gaze = cow.at; } else { seat(saib, 2.0, 1.22, 0, 0.62); blend(g, HAULING, HAULING, 0); saib.gaze = null; }
+    if (stage === 'blows') { frame.worldToLocal(there.copy(cow.at)); seat(saib, -3.05, 1.5, Math.atan2(there.x + 3.05, there.z - 1.5), vessel.deckAt(-3.2, 1.42)); blend(g, POINTING, POINTING, 0); g.hands[1][1] += 0.03 * Math.sin(elapsed * 2.1); saib.gaze = there; } else { seat(saib, 2.0, 1.22, 0, 0.62); blend(g, HAULING, HAULING, 0); saib.gaze = null; }
     saib.role.haul = (saib.role.haul || 0) + (haul - (saib.role.haul || 0)) * toward(dt, 0.3);
     if (stage !== 'blows') g.hands[0][1] = 0.98 + 0.15 * Math.sin(w) * saib.role.haul;
     if (stage !== 'blows') g.hands[1][1] = 0.86 - 0.15 * Math.sin(w) * saib.role.haul;
@@ -411,11 +438,14 @@ export async function create(tale) {
         blend(W, FLOATING, FALLING, span(0, 1.5, k));
         seat(p, HIS.x, HIS.z - 0.3 * k, HIS.facing + (stage === 'rises' ? 0 : 1.5), Math.min(-1.5, HIS.y + 0.28 * k * k));
       } else {
-        const far = stage === 'blows', x = far ? -3.7 : 0.2, z = far ? 2.65 : 3.6;
-        seat(p, x + 0.05 * Math.sin(elapsed), z, far ? 1.15 : 2.6, -1.4 + sea.heightAt(x, z));
+        // (while the sea cows breathe he lies in the water beyond them, and lifts an arm to show one where they go down)
+        const far = stage === 'blows', at = far ? by(6.4, -0.2, 0, V1) : V1.set(0.2, 0, 3.6), high = sea.heightAt(at.x, at.z);
+        if (far) frame.worldToLocal(at.setY(high));
+        seat(p, at.x + 0.05 * Math.sin(elapsed), at.z, far ? Math.atan2(there.x - at.x, there.z - at.z) : 2.6, -1.4 + (far ? at.y : high));
         blend(W, FALLING, FALLING, 0);
         W.hands[0][1] = 1.35; W.hands[1][1] = 1.3;
-        p.gaze = far ? THERE : null;
+        if (far) { const up = span(1.6, 2.6, t); W.hands[1][0] = lerp(0.26, 0.1, up); W.hands[1][1] = lerp(1.3, 1.66 + 0.02 * Math.sin(elapsed * 2), up); W.hands[1][2] = lerp(0.3, 0.52, up); }
+        p.gaze = far ? there : null;
       }
     }
   };
@@ -429,22 +459,30 @@ export async function create(tale) {
     skins.put(3, { ...spare, at: a.set(0, -90, 0), size: 0 });
     if (onDeck) {
       ladle.group.visible = true;
+      let spill = 0;
       const holdsSkin = stage === 'ready' || stage === 'pours' || (stage === 'skin' && t < -1);
       // The ladle: in the jar, in one's hand, at his mouth
       d.copy(MOUTH).add(V0.set(0.02, lerp(-0.26, 0.2, span(0.9, 2.4, stage === 'last' ? t : 9)), 0));
       if (stage === 'last') d.x += 0.1 * span(1.4, 2.8, t);
       const goes = stage === 'last' ? 0 : stage === 'gives' ? span(0.15, 1.25, t) : 1;
-      const drink = stage === 'gives' ? span(2.2, 3.0, t) * span(5.2, 4.6, t) : stage === 'round' ? span(1.0, 1.8, t) * span(5.2, 4.6, t) : 0;
+      const drink = stage === 'gives' ? span(1.9, 2.8, t) * span(5.5, 4.9, t) : stage === 'round' ? span(1.0, 1.8, t) * span(5.2, 4.6, t) : 0;
       scoop.at.lerpVectors(d, handsOf(elder, a), goes);
       // (its stick points to whoever holds it: first to oneself, then past him; as he drinks it tips towards him)
-      scoop.turn.setFromEuler(turned(stage === 'last' ? -0.55 * span(1.6, 0.4, t) : 0, lerp(Math.PI / 2 + 0.12, Math.PI / 2 + 0.75, goes), 0, 'YXZ'));
+      scoop.turn.setFromEuler(turned(stage === 'last' ? -0.55 * span(1.6, 0.4, t) : 0, lerp(Math.PI / 2 + 0.12, stage === 'gives' || stage === 'round' ? elder.facing + 0.34 : Math.PI / 2 + 0.75, stage === 'gives' ? span(0.7, 2.0, t) : goes), 0, 'YXZ'));
       if (drink > 0) {
-        const T = stage === 'gives' ? t - 2.9 : t - 1.7, sx = Math.sin(elder.facing), cz = Math.cos(elder.facing);
+        const T = stage === 'gives' ? t - 2.7 : t - 1.7, sx = Math.sin(elder.facing), cz = Math.cos(elder.facing), tips = drink * lerp(0.1, 0.56, span(0, 1.7, T));
+        // The rim lies on his lower lip, and as he drinks the far side rises
         lips(elder, a);
-        scoop.at.lerp(a.set(a.x + sx * 0.057, a.y - 0.004, a.z + cz * 0.057), drink);
-        scoop.turn.premultiply(q.setFromAxisAngle(V0.set(-cz, 0, sx), drink * lerp(0.1, 0.52, span(0, 1.5, T))));
-        // What he spills runs into his beard
-        if (T > 0.4 && T < 2.6 && Math.random() < dt * (PHONE ? 16 : 34)) { lips(elder, a); a.x += sx * 0.012 + (Math.random() - 0.5) * 0.045; a.z += cz * 0.012 + (Math.random() - 0.5) * 0.045; a.y -= 0.03 + 0.05 * Math.random(); splash.throwOff(world(a.x, a.y, a.z, b), V1.set(0, -0.15, 0), 0.0022 + 0.0022 * Math.random(), 0.42, 0.012); }
+        scoop.at.lerp(a.set(a.x + sx * 0.056, a.y - 0.013 + 0.056 * Math.sin(tips), a.z + cz * 0.056), drink);
+        scoop.turn.premultiply(q.setFromAxisAngle(V0.set(-cz, 0, sx), tips));
+        // What runs over the rim runs through his beard and over his fingers, and falls through the light
+        spill = span(0.3, 0.8, T) * span(2.9, 2.2, T);
+        for (let n = dt * (PHONE ? 38 : 90) * spill; n > 0; n--) if (n >= 1 || Math.random() < n) {
+          lips(elder, a);
+          const o = Math.random() < 0.6 ? 0.012 + 0.02 * Math.random() : 0.05 + 0.05 * Math.random(), s = (Math.random() - 0.5) * 0.05;
+          a.x += sx * o + cz * s; a.z += cz * o - sx * s; a.y -= 0.045 + 0.05 * Math.random();
+          splash.throwOff(world(a.x, a.y, a.z, b), V1.set((Math.random() - 0.5) * 0.12, -0.2 * Math.random(), (Math.random() - 0.5) * 0.12), 0.0018 + 0.003 * Math.random() ** 2, 0.44, Math.random() < 0.5 ? 0.016 : 0.005);
+        }
       }
       if (stage === 'gives' && t > 2.8) scoop.full = Math.max(0, scoop.full - dt * 0.3);
       if (stage === 'offered' || stage === 'drinks') {
@@ -510,7 +548,12 @@ export async function create(tale) {
       const runs = stage === 'pours' && push > 0.6 && full < 1;
       stream0 = clamp(stream0 + (runs ? dt * 2.6 : -dt * 5));
       way.set(0, -1, 0).applyQuaternion(mine.turn);
-      stream.set(mine.at, world(MOUTH.x + 0.01, MOUTH.y - lerp(0.42, 0.12, full), MOUTH.z + 0.01, b), runs || warm > 0 ? 1 : 0, warm > 0 ? 1 : stream0, c.set(way.x * 0.12, 0, way.z * 0.12)); // (once at the start as well, so that it is ready)
+      if (spill > 0.02) {
+        // (a thin string of it from the beard into his lap)
+        const sx = Math.sin(elder.facing), cz = Math.cos(elder.facing);
+        lips(elder, a);
+        stream.set(world(a.x + sx * 0.006 + cz * 0.012, a.y - 0.075, a.z + cz * 0.006 - sx * 0.012, c), world(a.x + sx * 0.03 + cz * 0.02, a.y - 0.5, a.z + cz * 0.03 - sx * 0.02, b), 0.06 * spill, 1, null, 0.32);
+      } else stream.set(mine.at, world(MOUTH.x + 0.01, MOUTH.y - lerp(0.42, 0.12, full), MOUTH.z + 0.01, b), runs || warm > 0 ? 1 : 0, warm > 0 ? 1 : stream0, c.set(way.x * 0.12, 0, way.z * 0.12)); // (once at the start as well, so that it is ready)
       // (the last of it: a puddle on the bottom, with the light in it)
       const level = stage === 'pours' ? 0.3 + 0.65 * full : ['offered', 'drinks', 'round'].includes(stage) ? 0.95 : 0;
       inJar.visible = true;
@@ -615,15 +658,19 @@ export async function create(tale) {
     peg.visible = !onDeck && stage !== 'plunges' && !swimmer.hidden;
     if (peg.visible) { world(swimmer.rig.headAt.x, swimmer.rig.headAt.y, swimmer.rig.headAt.z, peg.position); peg.quaternion.copy(frame.getWorldQuaternion(q)).multiply(swimmer.rig.headQ); peg.scale.setScalar(swimmer.rig.s); }
     waist.visible = peg.visible;
-    if (warm > 0) peg.visible = waist.visible = inJar.visible = true; // (so that nothing has to be built later on)
+    hair.visible = peg.visible && stage !== 'air' && stage !== 'blows'; // (above the water it lies flat)
+    if (warm > 0) { for (const o of floats) o.visible = true; inJar.visible = true; } // (so that nothing has to be built later on)
+    if (hair.visible) { hair.position.copy(peg.position); hair.quaternion.copy(peg.quaternion); hair.scale.copy(peg.scale); }
     // (bone 0 of the pose is the pelvis: rotation, place, size)
     if (waist.visible) { const o = swimmer.rig.pose; q2.set(o[0], o[1], o[2], o[3]); V0.set(0, 1.04, -0.004).multiplyScalar(o[7]).applyQuaternion(q2); world(V0.x + o[4], V0.y + o[5], V0.z + o[6], waist.position); waist.quaternion.copy(frame.getWorldQuaternion(q)).multiply(q2); }
     if (!ownRope) ropes.set(0, mine.at, mine.at, null, 0);
     if (onDeck && warm <= 0) { who.lead.rig.handAt(1, a); world(a.x, a.y, a.z, b); c.copy(b); world(a.x, 0, 2.15, c).setY(-0.4); ropes.set(1, c, b, sag.set(0, 0, 0), 0.006); } else ropes.set(1, eye, eye, null, 0);
     // The cable by which the boat lies
-    if (!onDeck) ropes.set(2, a.set(16.1, -0.6, 0.1), b.set(34, height(34, 3), 3), sag.set(0, -1.1, 0), 0.02); else ropes.set(2, eye, eye, null, 0);
+    if (!onDeck && stage !== 'blows') ropes.set(2, a.set(16.1, -0.6, 0.1), b.set(34, height(34, 3), 3), sag.set(0, -1.1, 0), 0.02); else ropes.set(2, eye, eye, null, 0);
   };
-  const V0 = V(), V1 = V(), THERE = V(-0.9, 0.5, 3.8);
+  const V0 = V(), V1 = V(), there = V(), holds = [0.3, 0.3];
+  /** A place on the ladle (its own metres) as somebody seated has it before him: to his left, over what he sits on, ahead; for his own size */
+  const own2 = (p, at, out) => { out.copy(at).applyQuaternion(scoop.turn).add(scoop.at); const x = out.x - p.x, z = out.z - p.z, s = Math.sin(p.facing), k = Math.cos(p.facing); return out.set(x * k - z * s, out.y - vessel.deckAt(p.x, p.z), x * s + z * k).divideScalar(p.rig.s); };
   /** Where somebody's lips are (the boat's metres) */
   const lips = (p, out) => out.set(0, 0.046, 0.104).multiplyScalar(p.rig.s * (p.rig.headScale || 1)).applyQuaternion(p.rig.headQ).add(p.rig.headAt);
   /** The middle between the old man's hands, a little over them (the boat's metres) */
@@ -708,7 +755,7 @@ export async function create(tale) {
       splash.clear();
       splash.sun.value.copy(sky.sunLight.position).normalize();
       // (cheeks full of the air he holds)
-      who.swimmer.rig.pose[who.swimmer.rig.pose.length - 12] = -1.5;
+      who.swimmer.rig.pose[who.swimmer.rig.pose.length - 12] = -2.3;
       water.faint.value = water.beat.value = 0;
       water.stream.value.set(0, 0);
       eye.set(DECK.x, vessel.deckAt(DECK.x, DECK.z) + DECK.up, DECK.z);
@@ -743,16 +790,16 @@ export async function create(tale) {
 
       if (stage === 'wait') { /* the page before */ }
       else if (stage === 'last') {
-        guide(dt, lookAt(a.set(-2.62, 1.1, -0.1)).yaw, aim.pitch, 0.7);
+        guide(dt, lookAt(a.set(-2.86, 1.08, -0.12)).yaw, aim.pitch, 0.7);
         if (t > 0.9) once(1, () => tale.sound?.cue('jar', { strength: 0.5 }));
         if (t > 2.6) once(2, () => hud.offer('Give it to him', 'ladle'));
         if ((told >= 2 && act) || t > 16) to('gives');
       } else if (stage === 'gives') {
         // One bends forward, close to his face and the ladle, the empty jar between
         const near2 = span(0.8, 2.6, t) * span(6.8, 5.8, t);
-        eye.x = lerp(DECK.x, -1.74, near2); eye.y = lerp(floorAt + DECK.up, floorAt + 1.44, near2); eye.z = lerp(DECK.z, 0.02, near2);
-        guide(dt, lookAt(a.set(-2.75, 1.36, -0.235)).yaw, aim.pitch, 0.8, 0.8);
-        wantFov -= (upright() ? 21 : 16) * near2;
+        eye.x = lerp(DECK.x, -1.68, near2); eye.y = lerp(floorAt + DECK.up, floorAt + 1.3, near2); eye.z = lerp(DECK.z, 0.36, near2);
+        guide(dt, lookAt(a.set(-2.78, 1.16, -0.31)).yaw, aim.pitch, 0.8, 0.8);
+        wantFov -= (upright() ? 10 : 12) * near2;
         if (t > 1.3) once(1, () => { scoop.by = 1; say('The oldest man drinks first. He leaves a little for the next.', 5); });
         if (t > 6.6) to('marks');
       } else if (stage === 'marks') {
@@ -853,14 +900,14 @@ export async function create(tale) {
         if (t > 0.4) once(1, () => say('You feel the push of her tail on your whole body.', 4));
         if (t > 5.2) to('along');
       } else if (stage === 'blows') {
-        eye.lerp(a.set(3.0 - 0.05 * t, water.level.value + 0.24, 3.3), toward(dt, 0.4));
-        guide(dt, lookAt(a.set(lerp(cow.at.x, -0.7, span(2, 3.4, t)), 0.36, lerp(cow.at.z - 0.35, 3.14, span(1.6, 3.2, t)))).yaw, aim.pitch, 0.45, 0.8);
+        eye.lerp(by(0.04 * t, 0, water.level.value + 0.24, a), toward(dt, 0.4));
+        { const k = span(1.4, 3.2, t); guide(dt, lookAt(by(6, lerp(-1.3, -0.95, k), eye.y + lerp(0.6, 1.2, k), a)).yaw, aim.pitch, 0.45, 0.8); }
         wantFov -= 6 * span(0, 1.2, t);
         for (const [i, at] of [[1, 0.85], [2, 1.7]]) if (t > at) once(i, () => { const o = i === 1 ? cow : calf; tale.sound?.cue('blow', { at: o.at, strength: i === 1 ? 1 : 0.6 }); a.set(0, 0.02, 1.24).multiplyScalar(o.size).applyQuaternion(o.turn).add(o.at); breathe(a, i === 1 ? 26 : 14); });
         if (t > 2.2) once(3, () => say('She breathes out beside you, and her calf after her. Then the sea closes over them.', 6));
         if (t > 7.6) cutTo('pours', 0.5);
       } else if (stage === 'pours') {
-        eye.lerp(a.set(-1.7, floorAt + 1.56, 0.0), toward(dt, 0.3));
+        eye.lerp(a.set(JAR.x + 0.92, floorAt + 1.56, 0.02), toward(dt, 0.3));
         guide(dt, lookAt(a.set(MOUTH.x + 0.02, MOUTH.y + 0.1, MOUTH.z + 0.02)).yaw, aim.pitch, 0.4);
         const help = idle > 9 ? 0.7 : 0;
         if (holding) idle = 0;
@@ -870,7 +917,7 @@ export async function create(tale) {
         if (full > 0.3) once(1, () => say('Clear and cold, as if it had never been near the salt.', 5));
         if (full >= 1 && (full += dt) > 1.01) { if (!sips) sips = t; if (t > sips + 0.8) to('offered'); }
       } else if (stage === 'offered') {
-        guide(dt, lookAt(a.set(-2.72, 1.38, -0.32)).yaw, aim.pitch, 0.7, 0.8);
+        guide(dt, lookAt(a.set(-2.72, 1.34, -0.42)).yaw, aim.pitch, 0.7, 0.8);
         if (act || t > 12) to('drinks');
       } else if (stage === 'drinks') {
         guide(dt, lookAt(a.set(-2.75, lerp(1.4, 2.1, span(1, 3.4, t)), -0.3)).yaw, aim.pitch, 0.7, 0.4);

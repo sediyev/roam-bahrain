@@ -168,7 +168,9 @@ function createDust() {
   g.setAttribute('aLook', look);
   mat.name = 'Dust';
   const b = attribute('aAt', 'vec4'), l = varying(attribute('aLook', 'vec2')), p = uv().sub(0.5).mul(2), r = length(p).toVar();
-  mat.positionNode = b.xyz.add(facing(positionGeometry.xy.mul(b.w).mul(2)));
+  // (each cloud is drawn a little behind its place: else it would cut into whoever stirs it up, with a hard edge)
+  const back = b.xyz.sub(cameraPosition), far = length(back);
+  mat.positionNode = b.xyz.add(back.div(max(far, 0.01)).mul(min(far.mul(0.3), 0.42))).add(facing(positionGeometry.xy.mul(b.w).mul(2)));
   const billow = Fn(() => { const n = tableNoise(p.mul(1.7).add(l.y.mul(31))).toVar(); return n.x.mul(0.65).add(tableNoise(p.mul(3.9).add(n.yz.mul(1.3)).add(l.y.mul(57))).x.mul(0.35)); })().toVar();
   mat.colorNode = Fn(() => {
     const way = positionWorld.sub(cameraPosition).toVar(), d = length(way).toVar(), lit = smoothstep(-0.8, 0.9, p.y.add(p.x.mul(-0.4))).mul(0.6).add(0.55);
@@ -249,8 +251,9 @@ function bedMesh() {
     sand.assign(mix(sand, mix(color(0xa8946a), color(0xfff6dc), smoothstep(0.3, 0.62, seethe)), boil.mul(0.9)));
     sand.assign(mix(sand, sand.mul(1.14).add(0.03), smoothstep(1.5, 0.6, r).mul(boil.oneMinus()))); // (the clean sand it has thrown out)
     // Under the grass lie mud, roots and dead leaves; from afar the whole meadow is one dark green pelt
-    const blades = tableNoise(vec2(p.x.mul(31).add(broad.x.mul(9)), p.y.mul(37))).toVar(), pelt = clouds(p.mul(5.1)).toVar(), grass = smoothstep(0.25, 0.7, here.x.add(patch.x.sub(0.5).mul(0.55)).add(blades.x.sub(0.5).mul(mid).mul(0.5))).toVar();
-    const low = mix(color(0x2c2a14), color(0x6d6a33), blades.y.mul(0.5).mul(mid).add(pelt.x.mul(0.7))).mul(s.r.mul(0.7).add(0.6)).toVar();
+    // (fine noise cut off hard shows the grid of its table as rows of dots: the edge is soft, and turned out of the grid)
+    const blades = clouds(vec2(p.x.mul(0.8).add(p.y.mul(0.6)), p.y.mul(0.8).sub(p.x.mul(0.6))).mul(13.7).add(patch.xy.mul(1.7))).toVar(), pelt = clouds(vec2(p.x.mul(0.6).sub(p.y.mul(0.8)), p.x.mul(0.8).add(p.y.mul(0.6))).mul(4.3)).toVar(), grass = smoothstep(0.12, 0.95, here.x.add(patch.x.sub(0.5).mul(0.6)).add(pelt.y.sub(0.5).mul(0.35))).toVar();
+    const low = mix(color(0x2c2a14), color(0x6d6a33), blades.y.mul(0.3).mul(mid).add(pelt.x.mul(0.7)).add(0.1)).mul(s.r.mul(0.35).add(0.85)).toVar();
     low.assign(mix(low, color(0x8a7a44), smoothstep(0.55, 0.75, pelt.z).mul(0.35)));
     const ground = mix(sand, low, grass).toVar();
     ground.assign(mix(ground, sand.mul(0.86), here.z.mul(0.85)));
@@ -269,7 +272,7 @@ function bedMesh() {
     rock.assign(mix(rock, color(0x5b6a35), smoothstep(0.55, 0.7, knots.z).mul(smoothstep(0.9, 1.1, here.w)).mul(0.6)));
     ground.assign(mix(ground, rock, wall));
     ground.mulAssign(mix(float(1), mix(float(0.42), 1.12, boil), smoothstep(1.06, 0.8, here.w)));
-    const high = mix(ripple.mul(0.03).mul(mid).add(s.a.mul(0.05)).add(grit.a.mul(near).mul(0.014)).add(boil.mul(seethe).mul(0.035)), a.a.mul(0.09), crust).add(wall.mul(strata.x.mul(0.05).add(knots.x.mul(0.02)).add(close.a.mul(0.011)))).sub(eaten.mul(0.02)).add(grass.mul(blades.x.mul(0.03).add(pelt.x.mul(0.05))).mul(mid)).mul(smoothstep(0.014, 0.0015, px).mul(0.55).add(0.08));
+    const high = mix(ripple.mul(0.03).mul(mid).add(s.a.mul(0.05)).add(grit.a.mul(near).mul(0.014)).add(boil.mul(seethe).mul(0.035)), a.a.mul(0.09), crust).add(wall.mul(strata.x.mul(0.05).add(knots.x.mul(0.02)).add(close.a.mul(0.011)))).sub(eaten.mul(0.02)).add(grass.mul(blades.x.mul(0.012).add(pelt.x.mul(0.05))).mul(mid)).mul(smoothstep(0.014, 0.0015, px).mul(0.55).add(0.08));
     return vec4(ground, high);
   })().toVar();
   mat.colorNode = both.xyz;
@@ -304,10 +307,12 @@ function grassMesh() {
   g.setIndex(index);
   const put = new Float32Array(count * 4), own = new Float32Array(count * 4);
   let n = 0;
-  for (let tries = 0; n < count && tries < count * 9; tries++) {
+  for (let tries = 0; n < count && tries < count * 14; tries++) {
     const a = rand() * TAU, r = 0.95 + 17.5 * rand() ** 1.5, x = VENT.x + Math.cos(a) * r - 0.6, z = VENT.z + Math.sin(a) * r, k = meadow(x, z), [cut, far] = trailAt(x, z);
-    if (rand() > k * 1.15 - 0.1) continue;
-    put.set([x, height(x, z) - 0.012, z, (0.72 + 0.6 * rand()) * (0.55 + 0.45 * k) * (1 + smooth(5, 16, r) * 0.7)], n * 4);
+    // (it stands in thick tufts with thinner growth between)
+    const thick = smooth(0.42, 0.66, layers(x * 1.35 + 12, z * 1.35 + 44, 23, 2));
+    if (rand() > (k * 1.15 - 0.1) * (0.3 + 0.95 * thick)) continue;
+    put.set([x, height(x, z) - 0.012, z, (0.66 + 0.5 * rand() + 0.42 * thick) * (0.55 + 0.45 * k) * (1 + smooth(5, 16, r) * 0.7)], n * 4);
     own.set([rand() * TAU, layers(x * 0.6 + 30, z * 0.6 + 30, 5, 2) * 0.65 + rand() * 0.35, cut, far], n * 4);
     n++;
   }
@@ -346,7 +351,9 @@ function grassMesh() {
     // Old leaves carry a brown fur of small weed towards their tips, and some are bleached
     c.assign(mix(c, color(0x8a7444), smoothstep(0.45, 1.0, along.add(shade.sub(0.5).mul(0.7))).mul(0.6)));
     c.assign(mix(c, color(0xb9b48a), step(0.86, shade).mul(0.55)));
-    return c.mul(smoothstep(-0.1, 0.75, along).mul(0.95).add(0.12)).mul(1.25);
+    // (down in the tuft it is dark; the tips stand in the light, and it shines through them)
+    c.assign(mix(c, color(0xb9c67a), smoothstep(0.55, 1.0, along).mul(field.mul(0.4).add(0.25))));
+    return c.mul(smoothstep(-0.1, 0.8, along).mul(1.25).add(0.1)).mul(1.25);
   })();
   mat.normalNode = cameraViewMatrix.transformDirection(vec3(0, 1, 0)); // (the light goes through them)
   const mesh = new THREE.Mesh(g, mat);
