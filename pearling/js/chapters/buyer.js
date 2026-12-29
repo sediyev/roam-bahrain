@@ -9,8 +9,9 @@ import { createFleet } from '../boats.js';
 import { heightAt, shoreX } from '../land.js';
 import { WINTER, rupees } from '../reckoning.js';
 import { KIND, Masonry, look } from '../engine/shapes.js';
+import { PHONE } from '../stage.js';
 import { periodMaterial } from '../engine/surfaces.js';
-import { createOyster } from '../shells.js';
+import { createListener } from '../listener.js';
 
 // The last chapter. For once one is not the diver but the clerk of the merchant who has bought the pearls of the boat: one pours them
 // into the sieves, weighs the best and holds it into the light; a buyer from Paris comes, and a price is made under a cloth. Then the
@@ -58,7 +59,7 @@ export async function create(tale) {
   const seat = (outfit, seed, [x, z], facing, up = 0.02) => ({ outfit, seed, pose: 'custom', way: sits(), x: ORIGIN.x + x, z: ORIGIN.z + z, y: ORIGIN.y + up, facing });
   const stands = (outfit, seed, x, z, facing) => ({ outfit, seed, pose: 'stand', x: ORIGIN.x + x, z: ORIGIN.z + z, facing });
   const crowd = createPeople([
-    seat('merchant', 907, SEATS.master, 0.95, 0.05), seat('european', 35, SEATS.buyer, -0.75, 0.1), seat('indianTrader', 77, SEATS.broker, 0.12, 0.06),
+    seat('merchant', 907, SEATS.master, 1.08, 0.05), seat('european', 35, SEATS.buyer, -0.75, 0.1), seat('indianTrader', 77, SEATS.broker, 0.05, 0.16),
     stands('european', 35, 1.86, -0.62, -1.35), stands('indianTrader', 77, 2.2, -0.36, -1.4)
   ], { heightAt: () => ORIGIN.y, material: room.material }), [master, buyer, broker, comes, behind] = crowd.people;
   for (const { material } of crowd.group.children) if (material?.isMeshStandardNodeMaterial) material.lightsNode = room.free;
@@ -84,16 +85,11 @@ export async function create(tale) {
 
   await tale.step('Drawing up the boats');
   // The beach of Muharraq in the winter: the boats on the sand, and the daughter with the shell that her father gave her
-  const beachZ = -22, her = { x: shoreX(beachZ) + 1.5, z: beachZ }, sand = new THREE.Group(), still = periodMaterial();
-  const lying = createFleet([{ type: 'jalbut', x: her.x - 4.5, z: her.z + 7.1, turn: -0.93, state: 'beached', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
-  // One valve of a pearl oyster, brown and scaly outside and white inside; the hollow of it lies at her ear
-  const shell = createOyster({ seed: 1 }).lower, ears = [V(0, 0, 0), V(0, 0, 0)], atEar = new THREE.Quaternion(), inHands = new THREE.Quaternion(), turned2 = new THREE.Quaternion();
-  shell.scale.set(1.6, -1.6, 1.6);
-  const LISTENS = [[0.075, 1.0, 0.17], [0.165, 1.52, -0.07]], HOLDS = [[0.045, 1.06, 0.225], [0.05, 1.05, 0.23]], listens = [{ at: [...LISTENS[0]], elbow: [1, -0.5, -0.2], grip: 0.4 }, { at: [...LISTENS[1]], elbow: [0.7, -1, 0.25], grip: 0.5 }];
-  // (she stands turned along the beach; what she looks at first lies in the sand before her, and then on the horizon)
-  const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', ...her, facing: -2.95 }], { heightAt, material: still }), [girl] = child.people, gaze = girl.gaze = V(0, 0, 0);
-  girl.rig.hold = listens;
-  sand.add(lying.group, child.group, shell);
+  // One looks south along the water, the sun low over the sea on the right; she stands where the waves run out, and looks past it
+  const beachZ = -22, her = { x: shoreX(beachZ) + 0.4, z: beachZ }, sand = new THREE.Group(), still = periodMaterial(), AHEAD = [-0.342, 0.94], RIGHT = [-0.94, -0.342], LOW_SUN = V(-0.9065, 0.1132, 0.4036).normalize();
+  const lying = createFleet([{ type: 'jalbut', x: her.x - 15.1, z: her.z + 22.2, turn: -0.75, state: 'anchored', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
+  const listener = createListener({ ...her, facing: -2.162, floor: heightAt(her.x, her.z), sun: LOW_SUN, heightAt, material: still }), { gaze } = listener;
+  sand.add(lying.group, listener.group);
   group.add(sand);
   Object.assign(view, { voyage: voyage.group, paris: paris.group, beach: sand });
   const ground = await tale.ground();
@@ -126,7 +122,7 @@ export async function create(tale) {
     if (ready >= LATER.length || ((pause -= dt) > 0 && here === 'room')) return;
     bare(LATER[ready], doing = true);
     since = rendered();
-    if (ready) { child.update(dt, elapsed, shoreCam(), null); return; }
+    if (ready) { listener.update(dt, elapsed, shoreCam()); return; }
     near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld();
     paris.update(dt, elapsed, near);
     reflect('paris');
@@ -143,18 +139,18 @@ export async function create(tale) {
   const near = camera.clone(), shownAll = (o) => { o.visible = true; };
 
   const SHOTS = {
-    // [eye, at, angle of view upright, wide], in the metres of the room
+    // [eye, at, angle of view upright, wide, and at what one looks on a wide screen, if that is something else], in the metres of the room
     wide: [[0.62, 1.36, 1.22], [-0.1, 0.8, -1.3], 74, 60], seat: [[0.07, 1.0, 0.34], [0, 0.42, -0.72], 66, 52],
-    pour: [[0.03, 0.63, -0.05], [0.018, 0.395, -0.375], 40, 34], shake: [[0.024, 0.54, -0.115], [0.022, 0.383, -0.388], 38, 32], row: [[0.0, 0.79, -0.03], [-0.008, 0.35, -0.262], 48, 40],
+    pour: [[0.03, 0.7, -0.1], [0.018, 0.39, -0.38], 40, 34], shake: [[0.022, 0.625, -0.2], [0.02, 0.372, -0.388], 37, 31], row: [[0.0, 0.79, -0.03], [-0.008, 0.35, -0.262], 48, 40],
     head: [[0.03, 0.52, 0.0], [0.03, 0.36, -0.15], 40, 34], scales: [[0.17, 0.53, 0.13], [0.2, 0.425, -0.3], 46, 34],
-    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.12, 1.13, 0.76], [-0.1, 0.58, -1.0], 63, 42], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
+    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.1, 1.06, 2.7], [-0.09, 1.0, -1.04], 46, 27, [-0.09, 0.78, -1.04]], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
     opens: [[CASE[0] + 0.03, CLOTH + 0.19, CASE[1] + 0.19], [CASE[0], CLOTH + 0.018, CASE[1] - 0.006], 27, 23], shines: [[CASE[0] + 0.006, CLOTH + 0.092, CASE[1] + 0.07], [CASE[0], CLOTH + 0.0175, CASE[1] - 0.002], 21, 18],
     case: [[0.07, 0.49, -0.2], [CASE[0], CLOTH + 0.02, CASE[1]], 38, 32], inside: [[CASE[0], CLOTH + 0.092, CASE[1] + 0.062], [CASE[0], CLOTH + 0.014, CASE[1] - 0.003], 22, 19]
   };
   const cam = { p: V(0, 0, 0), a: V(0, 0, 0), fov: 60, p0: V(0, 0, 0), a0: V(0, 0, 0), fov0: 60, p1: V(0, 0, 0), a1: V(0, 0, 0), f: [60, 50], t: 1, long: 1, yaw: 0, pitch: 0, still: 0 }, at = V(0, 0, 0), way = V(0, 0, 0), spare = V(0, 0, 0);
   const upright = () => innerWidth < innerHeight;
   const go = (shot, seconds = 0, base = ORIGIN) => {
-    const [e, a, tall, wide] = typeof shot === 'string' ? SHOTS[shot] : shot;
+    const [e, tallAt, tall, wide, wideAt] = typeof shot === 'string' ? SHOTS[shot] : shot, a = wideAt && !upright() ? wideAt : tallAt;
     cam.p0.copy(cam.p); cam.a0.copy(cam.a); cam.fov0 = cam.fov;
     cam.p1.set(...e).add(base); cam.a1.set(...a).add(base); cam.f = [tall, wide];
     cam.t = seconds ? 0 : 1; cam.long = seconds || 1;
@@ -329,7 +325,7 @@ export async function create(tale) {
     account() { },
     winter() {
       if (t < 1.1) return;
-      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity; winterSun(); shore(0); hud.dim(0, 1.6); }
+      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity * 0.74; winterSun(); shore(0); hud.dim(0, 1.6); }
       shore(clamp((t - 1.5) / 12.5));
       if (told === 1 && t > 1.8) { told = 2; hud.say('Muharraq, the same winter. She has the pearl shell that her father kept for her.', 5); }
       if (told === 2 && t > 7.4) { told = 3; hud.say('She says that one can hear the summer in it.', 4.6); }
@@ -337,7 +333,9 @@ export async function create(tale) {
     },
     end() { shore(1); }
   };
-  let shut = 0, onPan = false, covered = false, named = null, hero1 = 0, intensity = scene.environmentIntensity ?? 1;
+  let shut = 0, nearer = 0, onPan = false, covered = false, named = null, hero1 = 0, intensity = scene.environmentIntensity ?? 1;
+  let airy = PHONE ? 1 : 1.5;
+  const NEAR = camera.near;
   const laid = [], ring = (strength) => tale.sound?.cue('ting', { strength });
   const deal = () => { hud.offer(''); hud.other(''); hud.count(''); dealt = true; tale.sound?.cue('coin', { strength: 0.6 }); to('sold'); hud.goal(''); go('meet', 1.6); };
   const palm = () => { trade.copy(MEET).add(ORIGIN); return trade.y; };
@@ -351,49 +349,42 @@ export async function create(tale) {
   /** The way up to the window, in one movement: the distance shrinks by the same share in every second. k: 0 in the street .. 1 so near that the pearl fills the picture */
   const lens = { focus: 1, blur: 0, plain: false }, sharp = (focus, blur, plain = false) => { lens.focus = focus; lens.blur = blur; lens.plain = plain; tale.lens(lens); }; // (computers only)
   const window2 = (k) => {
-    const s = k * k * k * (k * (6 * k - 15) + 10), from = upright() ? 4.3 : 3.9, near3 = paris.radius * 26, d = from * (near3 / from) ** s, off2 = clamp((d - near3) / (from - near3)) ** 0.8;
+    const s = k * k * k * (k * (6 * k - 15) + 10), from = upright() ? 5.1 : 3.9, near3 = paris.radius * 26, d = from * (near3 / from) ** s, off2 = clamp((d - near3) / (from - near3)) ** 0.8;
     cam.a.copy(at).add(spare.set(0.02 * off2, (upright() ? 0.12 : 0.2) * off2, 0));
     way.set(mix(-0.2, 0.17, off2), mix(0.1, 0.12, off2), 1).normalize();
     cam.p.copy(cam.a).addScaledVector(way, d);
     cam.fov = mix(upright() ? 17 : 14, upright() ? 48 : 42, off2 ** 0.35 * (1 - (1 - off2) ** 6));
     sharp(d, mix(0.25, 0.6, s), true); // (behind the glass every light is mine already)
   };
-  /** Late in the afternoon in January: the sun stands low over the sea, south of west */
+  /**
+   * Late in the afternoon in January: the sun stands low over the sea, south of west. A north wind has washed the dust out of the air, so that the
+   * sky is blue down to a hand over the horizon, and the sea dark wherever the sun does not lie on it
+   */
   const winterSun = () => {
     tale.light('dusk', 'evening', 0.35);
-    if (sky.state?.sunDir && sky.activePresetId === 'dusk evening') { sky.state.sunDir.set(-0.864, 0.156, 0.479); sky.state.lightDir.copy(sky.state.sunDir); sky.applyState(sky.state); }
+    const { state: s } = sky;
+    if (s?.sunDir && sky.activePresetId === 'dusk evening') {
+      s.sunDir.copy(LOW_SUN); s.lightDir.copy(s.sunDir);
+      s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0xb2c6d4); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
+      s.skyTint.setHex(0xfff0cc); s.skyExposure = 0.06; s.glowZenith.setHex(0x1b74b4); s.glowHorizon.setHex(0xb4a37c); s.mieCoefficient = 0.0032; s.glare = 0.8;
+      s.cirrus = 0.4; s.bands = 0.1; s.cloudLit.setHex(0xffd09a); s.cloudShade.setHex(0x84aac4); s.cloudLight = 0.85; s.dust = 0.0005; s.fogDensity = 0.00022;
+      sky.applyState(s);
+    }
+    sea.setSwell(0.2);
+    sea.setBreeze(0.75, 1.6, 1.9, 0);
   };
   /** Near her face to begin with; then back and up, while she lowers the shell and looks out to sea */
   const shore = (k) => {
-    const y = heightAt(her.x, her.z), s = ease(k), tall = upright(), d = 0.92 * ((tall ? 4.7 : 4.4) / 0.92) ** s, low = ease((k - 0.42) / 0.3), x = -0.629, z = -0.777; // (x, z: to the right in the picture)
+    const y = heightAt(her.x, her.z), s = ease(k), tall = upright(), d = 0.92 * ((tall ? 4.7 : 4.4) / 0.92) ** s;
     const aside = tall ? 0.02 + 0.118 * (d - 0.92) : 0.08 + 0.24 * (d - 0.92);
-    cam.a.set(her.x + x * aside, y + mix(1.03, 1.02, s), her.z + z * aside);
-    cam.p.set(cam.a.x + 0.777 * d, y + mix(1.05, 1.95, s), cam.a.z - 0.629 * d);
+    cam.a.set(her.x + RIGHT[0] * aside, y + mix(1.03, 0.84, s), her.z + RIGHT[1] * aside);
+    cam.p.set(cam.a.x - AHEAD[0] * d, y + mix(1.06, 1.75, s), cam.a.z - AHEAD[1] * d);
     cam.fov = tall ? mix(33, 52, s) : mix(24, 38, s);
-    sharp(d, mix(0.45, 0.15, s));
-    listens.forEach((h, i) => { for (let q = 0; q < 3; q++) h.at[q] = mix(LISTENS[i][q], HOLDS[i][q], low); h.grip = mix(i ? 0.5 : 0.4, 0.35, low); });
-    // Her eyes leave the shell a little before her hands do
-    const out = ease((k - 0.5) / 0.22);
-    gaze.set(her.x + mix(0.5, -30, out), y + mix(0.45, 1.6, out), her.z + mix(-1.3, -24, out));
-    holdsIt = low;
-  };
-  let holdsIt = 0;
-  const across = V(0, 0, 0), along = V(0, 0, 0), over2 = V(0, 0, 0), frame3 = new THREE.Matrix4();
-  /** The shell at her ear, or in both her hands */
-  const carryShell = () => {
-    const { rig } = girl;
-    // (hers: x to her left, y up, z ahead)
-    over2.set(0.74, 0.1, 0.67).applyQuaternion(rig.headQ).normalize(); along.set(-0.06, 0.98, -0.1).applyQuaternion(rig.headQ); // (cupped behind it, its hinge down in her fingers)
-    across.crossVectors(over2, along).normalize(); along.crossVectors(across, over2);
-    atEar.setFromRotationMatrix(frame3.makeBasis(across, over2, along));
-    rig.handAt(1, ears[0]).addScaledVector(along, 0.006).addScaledVector(over2, 0.012);
-    over2.set(0, 1, 0.35).normalize(); along.set(0, -0.35, 1).normalize(); across.crossVectors(over2, along);
-    inHands.setFromRotationMatrix(frame3.makeBasis(across, over2, along)).premultiply(turned2.setFromAxisAngle(camera.up, girl.facing));
-    rig.handAt(0, ears[1]); rig.handAt(1, across); ears[1].add(across).multiplyScalar(0.5);
-    ears[1].y += 0.02; ears[1].x += Math.sin(girl.facing) * -0.01; ears[1].z += Math.cos(girl.facing) * -0.01;
-    const k = ease(holdsIt);
-    shell.position.lerpVectors(ears[0], ears[1], k); shell.position.x += Math.sin(girl.facing) * 0.1 * Math.sin(Math.PI * k); shell.position.z += Math.cos(girl.facing) * 0.1 * Math.sin(Math.PI * k);
-    shell.quaternion.slerpQuaternions(atEar, inHands, k);
+    sharp(d, mix(0.45, 0.12, s));
+    // Her lids sink while she listens. She opens them and looks out a little before her hands go down
+    const out = ease((k - 0.46) / 0.2);
+    gaze.set(her.x + mix(-1.0, -28, out), y + mix(0.5, 1.7, out), her.z + mix(-0.75, -15, out));
+    listener.pose((k - 0.52) / 0.24, 0.72 * ease((k - 0.03) / 0.12) * (1 - ease((k - 0.42) / 0.07)));
   };
 
   const account = async () => {
@@ -447,7 +438,7 @@ export async function create(tale) {
     under[12].splice(0, 7, spare.x, spare.y + 0.002, spare.z + 0.01, 0.07, spare2.x, spare2.y + 0.002, spare2.z + 0.012);
   };
   const turnTo = (p, m, x, y, z) => { m.turn = Math.atan2(Math.sin(Math.atan2(x - p.x, z - p.z) - p.facing), Math.cos(Math.atan2(x - p.x, z - p.z) - p.facing)); m.up = Math.atan2(y - p.rig.headAt.y, Math.hypot(x - p.x, z - p.z)); };
-  const reaching = { k: 0 };
+  const reaching = { k: 0 }, turned3 = new THREE.Quaternion(), HANG = 0.1395; // (HANG: how far the arms hang off the body, rad)
   /** The people in the room: whom they look at, and where their right hands are */
   const people = (dt, elapsed) => {
     const wants = ['covers', 'bargain'].includes(stage) || (stage === 'sold' && covered) ? 1 : 0;
@@ -457,11 +448,14 @@ export async function create(tale) {
       h[0] = mix(lap[0], -leftward, k); h[1] = mix(lap[1], MEET.y, k); h[2] = mix(lap[2], ahead2, k);
       p.way.chest = 0.16 + 0.12 * k + 0.012 * Math.sin(elapsed * 1.3 + i * 2);
       const eats = i && ['sit', 'shows'].includes(stage) ? Math.max(0, Math.sin(elapsed * 0.9 + 0.4)) ** 4 : 0;
-      p.way.hands[0].splice(0, 3, mix(0.2, 0.05, eats), mix(i ? 0.3 : 0.23, 0.6, eats), mix(0.24, 0.17, eats));
+      p.way.hands[0].splice(0, 3, mix(i ? 0.22 : 0.2, 0.05, eats), mix(i ? 0.36 + 0.115 * k : 0.23, 0.6, eats), mix(i ? 0.27 : 0.24, 0.17, eats));
     });
     const [m, b, k, c, d] = mind;
     for (const q of mind) q.at = q.at || 'x';
-    if (stage === 'look' || STAGES_EARLY.has(stage)) turnTo(master, m, ORIGIN.x + 0.05, ORIGIN.y + 0.5, ORIGIN.z - 0.2); else turnTo(master, m, buyer.x, buyer.rig.headAt.y, buyer.z);
+    // (he looks up at his clerk while he speaks, and then down at the red cloth again)
+    const speaks = stage === 'look' && started && t > 0.8 && t < 6.6;
+    master.mood = speaks && t > 1.2 && t < 5.8 ? 'talk' : null;
+    if (speaks) turnTo(master, m, camera.position.x, camera.position.y - 0.05, camera.position.z); else if (stage === 'look' || STAGES_EARLY.has(stage)) turnTo(master, m, ORIGIN.x + 0.05, ORIGIN.y + 0.5, ORIGIN.z - 0.2); else turnTo(master, m, buyer.x, buyer.rig.headAt.y, buyer.z);
     if (stage === 'shows') turnTo(buyer, b, ORIGIN.x + CASE[0], ORIGIN.y + CLOTH, ORIGIN.z + CASE[1]); else if (bid >= limit && stage === 'bargain' && t < 1.6) turnTo(buyer, b, broker.x, broker.rig.headAt.y, broker.z); else turnTo(buyer, b, master.x, master.rig.headAt.y, master.z);
     if (b.shake) b.turn += Math.sin(elapsed * 8.5) * 1.1 * Math.max(0, 1 - Math.abs(t - 1) / 0.9);
     turnTo(broker, k, stage === 'bargain' ? buyer.x : master.x, master.rig.headAt.y, stage === 'bargain' ? buyer.z : master.z);
@@ -470,7 +464,13 @@ export async function create(tale) {
     worn.update();
     for (const s of suits) s.update();
     cup.visible = !buyer.hidden && !ahead && here === 'room';
-    if (cup.visible) { buyer.rig.handAt(0, cup.position); cup.position.y += 0.012; }
+    if (cup.visible) {
+      // By its rim, between the thumb and two fingers: it hangs below them and stays upright (4: his left forearm, with the hand at its end)
+      const o = 4 * 8, { pose } = buyer.rig, s = pose[o + 7], turn2 = turned3.set(pose[o], pose[o + 1], pose[o + 2], pose[o + 3]);
+      way.set(0.185 + HANG * 0.695 - 0.03, 1.43 - 0.99 * 0.695, 0.012).multiplyScalar(s).applyQuaternion(turn2); way.x += pose[o + 4]; way.y += pose[o + 5]; way.z += pose[o + 6];
+      buyer.rig.handAt(0, spare); spare.sub(way).setY(0).normalize();
+      cup.position.set(way.x - spare.x * 0.024, way.y - 0.036, way.z - spare.z * 0.024);
+    }
   };
   const STAGES_EARLY = new Set(['pour', 'shake', 'lift', 'take', 'weigh', 'weighed', 'raise', 'light']);
 
@@ -536,15 +536,23 @@ export async function create(tale) {
         } else if (onPan) sieves.best.position.copy(inPan(0, bestP)());
         if (inCase) {
           box.group.visible = true;
-          sieves.best.position.set(CASE[0], CLOTH + 0.004 + box.bed.y + bestP * 0.9, CASE[1]);
+          // While they bargain it stands at the edge of the table, turned to the one who looks and leaning back a little (and drawn larger, for one sees it from the other end of the room)
+          const far3 = stage === 'bargain' || (stage === 'covers' && t > 4.4) ? 1 : 0;
+          nearer += (far3 - nearer) * toward(dt, 0.45); if (Math.abs(far3 - nearer) < 0.002) nearer = far3;
+          const big = 1 + 0.58 * nearer, back = 0.62 * nearer;
+          box.group.position.set(mix(CASE[0], 0.27, nearer), CLOTH + 0.004 + 0.034 * nearer, mix(CASE[1], -0.1, nearer)); box.group.rotation.set(back, -0.24 * nearer, 0, 'YXZ'); box.group.scale.setScalar(big);
+          sieves.best.position.set(0, box.bed.y + bestP * 0.9, 0).multiplyScalar(big).applyQuaternion(box.group.quaternion).add(box.group.position);
+          sieves.best.scale.setScalar(bestP * big);
           box.lid(lidOpen);
           light.u.power.value = glow;
-          room.hemi.intensity = 4.1 * glow;
           scene.environmentIntensity = intensity * glow;
           for (const w of scales.weights) w.visible = false;
         }
         scales.group.visible = sieves.mesh.visible = !inCase || ahead;
         if (inCase) { for (const f of sieves.frames) f.mesh.visible = false; sieves.spots.visible = sieves.shades.visible = sieves.strays.visible = sieves.tweezers.visible = false; }
+        // (on computers the light that is thrown back is worked out for each place, and little of it reaches the people: the wall and the carpet give them more)
+        airy += ((PHONE || stage === 'light' || stage === 'raise' || stage === 'shows' || stage === 'close' ? 1 : stage === 'look' || people2.has(stage) ? 1.5 : 1.25) - airy) * toward(dt, 0.5);
+        room.hemi.intensity = 4.1 * airy * glow;
         shades();
         people(dt, elapsed);
         if (covered) { feel(elapsed); cover.step(Math.min(dt, 0.033), under); cover.show(); } else if (!ahead) cover.mesh.visible = false;
@@ -552,7 +560,7 @@ export async function create(tale) {
       } else if (here === 'paris') paris.update(dt, elapsed, camera);
       if (!ahead && (doing || !started || (stage === 'voyage' && !ready) || stage === 'account')) prepare(dt, elapsed);
       if (ahead) { room.group.traverse(shownAll); near.position.copy(ORIGIN).add(way.set(0, 1.2, 1)); near.lookAt(at.copy(ORIGIN).add(way.set(0, 0.8, -1))); near.updateMatrixWorld(); }
-      if (here === 'beach') { lying.update?.(dt, elapsed, camera, sea); child.update(dt, elapsed, camera, null); carryShell(); }
+      if (here === 'beach') { lying.update?.(dt, elapsed, camera, sea); listener.update(dt, elapsed, camera); sea.setBreeze(0.75, 1.6, 1.9, dt); }
 
       // --- The camera ---
       if (Math.abs(rx) + Math.abs(down) > 0.0005) cam.still = 0; else cam.still += dt;
@@ -585,17 +593,20 @@ export async function create(tale) {
       if (!free && (cam.yaw || cam.pitch)) { way.applyAxisAngle(camera.up, cam.yaw); way.y += way.length() * cam.pitch; }
       camera.position.copy(cam.a).add(way);
       camera.lookAt(cam.a);
-      if (Math.abs(camera.fov - cam.fov) > 0.02) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
+      // (the long shot of the bargain is taken from behind the wall in one's back: what is nearer than that wall is not drawn)
+      const nearest = Math.max(NEAR, here === 'room' ? cam.p.z - ORIGIN.z - 1.6 : 0);
+      if (Math.abs(camera.fov - cam.fov) > 0.02 || Math.abs(camera.near - nearest) > 1e-4) { camera.fov = cam.fov; camera.near = nearest; camera.updateProjectionMatrix(); }
       const wants = stage === 'light' ? 1 : stage === 'raise' ? ease((t - 1.6) / 1.2) : 0;
       if (here === 'room') { if (stage !== 'door') blur.seen.value += (wants - blur.seen.value) * toward(dt, 0.2); if (ahead) blur.seen.value = 1;
         const { jewel } = sieves, near2 = ahead ? 0.5 : Math.max(blur.seen.value, (stage === 'shows' && t < 6) || stage === 'close' ? 1 : 0);
         jewel.close.value = clerk.near.value = near2;
-        if (near2 > 0.002) jewel.touch.forEach((v, i) => { const q = SHOWS.touch[i]; if (inCase) v.value.set(0, -1, 0); else v.value.set(q.x * -holder.side, q.y, q.z).applyQuaternion(holder.group.quaternion); });
+        if (near2 > 0.002) jewel.touch.forEach((v, i) => { const q = SHOWS.touch[i]; if (inCase) { v.value.set(0, -1, 0); return; } v.value.set(q.x * -holder.side, q.y, q.z).applyQuaternion(holder.group.quaternion); const w = SHOWS.root[i]; jewel.ways[i].value.set(w.x * -holder.side, w.y, w.z).applyQuaternion(holder.group.quaternion); });
         // (the fanlight stands round the pearl like a wheel, and wanders as one goes round)
         blur.behind(at.copy(HELD).add(ORIGIN), camera, -0.6 - 0.5 * (cam.yaw + 0.08 * Math.sin(t * 0.42 - 0.5)), 1.72 - 0.5 * cam.pitch, camera.aspect < 1 ? 0.86 : 1.7); }
     },
     leave() {
       camera.up.set(0, 1, 0);
+      camera.near = NEAR;
       dispatchEvent(new Event('resize')); // (the stage sets its own angle of view again)
       scene.environmentIntensity = intensity;
       sea.mesh.visible = true;
@@ -604,7 +615,7 @@ export async function create(tale) {
       room.dispose();
     }
   };
-  function shoreCam() { near.position.set(her.x + 2, heightAt(her.x, her.z) + 1, her.z + 1.5); near.lookAt(her.x, heightAt(her.x, her.z) + 0.8, her.z); near.updateMatrixWorld(); return near; }
+  function shoreCam() { near.position.set(her.x + 0.6, heightAt(her.x, her.z) + 1.2, her.z - 2); near.lookAt(her.x, heightAt(her.x, her.z) + 0.8, her.z); near.updateMatrixWorld(); return near; }
 }
 const FREE = new Set(['voyage', 'dark', 'lamps', 'winter', 'end']); // (where the camera has a way of its own)
 const STAGES_LATE = new Set(['door', 'sit', 'shows', 'covers', 'bargain', 'sold', 'close', 'voyage', 'dark', 'lamps', 'account', 'winter', 'end']), people2 = new Set(['door', 'sit', 'shows', 'covers', 'bargain', 'sold']), FAR2 = new THREE.Vector3(0, 0.4, -0.9), CLOSE2 = new THREE.Vector3(0.05, 0.42, -0.35);
