@@ -133,11 +133,14 @@ function span(object) {
   return userData.span;
 }
 
+const _flat = new THREE.OrthographicCamera();
 let _sheet = null;
+/** A triangle over the whole of a map, as far off as can be (three's own QuadMesh would lie right before the sun) */
 function wipe() {
   const material = new THREE.NodeMaterial();
   Object.assign(material, { name: 'Wipe', depthFunc: THREE.AlwaysDepth, colorWrite: false, vertexNode: vec4(positionGeometry.xy, 1, 1) });
-  return new THREE.QuadMesh(material);
+  const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+  return Object.assign(new THREE.Mesh(g, material), { frustumCulled: false });
 }
 
 const LOOKS = 7, TAPS = 14; // into the map: for what throws the shadow, and for its edge
@@ -180,7 +183,8 @@ class CascadesNode extends SunShadowNode {
         const draw = renderer.getRenderObjectFunction();
         shadowMap.viewport.set(width * i, 0, width, height);
         renderer.setRenderObjectFunction(null);
-        (_sheet ||= wipe()).render(renderer);
+        _sheet ||= wipe();
+        renderer.render(_sheet, _flat);
         renderer.setRenderObjectFunction(draw);
       }
       const v = shadow.getViewport(i);

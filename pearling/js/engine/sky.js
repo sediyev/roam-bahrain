@@ -99,7 +99,7 @@ const TIME_PRESETS = {
   },
   noon: { // the hour when nobody walks in the sun who need not
     id: 'noon', sunDir: skyDirection(80, 150), lightColor: 0xfff4e4, lightIntensity: 7.5,
-    hemiSky: 0xfde8d0, hemiGround: 0xe8d2b4, hemiIntensity: 1.1, skyHorizon: 0xd6dde0,
+    hemiSky: 0xfde8d0, hemiGround: 0xe8d2b4, hemiIntensity: 1.35, skyHorizon: 0xd6dde0,
     fogColor: 0xccd4d8, fogDensity: 0.00032, envIntensity: 0.42, bounce: 0.58, mieCoefficient: 0.01, skyExposure: 0.107,
     skyTint: 0xffffff, nightFactor: 0, lamps: 0, glowZenith: 0x737d82, glowHorizon: 0xaca8a6,
     cirrus: 0.36, bands: 0.2, cloudLit: 0xffffff, cloudShade: 0xdfe2e4, cloudLight: 2.7, dust: 0.0014, glare: 1.8, puffs: 0.3
