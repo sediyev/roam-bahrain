@@ -11,7 +11,7 @@ import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
 export const BABY = {
   outfit: 'boy', scale: 0.405, girth: 1.42, headScale: 1.98, sunk: 0.055,
   wears: { head: 0, shaved: true, topColor: 0xcdbf9f, robeColor: 0xcdbf9f, robeHem: 0.43, robeWidth: 1.95, loose: 0.24, sleeve: 0.2, cuff: 0.092, wear: 0.45, skin: 0xb0835f },
-  face: { noseLong: -1.5, noseWide: 0.35, noseHigh: -1.6, lips: 0.35, wide: 1.6, jaw: -1.3, chin: -0.5, brow: -1.6, thin: -1.6, eyes: 1.6, mouthWide: -1.5, skull: 1.4, age: -1 }
+  face: { noseLong: -1, noseWide: 0.5, noseHigh: -1.6, lips: 0.15, wide: 1.5, jaw: -0.4, chin: -0.4, brow: -1.6, thin: -1.4, eyes: 1.6, mouthWide: -1.3, skull: 1.4, age: -1 }
 };
 /** Her dress in the evening: sleeves of a width that slides back to the elbow when she stretches out her arms */
 export const LONG = 0.5, SHORT = 0.29;

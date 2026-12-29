@@ -322,7 +322,9 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
         if (d < Math.min(FAR, this.sight)) {
           const ahead = (p.x - camera.position.x) * view.x + (p.z - camera.position.z) * view.z;
           const blocks = d < reach && ahead < reach && Math.sqrt(Math.max(0, d * d - ahead * ahead)) < 0.75;
-          crowd.add(p.rig, d, !blocks && (d < 3 || ahead > d * wide));
+          // (who shows only his back is drawn with the plainer figure from nearer on: no face, no hands, no front of a shirt to look at)
+          const back = (camera.position.x - p.x) * Math.sin(p.rig.yaw) + (camera.position.z - p.z) * Math.cos(p.rig.yaw) < d * -0.45 && d > 2.2;
+          crowd.add(p.rig, back ? d * 1.5 : d, !blocks && (d < 3 || ahead > d * wide));
           if (!p.way && d < 60) stands(p.x, p.z);
         }
       }
