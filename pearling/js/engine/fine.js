@@ -137,7 +137,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
   // The lens: how blurred a point is, as a share of the picture's height; in front of what one looks at it is negative
   // (and never much more than the chapter asks for: whoever stands right before the camera is to stay a person)
   const focus = uniform(3), blur = uniform(0), tall = uniform(1);
-  const spread = (z) => clamp(float(1).sub(focus.div(max(z, 0.05))).mul(blur), blur.mul(-1.2), 0.014).mul(amount.lens);
+  const spread = (z) => clamp(float(1).sub(focus.div(max(z, 0.05))).mul(blur), blur.mul(-1.2), 0.014).mul(amount.lens).mul(z.lessThan(500).select(1, 0)); // (stars stay points)
   const zAt = (at) => depthToViewZ(depth.sample(at).r, near, far, camera).negate();
   const half = rtt(Fn(() => vec4(min(color.sample(uv()).rgb, vec3(12)), spread(zAt(uv()))))());
   const lens = rtt(Fn(() => {

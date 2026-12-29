@@ -32,8 +32,10 @@ python3 -m http.server 8000 --directory pearling
 ```
 
 Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=noon` changes the time of day (dawn, morning, noon, evening or dusk).
-Phones and tablets do without shadow maps, which an iPhone 17 did not survive in Roam Bahrain; the shade of the houses is worked out once
-instead (`js/engine/shade.js`). `?light` shows a computer the same. Computers get three shadow maps (`js/engine/cascades.js`), light thrown
+On phones and tablets the shade of the houses is worked out once (`js/engine/shade.js`), and one small shadow map takes people, animals and
+boats close by (`js/engine/near-shadow.js`). With larger ones an iPhone 17 gave up in Roam Bahrain: where the graphics stop once, the phone
+remembers it and does without from then on; `?flat` leaves the map out by hand. How much of the sky a lane sees, and how much sun is thrown
+back into its shade, is worked out once for all devices (`js/engine/daylight.js`). `?light` shows a computer the same. Computers get three shadow maps (`js/engine/cascades.js`), light thrown
 back into the shade, dust in the sun and a lens (`js/engine/fine.js`). Where a device cannot keep up, a computer first leaves these out one
 after the other, then the picture gets less sharp by steps, and a phone that has time to spare gets it sharper (`Pace` in `js/stage.js`);
 the menu shows the pictures a second and the sharpness. `?fine` keeps everything on, `?plain` leaves `fine.js` out.

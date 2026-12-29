@@ -116,7 +116,7 @@ class Journey {
         return { group, shops: lane.shops, colliders: [...lane.colliders, ...town.colliders] };
       }),
       souq: () => this.part('souq', async () => createSouq((await this.tale.town()).shops)),
-      shade: (colliders, centre) => sky.houseShade?.build(colliders, sky.sunLight.position, centre),
+      shade: (colliders, centre) => sky.shade(colliders, centre),
       next: () => this.next(),
       step: (words) => this.step(words),
       light: (a, b, t) => { if (!this.hour) stage.mixHours(a, b, t); }, // (between two times of day, t of the way)
@@ -197,6 +197,7 @@ class Journey {
       this.sound.scene({ id: chapter.id, hour: this.hour || chapter.hour });
       this.held = !quiet; // (it stands still behind its page)
       for (let i = 0; i < PICTURES.length; i++) {
+        stage.sketch?.(i < PICTURES.length - 1);
         await this.step('Drawing the first picture');
         await new Promise((resolve) => { this.drawn = resolve; });
       }
@@ -212,7 +213,7 @@ class Journey {
       // What comes next is fetched while there is time
       setTimeout(() => CHAPTERS[CHAPTERS.indexOf(chapter) + 1]?.load().catch(() => {}), 4000);
       await hud.dim(0, 1);
-    } finally { this.going = false; this.steps = null; }
+    } finally { this.going = false; this.steps = null; stage.sketch?.(false); }
   }
 
   /** The first chapter's page, once the visitor begins */

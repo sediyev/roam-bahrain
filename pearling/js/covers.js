@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, abs, attribute, cameraPosition, cross, dot, float, floor, fract, length, max, min, mix, mrt, normalize, positionGeometry, positionWorld, renderGroup, smoothstep, step, uniform, varying, vec2, vec3, vec4
+  Fn, If, abs, attribute, cameraPosition, clamp, cross, dot, float, floor, fract, length, max, min, mix, mrt, normalize, positionGeometry, positionWorld, renderGroup, smoothstep, step, uniform, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { mulberry32 } from './engine/random.js';
 import { skyUniforms, tableNoise } from './engine/shading.js';
@@ -50,10 +50,10 @@ const ribs = (at) => {
 const slant = () => { const sun = skyUniforms.uSunDir; return sun.xz.div(max(sun.xz.length(), 0.01)).mul(min(sun.xz.length().div(max(sun.y, 0.05)), 0.85)).add(vec2(WAY[1], -WAY[0]).mul(0.25)); };
 
 /** Dust in the air of the lane shows the light that falls through the bigger holes: thin beams, one draw call. Those without a hole at their upper end have no width */
-function createBeams(count = 110) {
+function createBeams(count = 140) {
   const rand = mulberry32(12), position = [], place = [], index = [];
   for (let i = 0; i < count; i++) {
-    const [a, b] = COVERS[i % COVERS.length], along = a - START + 0.2 + (b - a - 0.4) * rand(), across = (rand() * 2 - 1) * (HALF - 0.15), wide = 0.06 + 0.07 * rand();
+    const [a, b] = COVERS[i % COVERS.length], along = a - START + 0.2 + (b - a - 0.4) * rand(), across = (rand() * 2 - 1) * (HALF - 0.15), wide = 0.06 + 0.12 * rand() ** 2;
     for (const flat of [0, 1]) {
       const first = position.length / 3;
       for (const [u, v] of [[-1, 0], [1, 0], [1, 1], [-1, 1]]) { position.push(u, v, flat); place.push(along, across, wide); }
@@ -74,7 +74,7 @@ function createBeams(count = 110) {
   })();
   const across = varying(corner.x), along = varying(corner.y), dust = tableNoise(positionWorld.xy.add(positionWorld.zz).mul(1.7)).x;
   const soft = float(1.0).sub(across.mul(across)), close = smoothstep(1.2, 3.2, length(positionWorld.sub(cameraPosition)));
-  mat.colorNode = vec4(skyUniforms.uSunColor.mul(1.1), soft.mul(soft).mul(much).mul(dust.mul(0.6).add(0.7)).mul(float(1.0).sub(along.mul(0.55))).mul(close).mul(0.055));
+  mat.colorNode = vec4(skyUniforms.uSunColor.mul(1.1), soft.mul(soft).mul(much).mul(dust.mul(0.6).add(0.7)).mul(float(1.0).sub(along.mul(0.55))).mul(close).mul(0.15));
   mat.mrtNode = mrt({ normal: vec4(0.0), matter: vec4(0.0) }); // (nothing: engine/fine.js would else shade the corners by the beams' normals, not by those of what lies behind)
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = 'Beams';
@@ -83,12 +83,24 @@ function createBeams(count = 110) {
   return mesh;
 }
 
-/** The sunlight as it arrives: the light's colorNode, made from the one it had */
-const throughCovers = (color, where) => {
-  const u = under(where).toVar();
-  return color.mul(mix(float(1.0), u.y.mul(0.92).add(0.08), u.x));
+/**
+ * The sunlight as it arrives: the light's colorNode, made from the one it had. facing: of the surface it falls on. Trodden sand is no table: each grain
+ * and footprint stands up to a low sun, so that such ground is far brighter in it than a flat one, and the shadows on it are the deeper. And the
+ * spots of sun under the mats are drawn as if it stood high (see under()), so they have to be as bright as from up there too
+ */
+const throughCovers = (color, where, facing = null) => {
+  const u = under(where).toVar(), down = slant(), from = normalize(vec3(down.x, 1.0, down.y)), sun = skyUniforms.uSunDir;
+  const rough = facing ? clamp(float(0.17).div(max(sun.y, 0.05)), 0.0, 1.15).mul(smoothstep(0.45, 0.95, facing.y)).add(1.0) : float(1.0);
+  const more = facing ? clamp(max(dot(facing, from), 0.0).div(max(dot(facing, sun), 0.07)), 0.3, 6.5).mul(2.3) : float(1.6);
+  return color.mul(mix(rough, u.y.mul(more).add(0.03), u.x));
+};
+
+/** Is there a mat over a place in the lane? 0 or 1, for engine/daylight.js */
+const matOver = (x, z) => {
+  const dx = x - FROM[0], dz = z - FROM[1], along = dx * WAY[0] + dz * WAY[1] + START, across = dz * WAY[0] - dx * WAY[1];
+  return Math.abs(across) < HALF + 0.2 && COVERS.some(([a, b]) => along > a && along < b) ? 1 : 0;
 };
 
 const sunColor = uniform(new THREE.Color()).setGroup(renderGroup); // (where the light has no colorNode of its own yet)
 
-export { COVERS, YARD, createBeams, throughCovers, sunColor, uYard, under };
+export { COVERS, YARD, createBeams, matOver, throughCovers, sunColor, uYard, under };

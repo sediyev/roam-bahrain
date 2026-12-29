@@ -145,12 +145,15 @@ function throughWater(air, dist, dir) {
     const shallow = exp(deep.mul(-0.5)).mul(float(1).sub(abs(normalWorldGeometry.y))).toVar(); // (the plain normal: a rough one would tear the net)
     const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)).add(swims), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1).mul(float(1).sub(steady))).toVar();
     // (on skin the low sun draws no hard edges down here: it comes from all over the surface, and wraps round an arm)
-    const wrapped = diffuseColor.rgb.mul(beam).mul(pow(dot(normalWorld, water.sun).mul(0.5).add(0.5), 1.6)).mul(0.95);
+    // (in the sun's own colour, not the water's: the water takes its share on the way down, and brown skin stays warm)
+    const wrapped = diffuseColor.rgb.mul(vec3(2.6, 2.0, 1.65)).mul(pow(dot(normalWorld, water.sun).mul(0.5).add(0.5), 1.6)).mul(0.95);
     const lit = mix(output.rgb, wrapped, steady.mul(0.8)).mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
     // Light comes from all sides down here, most of it from above, and a little is thrown back by the sand
-    lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(0.8));
+    lit.addAssign(max(diffuseColor.rgb, vec3(0.05)).add(0.012).mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-1.15, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(1.15));
+    // The pale bottom shines back at skin from below: without it an arm one looks up along would be black
+    lit.addAssign(diffuseColor.rgb.mul(vec3(0.6, 0.5, 0.36)).mul(day).mul(steady).mul(smoothstep(0.55, -0.7, up)));
     // What is near and turns away from the eye takes on the water's own light: the soft rim on an arm, a rope, a shell
-    const rim = pow(float(1).sub(abs(dot(normalWorld, dir))), 2.5).mul(exp(dist.mul(-0.55))).mul(sky);
+    const rim = pow(float(1).sub(abs(dot(normalWorld, dir))), 2.5).mul(exp(dist.mul(-0.55))).mul(sky.mul(0.6).add(0.4));
     lit.addAssign(mix(side, above, sky).mul(day).mul(flicker.mul(0.5).add(0.5)).mul(rim).mul(0.3));
     out.assign(mix(out, veil(haze(lit, dist, dir)), wet(dir, dist)));
   });

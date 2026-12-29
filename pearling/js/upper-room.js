@@ -361,7 +361,8 @@ async function createUpperRoom(tale, origin) {
   const light = createWindowLight(origin, SHUT), group = new THREE.Group();
   group.name = 'UpperRoom';
   group.position.copy(origin);
-  const hemi = new THREE.HemisphereLight(0xe8ecf4, 0xd0a888, 4.1);
+  const hemi = new THREE.HemisphereLight(0xe8ecf4, 0xb8866a, 4.1);
+  hemi.position.set(-0.5, 1, -0.3); // (more of it from the windows: so that faces and cloth have a light and a dark side)
   hemi.updateMatrixWorld(); // (it is in no scene: without this its direction is nowhere)
   const both = lights([hemi, light.sun]), free = lights([hemi, light.shaded]);
   await tale.step('Opening the shutters');

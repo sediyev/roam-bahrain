@@ -241,8 +241,8 @@ const _spot = new THREE.Matrix4();
 /** Soft dark spots for the ground under people's feet */
 function feetSpots(count) {
   const material = new THREE.MeshBasicNodeMaterial({ color: 0x2a1c10, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  material.opacityNode = smoothstep(0.5, 0.08, uv().sub(0.5).length()).mul(0.5);
-  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2), material, count);
+  material.opacityNode = smoothstep(0.5, 0.05, uv().sub(0.5).length()).mul(0.8);
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.35, 1.35).rotateX(-Math.PI / 2), material, count);
   mesh.name = 'Feet';
   mesh.frustumCulled = false;
   return mesh;
@@ -265,7 +265,7 @@ function feetSpots(count) {
  */
 export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player', near = PHONE ? 5.5 : 12 }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: near, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 4, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: near, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 4, shadows: PHONE ? 26 : 60, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);
@@ -307,7 +307,14 @@ export function createPeople(cast, { heightAt, material, frame = null, outfit = 
       const others = walker ? [...people, walker] : people;
       crowd.begin();
       let spot = 0;
-      const stands = (x, z) => spots?.setMatrixAt(spot++, _spot.makeTranslation(x, heightAt(x, z) + 0.02, z));
+      const stands = (x, z) => {
+        if (!spots) return;
+        const y = heightAt(x, z), at = _spot.makeTranslation(x, y + 0.02, z).elements;
+        // (lying as the ground lies: flat, half of it would be under a beach)
+        at[1] = (heightAt(x + 0.5, z) - y) * 2;
+        at[9] = (heightAt(x, z + 0.5) - y) * 2;
+        spots.setMatrixAt(spot++, _spot);
+      };
       camera.getWorldDirection(view);
       // Who stands outside the picture is not drawn: how far to the side it reaches, and a little more (from above it reaches further)
       const steep = Math.abs(view.y) > 0.55 || !camera.aspect, wide = steep ? 0.2 : Math.max(0.2, Math.cos(Math.atan(Math.tan(camera.fov * Math.PI / 360) * camera.aspect) + 0.36));

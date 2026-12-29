@@ -69,10 +69,11 @@ const print = (light) => {
 /** The final pass: bloom, colour, the curve of the film and its grain. `sceneColor`: the scene's light */
 function createPostProcessing(sceneColor) {
   const exposure = uniform(1.0);
+  const eye = uniform(1.0); // (what the eye adds in the shade once it is used to it: engine/daylight.js)
   const contrast = uniform(1.0);
   const saturation = uniform(1.0);
   const balance = uniform(new THREE.Vector3(1, 1, 1));
-  const exposed = max(sceneColor.rgb, vec3(0)).mul(exposure).mul(balance);
+  const exposed = max(sceneColor.rgb, vec3(0)).mul(exposure.mul(eye)).mul(balance);
 
   // Limit only bloom's peak radiance, scaling RGB together to retain the colour of flames.
   // The original HDR image keeps its full range for the tone mapper's highlight shoulder.
@@ -160,7 +161,7 @@ function createPostProcessing(sceneColor) {
   }
 
   applyPreset('dawn');
-  return { outputNode, exposure, applyPreset, transitionTo, between, update, setCanvasRatio: (ratio) => bloomPass.setResolutionScale(BLOOM_SCALE / ratio) };
+  return { outputNode, exposure, eye, applyPreset, transitionTo, between, update, setCanvasRatio: (ratio) => bloomPass.setResolutionScale(BLOOM_SCALE / ratio) };
 }
 
 /**
@@ -198,6 +199,7 @@ function createRenderPath(renderer, scene, camera, { sky = null, fine: createFin
     render(dt = 0) {
       fine?.update(dt);
       colorGrade.update();
+      if (sky) colorGrade.eye.value = sky.daylight.look(camera, dt);
       pipeline.render();
     }
   };
