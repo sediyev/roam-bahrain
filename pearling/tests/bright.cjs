@@ -1,12 +1,12 @@
 // How bright the first picture of each chapter is on a phone, with and without the shadow map: the numbers for BRIGHT in js/check.js. With `break`,
 // the graphics are spoiled on purpose, and the page has to notice it and help itself:
 //     node pearling/tests/bright.cjs [chapter ...]
-//     node pearling/tests/bright.cjs break shadows | edges | all
+//     node pearling/tests/bright.cjs break shadows | edges
 const { open } = require('./browser.cjs');
 
 const [first, what] = process.argv.slice(2);
 
-/** shadows: the shadow map holds nothing but shade; edges: smoothed edges come out black; all: nothing reaches the screen */
+/** shadows: the shadow map holds nothing but shade; edges: smoothed edges come out black */
 const spoil = (kind) => {
   const begin = GPUCommandEncoder.prototype.beginRenderPass;
   GPUCommandEncoder.prototype.beginRenderPass = function (d) {
@@ -14,7 +14,6 @@ const spoil = (kind) => {
     if (kind === 'shadows' && !colours.length && depth) d = { ...d, depthStencilAttachment: { ...depth, depthLoadOp: 'clear', depthClearValue: 0 } };
     if (kind === 'edges' && colours[0]?.resolveTarget) d = { ...d, colorAttachments: colours.map(({ resolveTarget, ...rest }) => ({ ...rest })) };
     const pass = begin.call(this, d);
-    if (kind === 'all' && !depth) pass.draw = pass.drawIndexed = () => {};
     return pass;
   };
 };
@@ -28,11 +27,11 @@ async function main() {
   for (const chapter of list) {
     const began = Date.now(), { page, say, fault, close } = await open(`index.html?light&chapter=${chapter}`, { width: 393, height: 852, quiet: spoiled, before: spoiled ? (p) => p.addInitScript(spoil, what) : null });
     if (spoiled) {
-      const want = { shadows: { spared: '1', map: false, page: null }, edges: { spared: '2', map: false, samples: 0, page: null }, all: { spared: '1', page: null } }[what]; // (all: that is not darkness, it is no picture at all, see pulse.cjs)
+      const want = { shadows: { spared: '1', map: false, page: null }, edges: { spared: '2', map: false, samples: 0, page: null }, }[what];
       let now = null;
       for (let i = 0; i < 40; i++) {
         now = await page.evaluate(state).catch(() => null);
-        if (now?.spared === want.spared && (now.kept.length || what === 'all') && (what !== 'edges' || now.samples === 0)) break;
+        if (now?.spared === want.spared && now.kept.length && (what !== 'edges' || now.samples === 0)) break;
         await page.waitForTimeout(1000).catch(() => {});
       }
       if (what === 'edges') { await ready(page); now = await page.evaluate(state); }

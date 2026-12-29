@@ -134,8 +134,8 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
 - `node tests/revive.cjs` makes the browser fail on purpose, first its graphics, then the whole page: it has to be back in the same chapter by itself, with less to do.
-- `node tests/pulse.cjs empty | mute | destroyed | throws | finer` lets a make-believe iPhone lose its graphics without a word: the page has to notice it, start again, and say why if that does not help.
-- `node tests/bright.cjs [chapter ...]` measures how bright a chapter's first picture is on a phone (the numbers in `js/check.js`); `node tests/bright.cjs break shadows | edges | all` spoils the graphics on purpose, and the page has to notice it and leave out what makes it dark. `?report` in the address shows what a device's graphics do.
+- `node tests/pulse.cjs empty | mute | destroyed | throws | never | finer` lets a make-believe iPhone lose its graphics without a word: the page has to notice it, start again, and say why if that does not help.
+- `node tests/bright.cjs [chapter ...]` measures how bright a chapter's first picture is on a phone (the numbers in `js/check.js`); `node tests/bright.cjs break shadows | edges` spoils the graphics on purpose, and the page has to notice it and leave out what makes it dark. `?report` in the address shows what a device's graphics do.
 - `node tests/loading.cjs [cover | broken | later | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
   `--measure souq` shows how long each step takes; `make` and `draw` in `js/journey.js` are set by it
 - `node tests/walk.cjs` walks into walls and into the sea

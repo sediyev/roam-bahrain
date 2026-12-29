@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Sky } from './engine/sky.js';
 import { createRenderPath } from './engine/picture.js';
-import { spared } from './revive.js';
+import { poor, spared } from './revive.js';
 import { Pulse, listen, readScreen } from './check.js';
 
 // Renderer, camera, sky and picture: what the walk (main.js) and the studio (tests/studio.html) have in common
@@ -112,7 +112,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   const query = new URLSearchParams(location.search);
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter().catch(() => null))) throw new Error('no-webgpu');
   const renderer = new THREE.WebGPURenderer({ antialias: !PHONE, powerPreference: 'high-performance' });
-  const thrift = PHONE ? spared() : 0, mapped = !PHONE || !(query.has('flat') || thrift); // (thrift: this phone gave up before, revive.js)
+  const thrift = PHONE ? spared() : 0, few = PHONE && poor(), mapped = !PHONE || !(query.has('flat') || thrift); // (thrift: this phone gave up before, revive.js)
   renderer.shadowMap.enabled = mapped;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
@@ -131,7 +131,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   let share = 1, less = 0, draft = 1;
   const size = () => {
     const ratio = Math.min(devicePixelRatio || 1, 2);
-    path.setSize(innerWidth, innerHeight, ratio, Math.min(ratio, (PHONE ? Math.min(ratio, thrift > 1 ? 1 : 1.25) : ratio * 0.85) * share * draft));
+    path.setSize(innerWidth, innerHeight, ratio, Math.min(ratio, (PHONE ? Math.min(ratio, few ? 1 : 1.25) : ratio * 0.85) * share * draft));
   };
   const pace = new Pace((s, l) => {
     if (s !== share) { share = s; size(); }
@@ -144,7 +144,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
     path.fine.set('air', l < 2);
     path.fine.set('bounce', l < 3);
     path.fine.set('contact', l < 3);
-  }, PHONE ? { more: thrift > 1 ? [] : globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1), less: sky.near ? FEWER : 0 } : { less: path.fine && !query.has('fine') ? LESS : 0 });
+  }, PHONE ? { more: few ? [] : thrift > 1 || globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1), less: sky.near ? FEWER : 0 } : { less: path.fine && !query.has('fine') ? LESS : 0 });
   pace.thrift = thrift;
   const fit = () => {
     const width = innerWidth, height = innerHeight;

@@ -32,7 +32,10 @@ const stops = () => read(STOPS) || [];
 /** Did they stop just now, so that this page is a new beginning? */
 const again = () => stops().some(({ at }) => Date.now() - at < 60000);
 
-/** For the menu: null where everything is shown already and nothing went wrong, else whether there is more to have */
+/** Fewer points too: at the last step, but on an iPhone only after it stopped there (it was seen to bear 1.25 to a point of the screen) */
+const poor = () => level === MOST && (!APPLE || stops().some(({ at, step, away }) => step === MOST && !away && Date.now() - at < 86400000));
+
+/** For the menu: is there a choice, and is everything shown now? */
 const finer = { get offered() { return APPLE || level > 0; }, get on() { return level === 0; }, set(on, chapter) { write(FINER, on || null); write(SPARED, on ? 0 : MOST); reopen(chapter); } };
 
 function reopen(chapter) {
@@ -75,4 +78,4 @@ function startAgain(chapter, why = '', doing = '') {
   return true;
 }
 
-export { again, doWithout, finer, keepNote, spared, startAgain, stoppedIn, stops };
+export { again, doWithout, finer, keepNote, poor, spared, startAgain, stoppedIn, stops };
