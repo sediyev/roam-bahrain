@@ -29,7 +29,7 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // --- Bones: joints of the left hand, stretched out (m) ------------------------------------------------------------------------
 
 const NAMES = ['thumb', 'index', 'middle', 'ring', 'little'];
-const HALF = [0.26, 0.46, -0.42];
+const HALF = [0.24, 0.42, -0.5];
 const CHAIN = (() => {
   const finger = (x, y, z, aside, lengths, radii) => {
     const way = V(Math.sin(aside), -0.03, Math.cos(aside)).normalize(), joints = [V(x, y, z)];
@@ -338,7 +338,7 @@ function* stages(who) {
 /** Where one bone's skin meets another's the pull of both runs over a few millimetres. In the web between thumb and forefinger it runs over
  *  centimetres: with less the skin there turned inside out as soon as the thumb came over to the fingers, and looked torn */
 function soften(pull, position, quads) {
-  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.034, -0.012, 0.066);
+  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.036, -0.012, 0.07);
   for (let i = 0; i < quads.length; i += 4) for (let k = 0; k < 4; k++) near[quads[i + k]].push(quads[i + (k + 1) % 4], quads[i + (k + 3) % 4]);
   const rounds = Uint8Array.from({ length: n }, (_, v) => {
     const [x, y, z] = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]], thumb = pull[v * 18 + 4] + pull[v * 18 + 5];
