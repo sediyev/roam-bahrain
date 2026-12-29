@@ -401,10 +401,13 @@ function furnish(caps, TONE) {
       for (let i = 0; i <= 12; i++) {
         for (let j = 0; j <= 12; j++) {
           // An oval at the root, nearly straight at the sides, cut short in front
-          const s = j / 6 - 1, v = i / 12, half = wide * Math.pow(1 - Math.pow(Math.max(0, 1 - v * 1.9), 2.6), 0.5) * (1 - (f ? 0.1 : 0.2) * smooth(0.72, 1, v)), across = s * half, on = start + v * long + 0.0012 * (1 - s * s) * (smooth(0.4, 1, v) * 1.2 - 0.3);
-          // From above down onto the skin; its sides and its root sink in, its front stands free of the flesh
-          let h = 0.014;
-          for (let k = 0; k < 24; k++) { q.copy(a).addScaledVector(x, across).addScaledVector(up, h).addScaledVector(z, Math.min(on, length - 0.0022)); const d = flesh(q.x, q.y, q.z); if (d < 0.00003 || h < -0.001) break; h -= Math.min(d * 0.8, 0.003); }
+          const s = j / 6 - 1, v = i / 12, half = wide * Math.pow(1 - Math.pow(Math.max(0, 1 - v * 1.9), 2.6), 0.5) * (1 - (f ? 0.1 : 0.2) * smooth(0.72, 1, v)), on = start + v * long + 0.0012 * (1 - s * s) * (smooth(0.4, 1, v) * 1.2 - 0.3);
+          // From within the finger up to its skin (from above one met the ball of the thumb first, and a corner of the nail stood out as a thorn);
+          // its sides and its root sink in, its front stands free of the flesh. A point with no flesh beside the bone moves in until it has some
+          let h = 0, across = s * half;
+          const deep = () => { q.copy(a).addScaledVector(x, across).addScaledVector(up, h).addScaledVector(z, Math.min(on, length - 0.0022)); return flesh(q.x, q.y, q.z); };
+          for (let n = 0; n < 8 && deep() > -0.0002; n++) across *= 0.93;
+          for (let k = 0; k < 40 && h < 0.0095; k++) { const d = deep(); if (d > -0.00003) break; h += Math.max(0.00005, Math.min(-d * 0.8, 0.002)); }
           const rim = Math.max(Math.pow(Math.abs(s), 5), Math.pow(1 - v, 14));
           put(across, h + 0.00055 - 0.0009 * rim - (f ? 0.0006 : 0.0011) * smooth(0.6, 1, v) * Math.abs(s), on, v, TONE.nail, 0.5, s);
         }
