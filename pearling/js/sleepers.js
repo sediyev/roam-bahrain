@@ -98,11 +98,11 @@ export const rise = (time, how, x) => 1 + 0.022 * Math.sin(time * BREATH[how] + 
 
 /** Lids that are shut, for a sleeper seen from near: a thin shell on each ball, under the lids of the face, which leave a slit; and the lashes. In the measures of a head at rest */
 function shutEyes(material, skin, { wide = 0, age = 0 }) {
-  const m = new Masonry({ x: 0, z: 0 }), lid = look(skin, KIND.plain, { extra: 0.3 }), lash = look(0x1c120d, KIND.plain, { extra: 0.1 }), grown = 1 + 0.24 * clamp(-age), r = 0.0122 * grown + 0.00045;
+  const m = new Masonry({ x: 0, z: 0 }), lid = look(skin, KIND.plain, { extra: 0.3 }), lash = look(0x1c120d, KIND.plain, { extra: 0.1 }), grown = 1 + 0.24 * clamp(-age), r = 0.0122 * grown + (PHONE ? 0.0015 : 0.00045); // (the coarser balls of the phones stand out farther)
   for (const e of [1, -1]) {
     const x0 = e * 0.0315 * (1 + 0.045 * wide * grown), on = (a, up, k = 1) => [x0 + Math.sin(a) * Math.cos(up) * r * k, 1.627 + Math.sin(up) * r * k, 0.0652 + Math.cos(a) * Math.cos(up) * r * k];
     // (it takes the light nearly as flat as the cheek beside it, so that no ball stands out)
-    const at = Array.from({ length: 11 }, (_, i) => Array.from({ length: 15 }, (_, j) => { const a = (j / 7 - 1) * 1.55, up = 1.25 - i * 0.25; return m.vertex(on(a, up), [Math.sin(a) * 0.45 + e * 0.25, Math.sin(up) * 0.45, 0.5 + 0.4 * Math.cos(a)], lid, j / 14, i / 10); }));
+    const at = Array.from({ length: 11 }, (_, i) => Array.from({ length: 15 }, (_, j) => { const a = (j / 7 - 1) * 1.55, up = 1.25 - i * 0.25; return m.vertex(on(a, up), [Math.sin(a) * 0.45 + e * 0.25, Math.sin(up) * 0.45, 0.5 + 0.4 * Math.cos(a)], lid, a * r, up * r); }));
     for (let i = 0; i < 10; i++) for (let j = 0; j < 14; j++) { const [a, b, c, d] = [at[i][j], at[i][j + 1], at[i + 1][j + 1], at[i + 1][j]]; m.triangle(a, d, c); m.triangle(a, c, b); }
     m.tube(Array.from({ length: 13 }, (_, i) => { const t = i / 6 - 1; return on(t * 1.2, -0.42 + 0.34 * t * t, 1.015); }), (t) => 0.0008 * Math.sin(Math.PI * clamp(t, 0.12, 0.88)), 4, lash);
   }
