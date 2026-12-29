@@ -5,14 +5,14 @@ const { open } = require('./browser.cjs');
 const { play } = require('./player.cjs');
 
 async function main() {
-  const [first = 'souq', last = 'sale', how] = process.argv.slice(2);
+  const [first = 'souq', last = 'buyer', how] = process.argv.slice(2);
   const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 200, height: 120 });
   page.on('console', (m) => { if (m.type() === 'info') say(m.text()); });
   await page.mouse.click(5, 60); // (from here on there is sound)
   await page.evaluate(async ([play, last, thumbs]) => {
     const { journey } = window.stage, NAMES = {
       set: 'sea water wind sail creak souq gulls song women lullaby fire oars under heart'.split(' '),
-      cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud hiss catch shout grain pour'.split(' ')
+      cue: 'step hoof splash dive surface breath bubbles rope anchor knife open shell pearl cloth coin page thumb call bray snort drum thud hiss catch shout grain pour grains ting horn'.split(' ')
     };
     // What a chapter wants to have heard is written down on its way to the loudspeaker
     const { sound } = journey.tale, heardOf = {}, busy = { nodes: 0, memory: 0 };

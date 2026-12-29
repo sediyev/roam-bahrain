@@ -125,6 +125,17 @@ async function prepare() {
       sound.set('souq', t < 30 ? 0.16 : 0.34);
       if (every(t, dt, 1.6, 12)) sound.cue('cloth', { strength: 0.5 });
       if (every(t, dt, 11, 26)) sound.cue('coin'), sound.cue('page');
+    }],
+    buyer: ['morning', (t, dt, tale) => {
+      // In the upper room, then under way, in the street in Paris, and on the beach
+      const { sound, stand } = tale, place = t < 26 ? 'room' : t < 32 ? 'way' : t < 38 ? 'paris' : 'beach';
+      stand(0, 0, 60, 60);
+      sound.set('sea', place === 'room' ? 0.1 : place === 'beach' ? 0.42 : 0); sound.set('gulls', place === 'room' ? 0.16 : place === 'beach' ? 0.3 : 0); sound.set('wind', place === 'beach' ? 0.2 : place === 'paris' ? 0.16 : 0.05);
+      sound.set('souq', place === 'room' ? 0.05 : place === 'paris' ? 0.1 : 0); sound.set('water', place === 'way' ? 0.62 : 0);
+      if (t > 3 && t < 12 && every(t, dt, 0.14)) sound.cue('grains', { strength: 0.7 });
+      if (t > 13 && t < 20 && every(t, dt, 2)) sound.cue('ting', { strength: 0.6 });
+      if (every(t, dt, 90, 21)) sound.cue('cloth'), sound.cue('coin');
+      if (every(t, dt, 90, 26)) sound.cue('horn');
     }]
   };
   /** Lets a chapter sound for some seconds; gives the two channels and what was counted */
@@ -210,7 +221,7 @@ async function main() {
   }
 
   if (does('scenes')) {
-    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['women', 60], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
+    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['women', 60], ['home', 60], ['sale', 44], ['buyer', 50], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
       const m = await page.evaluate(async ([id, seconds, more, write]) => {
         const { data, memory, counts, shots, each } = await play(id, seconds, more), [a, b] = data.map(look);
         return { memory, most: Math.max(...counts), shots, each, top: Math.max(a.top, b.top), mean: Math.max(Math.abs(a.mean), Math.abs(b.mean)), jump: Math.max(a.jump, b.jump), bad: a.bad + b.bad, loud: loudness(data), data: write ? data.map(packed) : null };
@@ -300,7 +311,7 @@ async function main() {
     await page.waitForTimeout(500);
     check((await now()).state === 'running', 'not back when seen again');
     // Chapter after chapter: long sounds of the last one are let go
-    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'women', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
+    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'women', 'home', 'sale', 'buyer']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
     console.log(`MB held on the way through: ${held.join(', ')}`);
     check(!held.includes('TOO MUCH'), 'more than 25 MB');
     // Without a worker: in pieces between two pictures

@@ -1,6 +1,6 @@
 // The controls one sees on a phone: whether real fingers work them, and whether anything lies over anything else on small and large screens.
 //
-//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells, women, home or sale]
+//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells, spring, women, home, sale or buyer]
 const { open } = require('./browser.cjs');
 
 const SIZES = [[320, 568], [360, 640], [390, 844], [430, 932], [667, 375], [844, 390], [820, 1180]];

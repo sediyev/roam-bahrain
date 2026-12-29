@@ -298,6 +298,42 @@ const THINGS = {
       tape.burst(0.08, 0.2, { attack: 0.07, hold: 0.08, decay: 0.04, lo: 900, hi: 4200, grains: 900 });
       yield;
     }
+  },
+
+  // --- For js/chapters/buyer.js ---
+  // Pearls that run about in a brass bowl: many small knocks, each of them wakes the bowl a little
+  grains: {
+    seconds: 0.5, n: 5, rate: 40000, rms: 0.06,
+    *make(tape, rand) {
+      const k = rand.of(0.97, 1.03);
+      for (const t of rand.times(0.002, 0.3, 0.013, 0.9)) {
+        const much = rand.of(0.15, 1) ** 2 * (1 - t / 0.42), small = rand.of(0.85, 1.3);
+        strike(tape, rand, t, [[3350 * small, 0.007, 0.8], [5200 * small, 0.005, 0.6], [7900 * small, 0.003, 0.3], [2140 * k, 0.05, 0.16], [3620 * k, 0.04, 0.12], [5480 * k, 0.03, 0.08]], much, 0.0003);
+      }
+      yield;
+    }
+  },
+
+  // A small brass pan on its threads is touched; also a cup, and the switch in the window
+  ting: {
+    seconds: 1.1, n: 3, rate: 40000, rms: 0.05,
+    *make(tape, rand) {
+      const k = rand.of(0.97, 1.04);
+      strike(tape, rand, 0.002, [[2870 * k, 0.2, 0.7], [2884 * k, 0.17, 0.5], [6120 * k, 0.1, 0.4], [9870 * k, 0.05, 0.2], [1180 * k, 0.02, 0.3]], 0.7, 0.0003);
+      tape.burst(0, 0.2, { attack: 0.0003, decay: 0.002, lo: 1200, hi: 9000 });
+      yield;
+    }
+  },
+
+  // The whistle of a steamer far out: two pipes that do not quite agree, and the breath in them
+  horn: {
+    seconds: 3.4, n: 1, rms: 0.09,
+    *make(tape, rand) {
+      for (const [f, much] of [[176, 1], [221.5, 0.7], [353, 0.34], [443, 0.22], [531, 0.12]]) for (let i = 0; i < 24; i++) tape.ring(0.02 + i * 0.085, f * rand.of(0.9985, 1.0015), 0.2, much * 0.2 * Math.min(1, (i + 1) / 5), { attack: 0.07 });
+      yield;
+      tape.burst(0, 0.12, { attack: 0.2, hold: 1.7, decay: 0.3, lo: 300, hi: 1500 });
+      yield;
+    }
   }
 };
 

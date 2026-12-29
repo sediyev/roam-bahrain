@@ -5,7 +5,7 @@ const { open } = require('./browser.cjs');
 const { play } = require('./player.cjs');
 
 async function main() {
-  const [first = 'souq', last = 'sale'] = process.argv.slice(2);
+  const [first = 'souq', last = 'buyer'] = process.argv.slice(2);
   const { page, say, fault, close } = await open(`index.html?chapter=${first}&light`, { width: 200, height: 120 });
   page.on('console', (m) => { if (m.type() === 'info') say(m.text()); });
   await page.evaluate(async ([play, last]) => {

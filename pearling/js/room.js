@@ -14,7 +14,7 @@ import { mulberry32 } from './engine/random.js';
 // front, -2 the back) and `y` over its floor. All of it is one mesh with one material. No light here throws shadows: how much of the
 // lamp and of the evening reaches each corner is worked out once and painted into the vertices, for computers and phones alike.
 
-const MORE = { carpet: 20, pearl: 21, nails: 22, woven: 23, page: 24, ceiling: 25 }; // kinds of surface only this material knows
+const MORE = { carpet: 20, pearl: 21, nails: 22, woven: 23, page: 24, ceiling: 25, carved: 26 }; // kinds of surface only this material knows
 const LAMP = [0.1, 1.15, -1.12]; // [a, y, o] of the flame
 const WIDE = 1.14, DEEP = 1.98, HIGH = 2.03;
 const TAU = Math.PI * 2;
@@ -109,7 +109,7 @@ function roomMaterial({ hemi, lamp }) {
     }).ElseIf(is(MORE.carpet), () => {
       // A knotted carpet, drawn from its middle outwards: at in metres from there, half its size in the spare bytes, the field in the tint
       const half = vec2(more.w, extra).mul(2.0).toVar(), q = abs(at).toVar(), d = half.sub(q).toVar(), rim = min(d.x, d.y).toVar();
-      const along = d.x.lessThan(d.y).select(at.y, at.x).toVar(), red = base, navy = color(0x141b30), cream = color(0xc9ad7c), gold = color(0x9a6428), green = color(0x36402c);
+      const along = d.x.lessThan(d.y).select(at.y, at.x).toVar(), red = base, navy = color(0x1d2a49), cream = color(0xc9ad7c), gold = color(0x9a6428), green = color(0x36402c);
       // A flower with n petals round the origin of a cell
       const flower = (v, r, n) => { const l = length(v), a = atan(v.y, v.x); return l.sub(sin(a.mul(n)).mul(0.24).add(0.76).mul(r)); };
       // The field: small flowers on a lattice, then a lobed medallion with another inside it
@@ -175,6 +175,13 @@ function roomMaterial({ hemi, lamp }) {
       const line = fract(at.y.mul(84)).toVar(), pen = smoothstep(0.45, 0.62, tableNoise(vec2(at.x.mul(330), floor(at.y.mul(84)).mul(7.3))).x).mul(filteredPulse(line, 0.38, 0.62, px.y.mul(84)));
       const body = step(0.012, at.x).mul(step(0.012, at.y)).mul(step(at.x, extra.sub(0.012)));
       c.assign(mix(base.mul(grain.x.mul(0.2).add(0.85)), color(0x2b1a10), pen.mul(body).mul(0.8)));
+    }).ElseIf(kind.greaterThan(MORE.carved - 0.5), () => {
+      // Gypsum cut with a knife while it is soft: eight-pointed stars and crosses between two ribs; at counts the repeats, extra: how deep
+      const q = abs(fract(at).sub(0.5)).toVar(), blur = wide.mul(1.2).max(0.012), star = min(max(q.x, q.y), q.x.add(q.y).mul(0.7637)).toVar(), k = vec2(0.5).sub(q), cross = max(min(k.x, k.y), max(k.x, k.y).sub(0.2)).toVar();
+      const rib = max(smoothstep(blur, 0, abs(star.sub(0.3)).sub(0.028)), smoothstep(blur, 0, abs(cross.sub(0.05)).sub(0.014))).toVar(), core = smoothstep(blur, blur.negate(), length(q).sub(0.12).sub(sin(atan(q.y, q.x).mul(8)).mul(0.02)));
+      const up = max(rib, core.mul(0.8)).toVar(), seen = smoothstep(0.5, 0.2, wide);
+      c.mulAssign(mix(float(0.8), up.mul(0.5).add(0.5), seen).mul(grain.x.mul(0.16).add(0.92)));
+      relief.assign(up.mul(seen).mul(extra).mul(0.02).add(fine.x.mul(0.0006)));
     }).Else(() => {
       // Mats of split palm over the poles of the ceiling
       const s = at.mul(26).toVar(), k = floor(s), over = step(0.5, fract(k.x.add(k.y).mul(0.5))), q = abs(fract(s).sub(0.5)).mul(2), seen = smoothstep(0.5, 0.15, wide.mul(26));
@@ -600,4 +607,4 @@ function createRoom({ w, u, y, floor: raised }, sky) {
   };
 }
 
-export { MORE, clearOut, createRoom, lightPeople };
+export { MORE, clearOut, createCover, createRoom, lightPeople, roomMaterial };

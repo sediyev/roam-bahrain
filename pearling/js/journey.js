@@ -72,6 +72,11 @@ const CHAPTERS = [
     id: 'sale', hour: 'dusk', parts: ['ground', 'town', 'souq'], words: 'Calling the merchants', make: [300, 120, 900, 1700], draw: 9000, load: () => import('./chapters/sale.js'), over: 'A few days later', title: 'What the sea was worth',
     text: ['You are the diver again. The boats lie empty off the beach, and the merchants of the souq have cleaned their scales.',
       'In the souq your captain is about to sell what the boat has found.']
+  },
+  {
+    id: 'buyer', hour: 'morning', parts: ['ground'], words: 'Hanging the scales', make: [330, 550, 100, 500, 2000, 430, 150, 210, 220, 1200], draw: 9500, load: () => import('./chapters/buyer.js'), over: 'October 1912', title: 'The buyer from Paris',
+    text: ['The divers have been paid. Their pearls lie in the upper room of a merchant, in a red cloth.',
+      'You are his clerk now, a young man with good eyes. Today somebody is coming who has travelled three weeks to see them.']
   }
 ];
 
