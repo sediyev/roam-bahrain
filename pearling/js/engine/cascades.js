@@ -115,10 +115,10 @@ class CascadesNode extends SunShadowNode {
     return { shadowMap, depthTexture: shadow.depths };
   }
 
-  /** The hands right before the eye (js/hands.js, half of all triangles there) throw their shadow into the nearest map only */
+  /** The hands right before the eye (js/hands.js, half of all triangles there) and what they hold (userData.held) throw their shadow into the nearest map only */
   getShadowRenderObjectFunction(renderer, shadow) {
     const draw = super.getShadowRenderObjectFunction(renderer, shadow);
-    return (this._draw ||= (object, scene, camera, ...rest) => { if (!object.isSkinnedMesh || camera === shadow.getCamera(0)) draw(object, scene, camera, ...rest); });
+    return (this._draw ||= (object, scene, camera, ...rest) => { if (!(object.isSkinnedMesh || object.userData.held) || camera === shadow.getCamera(0)) draw(object, scene, camera, ...rest); });
   }
 
   /** How much of the sun arrives at a place in the maps; size: see Cascades.sizes */
