@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu';
 import { createGround } from './ground.js';
+import { createStrand } from './strand.js';
 import { createSea } from './sea.js';
 import { heightAt } from './land.js';
 import { createLane, createTown } from './lane.js';
@@ -103,7 +104,7 @@ class Journey {
     this.free = { on: false }; // (the pictures of tests/look.cjs place the camera themselves)
     this.tale = {
       stage, scene, camera, renderer, sky, sea, walker, input, hud, record: null,
-      ground: () => this.part('ground', async () => ({ group: createGround() })),
+      ground: () => this.part('ground', async () => { const group = createGround(); group.add(createStrand()); return { group }; }),
       town: () => this.part('town', async () => {
         const lane = createLane();
         await this.step('Building the houses');

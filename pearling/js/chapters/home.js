@@ -125,6 +125,19 @@ export async function create(tale) {
 
   // --- Who goes where --------------------------------------------------------------------------------------------------------------
   /** Sends somebody along points ({ x, z }), `speed` m/s on dry sand, after `wait` s; then() when they are there */
+  // Whoever stands in the water is mirrored in it (sea.js draws them there, dark against the evening)
+  const seenIn = Array.from({ length: 8 }, () => ({ x: 0, z: 0, wide: 0.36, high: 1.6, color: new THREE.Color() })), mirrored = [], DARK = [[0.07, 0.036, 0.04], [0.042, 0.03, 0.045], [0.11, 0.03, 0.026], [0.06, 0.05, 0.055]];
+  const intoWater = () => {
+    mirrored.length = 0;
+    const add = (x, z, high, tone) => {
+      if (mirrored.length >= seenIn.length || heightAt(x, z) > 0.06 || Math.hypot(x - camera.position.x, z - camera.position.z) > 32) return;
+      const f = seenIn[mirrored.length], [r, g, b] = DARK[tone % 4], k = 1 - 0.55 * sun;
+      f.x = x; f.z = z; f.wide = high * 0.21; f.high = high + Math.min(0, heightAt(x, z)); f.color.setRGB(r * k, g * k, b * k); mirrored.push(f);
+    };
+    add(walker.x, walker.z, 1.6, 2);
+    for (let i = 0; i < crowd.people.length; i++) { const p = crowd.people[i]; if (!p.hidden) add(p.x, p.z, 1.62 * (p.role.size || 1), i); }
+    tale.sea.setFigures(mirrored);
+  };
   const send = (p, points, { speed = 1.2, wait = 0, then = null } = {}) => { p.goes = { points, i: 0, speed, wait, then }; };
   const turnTo = (p, to, dt, slow = 0.25) => { p.facing += wrap(to - p.facing) * near(dt, slow); };
   const KEEPS = [3, 4, 1]; // (these hold up their branches for the boats when the others have thrown theirs)
@@ -519,6 +532,7 @@ export async function create(tale) {
       tale.light?.('evening', 'afterglow', sun);
       if (begun) { story(dt); land(); talk(dt); }
       going(dt);
+      intoWater();
       others(dt, time);
       for (const p of crowd.people) p.falls?.(dt);
       LENS.blur = 0;
