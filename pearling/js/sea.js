@@ -296,7 +296,7 @@ function createSea(environment) {
   const waves = Fn(() => {
     const gust = smoothstep(0.2, 0.8, tableNoise(xz.mul(0.0067).add(vec2(time.mul(0.011), time.mul(-0.007)))).x);
     const energy = mix(float(0.45), float(1.25), gust).mul(mix(float(0.35), float(1.15), smoothstep(4.0, 260.0, off))).mul(paws.mul(0.75).add(1)).mul(strength.mul(0.42).add(1)).mul(left.w.mul(-0.6).add(1)).toVar(); // (the wind that raises the swell raises the chop on it)
-    const slope = vec2(0).toVar(), variance = energy.mul(energy).mul(strength.mul(0.0016).add(0.0009)).toVar(), crest = float(0).toVar();
+    const slope = vec2(0).toVar(), variance = energy.mul(energy).mul(strength.mul(0.0036).add(0.0009)).toVar(), crest = float(0).toVar();
     for (const [L, turn, sigma] of WAVES) {
       const c = Math.cos(turn), s = Math.sin(turn), speed = 0.7 * Math.sqrt(L / 9) / L;
       const at = vec2(xz.x.mul(c).sub(xz.y.mul(s)), xz.x.mul(s).add(xz.y.mul(c))).div(L).sub(vec2(Math.cos(0.3) * speed, Math.sin(0.3) * speed).mul(time));
