@@ -310,6 +310,7 @@ export async function create(tale) {
   const town = await tale.town(), course = new Course(WAY, BEND);
   const S0 = course.nearest(17, 556, 0, 1e4), NORTH = course.nearest(-60, 524, S0, 300), WEST = course.nearest(-121, 262, NORTH, 500), END = WEST + 156;
   const boat = createVessel({ sail: 'set', crew: crew.map((r) => ({ ...r, way: r.way && structuredClone(r.way) })) });
+  boat.hull.userData.near = true; // (on phones too the shade of the bulwarks lies on the deck: engine/near-shadow.js)
   await tale.step('Gathering the fleet');
   const fleet = new Fleet(course, NORTH, WEST, moving), gulls = new Gulls(PHONE ? 11 : 17);
   await tale.step('Weighing the anchors');
