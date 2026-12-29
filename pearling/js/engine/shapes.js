@@ -197,7 +197,7 @@ class Masonry {
    * 'pointed', steps, depth, fill: surface at the back of the recess (none: open), sides: surface of the reveal,
    * eyes: lattice eyes or boards across the fill, up: how many to a metre of its height }. Openings that reach down to y0 have no sill. from: metres along the wall at a
    */
-  facade(a, b, y0, y1, openings, s, { out = 0, back = false, from = 0 } = {}) {
+  facade(a, b, y0, y1, openings, s, { out = 0, back = false, from = 0, crest = [] } = {}) { // (crest: [[u, metres over y1] ...], where its upper edge rises and falls)
     const l = Math.hypot(b.x - a.x, b.z - a.z), dx = (b.x - a.x) / l, dz = (b.z - a.z) / l;
     let nx = dz, nz = -dx;
     const ox = a.x + nx * out, oz = a.z + nz * out;
@@ -207,7 +207,7 @@ class Masonry {
       o.steps).map(([u, y]) => [u + o.at, y]));
     // Openings that stand on the ground notch the outline, the others are holes in it
     const grounded = lines.filter((line) => line[0][1] <= y0 + 1e-6).sort((p, q) => p[0][0] - q[0][0]);
-    const outline = [[0, y0], ...grounded.flat(), [l, y0], [l, y1], [0, y1]];
+    const outline = [[0, y0], ...grounded.flat(), [l, y0], [l, y1], ...crest.map(([u, h]) => [u, y1 + h]).reverse(), [0, y1]];
     const holes = lines.filter((line) => !grounded.includes(line));
     const v2 = (line) => line.map(([u, y]) => new THREE.Vector2(u, y)), all = [...outline, ...holes.flat()];
     this.sheet(all.map((p) => P(...p)), THREE.ShapeUtils.triangulateShape(v2(outline), holes.map(v2)), n, s, from ? all.map(([u, y]) => [u + from, y]) : all);
@@ -340,7 +340,7 @@ class Masonry {
   }
 
   /** A round pole, spar or rope along points [[x, y, z] ...]; radius: metres, or (t 0..1 along it) => metres */
-  tube(points, radius, sides, s, { caps = true } = {}) {
+  tube(points, radius, sides, s, { caps = true } = {}) { // (caps 'far': only the last end is closed, the first is stuck in a wall)
     const V = (p) => new THREE.Vector3(...p), P = points.map(V), n = P.length, r = typeof radius === 'function' ? radius : () => radius;
     const way = P.map((_, i) => P[Math.min(n - 1, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize());
     let side = new THREE.Vector3(0, 1, 0).cross(way[0]);
@@ -365,7 +365,7 @@ class Masonry {
       }
     }
     if (!caps) return;
-    for (const [i, sign] of [[0, -1], [n - 1, 1]]) {
+    for (const [i, sign] of caps === 'far' ? [[n - 1, 1]] : [[0, -1], [n - 1, 1]]) {
       const d = way[i].clone().multiplyScalar(sign), up = way[i].clone().cross(side), R = r(i ? 1 : 0), p = P[i];
       if (R < 0.004) continue;
       // (the last `side` is near enough for the first end too: the cap only has to close it)

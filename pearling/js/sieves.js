@@ -6,6 +6,7 @@ import { KIND, Masonry, look } from './engine/shapes.js';
 import { bumpNormal, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
 import { PHONE } from './stage.js';
+import { clothUp } from './upper-room.js';
 
 // Pearls that roll: a handful of them, the brass sieves that sort them by size, and the small scales they are weighed on.
 //
@@ -19,6 +20,7 @@ const TONES = { white: 0xf1ece4, rose: 0xf0dcd4, cream: 0xf0e2c4, grey: 0xb9b9b8
 const BOWLS = [{ flat: 0.0265, bend: 0.0165, high: 0.0225, hole: 0.0046 }, { flat: 0.0295, bend: 0.0165, high: 0.0225, hole: 0.0033 }, { flat: 0.0325, bend: 0.0165, high: 0.0225, hole: 0 }];
 const NEST = 0.0088; // how far one bottom hangs over the next
 const LIE = 0.0052; // how high the lowest one lies over the cloth, which is not quite flat
+const LOOSE = [[0.012, -0.262, 1.1], [0.034, -0.247, 0.9], [0.019, -0.243, 1.3], [0.043, -0.226, 1.0], [0.006, -0.222, 0.85], [0.024, -0.219, 1.5], [0.088, -0.262, 0.8], [0.083, -0.238, 1.2], [-0.004, -0.311, 0.95], [0.07, -0.303, 1.1]]; // seed pearls that jumped out: x, z, half their size (mm)
 
 // --- Nacre -----------------------------------------------------------------------------------------------------------------------------------
 
@@ -68,7 +70,7 @@ function roomNacre(light, lightsNode, tint, table, name, clear = 0.85) {
  * with a wide soft shine round it, and rose and green come only near the edge. touch: where the two fingers lie on it, as directions
  */
 function jewelNacre(light, lightsNode, tint, table) {
-  const mat = roomNacre(light, lightsNode, tint, table, 'BestPearl', 1.0), { here, u, seen } = light, close = uniform(0), touch = [uniform(new THREE.Vector3(1, 0, 0)), uniform(new THREE.Vector3(0, -1, 0))], side = uniform(new THREE.Vector3(-0.65, 0.62, 0.43).normalize());
+  const mat = roomNacre(light, lightsNode, tint, table, 'BestPearl', 1.0), { here, u, seen } = light, close = uniform(0), touch = [uniform(new THREE.Vector3(1, 0, 0)), uniform(new THREE.Vector3(0, -1, 0))], ways = [uniform(new THREE.Vector3(0, 1, 0)), uniform(new THREE.Vector3(1, 0, 0))], side = uniform(new THREE.Vector3(-0.65, 0.62, 0.43).normalize());
   const far = [mat.colorNode, mat.emissiveNode];
   mat.colorNode = mix(far[0], far[0].mul(0.02), close);
   mat.normalNode = mix(normalViewGeometry, vec3(0, 0, 1), close); // (the lamps of the scene make a hard white edge where one looks along the skin: close by it is worked out here instead)
@@ -92,11 +94,15 @@ function jewelNacre(light, lightsNode, tint, table) {
     const own = tint.mul(body).mul(veil).mul(skin.y.mul(0.1).add(0.95)).add(tint.mul(veil).mul(shine)).add(vec3(1, 0.74, 0.52).mul(second)).add(cloth.mul(tint)).add(behind.mul(rim).mul(0.5)).toVar();
     own.mulAssign(away.pow(5).mul(0.55).oneMinus());
     own.addAssign(pane.mul(0.62));
-    // Skin lies on it: darkest where it touches, and round that a little of its own brown
-    for (const t of touch) { const c = dot(n, t).toVar(); own.mulAssign(smoothstep(0.78, 1.0, c).mul(0.62).oneMinus().mul(smoothstep(0.1, 0.95, c).mul(0.36).oneMinus())); own.addAssign(vec3(0.16, 0.052, 0.026).mul(smoothstep(0.3, 0.75, c)).mul(smoothstep(0.98, 0.8, c)).mul(0.55)); }
+    // Skin lies on it: no hard spot but a soft shade, long like the tip of a finger and longer towards its root, and round it a little of its brown
+    touch.forEach((t, i) => {
+      const c = dot(n, t).toVar(), flat = n.sub(t.mul(c)).toVar(), way = normalize(ways[i].sub(t.mul(dot(ways[i], t)))), a = dot(flat, way).toVar(), b = length(flat.sub(way.mul(a))), long = mix(float(0.42), float(1.05), step(0, a)), far2 = a.div(long).pow(2).add(b.div(0.44).pow(2)).add(skin.z.sub(0.5).mul(0.3)).max(0).toVar(), here2 = step(0, c);
+      own.mulAssign(exp(far2.mul(-1.9)).mul(0.32).add(exp(far2.mul(-0.55)).mul(0.26)).mul(here2).oneMinus());
+      own.addAssign(vec3(0.16, 0.058, 0.03).mul(exp(far2.mul(-0.7)).sub(exp(far2.mul(-1.9)).mul(0.6)).max(0)).mul(here2).mul(0.6));
+    });
     return mix(far[1], own.mul(u.power), close);
   })();
-  return { material: mat, close, touch, side };
+  return { material: mat, close, touch, ways, side };
 }
 
 // --- Brass -----------------------------------------------------------------------------------------------------------------------------------
@@ -111,20 +117,23 @@ function brassMaterial(light, lightsNode, ground) {
   const off = tableNoise(vec2(h.mul(3.7), k.mul(5.3))).xy.sub(0.5).mul(0.12), c = vec2(x.sub(h), b.sub(k.div(1.1547))).add(off).mul(pitch), far = length(c).sub(hole.x.mul(0.5)).toVar();
   const among = step(1e-4, hole.x).mul(step(r, hole.y)).toVar(); // (only in the bottom)
   mat.maskNode = among.mul(step(far, 0)).lessThan(0.5);
-  const beat = tableNoise(p.xz.mul(190).add(p.y.mul(300))).toVar(), dent = tableNoise(p.xz.mul(75).add(p.y.mul(90))).toVar(), tarnish = tableNoise(p.xz.mul(38).add(p.y.mul(50))).toVar(), along = r.add(p.y.mul(0.8)).toVar();
-  // Turned on a lathe: fine rings all over it, and three cut deeper below the rim. Where a cloth does not reach it has gone brown
-  const fine = smoothstep(0.0011, 0.00025, px), ring = sin(along.mul(4300)).mul(0.6).add(sin(along.mul(2710)).mul(0.4)).mul(fine).toVar(), cut = max(max(smoothstep(0.0006, 0.0, abs(p.y.sub(0.0192))), smoothstep(0.0005, 0.0, abs(p.y.sub(0.0178)))), smoothstep(0.0006, 0.0, abs(p.y.sub(0.0135)))).mul(step(0.01, p.y)).toVar();
-  const corner = smoothstep(0.012, 0.0, abs(r.sub(hole.y).sub(0.0035))).mul(smoothstep(0.011, 0.001, p.y)), bevel = among.mul(smoothstep(0.00075, 0.0, far)).toVar(), dull = smoothstep(0.4, 0.78, tarnish.x).mul(0.55).add(corner.mul(0.55)).add(cut.mul(0.7)).add(hole.z.mul(0.2)).min(1).toVar();
-  mat.colorNode = mix(mix(vec3(0.78, 0.5, 0.17), vec3(0.24, 0.125, 0.045), dull.mul(0.85)), vec3(0.9, 0.64, 0.28), bevel.mul(0.7)).mul(ring.mul(0.07).add(1));
+  const beat = tableNoise(p.xz.mul(190).add(p.y.mul(300))).toVar(), dent = tableNoise(p.xz.mul(75).add(p.y.mul(90))).toVar(), tarnish = tableNoise(p.xz.mul(38).add(p.y.mul(50))).toVar();
+  // Polished with ash every winter, and two rings cut below the rim. Where a cloth does not reach it has gone brown and nearly black
+  const cut = max(smoothstep(0.0006, 0.0, abs(p.y.sub(0.0193))), smoothstep(0.0005, 0.0, abs(p.y.sub(0.0176)))).mul(step(0.01, p.y)).toVar();
+  const corner = smoothstep(0.012, 0.0, abs(r.sub(hole.y).sub(0.0035))).mul(smoothstep(0.011, 0.001, p.y)), bevel = among.mul(smoothstep(0.00075, 0.0, far)).toVar(), dull = smoothstep(0.48, 0.84, tarnish.x).mul(0.42).add(corner.mul(0.8)).add(cut.mul(0.8)).add(hole.z.mul(0.12)).min(1).toVar();
+  mat.colorNode = mix(mix(vec3(0.8, 0.51, 0.17), vec3(0.13, 0.062, 0.022), dull.mul(0.9)), vec3(0.9, 0.64, 0.28), bevel.mul(0.7));
   mat.metalnessNode = float(1).sub(dull.mul(0.3));
-  mat.roughnessNode = mix(float(0.17), float(0.52), dull).add(beat.x.mul(0.12)).add(ring.abs().mul(0.05));
-  mat.normalNode = bumpNormal(beat.y.mul(0.0002).add(dent.x.mul(0.0011)).add(ring.mul(0.000022)).sub(cut.mul(0.0003)).sub(bevel.mul(bevel).mul(0.0005)));
+  mat.roughnessNode = mix(float(0.13), float(0.55), dull).add(beat.x.mul(0.07));
+  mat.normalNode = bumpNormal(beat.y.mul(0.00009).add(dent.x.mul(0.0008)).sub(cut.mul(0.0003)).sub(bevel.mul(bevel).mul(0.0005)));
   // How much of the room a place in it sees: little at the foot of the lowest bowl, and next to nothing where another bowl stands in this one
   const nested = uniform(0).onObjectUpdate(({ object }) => object.userData.nested || 0), high = light.here.y.sub(ground), under = smoothstep(-0.2, 0.6, normalWorld.y.negate()).mul(smoothstep(0.022, 0.001, high)).toVar();
   const open = Fn(() => light.rodOpen(light.here))().mul(nested.mul(smoothstep(0.02, 0.008, p.y)).mul(0.9).oneMinus()).mul(under.mul(0.85).oneMinus()).mul(corner.mul(0.35).oneMinus()).toVar();
   mat.aoNode = open.mul(0.85);
-  // And the windows stand in it, drawn long by its curve
-  mat.emissiveNode = Fn(() => { const r1 = reflect(normalize(positionWorld.sub(cameraPosition)), normalize(normalWorld)); return light.wallSeen(light.here, r1, 3.4).mul(light.u.sky).mul(light.u.power).mul(vec3(1.0, 0.68, 0.28)).mul(mix(1.5, 0.35, dull)).mul(open); })();
+  // And the windows stand in it, clear, drawn long by its curve; where it looks down, the red cloth, and in its own hollow gold upon gold
+  mat.emissiveNode = Fn(() => {
+    const r1 = reflect(normalize(positionWorld.sub(cameraPosition)), normalize(normalWorld)).toVar(), shine = mix(1, 0.16, dull), down = smoothstep(0.12, -0.3, r1.y).mul(smoothstep(-0.02, 0.1, dot(normalWorld.xz, normalize(p.xz))));
+    return light.wallSeen(light.here, r1, 2.4).mul(light.u.sky).mul(vec3(1.0, 0.7, 0.32)).mul(1.9).add(vec3(0.4, 0.022, 0.014).mul(down)).add(vec3(0.1, 0.05, 0.012).mul(smoothstep(-0.1, 0.5, r1.y))).mul(light.u.power).mul(shine).mul(open);
+  })();
   mat.lightsNode = lightsNode;
   return mat;
 }
@@ -158,13 +167,13 @@ function bowlGeometry({ flat, bend, high, hole }, worn) {
  * A handful of pearls and three sieves. hero: the best of them ({ kind, size, tone }), always number 0 and drawn finer than the others.
  * All in the metres of the room; `floor`: the height of the cloth.
  */
-function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], count = PHONE ? 84 : 118 }) {
+function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], count = PHONE ? 104 : 138 }) {
   const rand = mulberry32(1912), n = count, group = new THREE.Group(), radius = new Float32Array(n), state = new Uint8Array(n), bowlOf = new Uint8Array(n), wait = new Float32Array(n), kinds = [], tints = [];
   const at = new Float32Array(n * 3), old = new Float32Array(n * 3), was = new Float32Array(n * 3), turn = Array.from({ length: n }, () => new THREE.Quaternion(rand() - 0.5, rand() - 0.5, rand() - 0.5, rand() - 0.5).normalize());
   const tone = ['white', 'cream', 'rose', 'white', 'cream', 'rose', 'grey', 'yellow'];
   for (let i = 0; i < n; i++) {
     // Many small ones, some of the middle size, few that stay in the head
-    const q = rand(), size = i === 0 ? Math.max(6.2, hero.size) : i < 13 ? 4.75 + rand() ** 2 * 1.9 : i < 45 ? 3.4 + rand() * 1.1 : 1.7 + rand() * 1.45;
+    const q = rand(), size = i === 0 ? Math.max(6.2, hero.size) : i < 27 ? 4.75 + rand() ** 2 * 1.9 : i < 62 ? 3.4 + rand() * 1.1 : 1.7 + rand() * 1.45;
     radius[i] = size / 2000;
     kinds.push(!i || q < 0.74 ? [1, 1, 1] : q < 0.87 ? [1.14, 0.84 + rand() * 0.1, 0.95] : q < 0.95 ? [0.86, 0.82, 1.34 + rand() * 0.2] : [1.24, 0.66, 1.02]); // (most are round enough; buttons, drops, and some that nobody has a name for)
     tints.push(new THREE.Color(TONES[i ? tone[Math.floor(rand() * tone.length)] : hero.tone]));
@@ -183,7 +192,7 @@ function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], co
   best.scale.setScalar(radius[0]);
 
   // Where they touch the brass there is hardly any light: a soft dark spot under each
-  const spots = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x120803 }), n);
+  const spots = new THREE.InstancedMesh(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2), new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, color: 0x120803 }), n + LOOSE.length);
   spots.material.name = 'Spots';
   spots.material.opacityNode = exp(length(uv().sub(0.5).mul(2)).pow(2).mul(-2.6)).sub(0.07).max(0).mul(1.02).min(0.94);
   spots.material.polygonOffset = true; spots.material.polygonOffsetFactor = -2; spots.material.polygonOffsetUnits = -2;
@@ -206,10 +215,15 @@ function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], co
   shades.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   shades.frustumCulled = false;
   // A few seed pearls that jumped out, and the tweezers of brass
-  const loose = [[0.012, -0.262, 1.1], [0.034, -0.247, 0.9], [0.019, -0.243, 1.3], [0.043, -0.226, 1.0], [0.006, -0.222, 0.85], [0.024, -0.219, 1.5], [0.088, -0.262, 0.8], [0.083, -0.238, 1.2], [-0.004, -0.311, 0.95], [0.07, -0.303, 1.1]], own = new THREE.SphereGeometry(1, 16, 12), stray = new THREE.Matrix4();
+  const loose = LOOSE, own = new THREE.SphereGeometry(1, 16, 12), stray = new THREE.Matrix4();
   own.setAttribute('aTint', new THREE.InstancedBufferAttribute(new Float32Array(loose.flatMap((_, i) => tints[(i * 7 + 3) % tints.length].toArray())), 3));
   const strays = new THREE.InstancedMesh(own, material, loose.length), nips = new Masonry({ x: 0, z: 0 });
-  loose.forEach(([x, z, q], i) => strays.setMatrixAt(i, stray.makeScale(q / 1000, q / 1000, q / 1000).setPosition(x, ground + q / 1000 + 0.0032, z)));
+  loose.forEach(([x, z, q], i) => {
+    // (each in a small hollow of the cloth, and what it keeps from the cloth lies a little to the side away from the windows)
+    const r = q / 1000, y = ground + clothUp(x, z);
+    strays.setMatrixAt(i, stray.makeScale(r, r, r).setPosition(x, y + r * 0.86, z));
+    spots.setMatrixAt(n + i, stray.makeScale(r * 2.3, 1, r * 3).setPosition(x + r * 0.25, y + 0.0004, z + r * 0.9));
+  });
   for (const t of [-1, 1]) nips.skin(Array.from({ length: 15 }, (_, i) => { const k = i / 14, z = t * (0.0007 + 0.0036 * Math.sin(Math.PI * Math.min(1, k * 0.93)) ** 1.2), h = 0.0042 * (1 - 0.7 * k * k); return [[0, 0], [1, 0], [1, 1], [0, 1], [0, 0]].map(([a, u]) => [0.088 * k - 0.044, u * h, z + (a - 0.5) * 0.001]); }), look(0xd9a550, KIND.metal), { both: true });
   const nip = nips.geometry(), tweezers = new THREE.Mesh(nip, brass);
   nip.setAttribute('aHole', new THREE.Float32BufferAttribute(new Float32Array(nip.attributes.position.count * 3), 3));
@@ -333,7 +347,7 @@ function createSieves(light, lightsNode, { hero, floor: ground, at: [cx, cz], co
         spots.setMatrixAt(i, m4);
       }
       mesh.instanceMatrix.needsUpdate = spots.instanceMatrix.needsUpdate = true;
-      mesh.visible = spots.visible = pouring >= 0 || state[1] !== HELD;
+      mesh.visible = pouring >= 0 || state[1] !== HELD;
       best.visible = state[0] !== HELD;
     }
   };

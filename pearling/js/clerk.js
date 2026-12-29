@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { cameraPosition, dot, float, normalWorld, normalize, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl';
+import { cameraPosition, dot, float, mix, normalWorld, normalize, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl';
 import { createHand } from './hands.js';
 import { KIND, Masonry, look, lerp } from './engine/shapes.js';
 
@@ -19,9 +19,9 @@ const GRIPS = [
   [0.0115, [0.341, 0.283, -0.225, 0.095, 0.032], [0.245, 0.501, 0.765, 0.657], [0.024, -0.0488, 0.1042]]
 ];
 // How the best one is shown: by the very tips, the other fingers closed out of the way. touch: where thumb and forefinger lie on it. (Only two
-// fingertips are in that picture, and there the hand is drawn as small as makes the pearl 10.5 mm to it, or they would hide the window)
+// fingertips are in that picture; root: the way from there back along each. And there the hand is drawn as small as makes the pearl 10.5 mm to it, or they would hide the window)
 const SHOWS = {
-  size: 0.0105, at: new THREE.Vector3(0.0221, -0.0477, 0.1044), touch: [new THREE.Vector3(0.737, 0.629, -0.247), new THREE.Vector3(-0.326, -0.333, 0.885)],
+  size: 0.0105, at: new THREE.Vector3(0.0221, -0.0477, 0.1044), touch: [new THREE.Vector3(0.737, 0.629, -0.247), new THREE.Vector3(-0.326, -0.333, 0.885)], root: [new THREE.Vector3(0, 0.88, 0.47), new THREE.Vector3(-0.55, 0.31, -0.77)],
   pose: { thumb: [0.251, 0.294, -0.126, 0.071, 0.198], index: [0.197, 0.428, 0.907, 0.528], middle: [0, 1.35, 1.6, 0.9], ring: [0, 1.45, 1.6, 0.9], little: [0, 1.5, 1.55, 0.9] }
 };
 /** { pose, at } for something of this size (m) between two fingers */
@@ -157,9 +157,9 @@ class Worker {
 /** Both hands: { left, right, bag, pinch(size), update(dt), dispose() } */
 function createClerk(room) {
   // Held into the light the thin edges of the fingers glow red
-  const near = uniform(0), away = float(1).sub(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld))).abs()), glow = vec3(0.85, 0.12, 0.045).mul(smoothstep(0.35, 0.96, away).pow(2)).mul(near).mul(0.5);
+  const near = uniform(0), away = float(1).sub(dot(normalize(normalWorld), normalize(cameraPosition.sub(positionWorld))).abs()), glow = vec3(0.85, 0.12, 0.045).mul(smoothstep(0.35, 0.96, away).pow(2)).mul(near.mul(0.4).add(0.1));
   let own = null;
-  const skin = (from) => { if (!own) { own = from.clone(); own.lightsNode = room.free; own.emissiveNode = from.emissiveNode ? from.emissiveNode.mul(near.oneMinus()).add(glow) : glow; } return own; };
+  const skin = (from) => { if (!own) { own = from.clone(); own.lightsNode = room.free; own.colorNode = from.colorNode.mul(mix(vec3(0.95, 0.66, 0.5), vec3(1), near)); own.emissiveNode = from.emissiveNode ? from.emissiveNode.mul(near.oneMinus()).mul(vec3(0.5, 0.36, 0.28)).add(glow) : glow; } return own; };
   const o = { material: room.material, skin, parent: room.group };
   const right = new Worker(-1, { ...o, elbow: V(0.36, 0.44, 0.34) }), left = new Worker(1, { ...o, elbow: V(-0.36, 0.44, 0.34) }), red = bag(room.material);
   red.position.copy(BAG);

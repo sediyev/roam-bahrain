@@ -2,11 +2,12 @@ import * as THREE from 'three/webgpu';
 import {
   Fn, If, float, int, uint, vec2, vec3, vec4, color, attribute, instanceIndex, attributeArray, normalLocal, varying, vertexStage,
   texture, positionView, normalView, normalWorldGeometry, positionViewDirection, cross, normalize, atan, abs, sign, sin, cos, dot,
-  length, floor, fract, fwidth, max, min, clamp, mix, step, smoothstep, select, positionWorld, property, varyingProperty
+  length, floor, fract, fwidth, max, min, clamp, mix, step, smoothstep, select, positionWorld, property, varyingProperty, exp
 } from 'three/tsl';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, prand } from './random.js';
 import { skyUniforms } from './shading.js';
+import { steady } from './underwater.js';
 import { EYE, KIND, LIVE_KEYS, FACE_KEYS, FACE_ROWS, SKIN, eyeColour, faceNodes, faceOf, faceTile, headGeometries, lipMask, overSkin, shapeFace } from './head.js';
 
 // The people of the walk: one skinned mesh that is anybody (its head is modelled in head.js), drawn in one instanced draw per level of detail, with 15-bone
@@ -255,14 +256,14 @@ class BodyBuilder {
 
 // Profiles: [y, half width, depth to the front, to the back, middle z]. A lean working body
 const TORSO = [
-  [1.615, 0.046, 0.044, 0.048, -0.004], [1.575, 0.051, 0.049, 0.053, -0.008], [1.53, 0.057, 0.052, 0.057, -0.013],
+  [1.615, 0.046, 0.044, 0.054, -0.004], [1.575, 0.051, 0.049, 0.061, -0.008], [1.53, 0.057, 0.052, 0.064, -0.013],
   [1.5, 0.098, 0.062, 0.07, -0.018], [1.47, 0.16, 0.078, 0.082, -0.02], [1.44, 0.185, 0.092, 0.089, -0.018],
   [1.4, 0.183, 0.105, 0.093, -0.014], [1.34, 0.173, 0.112, 0.096, -0.01], [1.27, 0.161, 0.108, 0.093, -0.006],
   [1.2, 0.149, 0.101, 0.088, -0.002], [1.13, 0.142, 0.096, 0.084, 0], [1.06, 0.146, 0.095, 0.086, 0],
   [0.99, 0.158, 0.096, 0.097, 0], [0.935, 0.163, 0.093, 0.104, 0], [0.885, 0.15, 0.078, 0.1, 0], [0.845, 0.1, 0.055, 0.075, 0]
 ];
 const TORSO_ROWS = {
-  near: [1.615, 1.585, 1.555, 1.525, 1.5, 1.48, 1.46, 1.435, 1.4, 1.36, 1.32, 1.28, 1.24, 1.2, 1.155, 1.115, 1.085, 1.06, 1.035, 1.005,
+  near: [1.615, 1.585, 1.565, 1.545, 1.525, 1.51, 1.497, 1.485, 1.472, 1.458, 1.435, 1.4, 1.36, 1.32, 1.28, 1.24, 1.2, 1.155, 1.115, 1.085, 1.06, 1.035, 1.005,
     0.96, 0.92, 0.88, 0.845],
   far: [1.615, 1.53, 1.48, 1.44, 1.34, 1.2, 1.1, 1.04, 0.97, 0.845]
 };
@@ -278,6 +279,11 @@ const anatomy = (y) => (a) => 0.013 * bell(y, 1.365, 0.05) * (lobe(a, FRONT - 0.
   + 0.006 * bell(y, 1.475, 0.012) * lobe(a, FRONT, 0.9) + 0.009 * bell(y, 1.37, 0.06) * (lobe(a, -FRONT - 0.6, 0.4) + lobe(a, -FRONT + 0.6, 0.4))
   - 0.008 * smooth(1.45, 1.38, y) * lobe(a, -FRONT, 0.16) - 0.004 * bell(y, 1.17, 0.06) * lobe(a, FRONT, 0.12)
   + 0.004 * bell(y, 1.13, 0.07) * (lobe(a, FRONT - 0.35, 0.22) + lobe(a, FRONT + 0.35, 0.22));
+
+// The neck: the two long muscles from behind the ears to the pit between the collarbones, and the throat between them
+const throat = (y) => lerp(0.2, 1.25, clamp01((y - 1.485) / 0.11)); // how far from the front they run (radians)
+const neck = (y) => (a) => (y < 1.47 ? 0 : 0.0052 * smooth(1.48, 1.51, y) * smooth(1.61, 1.56, y) * (lobe(a, FRONT - throat(y), 0.24) + lobe(a, FRONT + throat(y), 0.24))
+  - 0.0075 * bell(y, 1.487, 0.016) * lobe(a, FRONT, 0.2) + 0.004 * bell(y, 1.553, 0.014) * lobe(a, FRONT, 0.2));
 
 // Round each leg's axis (x = +-HIP_X), bare
 const LEG = [
@@ -301,7 +307,7 @@ const ARM = [
   [0.014, 0.0505, 0.057, -0.005, 0, 0], [0.05, 0.05, 0.055, 0, 0, 1],
   [0.1, 0.045, 0.05, 0.001, 0, 0], [0.16, 0.04, 0.046, 0, 0.003, 0], [0.22, 0.036, 0.041, 0, 0.001, 1], [0.27, 0.033, 0.037, 0, -0.003, 0],
   [0.3, 0.034, 0.038, 0, -0.005, 1], [0.33, 0.035, 0.041, 0, -0.002, 0], [0.37, 0.036, 0.042, 0, 0, 1], [0.43, 0.032, 0.036, 0, 0, 0],
-  [0.49, 0.026, 0.03, 0, 0, 1], [0.53, 0.022, 0.028, 0, 0, 0], [0.556, 0.019, 0.027, 0, 0, 1]
+  [0.49, 0.026, 0.03, 0, 0, 1], [0.53, 0.0208, 0.0278, 0, 0, 0], [0.56, 0.0165, 0.026, 0, 0, 1]
 ];
 function armSkin(d, k) {
   const upper = LIMB.upperArm[k], fore = LIMB.forearm[k];
@@ -309,8 +315,9 @@ function armSkin(d, k) {
   return [upper, fore, d < 0.26 ? 0 : d < 0.29 ? 0.15 : d < 0.315 ? 0.5 : d < 0.36 ? 0.85 : 1];
 }
 // The palm: [distance along the arm, half thickness, half width], and the mitten that stands for the hand from afar
-const PALM = [[0.53, 0.02, 0.026], [0.56, 0.019, 0.031], [0.6, 0.019, 0.039], [0.63, 0.016, 0.041], [0.65, 0.012, 0.038]];
-const MITTEN = [[0.53, 0.02, 0.026], [0.6, 0.02, 0.04], [0.68, 0.016, 0.036], [0.725, 0.008, 0.018]];
+// (it begins inside the arm and comes out of it at a flat angle, so that no edge shows at the wrist)
+const PALM = [[0.518, 0.0165, 0.0235], [0.56, 0.0195, 0.0305], [0.6, 0.019, 0.039], [0.63, 0.016, 0.041], [0.65, 0.012, 0.038]];
+const MITTEN = [[0.52, 0.018, 0.0245], [0.6, 0.02, 0.04], [0.68, 0.016, 0.036], [0.725, 0.008, 0.018]];
 // Fingers: [offset across the palm (+ the side of the thumb), length, radius, how far its three joints are bent at rest (rad)], from the
 // forefinger to the little one, each bent more than the one before; and as they close round something
 const FINGERS = [[0.0275, 0.073, 0.0088, [0.2, 0.36, 0.2]], [0.0095, 0.083, 0.0091, [0.3, 0.44, 0.24]], [-0.009, 0.078, 0.0087, [0.4, 0.52, 0.28]], [-0.0265, 0.06, 0.0077, [0.48, 0.55, 0.3]]];
@@ -535,10 +542,10 @@ function buildPersonGeometry(detail = 1, lean = false) {
   const rigid = (b) => [b, b, 0];
 
   // Torso & neck; its second shape is what shows without a shirt
-  const nTorso = some(near ? 24 : 10);
+  const nTorso = some(detail > 1 ? 40 : near ? 26 : 10);
   B.loft(TORSO_ROWS[near ? 'near' : 'far'].map((y) => {
     const [, rx, f, b, cz] = profileAt(TORSO, y), ex = y > 1.5 ? 2 : y > 1.0 ? 2.3 : 2.15;
-    return { pts: ringY(y, rx, f, b, cz, nTorso, { ex }), a: ringY(y, rx, f, b, cz, nTorso, { ex, bump: anatomy(y) }), skin: torsoSkin(y),
+    return { pts: ringY(y, rx, f, b, cz, nTorso, { ex, bump: neck(y) }), a: ringY(y, rx, f, b, cz, nTorso, { ex, bump: (a) => anatomy(y)(a) + neck(y)(a) }), skin: torsoSkin(y),
       axis: vec(0, y, cz) };
   }), PART.BODY, { capEnd: true, flat: 0.95 });
 
@@ -864,11 +871,11 @@ function dressPerson(seed, outfit) {
     if (lane(53) < 0.6) wear(HEADWEAR.STIFF_CAP, { scarf: pick([0x1f1a1a, 0x5a2326, 0x6e5a2f], 67) });
     else wear(HEADWEAR.TURBAN, { scarf: pick([0x7b3034, 0xd3c7ac, 0xa8763a], 67) });
   } else if (outfit === 'european' || outfit === 'passer' || outfit === 'lady') {
-    // From Europe, for js/chapters/buyer.js: a jacket of blue-grey linen over trousers of the same; in the winter of Paris a dark coat to the
-    // knee, or a skirt to the ground. Their hats are things of their own (hats() in js/paris.js)
-    Object.assign(look, { top: TOP.SHIRT, topColor: 0x66717d, robeHem: 0.83, robeWidth: 1.08, loose: 0.06, sleeve: 0.525, cuff: 0.043, legHem: 0.045, hair: 0x2b1d14, wear: 0.05, slit: false });
-    if (outfit !== 'european') Object.assign(look, { topColor: pick([0x4e4c56, 0x5e5248, 0x465264], 29), robeHem: outfit === 'lady' ? 0.05 : 0.42, robeWidth: outfit === 'lady' ? 1.7 : 1.3, loose: 0.13 });
-    if (outfit === 'lady') Object.assign(look, { beard: BEARD.NONE, topColor: 0x7d5566 });
+    // From Europe, for js/chapters/buyer.js: the plain body under a jacket of blue-grey linen, or under the dark coats of a winter in Paris. What
+    // one sees of their clothes, and their hats, are things of their own (js/coats.js, suit() and hats() in js/paris.js)
+    Object.assign(look, { top: TOP.SHIRT, topColor: 0x66717d, robeHem: 0.83, robeWidth: 1.08, loose: 0.06, sleeve: 0.2, cuff: 0.043, legHem: 0.045, hair: 0x2b1d14, wear: 0.05, slit: false });
+    if (outfit !== 'european') Object.assign(look, { topColor: outfit === 'lady' ? 0x141b30 : 0x2b2a2c, robeHem: 0.9, robeWidth: 0.72, loose: 0 });
+    if (outfit === 'lady') Object.assign(look, { beard: BEARD.NONE, legHem: 0.03 });
   } else if (outfit === 'woman') {
     // Wrapped from the crown of the head to the feet, the face behind a veil: "Women do not veil strictly as they do in the
     // towns farther north" (Harrison, p. 103, of Oman; so in a town like this they did)
@@ -912,6 +919,32 @@ function dressPerson(seed, outfit) {
   return look;
 }
 
+// The people one meets again: the same in every chapter, whatever chance would have given them. as: [outfit, seeds ...] they stand in the
+// casts with (no seeds: whoever wears it); wears: what they have on and look like themselves (fields of dressPerson); face: see FACE_KEYS in head.js
+const KNOWN = {
+  diver: { as: [['player'], ['diver', 929]], wears: { skin: 0x936a4a, hair: 0x14110f, beard: BEARD.STUBBLE },
+    face: { noseLong: 0.1, noseWide: -0.2, noseHigh: 0.4, lips: 0.1, wide: -0.1, jaw: -0.15, chin: 0.25, brow: 0.1, thin: 0.55, eyes: 0.35, mouthWide: 0.05, skull: 0, age: 0.25 } },
+  wife: { as: [['wife']], wears: {},
+    face: { noseLong: -0.35, noseWide: -1, noseHigh: 0.2, lips: 0.6, wide: -0.55, jaw: -0.75, chin: -0.1, brow: -1, thin: -0.1, eyes: 0.8, mouthWide: -0.15, skull: 0, age: 0.12 } },
+  daughter: { as: [['girl', 1359]], wears: { skin: 0xa0744f, topColor: 0x8a4a3a, robeColor: 0x8a4a3a },
+    face: { noseLong: -1.4, noseWide: -0.7, noseHigh: -1.1, lips: 0.4, wide: 0.6, jaw: -1.2, chin: -1.4, brow: -1.4, thin: -1.1, eyes: 1.35, mouthWide: -0.9, skull: -0.3, age: -0.36 } },
+  boy: { as: [['boy', 1331]], wears: { skin: 0x9b7150, head: HEADWEAR.CAP },
+    face: { noseLong: -1, noseWide: 0, noseHigh: -1, lips: 0.4, wide: 0.5, jaw: -1.2, chin: -1, brow: -1.2, thin: -0.8, eyes: 1.15, mouthWide: -0.7, skull: 0.5, age: -0.5 } },
+  captain: { as: [['captain', 401, 811, 1302]], wears: { skin: 0x9b7150, hair: 0x1b1613, beard: BEARD.FULL, beardLength: 0.8, head: HEADWEAR.WOUND, agal: AGAL.NONE, chequered: true, scarf: 0xc3b8a2, second: 0x22222c },
+    face: { noseLong: 0.3, noseWide: 0.05, noseHigh: 0.65, lips: 0, wide: 0.3, jaw: 0.5, chin: 0.2, brow: 0.35, thin: -0.05, eyes: 0.15, mouthWide: 0.1, skull: 0, age: 0.7 } },
+  merchant: { as: [['merchant', 907]], wears: { skin: 0xa67c5a, hair: 0x231b15, beard: BEARD.FULL, beardLength: 0.95 },
+    face: { noseLong: 0.2, noseWide: 0.1, noseHigh: 0.25, lips: 0.2, wide: 0.55, jaw: 0.3, chin: -0.3, brow: -0.2, thin: -0.95, eyes: 0.45, mouthWide: 0.15, skull: 0.1, age: 0.72 } },
+  singer: { as: [['boatman', 1310]], wears: { skin: 0x674b39, hair: 0x14110f, beard: BEARD.FULL, beardLength: 0.4, head: HEADWEAR.TURBAN, scarf: 0xd3c7ac },
+    face: { noseLong: -0.2, noseWide: 0.85, noseHigh: -0.5, lips: 0.85, wide: 0.15, jaw: 0.2, chin: 0.1, brow: 0, thin: -0.1, eyes: 0.45, mouthWide: 0.45, skull: 0, age: 0.42 } },
+  elder: { as: [['elder', 702, 707, 1323]], wears: { skin: 0x9b7150, hair: 0xb0a797, beard: BEARD.FULL, beardLength: 1.2, head: HEADWEAR.WOUND, chequered: false, scarf: 0xd2cab9 },
+    face: { noseLong: 0.5, noseWide: -0.1, noseHigh: 0.55, lips: -0.1, wide: -0.1, jaw: 0, chin: 0.1, brow: 0.25, thin: 0.4, eyes: 0.1, mouthWide: 0.1, skull: 0, age: 1 } },
+  friend: { as: [['diver', 937]], wears: { skin: 0x745541, hair: 0x14110f, beard: BEARD.FULL, beardLength: 0.35, head: HEADWEAR.CAP, scarf: 0xbba884 },
+    face: { noseLong: -0.1, noseWide: 0.45, noseHigh: 0, lips: 0.5, wide: 0.1, jaw: 0.35, chin: 0.3, brow: 0.05, thin: 0.1, eyes: 0.5, mouthWide: 0.35, skull: 0, age: 0.2 } },
+  hauler: { as: [['boatman', 913]], wears: { skin: 0x855d40, hair: 0x1b1613, beard: BEARD.FULL, beardLength: 0.55, head: HEADWEAR.TURBAN, scarf: 0x7b3f34 }, // (he who holds the diver's rope)
+    face: { noseLong: 0.35, noseWide: 0, noseHigh: 0.35, lips: 0, wide: -0.2, jaw: 0.4, chin: 0.4, brow: 0.3, thin: 0.5, eyes: 0.05, mouthWide: 0.1, skull: 0, age: 0.46 } }
+};
+const knownAs = (outfit, seed) => Object.values(KNOWN).find(({ as }) => as.some(([o, ...seeds]) => o === outfit && (!seeds.length || seeds.includes(seed))));
+
 /** That look packed into 4 vec4s of the pose buffer, so the shaders only unpack the colours each body part needs */
 function packPerson(look) {
   return [
@@ -936,10 +969,11 @@ const qrot = (q, v) => v.add(cross(q.xyz, cross(q.xyz, v).add(v.mul(q.w))).mul(2
 
 // Worn cotton as it hangs: a tile of 1.2 m round the body by 1.4 m down it, made once. R, G: slope of the folds; B: how open to
 // the light (dark in the valleys between them); A: stains and wear. The mip chain takes care of the distance.
-const CLOTH = { n: 512, across: 1.2, down: 1.4 };
-let _cloth = null;
-function clothTexture() {
-  if (_cloth) return _cloth;
+const CLOTH = { n: 512, across: 1.2, down: 1.4 }, OLD = 0.52; // (the age, see FACE_KEYS, from which a face has lines)
+let _cloth = null, _weave = null, _faces = null;
+const faces = () => (_faces ||= faceTile(CLOTH.n));
+function weave() {
+  if (_weave) return _weave;
   const { n, across, down } = CLOTH, h = new Float32Array(n * n), random = mulberry32(1912);
   const at = (x, y) => (((y % n) + n) % n) * n + (((x % n) + n) % n);
   // Smooth noise that repeats with the tile, cells across by cells down
@@ -997,11 +1031,15 @@ function clothTexture() {
       data[i * 4 + 3] = byte(wear[i]);
     }
   }
-  // The second layer is the skin of a face (engine/head.js), so that both cost one look into one texture
-  const both = new Uint8Array(n * n * 8);
-  both.set(data);
-  both.set(faceTile(n), n * n * 4);
-  _cloth = new THREE.DataArrayTexture(both, n, n, 2);
+  return (_weave = data);
+}
+// The other layers are the skin of a face, young and old (engine/head.js), so that all cost one look into one texture
+function clothTexture() {
+  if (_cloth) return _cloth;
+  const { n } = CLOTH, all = new Uint8Array(n * n * 12);
+  [weave(), ...faces()].forEach((layer, i) => all.set(layer, n * n * 4 * i));
+  _weave = _faces = null;
+  _cloth = new THREE.DataArrayTexture(all, n, n, 3);
   _cloth.wrapS = _cloth.wrapT = THREE.RepeatWrapping;
   _cloth.magFilter = THREE.LinearFilter;
   _cloth.minFilter = THREE.LinearMipmapLinearFilter;
@@ -1079,6 +1117,9 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       return [pose.element(i).toVar(), pose.element(i.add(1)).toVar()];
     };
     const place = ([rot, move], p) => qrot(rot, p).mul(move.w).add(move.xyz);
+    // The way an arm hangs in the bind pose, and how long a sleeve is once its end has fallen back: a wide one to the elbow of an arm held up
+    const armWay = (side) => vec3(side.mul(Math.sin(ARM_BIND_ABDUCTION)), -Math.cos(ARM_BIND_ABDUCTION), 0.0);
+    const fallenBack = (cut, end, up) => mix(cut, min(cut, 0.315), smoothstep(0.15, 0.8, up).mul(smoothstep(0.052, 0.085, end)));
     const outP = vec3(0.0).toVar(), outN = vec3(0.0, 1.0, 0.0).toVar();
     const morphA = attribute('morphA', 'vec3'), morphB = attribute('morphB', 'vec3'), bindN = attribute('normal', 'vec3');
     const otherN = attribute('normalA', 'vec3');
@@ -1106,7 +1147,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
         const trousers = P.LEG.mul(step(0.01, look.legHem)).mul(smoothstep(look.legHem.sub(0.01), look.legHem.add(0.01), pos.y))
           .mul(smoothstep(0.75, 0.5, pos.y).mul(0.75).add(0.05));
         // (an arm is thinner inside a sleeve; below a cloak's it is the shirt's)
-        const cloaked = look.flag('cloaked'), cut = mix(look.sleeve, 0.4, cloaked);
+        const cloaked = look.flag('cloaked'), cut = fallenBack(mix(look.sleeve, 0.4, cloaked), mix(look.cuff, 0.118, cloaked), qrot(bone(skin.y)[0], armWay(sign(pos.x))).y);
         const sleeved = P.ARM.mul(max(float(1.0).sub(bare), cloaked))
           .mul(mix(smoothstep(cut.sub(0.02), cut.sub(0.1), extra.z).mul(-0.35), 0.22, cloaked.mul(step(0.34, extra.z))));
         const out = girth.sub(1.0).mul(P.ARM.mul(smoothstep(0.36, 0.54, extra.z)).oneMinus()).add(cloth.mul(hang)).sub(seat).add(trousers).add(sleeved);
@@ -1118,7 +1159,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       });
       if (detail) {
         If(P.HEAD.add(P.EYE).add(P.STRAND).greaterThan(0.5), () => {
-          shapeFace(p, n, face, { lids: extra.xy.mul(P.EYE.oneMinus()), jaw: extra.z, ball: P.EYE, ear: P.HEAD.mul(step(0.95, extra.w)), scarfed: look.scarfed });
+          shapeFace(p, n, face, { lids: extra.xy.mul(P.EYE.oneMinus()), jaw: extra.z, ball: P.EYE, ear: P.HEAD.mul(step(0.95, extra.w)), scarfed: look.scarfed, inner: P.HEAD.mul(step(abs(extra.w.sub(0.3)), 0.01)) });
         });
       }
       n.assign(mix(n, vec3(p.x, 0.0, p.z.add(0.012)).mul(10.0), P.SCARF.mul(woman)));
@@ -1128,6 +1169,13 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       // The corner of a headcloth down the back swings as the hem of the robe does
       const corner = P.SCARF.mul(look.is.head(HEADWEAR.HUNG)).mul(smoothstep(1.46, 1.2, pos.y)).mul(smoothstep(0.02, -0.1, pos.z)).add(P.SHAYLA.mul(smoothstep(1.44, 1.2, pos.y)));
       outP.addAssign(vec3(robe.z, 0.0, robe.w).mul(corner).mul(0.55));
+      // (the shawl of a woman lies on her upper arms and goes up with them)
+      If(yes(P.SHAYLA), () => {
+        const over = bone(select(pos.x.greaterThan(0.0), float(LIMB.upperArm[0]), float(LIMB.upperArm[1]))), lies = smoothstep(0.03, 0.22, abs(pos.x)).mul(smoothstep(1.5, 1.42, pos.y)).mul(0.5);
+        outP.assign(mix(outP, place(over, p), lies));
+        outN.assign(normalize(mix(outN, qrot(over[0], n), lies)));
+        outP.addAssign(outN.mul(smoothstep(1.49, 1.42, pos.y)).mul(0.007)); // (clear of the gold on the dress)
+      });
       foldAt.assign(length(extra.xy).sub(1.02).mul(8.0).mul(P.SCARF).mul(look.is.head(HEADWEAR.HUNG)).mul(smoothstep(1.7, 1.55, pos.y)).mul(1.25));
       // What this person does not wear or show lies folded away to a point
       const turban = look.is.head(HEADWEAR.TURBAN), wound = look.is.head(HEADWEAR.WOUND);
@@ -1143,35 +1191,42 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
         .sub(P.SCARF.mul(look.flag('soft'))).sub(P.SHAYLA.mul(look.flag('soft').mul(look.scarfed).oneMinus()));
       outP.assign(mix(pose.element(base.add(1)).xyz, outP, step(0.5, shown)));
     }).ElseIf(skin.w.lessThan(PART.SLEEVE + 0.5), () => {
-      // A sleeve, as long and as wide as it is cut: the shirt's, or a cloak's that shows the shirt's below it. Its wide end hangs
-      // down from the arm
-      const t = extra.z, side = extra.x, wide = look.flag('cloaked').toVar();
-      const len = mix(look.sleeve, 0.4, wide), end = mix(look.cuff, 0.135, wide).toVar();
-      const d = mix(float(-0.024), len, t).toVar();
-      const way = vec3(side.mul(Math.sin(ARM_BIND_ABDUCTION)), -Math.cos(ARM_BIND_ABDUCTION), 0.0);
-      const round = pos.sub(way.mul(t)).toVar();
-      const shoulder = smoothstep(-0.03, 0.03, d).mul(0.027).add(0.031).add(wide.mul(0.01));
-      // (it lies in a few folds along the arm, that wind round it, and is pushed up into rolls above the elbow and at its end)
-      const about = extra.w.mul(Math.PI * 2).toVar(), seed = look.fold.mul(29.0).add(side), loose = smoothstep(0.02, 0.2, d).toVar();
-      const a1 = about.mul(3.0).add(d.mul(9.0)).add(seed), a2 = about.mul(5.0).sub(d.mul(14.0)).add(seed.mul(1.7));
-      const ruck = sin(a1).mul(0.6).add(sin(a2).mul(0.45)).toVar(), bend = cos(a1).mul(1.8).add(cos(a2).mul(2.25)).mul(loose).toVar();
-      const rolls = sin(d.mul(52.0).add(about.mul(2.0)).add(seed)).mul(smoothstep(0.17, 0.26, d)).mul(float(1.0).sub(wide)).toVar();
-      const radius = mix(shoulder, end, smoothstep(0.05, 0.36, d)).mul(float(1.0).sub(skin.z.mul(0.1)))
-        .add(ruck.mul(loose).mul(mix(0.0058, 0.012, wide))).add(rolls.mul(0.0026)).toVar();
-      const p = vec3(side.mul(SHOULDER[0]), SHOULDER[1], SHOULDER[2]).add(way.mul(d)).add(round.mul(radius)).toVar();
-      p.x.subAssign(side.mul(smoothstep(0.05, -0.024, d)).mul(0.024));
-      p.subAssign(vec3(side.mul(0.02), 0.017, 0.0).add(round.mul(0.012)).mul(look.flag('soft').mul(look.scarfed).mul(smoothstep(0.2, 0.02, d)))); // (a woman's headcloth presses it down)
+      // A sleeve, as long and as wide as it is cut: the shirt's, or a cloak's that shows the shirt's below it. It is a tube wider than the arm:
+      // it lies on the shoulder and along the top of the arm, all it is wider hangs below; on a hanging arm it falls flat along it, at a bent
+      // elbow it gathers, and when the arm is raised its loose end falls back to the elbow
+      const t = extra.z, side = extra.x, wide = look.flag('cloaked').toVar(), way = armWay(side);
+      const over = bone(skin.x), fore = bone(skin.y), overWay = qrot(over[0], way).toVar(), foreWay = qrot(fore[0], way).toVar();
+      const bent = dot(overWay, foreWay).oneMinus().clamp(0.0, 1.0).toVar(), end = mix(look.cuff, 0.118, wide).toVar();
+      const len = fallenBack(mix(look.sleeve, 0.4, wide), end, foreWay.y).toVar(), d = mix(float(-0.05), len, t).toVar();
+      const round = pos.sub(way.mul(t)).toVar(), about = extra.w.mul(Math.PI * 2).toVar(), seed = look.fold.mul(29.0).add(side).toVar(), loose = smoothstep(0.02, 0.2, d).toVar();
       const upper = step(0.15, d).toVar();
       const a = bone(mix(float(BONE.CHEST), skin.x, upper)), b = bone(mix(skin.x, skin.y, upper));
-      const w = mix(smoothstep(-0.05, 0.07, d).mul(0.6).add(0.4), smoothstep(0.25, 0.35, d), upper).toVar();
-      outP.assign(mix(place(a, p), place(b, p), w));
-      const along = normalize(mix(qrot(a[0], way), qrot(b[0], way), w)).toVar();
-      outP.y.subAssign(max(radius.sub(0.044), 0.0).mul(t).mul(float(1.0).sub(abs(along.y))).mul(1.1));
-      const ringN = normalize(mix(qrot(a[0], round), qrot(b[0], round), w)).toVar();
-      foldAt.assign(ruck.mul(loose).mul(0.8));
-      ringN.subAssign(cross(along, ringN).mul(bend).mul(mix(0.1, 0.13, wide)));
-      ringN.subAssign(along.mul(cos(d.mul(52.0).add(about.mul(2.0)).add(seed)).mul(smoothstep(0.17, 0.26, d)).mul(float(1.0).sub(wide)).mul(0.13)));
-      ringN.subAssign(along.mul(smoothstep(0.1, -0.02, d)).mul(1.1)); // (the top of the shoulder looks up)
+      const w = mix(smoothstep(-0.05, 0.07, d).mul(0.6).add(0.4), smoothstep(0.235, 0.375, d), upper).toVar(), size = over[1].w;
+      const along = normalize(mix(qrot(a[0], way), qrot(b[0], way), w)).toVar(), ringN = normalize(mix(qrot(a[0], round), qrot(b[0], round), w)).toVar();
+      // How wide the arm is, and how much wider the cloth; how far this stretch of the arm is from hanging straight down
+      const held = look.flag('soft').mul(look.scarfed).mul(smoothstep(0.2, 0.02, d)).toVar(); // (a woman's headcloth presses it down)
+      const cap = float(0.03).sub(d).div(0.086).clamp(0.0, 0.95).toVar(), dome = cap.mul(cap).oneMinus().sqrt().toVar(); // (over the shoulder it closes in a dome)
+      const arm = mix(float(0.0635), 0.0445, smoothstep(0.0, 0.2, d)).mul(dome).mul(girth).add(wide.mul(0.006)).sub(held.mul(0.01)).toVar();
+      const slack = max(mix(float(0.062), end, smoothstep(0.03, 0.33, d)).sub(arm), 0.0).mul(smoothstep(-0.02, 0.07, d)).toVar(), high = smoothstep(-0.1, 0.55, along.y).toVar(); // (it grows out of the shoulder of the shirt)
+      slack.mulAssign(high.mul(-0.38).add(1.0)); // (raised, half of it has slid down and lies in folds round the upper arm)
+      const level = float(1.0).sub(along.y.mul(along.y)).toVar(), under = smoothstep(-0.35, 1.0, ringN.y.negate()).toVar(), falls = slack.mul(max(level, high.mul(0.75))).mul(wide.mul(-0.6).add(2.4)).toVar();
+      // Folds: down the arm where it hangs, across it where the cloth hangs from it, and pushed together inside the elbow
+      const a1 = about.mul(3.0).add(d.mul(5.0)).add(seed), a2 = about.mul(5.0).sub(d.mul(9.0)).add(seed.mul(1.7)), c1 = d.mul(46.0).add(seed.mul(2.0)).add(sin(about.add(seed)).mul(0.9)), c2 = d.mul(73.0).add(seed.mul(3.1)).sub(sin(about.mul(2.0)).mul(0.7));
+      const pipes = level.mul(-0.7).add(1.0).mul(loose).mul(slack.mul(0.16).add(0.0022)).toVar(), hung = under.mul(level).mul(slack.mul(0.2).add(0.001)).toVar();
+      const inside1 = max(smoothstep(-0.5, 0.8, dot(ringN, foreWay.sub(overWay))), high).mul(max(bent.mul(0.8).add(0.2), high)).mul(exp(d.sub(0.3).div(0.085).mul(d.sub(0.3).div(0.085)).negate())).mul(0.0062).toVar(), c3 = d.mul(105.0).add(sin(about.mul(2.0).add(seed)).mul(1.1));
+      const ruck = sin(a1).mul(0.6).add(sin(a2).mul(0.45)).toVar(), drapes = sin(c1).mul(0.6).add(sin(c2).mul(0.4)).toVar();
+      const flat = mix(float(0.3), 0.9, round.z.mul(round.z)).mul(mix(float(1.0), 0.1, max(level, high))); // (hanging it is wide from front to back and lies against the body)
+      const p = vec3(side.mul(SHOULDER[0]), SHOULDER[1], SHOULDER[2]).add(way.mul(d)).sub(vec3(side.mul(float(0.05).sub(d).div(0.086).clamp(0.0, 1.2).pow(2.0)).mul(0.05), 0.0, 0.0)).sub(vec3(side.mul(0.02), 0.017, 0.0).mul(held)).toVar();
+      outP.assign(mix(place(a, p), place(b, p), w).add(ringN.mul(arm.add(slack.mul(flat)).add(ruck.mul(pipes)).add(drapes.mul(hung)).add(sin(c3).mul(inside1))).mul(size)));
+      outP.y.subAssign(falls.mul(under).mul(size));
+      foldAt.assign(mix(ruck.mul(loose), drapes, under.mul(level)).mul(0.8).add(sin(c3).mul(inside1).mul(110.0)));
+      // The way it faces: straight out from the arm, level where it hangs down from it, and turned by the folds
+      const across = cross(along, ringN).toVar(), under1 = ringN.y.negate().add(0.35).div(1.35).clamp(0.0, 1.0), steep = under1.mul(under1.oneMinus()).mul(6.0 / 1.35);
+      const skirt = across.mul(arm.add(slack.mul(flat))).add(vec3(0.0, falls.mul(steep).mul(across.y), 0.0)).toVar();
+      ringN.assign(normalize(cross(skirt, along)));
+      ringN.subAssign(across.mul(cos(a1).mul(1.8).add(cos(a2).mul(2.25)).mul(pipes).div(arm.add(slack.mul(0.5)))));
+      ringN.subAssign(along.mul(cos(c1).mul(27.6).add(cos(c2).mul(29.2)).mul(hung).add(cos(c3).mul(105.0).mul(inside1))).mul(0.8));
+      ringN.subAssign(along.mul(cap.div(dome)));
       outN.assign(normalize(ringN).mul(mix(1.0, -1.0, skin.z)));
       const none = max(look.is.top(TOP.BARE).mul(float(1.0).sub(wide)), woman);
       outP.assign(mix(outP, pose.element(base.add(1)).xyz, none));
@@ -1218,6 +1273,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             return [sin(a).mul(much), cos(a).mul(much).mul(n)];
           });
           const fold = waves[0][0].add(waves[1][0]).add(waves[2][0]).toVar(), turn = waves[0][1].add(waves[1][1]).add(waves[2][1]).toVar();
+          if (shade) fold.assign(fold.mul(0.3).sub(0.55)); // (the figure that casts the shadows has too few points for these folds: it stays in their valleys)
           const facing = vec3(topN).toVar();
 
           If(lap.x.greaterThan(0.5), () => {
@@ -1228,8 +1284,8 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             const left = clamp(dot(dirP, apart).div(gap).mul(0.75).add(0.5), 0.0, 1.0).toVar(), ground = lap.y.add(0.012);
             const over = max(float(0.5).sub(y), 0.0).toVar(), falls = smoothstep(-0.12, 0.09, float(0.5).sub(y)).toVar();
             // (it drops from the knee, and what is left of it lies on the ground in folds)
-            const outwards = falls.mul(0.04).add(0.025).add(over.mul(0.3)).add(smoothstep(0.1, 0.3, over).mul(fold.mul(0.045).add(0.075))).add(fold.mul(falls).mul(0.012));
-            const sag = left.mul(float(1.0).sub(left)).mul(gap).mul(0.8);
+            const outwards = falls.mul(0.024).add(0.02).add(left.mul(left.oneMinus()).mul(0.26)).add(over.mul(0.05)).add(smoothstep(0.08, 0.3, over).mul(fold.mul(0.03).add(0.016))).add(fold.mul(falls).mul(0.012));
+            const sag = left.mul(float(1.0).sub(left)).mul(gap).mul(0.45);
             const front = mix(R, L, left).add(dirP.mul(outwards).mul(s)).toVar();
             front.y.addAssign(float(0.08).sub(falls.mul(falls).mul(0.05)).sub(over).sub(sag).mul(s));
             foldAt.assign(fold.mul(smoothstep(0.02, 0.3, t)).mul(0.75));
@@ -1257,27 +1313,36 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
               return {
                 c: on.add(free.mul(hangs)).toVar(), out: far,
                 dir: normalize(mix(mix(qrot(thigh[0], dir), qrot(shin[0], dir), shinShare).mul(folded), dirP, hangs).add(dirP)).toVar(), up: normalize(mix(upL, upP, hangs)).toVar(),
-                rise: qrot(thigh[0], up1).y
+                rise: qrot(thigh[0], up1).y, below: below0
               };
             };
             const L = leg(0), R = leg(1), apart = L.c.sub(R.c).toVar(), gap = max(length(apart), 1e-4).toVar();
             const left = clamp(dot(L.dir.add(R.dir), apart).div(gap).mul(0.5).add(0.5), 0.0, 1.0).toVar();
             const tight = mix(0.062, 0.098, smoothstep(0.48, 0.95, y));
-            const round = mix(girth.mul(1.04), mix(robe.y, look.cloakWidth, cloak), smoothstep(-0.02, 0.82, t));
+            const round = mix(girth.mul(1.04), mix(mix(robe.y, min(robe.y, look.cloakWidth.mul(0.9)), look.flag('cloaked')), look.cloakWidth, cloak), smoothstep(-0.02, 0.82, t));
             // (what it needs to reach round a bent leg it has less to spare; wet it clings)
             const slack = max(round.sub(gap.add(max(L.out, R.out).mul(0.7)).div(s).mul(2.0)).div(Math.PI * 2).sub(tight), 0.0).mul(wetHem.mul(-0.72).add(1.0)).toVar();
             const d = normalize(mix(R.dir, L.dir, left)).toVar();
-            const depth = min(slack.mul(0.36).add(0.003), mix(float(0.027), 0.03, cloak)).mul(smoothstep(0.0, 0.42, t)).toVar();
+            // (the wind, and the walk, lay it against the legs on one side and fill it on the other)
+            const drawn = vec3(robe.z, 0.0, robe.w), pull = length(drawn).toVar(), lee = dot(d, drawn).div(pull.add(1e-4)).mul(min(pull.mul(10.0), 1.0)).mul(t).toVar();
+            slack.mulAssign(float(1.0).sub(smoothstep(-0.1, -0.9, lee).mul(0.7)).add(smoothstep(0.2, 1.0, lee).mul(0.35)));
+            const bent = smoothstep(0.25, 0.75, float(1.0).sub(L.rise.add(R.rise).mul(0.5))).toVar();
+            slack.mulAssign(bent.mul(smoothstep(0.0, 0.16, max(L.below, R.below))).mul(-0.62).add(1.0)); // (from the knees of who sits it falls close to the shins)
+            const depth = min(slack.mul(0.5).add(0.004), mix(look.flag('cloaked').mul(-0.021).add(0.037), 0.034, cloak)).mul(smoothstep(0.0, 0.36, t)).toVar();
             // (drawn tight by a long step it still hangs a little wider than the legs)
             const wide = abs(dir.x).mul(max(float(0.045).sub(slack), 0.0)).mul(smoothstep(0.1, 0.7, t)).mul(wetHem.oneMinus());
-            const over = cloak.mul(mix(0.036, 0.024, inner));
+            const over = cloak.mul(mix(0.04, 0.028, inner));
             const legs = mix(R.c, L.c, left).add(d.mul(tight.add(slack).add(wide).add(over).add(fold.mul(depth)).mul(s))).toVar();
             // Between the knees of who sits or squats it sags into the lap
-            const bent = smoothstep(0.25, 0.75, float(1.0).sub(L.rise.add(R.rise).mul(0.5)));
             legs.y.subAssign(left.mul(float(1.0).sub(left)).mul(gap).mul(bent).mul(smoothstep(-0.6, 0.1, d.y)).mul(1.5));
             foldAt.assign(fold.mul(smoothstep(0.004, 0.018, depth)));
             // (no hem hangs level: it dips where a fold comes forward and on one side)
             legs.y.addAssign(fold.mul(-0.007).add(sin(angle.add(phase.mul(2.1))).mul(0.013)).mul(t).mul(t));
+            // A robe to the ankles comes to lie on the feet and breaks there: it stands out over the instep and is pushed together above it
+            const breaks = smoothstep(0.17, 0.1, hem).mul(cloak.oneMinus()).mul(bent.oneMinus()).mul(look.flag('cloaked').mul(-0.6).add(1.0)).mul(smoothstep(-0.2, 0.7, dir.z)).toVar(), low1 = smoothstep(0.84, 1.0, t);
+            const bulge = exp(t.sub(0.9).div(0.045).mul(t.sub(0.9).div(0.045)).negate()).mul(fold.mul(0.4).add(0.7)).mul(0.016);
+            legs.addAssign(d.mul(low1.mul(0.032).add(bulge).mul(breaks).mul(s)));
+            legs.y.addAssign(breaks.mul(low1).mul(0.028).mul(s));
             const below = mix(smoothstep(0.99, 0.8, y), smoothstep(0.0, 0.3, t), cloak).toVar();
             outP.assign(mix(top, legs, below));
             // the hem trails behind the body, a cloak's further
@@ -1288,7 +1353,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             const axis = apart.div(gap), long = gap.mul(0.5);
             const away = d.sub(axis.mul(dot(d, axis)).mul(long.div(long.add(tight.add(slack).mul(s)))));
             facing.assign(normalize(mix(topN, normalize(away), below)));
-            outN.assign(normalize(facing.sub(up.mul(dot(facing, up))).sub(cross(up, facing).mul(turn).mul(depth).mul(5.2))));
+            outN.assign(normalize(facing.sub(up.mul(dot(facing, up))).sub(cross(up, facing).mul(turn).mul(depth).mul(5.6))));
           });
         });
         outN.mulAssign(mix(1.0, -1.0, inner));
@@ -1315,11 +1380,12 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const at = vec2(round, y).toVar(), deep = float(0.9).toVar();
     If(yes(P.SLEEVE.add(P.ARM)), () => {
       const down = select(yes(P.ARM), extraAttr.z, height), side = sign(select(yes(P.SLEEVE), extraAttr.x, posAttr.x)); // (a sleeve's points are only directions)
-      at.assign(vec2(down.mul(0.75).add(round.mul(0.16)).add(side.mul(0.21)), round.mul(0.22).add(down.mul(0.5))));
+      at.assign(vec2(round.add(side.mul(0.21)), down.mul(0.85).add(sin(round.mul(Math.PI * 2)).mul(0.03)).add(side.mul(0.3))));
       deep.mulAssign(max(P.SLEEVE, look.flag('cloaked')));
     }).ElseIf(yes(P.TURBAN), () => {
-      at.assign(vec2(posAttr.y.mul(2.6).add(round.mul(0.4)), round.mul(0.5)));
-      deep.assign(1.3);
+      // (whole tiles round it, here and for sleeves, or the light would jump where the ring closes)
+      at.assign(vec2(posAttr.y.mul(2.6).add(sin(round.mul(Math.PI * 2).add(0.9)).mul(0.11)), round));
+      deep.assign(1.15);
     }).ElseIf(yes(P.SCARF.add(P.TAIL)), () => {
       // (hanging it falls in pleats; wound round the head and the neck they run round with it)
       const wound = look.is.head(HEADWEAR.WOUND).mul(P.SCARF);
@@ -1336,13 +1402,13 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     }).ElseIf(partId.lessThan(PART.HAIR + 0.5).or(partId.greaterThan(PART.EYE - 0.5)), () => {
       deep.assign(P.LEG.mul(step(0.01, look.legHem)).mul(0.8));
     }).ElseIf(yes(max(P.CAP, P.AGAL)), () => { deep.assign(0.0); });
-    // (the face lies flat round the head on a tile of its own, its lines deeper the older)
+    // (the face lies flat round the head on a tile of its own: without a line up to forty-five, then deeper from year to year)
     const onFace = P.HEAD.add(P.EYE).add(P.STRAND);
     return mix(vec3(at.add(vec2(look.fold.mul(5.3), look.fold.mul(8.9))), deep),
-      vec3(atan(posAttr.x, posAttr.z.add(0.012)).mul(0.1 / SKIN.size).add(0.5), posAttr.y.sub(SKIN.y).div(SKIN.size), P.HEAD.mul(face.age.max(0.0).mul(mix(1.1, 0.45, look.flag('soft'))).add(0.1))), onFace);
+      vec3(atan(posAttr.x, posAttr.z.add(0.012)).mul(0.1 / SKIN.size).add(0.5), posAttr.y.sub(SKIN.y).div(SKIN.size), P.HEAD.mul(smoothstep(OLD, 1.0, face.age).mul(mix(0.42, 0.3, look.flag('soft'))).add(0.3))), onFace);
   })()), 'vPersonCloth');
-  const vFace = varying(P.HEAD.add(P.EYE).add(P.STRAND), 'vPersonFace');
-  const cloth = texture(clothTexture(), vCloth.xy).depth(int(step(0.5, vFace))).toVar();
+  const vFace = varying(P.HEAD.add(P.EYE).add(P.STRAND).mul(step(OLD, face.age).add(1.0)), 'vPersonFace');
+  const cloth = texture(clothTexture(), vCloth.xy).depth(int(vFace.add(0.5))).toVar();
 
   // Soft contact shading where the body closes in on itself and one cloth lies under another: worked out per vertex from the
   // bind pose, it occludes the light of the sky and the ground, and a little of the sun
@@ -1352,7 +1418,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const waist = max(look.flag('belt'), look.flag('wizar'));
     const torso = float(1.0)
       .sub(smoothstep(0.115, 0.165, abs(q.x)).mul(smoothstep(1.43, 1.33, q.y)).mul(smoothstep(1.1, 1.26, q.y)).mul(0.45))
-      .sub(smoothstep(1.575, 1.525, q.y).mul(step(1.49, q.y)).mul(smoothstep(-0.01, 0.03, q.z)).mul(0.45))
+      .sub(smoothstep(1.51, 1.56, q.y).mul(smoothstep(-0.02, 0.03, q.z)).mul(0.5))
       .sub(smoothstep(0.93, 0.85, q.y).mul(0.3)).sub(smoothstep(0.045, 0.0, abs(q.y.sub(1.075))).mul(waist).mul(0.22)).mul(under);
     const leg = float(1.0).sub(smoothstep(0.01, -0.035, gx).mul(smoothstep(0.4, 0.9, q.y)).mul(0.5))
       .sub(smoothstep(robe.x.sub(0.22), robe.x.add(0.05), q.y).mul(step(0.02, robe.x)).mul(0.55));
@@ -1436,7 +1502,8 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
   const q = vLocal.xyz, occlusion = vLocal.w, along = vExtra.z, hang = vExtra.w;
   const fPart = (id) => step(abs(part.sub(id)), 0.25);
   const fFace = (i) => pose.element(vWho.bitAnd(4095).mul(STRIDE).add(FACE + i)), fLive = faceNodes(fFace); // (read where it is asked for)
-  const fSkin = clamp(fPart(PART.FOOT).add(fPart(PART.HAND)).add(fPart(PART.HEAD)).add(step(vCloth.z, 0.02).mul(step(part, PART.ARM + 0.5))), 0.0, 1.0);
+  const open1 = step(part, 0.5).mul(step(float(1.489).sub(smoothstep(0.02, 0.06, q.z).mul(0.012)), q.y)); // (above the collar)
+  const fSkin = clamp(open1.add(fPart(PART.FOOT)).add(fPart(PART.HAND)).add(fPart(PART.HEAD)).add(step(vCloth.z, 0.02).mul(step(part, PART.ARM + 0.5))), 0.0, 1.0);
 
   // (arms and what is on the head count as at their own height)
   const soaked = wetTo(fLive.wet, select(part.greaterThan(PART.LEG + 1.5).and(part.lessThan(PART.HAND + 0.5)).or(fPart(PART.SLEEVE).greaterThan(0.5)), float(1.05), select(part.lessThan(1.5).or(part.greaterThan(PART.ROBE - 0.5).and(part.lessThan(PART.CLOAK + 0.5))), hang, q.y))).toVar();
@@ -1506,7 +1573,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
           col.assign(mix(col, color(GOLD), max(max(lines, ring), panel.mul(smoothstep(0.35, 0.62, stitch).mul(seen).add(0.12)))));
         });
         const bare = max(smoothstep(-0.0015, 0.0015, q.y.sub(collar)), slit).toVar();
-        out.assign(mix(col, mix(skin, unpackColor(fLook.scarf).mul(0.45), covered).mul(mix(1.0, 0.72, slit)), bare));
+        out.assign(mix(col, mix(skin, unpackColor(fLook.scarf).mul(0.45), covered).mul(mix(1.0, 0.72, slit.mul(smoothstep(1.478, 1.462, q.y)))), bare));
         woven.assign(float(1.0).sub(bare));
       });
     }).ElseIf(part.lessThan(1.5), () => {
@@ -1554,7 +1621,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     }).ElseIf(part.lessThan(6.5), () => {
       // Close-cropped hair, thinning towards its edge
       const curl = cloth.w.mul(0.5).add(wave(q.x.mul(170.0)).mul(wave(q.y.mul(150.0).add(q.z.mul(110.0)))).mul(fine)).mul(0.5);
-      out.assign(mix(unpackColor(fLook.hair).mul(curl.add(0.75)), skin, smoothstep(0.72, 1.0, along).mul(0.55)));
+      out.assign(mix(unpackColor(fLook.hair).mul(curl.add(0.75)), skin.mul(1.08), smoothstep(0.7, 1.0, along).mul(0.48)));
     }).ElseIf(part.lessThan(7.5), () => {
       // Caps: a skullcap quilted in rings and ribs, or a stiff one with its band
       const ribs = wave(atan(q.x, q.z.add(0.0125)).mul(26 / (2 * Math.PI))).mul(wave(q.y.mul(110.0))).mul(fine);
@@ -1635,7 +1702,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     }).ElseIf(part.greaterThan(PART.STRAND - 0.5), () => {
       // A hair: darker at its root, each a little lighter or darker than the next
       const lash = step(KIND.BROW - 0.25, floor(vRound)).mul(step(floor(vRound), KIND.LASH + 0.25)); // (the brows of an old man turn grey last)
-      out.assign(mix(unpackColor(fLook.hair), min(unpackColor(fLook.hair), vec3(0.03, 0.022, 0.017)), lash.mul(0.8)).mul(fract(vRound).mul(0.9).add(0.62)));
+      out.assign(mix(mix(unpackColor(fLook.hair), beardHair(), step(floor(vRound), KIND.MOUSTACHE + 0.25)), min(unpackColor(fLook.hair), vec3(0.03, 0.022, 0.017)), lash.mul(0.8)).mul(fract(vRound).mul(0.9).add(0.62)));
     }).ElseIf(part.greaterThan(PART.EYE - 0.5), () => {
       out.assign(mix(eyeColour(q, fLive.gazeYaw, fLive.gazePitch, flag('soft'), smoothstep(0.0008, 0.00045, fwY)).colour, vec3(0.62, 0.54, 0.41), step(0.3, vRound)));
     }).Else(() => {
@@ -1669,66 +1736,71 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     return out.mul(mix(vec3(1.0, 0.99, 0.975), vec3(1.0), woven)).mul(occlusion.mul(0.45).add(0.55));
   })().toVar();
 
+  // The hair of a beard, grey at the chin first and at the temples last (an old man's is grey already)
+  function beardHair() {
+    const hair = unpackColor(fLook.hair), grey = vec3(0.4, 0.37, 0.34), chin = smoothstep(0.045, 0.008, abs(q.x)).mul(smoothstep(1.558, 1.538, q.y)).mul(0.65);
+    return mix(hair, max(hair, grey), smoothstep(0.5, 0.8, fLive.age).mul(chin.add(0.16)));
+  }
+
   // The skin of a face, its lips, the shadow of a beard under the hairs, and what lies inside lids and mouth
   function paintFace(skin) {
-    const { is, flag } = fLook, hair = unpackColor(fLook.hair).toVar();
+    const { is, flag } = fLook, hair = unpackColor(fLook.hair).toVar(), bearded = beardHair().toVar();
     const hairline = hairlineNode(normalize(vec2(q.x, q.z.add(0.01))).y), soft = flag('soft').toVar();
-    const cropped = cloth.z.sub(0.75).mul(5.0).add(cloth.w.sub(0.5).mul(0.6)).add(0.45).clamp(0.0, 1.0).toVar(); // (no two places alike)
-    const hairy = smoothstep(hairline.sub(0.005), hairline.add(0.007), q.y.add(cropped.sub(0.3).mul(0.007))).mul(float(1.0).sub(fLook.scarfed)).toVar();
+    const cropped = cloth.w.sub(0.5).mul(1.1).add(cloth.z.sub(0.75).mul(1.4)).add(0.45).clamp(0.0, 1.0).toVar(); // (no two places alike)
+    // (it thins out over a finger's breadth: nobody's hair ends in a line)
+    const hairy = smoothstep(hairline.sub(0.017), hairline.add(0.011), q.y.add(cropped.sub(0.4).mul(0.009))).mul(float(1.0).sub(fLook.scarfed)).toVar();
     // (the strands of a beard go where they are finer than the points of the screen)
-    const strandAt = atan(q.x, q.z.max(0.001)).mul(31.0).add(q.y.mul(46.0)).add(cropped.mul(1.4)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).toVar();
+    const strandAt = atan(q.x, q.z.add(0.02).max(0.001)).mul(33.0).add(q.y.mul(46.0)).add(cropped.mul(4.0)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).mul(lean ? 1 : 0.45).toVar();
     // (a small child has little hair yet: thin and soft, the skin shows through)
-    const babe = fLive.age.negate().clamp(0.0, 1.0).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
+    const babe = smoothstep(0.55, 1.0, fLive.age.negate()).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
     const down = smoothstep(-0.02, 0.035, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.088).add(1.6))).mul(cropped.mul(0.4).add(0.5)).mul(float(1.0).sub(fLook.scarfed));
     hairy.assign(mix(hairy, down, babe));
-    const col = skin.mul(1.12).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
+    const col = skin.mul(1.08).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
     // Blood under light skin reddens it, sun and its lack show on dark skin as lighter and darker; the brow stays paler under a cloth
-    const light = smoothstep(0.03, 0.3, skin.y).toVar();
-    col.mulAssign(mix(vec3(1.0), mix(vec3(0.94, 0.9, 0.88), vec3(1.05, 0.74, 0.68), light), clamp(blood.mul(1.9), 0.0, 1.0)));
-    col.mulAssign(mix(vec3(1.0), vec3(0.84, 0.77, 0.75), clamp(blood.mul(-3.0), 0.0, 1.0)));
-    col.mulAssign(cloth.z.sub(0.75).mul(mix(0.5, 0.95, fLive.age)).add(1.0));
+    const light = smoothstep(0.03, 0.3, skin.y).toVar(), rosy = soft.mul(0.5).add(1.0);
+    col.mulAssign(mix(vec3(1.0), mix(vec3(0.97, 0.92, 0.9), vec3(1.05, 0.8, 0.74), light), clamp(blood.mul(1.7).mul(rosy), 0.0, 1.0)));
+    col.mulAssign(mix(vec3(1.0), vec3(0.88, 0.83, 0.81), clamp(blood.mul(-2.4), 0.0, 1.0)));
+    col.mulAssign(cloth.z.sub(0.75).mul(vCloth.z).add(1.0));
     const ear = step(0.95, vRound).toVar();
-    If(q.z.greaterThan(0.02).and(ear.lessThan(0.5)), () => {
-      const lips = lipMask(q).toVar(), front = smoothstep(0.045, 0.07, q.z);
-      col.assign(mix(col, col.mul(mix(vec3(0.72, 0.6, 0.6), vec3(0.86, 0.52, 0.5), light)).mul(soft.mul(vec3(0.16, -0.02, 0.0)).add(1.0)), lips.mul(0.85)));
-      col.mulAssign(float(1.0).sub(smoothstep(0.0011, 0.0002, abs(q.y.sub(1.5605).sub(u.mul(u)))).mul(smoothstep(0.027, 0.023, u)).mul(front).mul(0.55)));
-      col.mulAssign(float(1.0).sub(smoothstep(0.0042, 0.0018, length(vec2(u.sub(0.0063).mul(0.95), q.y.sub(1.5822)))).mul(smoothstep(0.086, 0.09, q.z)).mul(0.8))); // the nostrils
-      // The edges of the lids, darkened in men by the sun, in women with kohl; the wet pink inside them
-      const ex = u.sub(EYE.x), near = smoothstep(0.62, 1.0, max(vExtra.x, vExtra.y)).mul(front);
-      col.mulAssign(float(1.0).sub(near.mul(lean ? mix(0.55, 0.8, soft) : mix(0.3, 0.55, soft))));
-      // The shadow of the hairs: under the brows, and where a beard grows or was shaved, thinner towards its edge and with gaps
-      const bx = ex.add(0.0005).div(0.0205), browY = float(1.6434).add(bx.add(1.0).mul(0.5).mul(2.2).sin().mul(0.0062)).sub(bx.add(1.0).mul(0.5).pow(2.0).mul(0.0068));
-      const brow = smoothstep(mix(0.0066, 0.0038, soft), 0.0006, abs(q.y.sub(browY))).mul(smoothstep(1.08, 0.72, abs(bx))).mul(front).mul(babe.mul(-0.72).add(1.0));
-      const ragged = cropped.sub(0.3).mul(0.012).add(cloth.z.sub(0.75).mul(0.01)), jawLine = mix(1.569, 1.6015, smoothstep(0.03, 0.068, u)).add(ragged);
-      const jaw = smoothstep(jawLine.add(0.007), jawLine.sub(0.012), q.y).mul(float(1.0).sub(lips)).mul(is.beard(BEARD.MOUSTACHE).oneMinus());
+    If(ear.lessThan(0.5), () => {
+      const lips = lipMask(q).toVar(), front = smoothstep(0.045, 0.07, q.z).toVar();
+      // The shadow of a beard, in one piece from the chin up the jaw to the sideburns, thinner towards its edge and with gaps
+      const ragged = cropped.sub(0.4).mul(0.012).add(cloth.z.sub(0.75).mul(0.006)), jawLine = mix(1.569, 1.6015, smoothstep(0.03, 0.068, u)).add(ragged);
+      const back = smoothstep(-0.034, -0.008, q.z.add(q.y.sub(1.56).mul(0.25)).add(ragged));
+      const sideburn = smoothstep(-0.002, 0.009, q.z).mul(smoothstep(0.036, 0.018, q.z.add(ragged))).mul(smoothstep(1.66, 1.61, q.y)).mul(smoothstep(0.05, 0.06, u)).mul(0.85);
+      const jaw = max(smoothstep(jawLine.add(0.008), jawLine.sub(0.014), q.y).mul(back), sideburn).mul(lips.oneMinus()).mul(is.beard(BEARD.MOUSTACHE).oneMinus());
       const lipY = q.y.add(u.mul(u).mul(9.0)).add(ragged.mul(0.5)), moustache = smoothstep(1.565, 1.5695, lipY).mul(smoothstep(1.5815, 1.5755, lipY)).mul(smoothstep(0.036, 0.028, u)).mul(front).mul(lips.oneMinus());
       const strands = mix(float(0.5), wave(strandAt), shown).toVar();
-      const amount = max(jaw, moustache).mul(mix(strands.mul(0.2).add(0.76), mix(0.16, 0.42, cropped), is.beard(BEARD.STUBBLE))).mul(is.beard(BEARD.NONE).oneMinus());
-      col.assign(mix(col, hair.mul(strands.mul(0.6).add(0.55)), amount));
+      const amount = max(jaw, moustache).mul(mix(strands.mul(0.16).add(0.8), mix(0.14, 0.36, cropped), is.beard(BEARD.STUBBLE))).mul(is.beard(BEARD.NONE).oneMinus()).toVar();
+      col.assign(mix(col, bearded.mul(strands.mul(0.7).add(0.55)), amount));
+      col.assign(mix(col, col.mul(mix(vec3(0.79, 0.69, 0.67), vec3(0.82, 0.67, 0.64), light)).mul(soft.mul(vec3(0.2, -0.05, -0.06)).add(1.0)), lips.mul(0.8)));
+      col.mulAssign(float(1.0).sub(smoothstep(0.0012, 0.0002, abs(q.y.sub(1.5605).sub(u.mul(u)))).mul(smoothstep(0.027, 0.022, u)).mul(front).mul(0.5)));
+      col.mulAssign(float(1.0).sub(smoothstep(0.0042, 0.0018, length(vec2(u.sub(0.0063).mul(0.95), q.y.sub(1.5822)))).mul(smoothstep(0.086, 0.09, q.z)).mul(0.8))); // the nostrils
+      // The edges of the lids, darkened in men by the sun, in women with kohl; the wet inside of them
+      const ex = u.sub(EYE.x), near = smoothstep(0.62, 1.0, max(vExtra.x, vExtra.y)).mul(front);
+      col.mulAssign(float(1.0).sub(near.mul(lean ? mix(0.55, 0.8, soft) : mix(0.3, 0.55, soft))));
+      const bx = ex.add(0.0005).div(0.0205), browY = float(1.6434).add(bx.add(1.0).mul(0.5).mul(2.2).sin().mul(0.0062)).sub(bx.add(1.0).mul(0.5).pow(2.0).mul(0.0068));
+      const brow = smoothstep(mix(0.0066, 0.0038, soft), 0.0006, abs(q.y.sub(browY))).mul(smoothstep(1.08, 0.72, abs(bx))).mul(front).mul(babe.mul(-0.72).add(1.0));
       col.assign(mix(col, min(hair, vec3(0.03, 0.022, 0.017)), brow.mul(lean ? mix(0.95, 0.85, soft) : mix(0.62, 0.5, soft)).mul(cropped.mul(0.5).add(0.7)).min(1.0)));
-      const wet = smoothstep(0.03, 0.28, vRound), mouth = smoothstep(0.32, 0.55, vRound).toVar();
-      col.assign(mix(col, mix(skin.mul(vec3(0.95, 0.5, 0.45)), vec3(0.3, 0.1, 0.08), 0.35), wet.mul(0.55)));
+      const wet = smoothstep(0.03, 0.28, vRound).mul(front), mouth = smoothstep(0.32, 0.55, vRound).toVar();
+      col.assign(mix(col, skin.mul(vec3(0.92, 0.66, 0.6)), wet.mul(0.5)));
       col.assign(mix(col, vec3(0.055, 0.012, 0.01), mouth));
-    }).ElseIf(ear.lessThan(0.5), () => {
-      // The beard up the jaw to the sideburns
-      const jaw = smoothstep(1.606, 1.584, q.y.add(cropped.sub(0.3).mul(0.01))).mul(smoothstep(-0.032, -0.004, q.z));
-      const sideburn = smoothstep(0.066, 0.073, u).mul(smoothstep(1.64, 1.622, q.y)).mul(smoothstep(-0.012, 0.002, q.z));
-      col.assign(mix(col, hair, max(jaw, sideburn).mul(is.beard(BEARD.FULL).mul(0.8).add(is.beard(BEARD.STUBBLE).mul(0.24)))));
     }).Else(() => { // ears, with more blood in them
-      col.assign(skin.mul(mix(vec3(0.95, 0.88, 0.86), vec3(1.04, 0.8, 0.74), light)));
+      col.assign(skin.mul(1.08).mul(mix(vec3(0.97, 0.91, 0.89), vec3(1.04, 0.85, 0.8), light)));
       hairy.assign(0.0);
     });
     return mix(col, hair.mul(cropped.mul(0.5).add(0.72)), hairy);
   }
 
   mat.colorNode = Fn(() => {
+    steady.assign(0.75); // (under water the net of light plays only faintly on people)
     // Through one thickness of cotton (a hem, a sleeve, the headcloth) comes most, through wool next to nothing; skin glows red
     const thin = fPart(PART.ROBE).mul(smoothstep(0.15, 0.75, along)).mul(0.36).add(fPart(PART.SLEEVE).mul(0.26)).add(fPart(PART.SCARF).mul(smoothstep(1.6, 1.4, q.y)).mul(0.34))
       .add(fPart(PART.TAIL).mul(0.4)).add(fPart(PART.SHAYLA).mul(0.2)).add(fPart(PART.CLOAK).mul(0.12)).add(0.05);
     // (an ear with the sun behind it glows as cloth does)
     const ear = fPart(PART.HEAD).mul(step(0.95, vRound)).toVar(), hairs = fPart(PART.STRAND).add(fPart(PART.EYE));
     flesh.assign(fSkin.mul(ear.oneMinus()));
-    comesThrough.assign(albedo.mul(mix(vec3(0.95, 0.82, 0.62).mul(thin).mul(cloth.z.mul(cloth.z).mul(1.5).add(0.1)), mix(vec3(0.13, 0.052, 0.028), vec3(0.34, 0.1, 0.045), ear), fSkin)).mul(hairs.oneMinus()));
+    comesThrough.assign(albedo.mul(mix(vec3(0.95, 0.82, 0.62).mul(thin).mul(cloth.z.mul(cloth.z).mul(1.5).add(0.1)), mix(vec3(0.13, 0.052, 0.028), vec3(0.1, 0.034, 0.018), ear), fSkin)).mul(hairs.oneMinus()));
     return albedo;
   })();
   lightThrough(mat);
@@ -1739,7 +1811,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
   mat.roughnessNode = Fn(() => {
     const onHead = fPart(PART.HEAD), oily = smoothstep(0.032, 0.006, abs(q.x)).mul(smoothstep(0.05, 0.08, q.z)).mul(onHead);
     const skin = mix(float(0.6), 0.82, fPart(PART.FOOT).add(fPart(PART.LEG)))
-      .sub(oily.mul(0.12)).add(onHead.mul(smoothstep(1.68, 1.7, q.y)).mul(0.25)).add(onHead.mul(cloth.z.sub(0.75).mul(-0.35).add(0.02))).sub(lipMask(q).mul(onHead).mul(0.1));
+      .sub(oily.mul(0.03)).add(onHead.mul(smoothstep(1.68, 1.7, q.y)).mul(0.2)).add(onHead.mul(cloth.z.sub(0.75).mul(-0.3).add(0.05))).sub(lipMask(q).mul(onHead).mul(0.13));
     const wet = onHead.mul(smoothstep(0.05, 0.3, vRound)).mul(step(vRound, 0.9));
     return mix(mix(mix(float(0.94).sub(fPart(PART.SHAYLA).mul(0.26)), mix(skin, 0.3, wet), fSkin), 0.85, fPart(PART.STRAND)), mix(float(0.09), 0.35, step(0.3, vRound)), fPart(PART.EYE)).mul(mix(float(1.0), mix(float(0.5), 0.6, fSkin), soaked)).clamp(0.05, 1.0);
   })();
@@ -1852,7 +1924,7 @@ const GAIT = {
 };
 // Standing: weight rests on one leg for a while (hips shifted over it and tilted up on its side, the other knee
 // loose), then moves to the other or settles on both
-const IDLE = { shift: 0.045, roll: 0.055, drop: 0.008, minHold: 3.5, maxHold: 11 };
+const IDLE = { shift: 0.052, roll: 0.075, turn: 0.07, drop: 0.009, minHold: 2.8, maxHold: 8.5 };
 const HEEL = new THREE.Vector3(0, -ANKLE_H, -0.07); // heel contact, from the ankle
 const TOE_JOINT = new THREE.Vector3(0, 0.02 - ANKLE_H, 0.135);
 
@@ -1960,8 +2032,10 @@ const HANDS = {
   belt: [{ at: [0.055, 1.05, 0.17], elbow: [1, -0.25, -0.35] }, { at: [0.045, 1.07, 0.185], elbow: [1, -0.25, -0.35] }],
   staff: [null, { at: [0.27, 1.12, 0.25], elbow: [0.6, -1, -0.5], grip: 0.9 }],
   hold: [{ at: [0.05, 1.2, 0.185], elbow: [1, -0.5, -0.2] }, null],
-  head: [null, { at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.25] }],
-  heads: [{ at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.3] }, { at: [0.21, 1.86, 0.05], elbow: [1, 0.05, 0.3] }],
+  head: [null, { at: [0.172, 1.868, 0.068], elbow: [0.9, -0.12, 0.75], grip: 0.1 }],
+  heads: [{ at: [0.172, 1.868, 0.068], elbow: [0.9, -0.12, 0.75], grip: 0.12 }, { at: [0.172, 1.872, 0.06], elbow: [0.9, -0.12, 0.7], grip: 0.08 }],
+  basket: [null, { at: [0.225, 1.87, 0.05], elbow: [1, -0.05, 0.4], grip: 0.15 }],
+  baskets: [{ at: [0.225, 1.87, 0.05], elbow: [1, -0.05, 0.4], grip: 0.15 }, { at: [0.225, 1.875, 0.05], elbow: [1, -0.05, 0.4], grip: 0.1 }],
   bundle: [null, { at: [0.2, 1.87, 0.17], elbow: [1, 0.05, 0.4] }],
   bundles: [{ at: [0.24, 1.87, 0.17], elbow: [1, 0.05, 0.4] }, { at: [0.2, 1.87, 0.17], elbow: [1, 0.05, 0.4] }],
   raise: [{ at: [0.27, 1.84, 0.27], elbow: [1, -0.35, 0.1], grip: 0.05 }, { at: [0.26, 1.86, 0.25], elbow: [1, -0.35, 0.1], grip: 0.08 }],
@@ -1969,6 +2043,7 @@ const HANDS = {
   shade: [null, { at: [0.045, 1.67, 0.17], elbow: [1, -0.1, 0.35], grip: 0.05 }],
   breast: [null, { at: [-0.05, 1.3, 0.14], elbow: [1, -0.4, 0] }]
 };
+const LOADED = new Set(['head', 'heads', 'basket', 'baskets', 'bundle', 'bundles']); // (who has something on the head keeps it still)
 // Sitting and squatting: pelvis [over the seat, forward], how far the pelvis and the chest lean, ankles [out, up, forward, lying on
 // its edge], the way the knees point, hands [out, up, forward] and elbows. Metres over the seat, the mat or the ground
 const REST = {
@@ -2048,6 +2123,7 @@ class PersonRig {
     this.glanceAt = 0.5 + 2 * prand(this.seed, 72);
     this.eyeYaw = this.eyePitch = this.glanceYaw = this.glancePitch = this.wantYaw = this.wantPitch = 0;
     this.gazeYaw = this.gazePitch = this.heed = 0; // where the head turns besides, see look()
+    this.filled = 0; // how far the shoulders have risen with the breath (m)
     this.headAt = new THREE.Vector3(); // the head's joint and rotation, for what is carried on it
     this.headQ = new THREE.Quaternion();
     this.feet = [makeFoot(1), makeFoot(-1)];
@@ -2060,11 +2136,13 @@ class PersonRig {
    * @param {object} o - seed (what they look like), outfit (one of OUTFITS), scale (height / 1.75 m), girth (build, ~0.9-1.1),
    *   armSwing & stride (gait personality, ~1), stoop (how bent the back is, radians), manner (what the hands do, see HANDS), headScale (children: how much larger the head is than it would be),
    *   wears: what is cut otherwise than the outfit has it (fields of dressPerson()), face: the same for the face (FACE_KEYS, age: below 0
-   *   for a child that has just learnt to walk), sunk: how deep the head sits between the shoulders (m)
+   *   for a child that has just learnt to walk), sunk: how deep the head sits between the shoulders (m),
+   *   who: one of KNOWN by name, whatever the seed
    */
-  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang', headScale = 1, wears = null, face = null, sunk = 0 } = {}) {
+  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang', headScale = 1, wears = null, face = null, sunk = 0, who = null } = {}) {
     Object.assign(this, { seed, s: scale, girth, armSwing, stoop, manner, headScale, sunk, hold: null });
-    const look = Object.assign(dressPerson(seed, outfit), wears);
+    const known = KNOWN[who] || knownAs(outfit, seed), look = Object.assign(dressPerson(seed, outfit), known?.wears, wears);
+    face ??= known?.face;
     // a robe to the ankles keeps the steps shorter
     this.stride = look.robeHem < 0.22 ? stride * 0.9 : stride;
     this.pose.set(packPerson(look), LOOKS * 4);
@@ -2104,7 +2182,7 @@ class PersonRig {
     this.yawRate = this.back = 0;
     this.pelvisYaw = this.pelvisRoll = this.spreadF = this.thighSplit = this.arm = this.headTurn = this.bank = this.lean = 0;
     this.pelvisTilt = 0.025;
-    this.phase = 0;
+    this.phase = prand(this.seed, 75); // (nobody walks in step with the next one)
     this.pose[LAP * 4] = 0;
     for (const foot of this.feet) {
       this.restPoint(foot, x, z, yaw, _v);
@@ -2199,7 +2277,9 @@ class PersonRig {
   // How the robe hangs, for the shader: trailing behind, and stirred by the breeze off the land
   hangRobe(breeze = 1) {
     const o = ROBE * 4, t = this.time;
-    this.pose[o + 2] = this.trailX + breeze * (0.012 + 0.01 * Math.sin(t * 1.3 + this.x) + 0.006 * Math.sin(t * 3.7));
+    // (a stronger breath of wind comes over a square now and then and reaches one after the other)
+    const gust = Math.max(0, Math.sin((t - this.seed * 7.3) * 0.42 - (this.x + this.z) * 0.16)) ** 3;
+    this.pose[o + 2] = this.trailX + breeze * (0.012 + 0.032 * gust + 0.01 * Math.sin(t * 1.3 + this.x) + 0.006 * Math.sin(t * 3.7));
     this.pose[o + 3] = this.trailZ + breeze * (0.004 + 0.008 * Math.sin(t * 1.1 + this.z + 1));
   }
 
@@ -2308,13 +2388,15 @@ class PersonRig {
     const latR = (right.ax - x) * cosY - (right.az - z) * sinY;
     const cSum = left.contact + right.contact;
     const weightLat = cSum > 0.01 ? (left.contact * latL + right.contact * latR) / cSum : 0;
-    const swayTarget = weightLat * 0.4 * g * (1 - run * 0.65) - this.bank * 0.45 * s
+    // (with a load on the head the hips do all of it, and what is above them stays where it is)
+    const carries = LOADED.has(this.manner) ? 1 : 0, hips = 1 + 0.6 * carries + (this.soft ? 0.3 : 0);
+    const swayTarget = weightLat * 0.4 * (1 + 0.2 * carries) * g * (1 - run * 0.65) - this.bank * 0.45 * s
       + (IDLE.shift * this.lean + 0.004 * Math.sin(this.time * 0.7)) * s * idle;
     this.sway += (swayTarget - this.sway) * _e12;
     const activeSplit = this.thighSplit || spreadF;
-    const targetPelvisYaw = clampAbs(-0.13 * activeSplit * g, 0.14);
+    const targetPelvisYaw = clampAbs(-0.13 * (1 + 0.35 * carries) * activeSplit * g, 0.17) + IDLE.turn * this.lean * idle;
     this.pelvisYaw += (targetPelvisYaw - this.pelvisYaw) * _e07;
-    const targetPelvisRoll = 0.042 * g * (left.contact - right.contact) * (1 - run * 0.55) + IDLE.roll * this.lean * idle;
+    const targetPelvisRoll = 0.05 * hips * g * (left.contact - right.contact) * (1 - run * 0.55) + IDLE.roll * this.lean * idle;
     this.pelvisRoll += (targetPelvisRoll - this.pelvisRoll) * _e10;
     const fwdLean = 1 - 1.15 * this.back;
     const targetPelvisTilt = 0.025 + (0.02 * g + 0.055 * run) * fwdLean;
@@ -2332,7 +2414,7 @@ class PersonRig {
     this.standY += (this.standingHeight(groundAvg) - this.standY) * ease(dt, 0.085);
     const stepRatio = f > 0 ? Math.min(1.2, speed / (2 * f * 0.72 * s)) : 0;
     const walkWave = 0.5 + 0.5 * Math.cos(4 * Math.PI * (this.phase - 0.13));
-    const walkDrop = s * g * GAIT.bob * stepRatio * walkWave;
+    const walkDrop = s * g * GAIT.bob * (1 - 0.45 * carries) * stepRatio * walkWave;
     const runWave = 0.5 + 0.5 * Math.cos(4 * Math.PI * (this.phase - duty * 0.45));
     const runDrop = s * (0.014 + 0.036 * runWave);
     let y = this.standY - lerp(walkDrop, runDrop, run) - IDLE.drop * s * Math.abs(this.lean) * idle;
@@ -2643,7 +2725,7 @@ class PersonRig {
     _target.multiplyScalar(s).applyQuaternion(q).add(origin);
     _pole.set(side * pole[0], pole[1], pole[2]).applyQuaternion(q);
     _front.set(side * -0.35, 0, 1).applyQuaternion(_qChest);
-    this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
+    this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder).y += this.filled * this.s;
     this.limb(LIMB.upperArm[i], LIMB.forearm[i], _shoulder, _target, UPPER_ARM * s, (FOREARM + 0.07) * s, _pole, _front,
       side * ARM_BIND_ABDUCTION);
   }
@@ -2706,9 +2788,16 @@ class PersonRig {
     return true;
   }
 
+  // Breathing, everybody at a pace of their own: how far the chest leans back with it (radians); the shoulders rise as it fills
+  breath(much) {
+    const in1 = Math.sin(this.time * (1.35 + 0.5 * prand(this.seed, 76)) + this.seed);
+    this.filled = 0.0045 * (0.5 + 0.5 * in1) * (0.4 + 0.6 * much);
+    return -0.012 * in1 * much;
+  }
+
   // The head turned towards what the person looks at, `level` radians of pitch when at nothing in particular
   writeHead(level) {
-    const idle = 1 - this.gait, wander = Math.sin(this.time * 0.37 + this.seed) * 0.2 * idle * idle * (1 - this.heed);
+    const loaded = LOADED.has(this.manner), idle = loaded ? 0 : 1 - this.gait, wander = Math.sin(this.time * 0.37 + this.seed) * 0.2 * idle * idle * (1 - this.heed);
     qY(_qa, this.yaw + this.headTurn + wander + this.gazeYaw).multiply(qX(_q,
       level + this.gazePitch + 0.012 * idle * Math.sin(this.time * 0.9 + this.seed * 3)));
     this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, this.headAt).y -= this.sunk * this.s;
@@ -2720,10 +2809,11 @@ class PersonRig {
   feel(dt) {
     const p = this.pose, t = this.time, k = ease(dt, 0.22), { mood } = this;
     const calm = 0.1 * Math.sin(t * 0.21 + this.seed * 1.7), speaks = mood === 'talk' || (!mood && this.speaking > 0.35);
-    const voice = Math.max(0, 0.5 + 0.5 * Math.sin(t * 9.1 + this.seed) + 0.35 * Math.sin(t * 14.7) - 0.15);
-    const smile = mood === 'smile' ? 0.95 + calm : mood === 'worry' ? -0.45 : mood === 'sing' ? 0.25 : 0.12 + calm;
-    const worry = mood === 'worry' ? 1 : mood === 'call' ? 0.55 : mood === 'sing' ? 0.45 : 0.1 * Math.sin(t * 0.33 + this.seed);
-    const open = mood === 'sing' ? 0.38 + 0.3 * Math.sin(t * 2.1 + this.seed * 0.7) + 0.16 * Math.sin(t * 5.3) : mood === 'call' ? 0.72 + 0.25 * Math.sin(t * 3.7 + this.seed) : speaks ? 0.36 * voice : mood === 'smile' ? 0.07 : 0;
+    // (somebody who talks moves his lips a little and closes them between the words)
+    const voice = Math.max(0, 0.4 * Math.sin(t * 9.1 + this.seed) + 0.3 * Math.sin(t * 14.7) + 0.45 * Math.sin(t * 1.9 + this.seed * 3));
+    const smile = mood === 'smile' ? 0.95 + calm : mood === 'worry' ? -0.45 : mood === 'sing' ? 0.3 : 0.22 + calm + 0.45 * Math.max(0, -p[LIVE.age]); // (a small child looks content when nothing is the matter)
+    const worry = mood === 'worry' ? 1 : mood === 'call' ? 0.55 : mood === 'sing' ? 0.45 : 0.06 * Math.sin(t * 0.33 + this.seed);
+    const open = mood === 'sing' ? 0.38 + 0.3 * Math.sin(t * 2.1 + this.seed * 0.7) + 0.16 * Math.sin(t * 5.3) : mood === 'call' ? 0.72 + 0.25 * Math.sin(t * 3.7 + this.seed) : speaks ? 0.3 * voice : 0;
     p[LIVE.smile] += (smile - p[LIVE.smile]) * k;
     p[LIVE.worry] += (worry - p[LIVE.worry]) * k;
     p[LIVE.open] += (open - p[LIVE.open]) * ease(dt, speaks ? 0.05 : 0.12);
@@ -2738,7 +2828,8 @@ class PersonRig {
     }
     const quick = ease(dt, 0.035);
     this.eyeYaw += (clampAbs(this.wantYaw - this.gazeYaw + this.glanceYaw, 0.62) - this.eyeYaw) * quick;
-    this.eyePitch += (clampAbs(this.wantPitch - this.gazePitch - this.glancePitch, 0.4) - this.eyePitch) * quick;
+    // (up they turn only a little, or the white would show under them: the head does the rest)
+    this.eyePitch += (Math.max(-0.14, Math.min(0.4, this.wantPitch - this.gazePitch - this.glancePitch)) - this.eyePitch) * quick;
     p[LIVE.gazeYaw] = this.eyeYaw;
     p[LIVE.gazePitch] = -this.eyePitch;
     p[LIVE.wet] = this.wet;
@@ -2800,11 +2891,11 @@ class PersonRig {
     this.thighSplit = clampAbs(0.62 * (kneeSplit / (THIGH * s)) + 0.38 * (ankleSplit / (0.62 * s)), 1.35);
 
     // Chest counter-rotates against the pelvis and leans into the walk or run; the head stays level
-    const breathe = Math.sin(this.time * 1.7) * 0.008 * idle;
+    const breathe = this.breath(idle);
     _qChest.copy(_qPelvis)
-      .multiply(qY(_q, -1.75 * this.pelvisYaw))
+      .multiply(qY(_q, -1.75 * this.pelvisYaw * (1 - 0.35 * idle)))
       .multiply(qX(_q, 0.012 + this.stoop + (0.018 * g + 0.065 * run) * fwdLean + breathe))
-      .multiply(qZ(_q, -0.8 * this.pelvisRoll));
+      .multiply(qZ(_q, (-0.8 - 0.35 * idle) * this.pelvisRoll));
     this.writeBone(BONE.CHEST, _qChest, this.jointFrom(BONE.PELVIS, BONE.CHEST, _qPelvis, _pelvis, _chest));
     this.writeHead(0.015 * idle + 0.4 * this.stoop - 0.02 * run * (1 - this.back));
 
@@ -2821,7 +2912,7 @@ class PersonRig {
       const flex = lerp(drive * 0.46, -0.03 + posD * 0.58 - negD * 0.64, fwdRun) + idle * 0.03;
       const abduction = 0.11 + (this.girth - 1) * 0.35 + run * 0.06 + this.back * run * 0.05;
       const crossIn = -side * (0.05 * g + 0.16 * fwdRun) * Math.min(1.1, posD);
-      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder);
+      this.jointFrom(BONE.CHEST, LIMB.upperArm[i], _qChest, _chest, _shoulder).y += this.filled * this.s;
       _qUpper.copy(_qChest)
         .multiply(qZ(_q, side * (abduction - ARM_BIND_ABDUCTION)))
         .multiply(qY(_q, crossIn))
@@ -2851,7 +2942,7 @@ class PersonRig {
     this.trailX = this.trailZ = 0;
     this.feel(dt);
     this.hangRobe(0);
-    const breathe = Math.sin(this.time * 1.6 + this.seed) * 0.011, sway = Math.sin(this.time * 0.29 + this.seed * 2) * 0.02;
+    const breathe = this.breath(1), sway = Math.sin(this.time * 0.29 + this.seed * 2) * 0.02;
     const local = (out, side, [lx, ly, lz], from) => {
       out.set(side * lx * s, 0, lz * s).applyQuaternion(_qRoot);
       return out.set(out.x + x, from + ly * s, out.z + z);
@@ -2873,7 +2964,7 @@ class PersonRig {
       const ankle = this.limb(LIMB.thigh[i], LIMB.shin[i], _hip, _target, THIGH * s, SHIN * s, _pole, _front);
       // (a foot tucked under lies on its outer edge, the toes to the other side)
       if (lies) this.basis(_v2.set(0, 0.45, 1).applyQuaternion(_qRoot), _front.set(-side, 0.05, -0.25).applyQuaternion(_qRoot), _qa);
-      else qY(_qa, yaw + side * 0.22);
+      else { qY(_qa, yaw + side * 0.22); if (posture.point) _qa.multiply(qX(_q, posture.point)); } // (whoever swims points the toes, rad down)
       this.writeFoot(i, ankle, _qa, 0);
       if (this.manner === 'talk' && this.busyHand(i)) continue;
       const [hx, hy, hz] = hands[i], still = 0.006 * Math.sin(this.time * 0.8 + i * 2 + this.seed);
@@ -2882,4 +2973,7 @@ class PersonRig {
   }
 }
 
-export { OUTFITS, PersonCrowd, PersonRig };
+/** What all of them are made of, piece by piece: who builds a chapter can call these one after the other and let the page breathe between them */
+const pieces = (lean) => [weave, faces, clothTexture, () => buildPersonGeometry(1, lean), () => buildPersonGeometry(2, lean), () => buildPersonGeometry(0, lean)];
+
+export { OUTFITS, PersonCrowd, PersonRig, pieces };
