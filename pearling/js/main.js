@@ -1,7 +1,8 @@
-import { createStage } from './stage.js';
+import { createStage, PHONE } from './stage.js';
 import { Journey } from './journey.js';
 import { pressed } from './input.js';
 import { FETCHED, breathe, cover, stop } from './loading.js';
+import { keepNote, startAgain, stoppedIn } from './revive.js';
 
 // Opens the stage, builds the first chapter behind the cover and lets the visitor begin
 
@@ -11,15 +12,20 @@ async function begin() {
   const query = new URLSearchParams(location.search), $ = (id) => document.getElementById(id);
   cover.to(FETCHED + 0.04, 0.5, 'Waiting for the light');
   await breathe();
+  // ?chapter=sail goes there at once, and so does a phone whose browser closed the page there
+  const wanted = query.get('chapter') || (PHONE && stoppedIn);
+  const where = () => (wanted || document.body.classList.contains('begun') ? journey?.wanted || wanted : null), forget = PHONE ? keepNote(where) : () => {};
   const stage = await createStage($('view'), { hour: 'dawn' });
   journey = new Journey(stage);
-  stage.renderer.backend.device?.lost.then((info) => { if (info.reason !== 'destroyed') stop('lost', journey.at?.id); });
+  stage.renderer.backend.device?.lost.then(({ reason }) => {
+    if (reason === 'destroyed') return;
+    forget();
+    if (!PHONE || !startAgain(where())) stop('lost', where());
+  });
   journey.wrong = failed;
   journey.hour = query.get('hour'); // (?hour=noon: another time of day than the chapter's)
   window.stage = { ...stage, journey, tale: journey.tale, free: journey.free };
   stage.run((dt, elapsed) => journey.update(dt, elapsed));
-  // ?chapter=sail goes there at once
-  const wanted = query.get('chapter');
   journey.behindCover = !wanted;
   await journey.go(wanted || 'souq', { quiet: true });
   if (!wanted) {

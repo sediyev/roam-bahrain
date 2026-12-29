@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { Sky } from './engine/sky.js';
 import { createRenderPath } from './engine/picture.js';
+import { spared } from './revive.js';
 
 // Renderer, camera, sky and picture: what the walk (main.js) and the studio (tests/studio.html) have in common
 
@@ -10,7 +11,6 @@ const PHONE = matchMedia('(pointer: coarse)').matches || new URLSearchParams(loc
 
 const SHARP = [0.86, 0.74, 0.64, 0.55]; // shares of the full number of pixels along a side
 const FEWER = 2; // phones: first the shadow map is filled for every second picture only, then not at all, before the picture gets less sharp
-const GAVE_UP = 'pearling:gave-up'; // the graphics of this phone stopped once: from then on it is spared the shadow map
 const LESS = 3; // computers: steps on which one after the other of what engine/fine.js adds is left out, before the picture gets less sharp
 // Phones: more pixels than one needs, for those that have time to spare (1.25 to a point of the screen, then 1.5, then 1.75). On a phone of
 // 393 x 852 points the scene's smoothed edges take 25, 36 and 49 MB where the browser must keep room for them in memory, so the last one
@@ -107,22 +107,19 @@ class Pace {
   }
 }
 
-const remembered = () => { try { return Boolean(localStorage.getItem(GAVE_UP)); } catch { return false; } };
-
 async function createStage(container, { hour = 'dawn' } = {}) {
   const query = new URLSearchParams(location.search);
   if (!navigator.gpu || !(await navigator.gpu.requestAdapter().catch(() => null))) throw new Error('no-webgpu');
   const renderer = new THREE.WebGPURenderer({ antialias: !PHONE, powerPreference: 'high-performance' });
-  const mapped = !PHONE || !(query.has('flat') || remembered());
+  const thrift = PHONE ? spared() : 0, mapped = !PHONE || !(query.has('flat') || thrift); // (thrift: this phone gave up before, revive.js)
   renderer.shadowMap.enabled = mapped;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
-  if (PHONE) renderer.backend.device?.lost.then(({ reason }) => { if (reason !== 'destroyed') try { localStorage.setItem(GAVE_UP, '1'); } catch { /* (nothing may be kept) */ } });
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.08, 9000);
   const fine = PHONE || query.has('plain') ? null : (await import('./engine/fine.js')).createFine;
   const sky = new Sky(scene, renderer, { shadows: PHONE ? mapped && 'near' : 'all', fine: Boolean(fine) });
-  const path = createRenderPath(renderer, scene, camera, { sky, fine });
+  const path = createRenderPath(renderer, scene, camera, { sky, fine, samples: thrift > 1 ? 0 : 4 });
   const setHour = (id, seconds = 0) => {
     if (seconds) { sky.transitionTo(id, seconds); path.colorGrade.transitionTo(id, seconds); } else { sky.applyPreset(id); path.colorGrade.applyPreset(id); }
   };
@@ -132,7 +129,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   let share = 1, less = 0, draft = 1;
   const size = () => {
     const ratio = Math.min(devicePixelRatio || 1, 2);
-    path.setSize(innerWidth, innerHeight, ratio, Math.min(ratio, (PHONE ? Math.min(ratio, 1.25) : ratio * 0.85) * share * draft));
+    path.setSize(innerWidth, innerHeight, ratio, Math.min(ratio, (PHONE ? Math.min(ratio, thrift > 1 ? 1 : 1.25) : ratio * 0.85) * share * draft));
   };
   const pace = new Pace((s, l) => {
     if (s !== share) { share = s; size(); }
@@ -145,7 +142,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
     path.fine.set('air', l < 2);
     path.fine.set('bounce', l < 3);
     path.fine.set('contact', l < 3);
-  }, PHONE ? { more: globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1), less: sky.near ? FEWER : 0 } : { less: path.fine && !query.has('fine') ? LESS : 0 });
+  }, PHONE ? { more: thrift > 1 ? [] : globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? MORE : MORE.slice(1), less: sky.near ? FEWER : 0 } : { less: path.fine && !query.has('fine') ? LESS : 0 });
   const fit = () => {
     const width = innerWidth, height = innerHeight;
     size();
