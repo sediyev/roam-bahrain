@@ -42,7 +42,6 @@ const CHAIN = (() => {
     finger(0.03, -0.001, 0.08, 0.15, [0.034, 0.021, 0.0195], [0.0088, 0.0073, 0.0063, 0.0048])
   ];
 })();
-const FOREARM = 0.255;
 /** Bones by number: 0 forearm, 1 its turning half, 2 hand, then three to a finger */
 const bone = (finger, k) => 3 + finger * 3 + k;
 
@@ -533,7 +532,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
   if (upper) {
     above = new THREE.Mesh(upperArm(who), skinMaterial());
     above.name = 'UpperArm';
-    above.position.z = -FOREARM;
+    above.castShadow = above.receiveShadow = true;
     fore.add(above);
   }
 
@@ -589,11 +588,13 @@ const _upper = {};
 function upperArm(who) {
   if (_upper[who]) return _upper[who];
   const TONE = WHO[who].tone;
-  const rows = [[0.02, 0.02], [0.004, 0.0305], [-0.016, 0.0362], [-0.04, 0.0402], [-0.075, 0.0432], [-0.12, 0.0465], [-0.19, 0.049], [-0.26, 0.05], [-0.3, 0.046]], sides = 24, position = [], tone = [], more = [], index = [];
-  rows.forEach(([z, r], i) => {
+  // As ARM: z, half width, half depth, middle y. It comes out of the forearm as wide as that is there and leaning the same way, or light would break along a seam at the elbow
+  const rows = [[-0.225, 0.0424, 0.0353, -0.001], [-0.24, 0.0416, 0.0353, 0], [-0.255, 0.0401, 0.036, 0.0012], [-0.272, 0.0397, 0.0372, 0.0014], [-0.295, 0.0401, 0.0392, 0.001], [-0.33, 0.0412, 0.0428, 0], [-0.375, 0.0432, 0.0472, 0], [-0.445, 0.0456, 0.0505, 0], [-0.515, 0.0468, 0.052, 0], [-0.555, 0.043, 0.048, 0]];
+  const sides = 24, position = [], tone = [], more = [], index = [];
+  rows.forEach(([z, w, d, y], i) => {
     for (let j = 0; j <= sides; j++) {
       const a = j / sides * Math.PI * 2;
-      position.push(Math.cos(a) * r * 0.94, Math.sin(a) * r * 1.04, z);
+      position.push(Math.cos(a) * w, y + Math.sin(a) * d, z);
       tone.push(TONE.back.r, TONE.back.g, TONE.back.b);
       more.push(1, 0, 0, 0);
       if (i && j < sides) { const p = (i - 1) * (sides + 1) + j, q = p + sides + 1; index.push(p, q, p + 1, p + 1, q, q + 1); }
