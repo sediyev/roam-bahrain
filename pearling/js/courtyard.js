@@ -146,9 +146,9 @@ function createWeeks(material, worn, bakery) {
     still.skin(Array.from({ length: n / 2 + 1 }, (_, a) => Array.from({ length: n + 1 }, (_, j) => point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU))), s, { closed: true, at: (a, j) => { const [x, , z] = point(lerp(0.004, Math.PI - 0.004, a / (n / 2)), -j / n * TAU); return [x * 1.7 + i, z * 1.7]; } });
   });
   // One heap: a hill with a rough surface and single grains all over and round it
-  const rice = look(0x97845d, KIND.plain, { extra: 0.05, shade: 0.8 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
-  const rough = Array.from({ length: 400 }, () => rand() * 0.0022);
-  grain.skin(Array.from({ length: PHONE ? 8 : 15 }, (_, i) => { const t = 1 - i / (PHONE ? 7 : 14) * 0.97; return Array.from({ length: 41 }, (_, j) => { const p = hill(t, -j / 40 * TAU); return [p[0], p[1] + (t < 0.98 ? rough[(i * 43 + (j % 40) * 7) % 400] : -0.001), p[2]]; }); }), rice, { closed: true });
+  const rice = look(PHONE ? 0xc4b189 : 0xa28f68, KIND.plain, { extra: 0.05, shade: 0.8 }), hill = (t, a) => { const k = WHOLE * t * (1 + 0.07 * Math.sin(a * 3 + 1) + 0.05 * Math.sin(a * 5)); return [Math.cos(a) * k, 0.006 + 0.026 * (1 - t ** 1.8), Math.sin(a) * k]; };
+  const [rings, sides] = PHONE ? [8, 28] : [18, 64], bumps = Array.from({ length: sides * (rings + 1) }, () => rand() * 0.0016);
+  grain.skin(Array.from({ length: rings }, (_, i) => { const t = 1 - i / (rings - 1) * 0.99; return Array.from({ length: sides + 1 }, (_, j) => { const [x, y, z] = hill(t, -j / sides * TAU), q = i === rings - 1 ? 0 : bumps[i * sides + j % sides]; return [x * (1 + q * 9), y - 0.0008 - q * (t > 0.97 ? 3 : 1), z * (1 + q * 9)]; }); }), rice, { closed: true });
   // (single grains all over it, and round it fewer and fewer the further they have rolled)
   grains(grain, PHONE ? 380 : 1500, (i) => { const a = rand() * TAU, t = i % 6 ? Math.sqrt(rand()) * 1.0 : 0.95 - Math.log(1 - 0.95 * rand()) * 0.11, p = hill(Math.min(t, 1), a), o = Math.max(1, t); return [p[0] * o, t > 1 ? 0.0062 : p[1], p[2] * o]; }, rand);
   const heaps = new THREE.InstancedMesh(meshOf(grain, material, 'Heap').geometry, material, 6), size = [0, 0, 0, 0, 0, 0], _m = new THREE.Matrix4(), _p = V(0, 0, 0), _q = new THREE.Quaternion(), _s = V(1, 1, 1), UP = V(0, 1, 0);
@@ -184,8 +184,8 @@ function createWeeks(material, worn, bakery) {
     bag.tube([end(0.97), end(1.0), end(1.06)], (t) => 0.0045 * Math.sin(Math.PI * (0.2 + 0.7 * t)), 7, cord);
   }
   const left = (x, z) => 0.066 + 0.02 * Math.exp(-((x - 0.03) ** 2 + (z + 0.05) ** 2) / 0.006) - 0.018 * Math.exp(-((x + 0.03) ** 2 + (z - 0.05) ** 2) / 0.004) + 0.0025 * Math.sin(x * 70 + z * 31) * Math.sin(z * 83);
-  bag.skin(Array.from({ length: 9 }, (_, i) => Array.from({ length: 25 }, (_, j) => { const a = -j / 24 * TAU, q = 0.16 * Math.max(0.02, 1 - i / 8), x = Math.cos(a) * q * 1.08, z = Math.sin(a) * q * 0.95; return [x, left(x, z), z]; })), rice, { closed: true });
-  grains(bag, PHONE ? 700 : 2600, () => { const a = rand() * TAU, q = 0.15 * Math.sqrt(rand()), x = Math.cos(a) * q * 1.08, z = Math.sin(a) * q * 0.95; return [x, left(x, z), z]; }, rand);
+  bag.skin(Array.from({ length: 9 }, (_, i) => Array.from({ length: 25 }, (_, j) => { const a = -j / 24 * TAU, q = 0.16 * Math.max(0.002, 1 - i / 8), x = Math.cos(a) * q * 1.08, z = Math.sin(a) * q * 0.95; return [x, left(x, z) - 0.0012, z]; })), rice, { closed: true });
+  grains(bag, PHONE ? 1100 : 8000, () => { const a = rand() * TAU, q = 0.15 * Math.sqrt(rand()), x = Math.cos(a) * q * 1.08, z = Math.sin(a) * q * 0.95; return [x, left(x, z), z]; }, rand);
   const sack = meshOf(bag, material, 'Sack');
   sack.position.set(0.15, 0.004, -0.4);
   sack.scale.setScalar(0.86);
