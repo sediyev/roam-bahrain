@@ -29,7 +29,7 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // --- Bones: joints of the left hand, stretched out (m) ------------------------------------------------------------------------
 
 const NAMES = ['thumb', 'index', 'middle', 'ring', 'little'];
-const HALF = [0.24, 0.42, -0.5];
+const HALF = [0.32, 0.4, -0.3];
 const CHAIN = (() => {
   const finger = (x, y, z, aside, lengths, radii) => {
     const way = V(Math.sin(aside), -0.03, Math.cos(aside)).normalize(), joints = [V(x, y, z)];

@@ -74,7 +74,7 @@ function field(x, y, z) {
     nose = least(nose, rod(x, y, z, 0.004, 1.6195, 0.0788, 0.0082, 1.599, 0.0836, 0.0052, 0.0055), 0.009);
     nose = least(nose, egg(x, y, z, 0.0098, 1.5952, 0.0866, 0.0053, 0.0055, 0.0082), 0.0062);
     d = least(d, nose, 0.0095);
-    d = cut(d, egg(x, y, z, 0.0051, 1.5876, 0.0912, 0.0026, 0.0034, 0.0048), 0.0042);
+    d = cut(d, egg(x, y, z, 0.0064, 1.5874, 0.0908, 0.0029, 0.003, 0.0048), 0.0042);
   } else {
     let nose = rod(x, y, z, 0, 1.637, 0.0755, 0, 1.6005, 0.0972, 0.0068, 0.0084);
     nose = least(nose, egg(x, y, z, 0, 1.6135, 0.0745, 0.0165, 0.026, 0.0165), 0.012);
@@ -572,10 +572,12 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, inner }) {
     if (normal) normal.assign(vec3(normal.x, normal.y.mul(c).sub(normal.z.mul(si)), normal.y.mul(si).add(normal.z.mul(c))));
   };
   const squint = F.smile.max(0.0).mul(0.075).add(0.065).add(F.age.max(0.0).mul(0.05)).sub(F.eyes.mul(0.06)).add(F.gazePitch.negate().mul(0.3).clamp(-0.05, 0.13)).toVar();
-  const close = mix(squint, 0.66, F.blink).mul(lids.x).sub(mix(F.smile.max(0.0).mul(0.16).add(F.eyes.mul(-0.03)), 0.1, F.blink).mul(lids.y)).toVar();
+  const close = mix(squint, 0.71, F.blink).mul(lids.x).sub(mix(F.smile.max(0.0).mul(0.16).add(F.eyes.mul(-0.03)), 0.13, F.blink).mul(lids.y)).toVar();
   // (each lid keeps its distance from the ball, whatever the push did to it)
   const eye = vec3(EYE.x, EYE.y, EYE.z), held = lids.x.add(lids.y).clamp(0.0, 1.0).mul(inner.oneMinus()).toVar();
   turn(q, null, eye.y, eye.z, close.mul(still));
+  // (a shut lid is a flat sheet between its few rows, on phones above all: the ball draws back from it, or it would show through)
+  q.z.subAssign(F.blink.mul(ball).mul(smoothstep(1.585, 1.6, at.y)).mul(0.0032));
   const from0 = q.sub(eye).toVar(), r = length(from0).max(1e-5);
   q.addAssign(from0.div(r).mul(max(float(EYE.lid - 0.0006).sub(r), 0.0)).mul(held).mul(still));
   // The jaw

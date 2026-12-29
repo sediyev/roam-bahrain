@@ -1324,7 +1324,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             }, ground.add(0.004));
             // How far out the hem lies: beyond the knees, the feet and the seat, round
             const reach = [limbs[0].b, limbs[2].b, limbs[1].b, limbs[3].b].reduce((far, p) => most(far, dot(p.xz.sub(middle.xz), dirP.xz).div(s), 0.09).toVar(), float(0.105));
-            const long = smoothstep(0.0, 0.8, float(ROBE_TOP).sub(hem)).toVar(), goes = smoothstep(0.02, 1.0, t).mul(0.45).add(t.mul(0.55)).mul(long).toVar();
+            const long = smoothstep(0.0, 0.52, float(ROBE_TOP).sub(hem)).toVar(), goes = smoothstep(0.02, 1.0, t).mul(0.45).add(t.mul(0.55)).mul(long).toVar();
             const line = middle.xz.add(dirP.xz.mul(reach.add(0.15).add(fold.mul(0.034)).add(sin(angle.mul(2.0).add(phase)).mul(0.02)).mul(s)));
             const at = mix(top.xz, line, goes).toVar(), lies = goes.mul(goes).toVar(), down = smoothstep(0.7, 0.97, goes).oneMinus().toVar(), high = mix(ground.add(0.004), cover(at), down).toVar(); // (wherever a knee stands, the hem lies)
             const slant = (by) => cover(at.add(by)).sub(cover(at.sub(by))).div(0.024), wall = vec2(slant(vec2(0.012, 0.0)), slant(vec2(0.0, 0.012))).mul(down.mul(0.7).add(0.3)).toVar();
@@ -1800,7 +1800,9 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const strandAt = atan(q.x, q.z.add(0.02).max(0.001)).mul(33.0).add(q.y.mul(46.0)).add(cropped.mul(4.0)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).toVar();
     // (a small child has little hair yet: thin and soft, the skin shows through)
     const babe = smoothstep(0.55, 1.0, fLive.age.negate()).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
-    const down = smoothstep(-0.02, 0.035, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.088).add(1.6))).mul(cropped.mul(0.4).add(0.5)).mul(float(1.0).sub(fLook.scarfed));
+    // (it lies from a whorl at the crown down to all sides, dense up there and hardly any over the temples)
+    const wisp = atan(q.x.sub(0.008), q.z.add(0.04)).mul(230 / (2 * Math.PI)).add(q.y.mul(40.0)).add(cropped.mul(3.0)).toVar(), wisps = mix(float(0.5), wave(wisp).mul(0.6).add(wave(wisp.mul(2.0)).mul(0.4)), smoothstep(0.8, 0.25, fwidth(wisp))).toVar();
+    const down = smoothstep(-0.018, 0.04, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.088).add(1.6)).add(wisps.sub(0.5).mul(0.012))).mul(mix(0.5, 1.0, smoothstep(1.66, 1.735, q.y.sub(q.z.mul(0.3))))).mul(wisps.mul(0.5).add(0.62)).min(0.96).mul(float(1.0).sub(fLook.scarfed));
     hairy.assign(mix(hairy, down, babe));
     const col = skin.mul(1.08).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
     // Blood under light skin reddens it, sun and its lack show on dark skin as lighter and darker; the brow stays paler under a cloth
@@ -1822,7 +1824,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       col.assign(mix(col, bearded.mul(strands.mul(0.7).add(0.55)), amount));
       col.assign(mix(col, col.mul(mix(vec3(0.79, 0.69, 0.67), vec3(0.82, 0.67, 0.64), light)).mul(soft.mul(vec3(0.2, -0.05, -0.06)).add(1.0)), lips.mul(0.8)));
       col.mulAssign(float(1.0).sub(smoothstep(0.0012, 0.0002, abs(q.y.sub(1.5605).sub(u.mul(u)))).mul(smoothstep(0.027, 0.022, u)).mul(front).mul(0.5)));
-      col.mulAssign(float(1.0).sub(smoothstep(0.0042, 0.0018, length(vec2(u.sub(mix(0.0063, 0.0051, soft)).mul(0.95), q.y.sub(mix(1.5822, 1.5888, soft))))).mul(smoothstep(0.086, 0.09, q.z)).mul(mix(0.8, 0.4, soft)))); // the nostrils
+      col.mulAssign(float(1.0).sub(smoothstep(0.0042, 0.0018, length(vec2(u.sub(mix(0.0063, 0.0068, soft)).mul(0.95), q.y.sub(mix(1.5822, 1.5888, soft))))).mul(smoothstep(0.086, 0.09, q.z)).mul(mix(0.8, 0.3, soft)))); // the nostrils
       // The edges of the lids, darkened in men by the sun, in women with kohl; the wet inside of them
       const ex = u.sub(EYE.x), near = smoothstep(0.62, 1.0, max(vExtra.x, vExtra.y)).mul(front);
       col.mulAssign(float(1.0).sub(near.mul(lean ? mix(0.55, 0.8, soft) : mix(0.42, 0.68, soft))));
@@ -1836,7 +1838,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       col.assign(skin.mul(1.08).mul(mix(vec3(0.97, 0.91, 0.89), vec3(1.04, 0.85, 0.8), light)));
       hairy.assign(0.0);
     });
-    return mix(col, hair.mul(cropped.mul(0.5).add(0.72)), hairy);
+    return mix(col, hair.mul(mix(cropped.mul(0.5).add(0.72), wisps.mul(0.9).add(0.5), babe)), hairy);
   }
 
   mat.colorNode = Fn(() => {
