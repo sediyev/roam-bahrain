@@ -382,7 +382,7 @@ function createSea(environment) {
   const path = max(depth, 0).div(clamp(view.y, 0, 1).pow(2).oneMinus().mul(0.565).oneMinus().sqrt()).toVar();
   const clear = exp(path.mul(-0.7)).toVar(), glow = clear.oneMinus().mul(smoothstep(0.0, 2.2, depth).mul(0.58).add(0.42)).toVar(); // how much of the bottom shows, and how much light the water itself throws back: little where it is shallow, or legs would turn pale in it
   const thin = smoothstep(0.0, 0.014, depth).toVar(); // (the water ends as a film, not as an edge)
-  // Who stands in the water is seen again in it, upside down and broken by the ripples. rgb: the light, a: how much of the sky is hidden
+  // Who stands in the water is seen again in it, upside down and broken by the ripples. rgb: the light, a: how much of the sky is hidden, and beyond 1 how near one looks past the hem
   const seen = Fn(() => {
     const out = vec4(0).toVar();
     If(figures.greaterThan(0).and(off.lessThan(40)), () => {
@@ -390,11 +390,12 @@ function createSea(environment) {
       for (let i = 0; i < FIGURES; i++) {
         const f = figureAt.element(i), to = f.xy.sub(xz).toVar(), t = dot(to, flat).div(l).toVar(), high = up.y.abs().mul(t).div(f.w).toVar(), gap = length(to.sub(flat.mul(t))).div(f.z.mul(high.mul(-0.55).add(1.1)));
         const hit = smoothstep(1.15, 0.75, gap).mul(smoothstep(1.04, 0.94, high)).mul(smoothstep(0.0, 0.04, t)).toVar(), c = figureLook.element(i);
-        out.assign(mix(out, vec4(c.xyz, 1), hit));
+        out.assign(mix(out, vec4(c.xyz, smoothstep(1.0, 0.4, t).add(1)), hit));
       }
     });
     return out;
   })().toVar();
+  const hides = seen.w.min(1).toVar(), veil = smoothstep(1.0, 1.9, seen.w).mul(-0.72).add(1).toVar(); // (in the shade of whoever stands there the water throws no light back, or the hem would turn pale in it)
   const sun = skyUniforms.uSunColor, sunward = max(dot(view.xz.div(max(length(view.xz), 1e-3)), skyUniforms.uSunDir.xz.div(max(length(skyUniforms.uSunDir.xz), 1e-3))).negate(), 0).toVar();
   mat.colorNode = Fn(() => {
     const broad = tableNoise(xz.mul(0.011).add(7.3)), weed = smoothstep(0.52, 0.72, tableNoise(xz.mul(0.034)).z.mul(0.6).add(broad.x.mul(0.4))).mul(smoothstep(0.7, 1.6, depth));
@@ -403,9 +404,9 @@ function createSea(environment) {
     const blue = mix(deep, mix(color(0x0b2f42), color(0x103a4b), broad.x), smoothstep(3.6, 8.0, depth));
     const water = mix(shallow, blue, smoothstep(1.4, 5.0, depth)).mul(paws.mul(-0.3).add(1))
       .add(color(0x5f9a96).mul(left.x.mul(0.7))).mul(weed.mul(-0.38).add(1)).mul(clamp(waves.w.add(lean.z.mul(3)), -1.5, 2.5).mul(0.08).add(1));
-    return mix(water.mul(glow), color(0xf1ede2).mul(skin2.x.mul(0.3).add(skin.z.mul(0.2)).add(0.62)), foam).mul(thin);
+    return mix(water.mul(glow.mul(veil)), color(0xf1ede2).mul(skin2.x.mul(0.3).add(skin.z.mul(0.2)).add(0.62)), foam).mul(thin);
   })();
-  mat.opacityNode = clear.mul(mirror.oneMinus()).mul(foam.oneMinus()).oneMinus().mul(thin);
+  mat.opacityNode = mix(float(1), clear, veil).mul(mirror.oneMinus()).mul(foam.oneMinus()).oneMinus().mul(thin);
   mat.emissiveNode = Fn(() => {
     // Light comes through the thin crests, most of all towards the sun
     const crest = clamp(lean.z.mul(1.25).add(waves.w.mul(0.07)).add(0.06), 0, 1.2).mul(strength.min(1)).add(inward.z.max(0).mul(0.05)).toVar();
@@ -416,13 +417,13 @@ function createSea(environment) {
     const chance = exp(dot(miss, miss).div(spread).negate()).div(spread).mul(0.0042).mul(smoothstep(1.0, 45.0, away).mul(0.9).add(0.1)).min(0.6), lucky = hash2D(cell.add(when.mul(19.7).add(3))).add(own.div(256)).add(1e-5).lessThan(chance); // (that hash has 256 steps, too few for what is rare)
     const place = fract(screenCoordinate.xy.div(size)).sub(0.5).sub(vec2(hash2D(cell.add(when.mul(7.1))), hash2D(cell.add(when.mul(3.3).add(50)))).sub(0.5).mul(0.5));
     const spark = lucky.select(smoothstep(0.5, 0.12, length(place)).mul(sin(fract(turn).mul(Math.PI))), 0).mul(sun).mul(3.2);
-    return through.add(spark).mul(foam.oneMinus()).add(seen.xyz.mul(seen.w).mul(mirror)).mul(thin);
+    return through.add(spark).mul(foam.oneMinus()).add(seen.xyz.mul(hides).mul(mirror)).mul(thin);
   })();
   mat.setupSpecular = function () {
     specularColor.assign(vec3(0.02).mul(thin));
     specularColorBlended.assign(vec3(0.02).mul(thin));
     // (steep little waves mirror less of the bright low sky: of a rough sea one sees the sides that look at the eye)
-    specularF90.assign(paws.mul(-0.26).add(1).mul(strength.mul(-0.42).add(1)).mul(seen.w.mul(-0.9).add(1)).mul(thin));
+    specularF90.assign(paws.mul(-0.26).add(1).mul(strength.mul(-0.42).add(1)).mul(hides.mul(-0.9).add(1)).mul(thin));
   };
 
   // Rings around the camera that widen outwards: on one huge triangle the depth is so coarse that hulls stand half a metre out

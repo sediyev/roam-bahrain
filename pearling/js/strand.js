@@ -8,11 +8,11 @@ import { PHONE } from './stage.js';
 // What lies about on the beach before the lane: shells and weed where the tide left them, pebbles, ends of rope, straw and palm leaf, date
 // stones, fish bones, sherds of jars, droppings of donkeys. All of it is one mesh, thick near the ways and thin farther off.
 
-const SHELL = [0xe2d8c6, 0xcfc0a8, 0xb9a48a, 0xd8c3b4, 0xa89c8c], STONE = [0xb0a48e, 0xc2b59c, 0x94897a, 0xd0c4aa], WEED = [0x3a3320, 0x4b3f24, 0x2d2a1c], STRAW = [0xc9ab6a, 0xb39657, 0xd8c288];
+const SHELL = [0xe2d8c6, 0xcfc0a8, 0xb9a48a, 0xd8c3b4, 0xa89c8c], STONE = [0xb0a48e, 0xc2b59c, 0x94897a, 0xd0c4aa], WEED = [0x54482c, 0x665532, 0x443b26], STRAW = [0xb8965a, 0x8a6c3c, 0xd8c288, 0x74592f];
 
 /** One half of a shell or a flat stone: a low cap of n corners, tilted */
 function cap(m, x, y, z, r, high, n, turn, s, long = 1, tilt = 0) {
-  const c = Math.cos(turn), e = Math.sin(turn), rows = PHONE || r < 0.026 ? [[1, -0.004, 0.55, 0.83]] : [[1, -0.004, 0.75, 0.66], [0.68, high * 0.78, 0.45, 0.89]], own = Math.sin(turn * 37) * 0.18, rings = rows.map(([wide, up, out, high2]) => Array.from({ length: n }, (_, k) => {
+  const c = Math.cos(turn), e = Math.sin(turn), rows = PHONE || r < 0.032 ? [[1, -0.004, 0.55, 0.83]] : [[1, -0.004, 0.75, 0.66], [0.68, high * 0.78, 0.45, 0.89]], own = Math.sin(turn * 37) * 0.18, rings = rows.map(([wide, up, out, high2]) => Array.from({ length: n }, (_, k) => {
     const a = k / n * Math.PI * 2, q = 1 + own * Math.sin(a * 2 + turn) + 0.09 * Math.sin(a * 3 + turn * 5), u = Math.cos(a) * r * long * wide * q, v = Math.sin(a) * r * wide * q;
     return m.vertex([x + u * c - v * e, y + up + tilt * v, z + u * e + v * c], [(Math.cos(a) * c - Math.sin(a) * e) * out, high2, (Math.cos(a) * e + Math.sin(a) * c) * out], s, k / n * r * 6, wide * r);
   }));
@@ -46,10 +46,9 @@ export function createStrand() {
   // The two lines of the tide: the last one, and the higher one of the last spring tide
   for (const [n, from, to] of [[300, 2.4, 4.6], [340, 6.0, 8.6]]) {
     many(n, from, to, (x, y, z) => cap(m, x, y, z, 0.015 + rand() * rand() * 0.045, 0.005 + rand() * 0.011, PHONE ? 4 : 5, rand() * 6, look(pick(SHELL), KIND.plain, { extra: 0.35 }), 1.1 + rand() * 0.5, (rand() - 0.5) * 0.5));
-    many(n * (PHONE ? 0.24 : 0.7), from + 0.5, to - 0.7, (x, y, z) => { // a tangle of weed, dried flat, drawn out along the line the water stopped at
+    many(n * (PHONE ? 0.24 : 0.42), from + 0.5, to - 0.7, (x, y, z) => { // a tangle of weed, dried flat, drawn out along the line the water stopped at
       const wide = 0.05 + rand() * 0.16;
-      if (!PHONE) for (let k = 0; k < 2; k++) cap(m, x + (rand() - 0.5) * wide, y - 0.003, z + (rand() - 0.5) * wide * 1.6, wide * (0.2 + rand() * 0.25), 0.009, 7, 1.4 + (rand() - 0.5), look(pick(WEED), KIND.plain, { extra: 0.1 }), 1.7);
-      const bits = PHONE ? 4 : 9, steps = PHONE ? 3 : 4;
+      const bits = PHONE ? 4 : 7, steps = 3;
       for (let k = 0; k < bits; k++) {
         const s = look(pick(WEED), KIND.plain, { extra: 0.2 }), l = wide * (0.5 + rand() * 0.9), curl = (rand() - 0.5) * 16, points = [];
         let a = 1.4 + (rand() - 0.5) * 2.4, u = x + (rand() - 0.5) * wide * 0.7, v = z + (rand() - 0.5) * wide * 1.8;
@@ -61,11 +60,11 @@ export function createStrand() {
   many(280, 2.5, 20, (x, y, z) => cap(m, x, y - 0.004, z, 0.015 + rand() ** 3 * 0.075, 0.01 + rand() * 0.024, PHONE ? 5 : 7, rand() * 6, look(pick(STONE), KIND.plain, { extra: 0.05 }), 1 + rand() * 0.6));
   many(330, 7, 21, (x, y, z) => { // straw and bits of palm leaf
     const a = rand() * 6.28, l = 0.05 + rand() ** 2 * 0.26, bend = (rand() - 0.5) * 0.4;
-    strip(m, [[x, y + 0.004, z], [x + Math.cos(a) * l * 0.5, y + 0.012, z + Math.sin(a) * l * 0.5], [x + Math.cos(a + bend) * l, y + 0.004, z + Math.sin(a + bend) * l]], 0.006 + rand() * 0.012, look(pick(STRAW), KIND.plain, { extra: 0.2 }));
+    strip(m, [[x, y + 0.004, z], [x + Math.cos(a) * l * 0.5, y + 0.012, z + Math.sin(a) * l * 0.5], [x + Math.cos(a + bend) * l, y + 0.004, z + Math.sin(a + bend) * l]], 0.008 + rand() * 0.018, look(pick(STRAW), KIND.plain, { extra: 0.2 }));
   });
   for (let i = 0; i < 900 * much; i++) { // trodden straw and fodder where the animals are tied up, before the lane
     const a = rand() * 6.28, r = 7.5 * Math.sqrt(rand()) * rand() ** 0.3, x = -8.5 + Math.cos(a) * r, z = 1 + Math.sin(a) * r * 1.4, b = rand() * 6.28, l = 0.03 + rand() ** 2 * 0.2;
-    if (free(x, z)) strip(m, [[x, land(x, z) + 0.003, z], [x + Math.cos(b) * l, land(x, z) + 0.004 + rand() * 0.01, z + Math.sin(b) * l]], 0.005 + rand() * 0.008, look(pick(STRAW), KIND.plain, { extra: 0.2 }));
+    if (free(x, z)) strip(m, [[x, land(x, z) + 0.003, z], [x + Math.cos(b) * l, land(x, z) + 0.004 + rand() * 0.01, z + Math.sin(b) * l]], 0.007 + rand() * 0.012, look(pick(STRAW), KIND.plain, { extra: 0.2 }));
   }
   many(120, 6, 20, (x, y, z) => { // date stones, spat out in twos and threes
     for (let k = 0; k < 2; k++) cap(m, x + rand() * 0.12, y, z + rand() * 0.12, 0.0045, 0.006, 4, rand() * 6, look(0x7a5a38, KIND.plain, { extra: 0.5 }), 2.2);

@@ -90,7 +90,7 @@ function groundMaterial() {
   const rise = y.sub(tide).toVar(), uneven = patch.x.sub(0.5).mul(0.1).add(broad.y.sub(0.5).mul(0.16)).toVar();
   // Where the last wave has just run back the sand shines, and dulls again within a few seconds. (The beach falls 1 in 14 or so.) since: s since the water left this height
   const runs = lapPhase(xz, rise.mul(-14)).toVar(), high = rise.add(uneven.mul(0.1)).div(LAP).toVar(), since = fract(runs.sub(Math.PI).add(asin(clamp(high, -1, 1))).div(Math.PI * 2)).mul(Math.PI * 2 / 0.9);
-  const film = max(exp(since.mul(-0.55)).mul(smoothstep(1.04, 0.94, high)), smoothstep(0.02, 0.0, rise)).toVar();
+  const film = max(max(exp(since.mul(-0.55)).mul(smoothstep(1.04, 0.94, high)), smoothstep(-0.35, 0.05, sin(runs).sub(high))), smoothstep(0.02, 0.0, rise)).toVar(); // (and what the water covers now, a little ahead of it)
   const wet = smoothstep(0.2, 0.09, rise.add(uneven.mul(0.7))).toVar(), damp = smoothstep(0.52, 0.12, rise.add(uneven).add(dents.z.sub(0.5).mul(0.1))).toVar();
   const strand = tableNoise(xz.mul(5.1).add(patch.zw.mul(3.0))).toVar(), hair = tableNoise(xz.mul(13.0).add(strand.xy.mul(2.2))).toVar();
   const lineAt = (h, w) => smoothstep(w, 0.0, abs(rise.sub(h).add(patch.y.sub(0.5).mul(0.24)).add(broad.x.sub(0.5).mul(0.2))));
@@ -157,7 +157,7 @@ function groundMaterial() {
     c.assign(mix(c, c.mul(color(0xb09a7c)), dung.mul(0.5)));
     c.mulAssign(swept.x.sub(0.5).mul(inLane).mul(0.2).add(patch.z.sub(0.5).mul(0.14)).add(heaps.w.mul(0.34)).add(dents.w.mul(0.5)).add(grit.w.mul(0.7)).add(1.0));
     c.mulAssign(smoothstep(0.12, 0.6, dents.z).mul(0.2).add(0.84).mul(smoothstep(0.2, 0.6, heaps.z).mul(0.12).add(0.9))); // (less light in the hollows)
-    c.mulAssign(float(1.0).sub(tread.x.mul(0.27)));
+    c.mulAssign(float(1.0).sub(tread.x.mul(0.34)));
     c.mulAssign(trodden.mul(float(1.0).sub(inLane)).mul(0.07).add(1.0)); // (a path is beaten paler)
     c.mulAssign(float(1.0).sub(bits.y.mul(0.5)));
     c.assign(mix(c, mix(color(0x857a68), color(0xe4dac6), step(0.45, bits.z)), bits.x.mul(0.85)));

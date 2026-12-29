@@ -174,10 +174,13 @@ function createTown(outlines) {
     const c = pt(ring.reduce((sum, p) => sum + p.x, 0) / ring.length, ring.reduce((sum, p) => sum + p.z, 0) / ring.length), away = Math.hypot(c.x - 40, c.z + 12);
     if (!free(ring, c)) return;
     kept.push({ ...c, r: Math.max(...ring.map((p) => near2(p, c))) });
-    const size = away < 260 ? 130 : 520, key = `${away < 260 ? 'n' : 'f'}${Math.floor(c.x / size)},${Math.floor(c.z / size)}`;
+    let nearest = Infinity;
+    for (let s = 0; s <= 119; s += 7) nearest = Math.min(nearest, near2(c, lane.at(s)));
+    const aside = !PHONE && nearest > 42 && c.x > 12; // (computers: too far from the lane and the beach for their shadows to be seen)
+    const size = away < 260 ? 130 : 520, key = `${away < 260 ? 'n' : 'f'}${Math.floor(c.x / size)},${Math.floor(c.z / size)}${aside && away < 88 ? 'a' : ''}`;
     if (!cells.has(key)) cells.set(key, new Masonry({ x: (Math.floor(c.x / size) + 0.5) * size, z: (Math.floor(c.z / size) + 0.5) * size }));
     const m = cells.get(key);
-    m.casting = away < 88; // (a whole cell of the town throws shadows or none: those further in fall on nothing one sees)
+    m.casting = away < 88 && !aside; // (a whole cell of the town throws shadows or none: those further in fall on nothing one sees)
     // The row that looks at the beach is seen from near by: doors, stairs, niches, washing; one of its houses has a wind tower
     const beach = c.x < 40 && c.z > -64 && c.z < 58 && inland(c.x, c.z) < (PHONE ? 33 : 37) && ring.length === 4;
     const collider = plainHouse(m, ring, i + 1, heightAt, away, { beach, tower: beach && Math.hypot(c.x + 7, c.z + 38) < 2, colliders, feet, trim });
@@ -207,6 +210,7 @@ function farLandmarks(material) {
   // The minaret of the Siyadi mosque, a plain cone of about 10 m (the mosque was rebuilt in 1910)
   const [mx, mz] = PLACES.siyadiMosque, my = heightAt(mx, mz), mosque = new Masonry({ x: mx, z: mz });
   mosque.foot = my;
+  mosque.casting = false;
   mosque.lathe(mx, mz, [[1.7, my], [1.05, my + 8.2], [1.25, my + 8.3], [1.25, my + 8.7], [0.9, my + 8.75], [0.85, my + 9.8], [0.5, my + 10.5], [0, my + 11]], 14, white, { hard: true });
   // The wind tower of Shaikh Isa bin Ali, the ruler
   const [sx, sz] = PLACES.shaikhIsa;
@@ -215,6 +219,7 @@ function farLandmarks(material) {
   // accounts do not agree on how many of the towers still stood
   const [fx, fz] = PLACES.buMahir, fy = Math.max(0.6, heightAt(fx, fz)), fort = new Masonry({ x: fx, z: fz });
   fort.foot = fy;
+  fort.casting = false;
   const ring = boxRing(fx, fz, 0.2, 13, 13);
   ring.forEach((p, i) => {
     fort.prism(boxRing((p.x + ring[(i + 1) % 4].x) / 2, (p.z + ring[(i + 1) % 4].z) / 2, 0.2 + (i % 2) * Math.PI / 2, 13, 0.6), fy - 1.5, fy + [4.2, 2.6, 3.4, 4.4][i], old);
@@ -230,7 +235,7 @@ function farLandmarks(material) {
   const palms = look(0x5a6247, KIND.plain);
   for (let i = 0; i < 420; i++) {
     const t = rand(), x = -5200 + t * 3600, z = 1650 + t * 500 + rand() * 260, h = 9 + rand() * 6;
-    far.lathe(x, z, [[2, 1], [6 + rand() * 5, h - 3], [4, h], [0, h + 1.5]], 6, palms);
+    far.lathe(x, z, [[2, 1], [6 + rand() * 5, h - 3], [4, h], [0, h + 1.5]], 4, palms);
   }
   far.prism([pt(-6500, 1500), pt(-4100, 1470), pt(-2500, 1900), pt(-2300, 3200), pt(-6500, 3200)], -2, 1.2, look(0xcbb48e, KIND.plain));
   for (const m of [mosque, fort, far]) group.add(meshOf(m, material, 'Far'));

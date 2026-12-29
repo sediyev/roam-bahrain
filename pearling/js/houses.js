@@ -414,10 +414,13 @@ function plainHouse(m, outline, seed, ground, away, { beach = false, tower = fal
     if (!close) continue;
     const [c0, c1] = cut[i];
     if (w.l < 0.3) m.wall(a, b, y0, y1 + rise, s, { from: from[i] });
-    else m.facade(w.at(c0), w.at(w.l - c1), y0, y1 + rise, openings.map((o) => ({ ...o, at: o.at - c0 })), s, { from: from[i] + c0, crest: crests[i].map(([u, h]) => [u - c0, h]) });
+    else { // (a little into the rounded corners, or the sky shows through between the two)
+      const u0 = c0 - 0.02;
+      m.facade(w.at(u0), w.at(w.l - c1 + 0.02), y0, y1 + rise, openings.map((o) => ({ ...o, at: o.at - u0 })), s, { from: from[i] + u0, crest: crests[i].map(([u, h]) => [u - u0, h]) });
+    }
     if (w.l < 4) continue;
-    if (!PHONE && away < 75 && i % 2 === seed % 2) poleEnds(trim, w, y1 - 0.12, own, { pitch: 0.7 }); // (the poles lie across the room, so that two sides show their ends)
-    if (s.kind === KIND.plaster) for (const u of spoutsOn(from[i], w.l, s.extra)) spout(trim, w, u, y1 + 0.1, own);
+    if (!PHONE && (away < 42 || beach) && i % 2 === seed % 2) poleEnds(trim, w, y1 - 0.12, own, { pitch: 0.7 }); // (the poles lie across the room, so that two sides show their ends)
+    if (s.kind === KIND.plaster && (beach || away < (PHONE ? 40 : 70))) for (const u of spoutsOn(from[i], w.l, s.extra)) spout(trim, w, u, y1 + 0.1, own);
   }
   if (beach) onRoof(trim, c, Math.atan2(E[sea].dz, E[sea].dx), y1, own);
   if (tower) windTower(m, c.x - E[sea].nx * 0.5, c.z - E[sea].nz * 0.5, Math.atan2(E[sea].dz, E[sea].dx), y1, s, { half: 1.35, height: 4.9, rand: own });
