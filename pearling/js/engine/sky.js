@@ -407,7 +407,8 @@ class Sky {
     // Bake physical SkyMesh (without solar disc) into scene.environment for realistic canyon IBL.
     // Reuses a single RenderTarget so texture identity never changes.
     // (the light things get from the sky is that of the whole sky, as bright as it is round the sun)
-    const glare = this.uGlare.value;
+    const glare = this.uGlare.value, shown = this.sky.visible;
+    this.sky.visible = true; // (a chapter may have hidden it, under water or in a room: the light would be that of a black sky)
     this.sky.showSunDisc.value = 0;
     this.uGlare.value = 1e4;
     this.envScene.add(this.sky);
@@ -418,6 +419,7 @@ class Sky {
     this.scene.environmentNode ||= pmremTexture(this.envRenderTarget.texture).mul(this.daylight.open.mul(0.9).add(0.1));
     this.sky.showSunDisc.value = 1;
     this.uGlare.value = glare;
+    this.sky.visible = shown;
     this.scene.add(this.sky);
   }
 
