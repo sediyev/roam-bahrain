@@ -207,7 +207,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
           pulse.fault(error);
           return;
         }
-        pulse.beat(dt);
+        pulse.beat();
         if (asked) { const { resolve, reject } = asked; asked = null; readScreen(renderer).then(resolve, reject); }
         if (PHONE && queue && ++count % 10 === 0) { const sent = performance.now(); queue.onSubmittedWorkDone().then(() => pace.busy(performance.now() - sent), () => {}); }
       });

@@ -25,7 +25,7 @@ const state = () => ({
 });
 
 async function main() {
-  const { page, say, fault, close } = await open('index.html?light&chapter=shells', { width: 390, height: 844, quiet: true, before: (p) => p.addInitScript(phone) });
+  const { page, say, fault, close } = await open('index.html?light&chapter=shells', { width: 300, height: 540, quiet: true, before: (p) => p.addInitScript(phone) });
   const ready = () => page.waitForFunction(() => window.stage?.journey.at?.id && document.body.matches('.ready') && !window.stage.journey.going, null, { timeout: 90000 });
   const expect = async (name, want) => {
     const now = await page.evaluate(state);

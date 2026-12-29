@@ -95,7 +95,7 @@ const CHAPTERS = [
 const PARTS = { folk: [600, 400, 30, 300, 270, 30], diver: [370, 330, 310, 260, 410, 120], woman: [260, 390, 230, 290, 340, 100], ground: [900], town: [900, 2100], souq: [4000] };
 // The first pictures, of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most. On phones there
 // are more of them, with a few new materials each, and each waits until the one before is done: Safari ends all graphics where one piece of work takes 3 s
-const PORTIONS = 8, PICTURES = PHONE ? [0.25, ...Array(PORTIONS).fill(0.2), 0.3, 0.2, 0.2] : [0.6, 0.55, 0.45, 0.45];
+const PORTIONS = 6, PICTURES = PHONE ? [0.3, ...Array(PORTIONS).fill(0.2), 0.3, 0.2, 0.2] : [0.6, 0.55, 0.45, 0.45];
 
 class Journey {
   constructor(stage) {
@@ -204,8 +204,9 @@ class Journey {
       for (let i = 0; i < PICTURES.length; i++) {
         stage.sketch?.(i < PICTURES.length - 1);
         if (PHONE) stage.portion?.(i > PORTIONS ? null : i && 1 / (PORTIONS + 1 - i));
+        const drawn = PHONE && new Promise((resolve) => { this.drawn = resolve; });
         await this.step('Drawing the first picture');
-        await new Promise((resolve) => { this.drawn = resolve; });
+        await (drawn || new Promise((resolve) => { this.drawn = resolve; }));
         if (PHONE) await stage.rest?.();
       }
       if (PHONE) await this.step('Getting used to the light');

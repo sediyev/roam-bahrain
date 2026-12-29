@@ -56,21 +56,24 @@ function doing() {
  * picture is never see-through; where nothing was drawn, the canvas is. ended(why) is called once.
  */
 class Pulse {
-  constructor(renderer, ended) { Object.assign(this, { renderer, ended, over: false, empty: 0, failed: 0, wrong: 0, wait: 0, asked: false, pictures: 0 }); }
+  constructor(renderer, ended) { Object.assign(this, { renderer, ended, over: false, empty: 0, failed: 0, wrong: 0, since: 0, asked: false, pictures: 0 }); }
 
   end(why) { if (this.over) return; this.over = true; this.ended(why); }
 
   /** The drawing itself went wrong */
   fault(error) { if (++this.wrong > 5) this.end(`drawing fails: ${error?.message || error}`); }
 
-  /** After each picture, dt s after the one before */
-  beat(dt) {
-    if (this.over || document.hidden) return;
-    this.wait += dt;
+  /** After each picture */
+  beat() {
+    if (this.over) return;
+    const now = performance.now(), wait = (now - this.since) / 1000;
+    if (document.hidden) { this.since = now; this.pictures = 0; return; }
     this.pictures++;
-    if (this.asked) { if (this.wait > 7 && this.pictures > 60) this.end('no answer from the graphics'); return; }
-    if (this.wait < 2 && this.empty + this.failed === 0) return;
-    this.wait = this.pictures = 0;
+    // (no answer for so long although pictures went on: a page that is busy building draws none)
+    if (this.asked) { if ((wait > 7 && this.pictures > 60) || (wait > 20 && this.pictures > 8)) this.end('no answer from the graphics'); return; }
+    if (wait < (this.empty + this.failed ? 0.5 : 2)) return;
+    this.since = now;
+    this.pictures = 0;
     this.asked = true;
     this.look().then((there) => { this.failed = 0; if (there) this.empty = 0; else if (++this.empty > 2) this.end('the screen stays empty'); }, (error) => { if (++this.failed > 2) this.end(`the screen cannot be read: ${error.message}`); }).finally(() => { this.asked = false; });
   }

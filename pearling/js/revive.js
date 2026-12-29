@@ -10,7 +10,7 @@
 
 const SPARED = 'pearling:spared', ALIVE = 'pearling:alive', FINER = 'pearling:finer', STOPS = 'pearling:stops';
 const MOST = 2, FRESH = 15 * 60; // the last step; s for which a note counts
-const APPLE = matchMedia('(pointer: coarse)').matches && /^Apple/.test(navigator.vendor);
+const APPLE = (matchMedia('(pointer: coarse)').matches || new URLSearchParams(location.search).has('light')) && /^Apple/.test(navigator.vendor);
 
 const read = (name) => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
 const write = (name, what) => { try { if (what === null) localStorage.removeItem(name); else localStorage.setItem(name, JSON.stringify(what)); } catch { /* (nothing may be kept) */ } };
