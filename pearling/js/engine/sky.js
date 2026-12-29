@@ -75,7 +75,7 @@ const TIME_PRESETS = {
     hemiSky: 0xd9cdc4, hemiGround: 0xd8b48a, hemiIntensity: 1.15, skyHorizon: 0xe9cdaa,
     fogColor: 0xdcc3a4, fogDensity: 0.00042, envIntensity: 0.6, bounce: 0.5, mieCoefficient: 0.0065, skyExposure: 0.25,
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80,
-    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0032, glare: 0.75
+    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0021, glare: 0.75
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
@@ -96,7 +96,7 @@ const TIME_PRESETS = {
     hemiSky: 0xdcc8b6, hemiGround: 0xd8a878, hemiIntensity: 1.3, skyHorizon: 0xe6c6a2,
     fogColor: 0xd9bd9c, fogDensity: 0.0004, envIntensity: 0.58, bounce: 0.5, mieCoefficient: 0.006, skyExposure: 0.3,
     skyTint: 0xffe48a, nightFactor: 0, lamps: 0.6, glowZenith: 0x646f92, glowHorizon: 0xb09078,
-    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0036, glare: 0.7
+    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0026, glare: 0.7
   },
   // The evening of the return in the middle of August: the sun goes down a little north of west (declination 14°)
   evening: { // half an hour before sunset

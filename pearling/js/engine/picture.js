@@ -39,11 +39,11 @@ import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 // (sRGB ~130), so that the materials' physical albedos read true (weathered asphalt a dark grey, concrete a light one).
 const BLOOM_SCALE = 0.35; // of the CSS pixels, so that the glow is as wide on every screen
 const LOOKS = {
-  dawn: { exposure: 1.0, contrast: 1.05, saturation: 1.00, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
+  dawn: { exposure: 1.02, contrast: 1.11, saturation: 1.00, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
   morning: { exposure: 0.66, contrast: 1.06, saturation: 1.05, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.3 },
   noon: { exposure: 0.42, contrast: 1.06, saturation: 1.05, balance: [1.010, 1.00, 0.985], bloom: 0.16, threshold: 1.45 },
-  dusk: { exposure: 1.10, contrast: 1.05, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.22, threshold: 1.35 },
-  evening: { exposure: 1.02, contrast: 1.05, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.45 },
+  dusk: { exposure: 1.10, contrast: 1.09, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.22, threshold: 1.35 },
+  evening: { exposure: 1.02, contrast: 1.08, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.45 },
   afterglow: { exposure: 1.42, contrast: 1.04, saturation: 1.00, balance: [1.020, 1.00, 0.990], bloom: 0.3, threshold: 1.10 },
   night: { exposure: 1.5, contrast: 1.04, saturation: 1.02, balance: [1.010, 1.00, 1.000], bloom: 0.3, threshold: 1.05 }
 };
