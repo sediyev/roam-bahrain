@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, cameraPosition, cameraViewMatrix, dFdx, dFdy, modelWorldMatrix, positionLocal, clamp, color, cos, dot, exp, exp2, float, floor, fract, length, log2, max, mix, min, normalize, positionWorld, pow,
+  Fn, If, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, dFdx, dFdy, modelWorldMatrix, positionLocal, clamp, color, cos, dot, exp, exp2, float, floor, fract, length, log2, max, mix, min, normalize, output, positionWorld, pow,
   reflect, screenCoordinate, screenSize, sin, smoothstep, specularColor, specularColorBlended, specularF90, texture, time, vec2, vec3, vec4, uniform, uniformArray
 } from 'three/tsl';
 import { mulberry32 } from './engine/random.js';
@@ -302,7 +302,9 @@ function createSea(environment) {
   })().toVar();
 
   // (how long and wide a pixel is on the water)
-  const gx = dFdx(xz).toVar(), gy = dFdy(xz).toVar(), long = max(length(gx), length(gy)).toVar();
+  // (a telephone reckons it for calm water: taken from the mesh, whose far cells are large and tilt with the swell, one cell or another flashed up as a pale block)
+  const flat = xz.sub(cameraPosition.xz).div(max(length(xz.sub(cameraPosition.xz)), 1e-3)).toVar(), across = away.mul(2).div(cameraProjectionMatrix.element(1).y.mul(screenSize.y)).toVar();
+  const gx = (PHONE ? vec2(flat.y.negate(), flat.x).mul(across) : dFdx(xz)).toVar(), gy = (PHONE ? flat.mul(across).mul(away.div(max(cameraPosition.y.abs(), 0.3)).clamp(1, 4000)) : dFdy(xz)).toVar(), long = max(length(gx), length(gy)).toVar();
   // vec4(mean slope x, z, unresolved slope variance, crest height)
   const waves = Fn(() => {
     const gust = smoothstep(0.2, 0.8, tableNoise(xz.mul(0.0067).add(vec2(time.mul(0.011), time.mul(-0.007)))).x);
@@ -401,15 +403,18 @@ function createSea(environment) {
     If(figures.greaterThan(0).and(off.lessThan(40)), () => {
       const n = normalize(vec3(tilt.x.mul(-0.8), 1, tilt.y.mul(-0.8))), up = reflect(view.negate(), n).toVar(), flat = up.xz, l = max(dot(flat, flat), 1e-4).toVar();
       for (let i = 0; i < FIGURES; i++) {
-        const f = figureAt.element(i), to = f.xy.sub(xz).toVar(), t = dot(to, flat).div(l).toVar(), high = up.y.abs().mul(t).div(f.w).toVar(), gap = length(to.sub(flat.mul(t))).div(f.z.mul(high.mul(-0.55).add(1.1)));
-        const hit = smoothstep(1.15, 0.75, gap).mul(smoothstep(1.04, 0.94, high)).mul(smoothstep(0.0, 0.04, t)).toVar(), c = figureLook.element(i);
+        const f = figureAt.element(i), to = f.xy.sub(xz).toVar(), t = dot(to, flat).div(l).toVar(), high = up.y.abs().mul(t).div(f.w).toVar(), gap = length(to.sub(flat.mul(t))).div(f.z.mul(high.mul(-0.55).add(1.1)).mul(smoothstep(0.0, 0.22, high).mul(0.45).add(0.55))); // (narrow at the foot, where wet cloth clings)
+        const hit = smoothstep(1.15, 0.75, gap).mul(smoothstep(1.04, 0.94, high)).mul(smoothstep(0.01, 0.09, t)).toVar(), c = figureLook.element(i);
         out.assign(mix(out, vec4(c.xyz, smoothstep(1.0, 0.4, t).add(1)), hit));
       }
     });
     return out;
   })().toVar();
-  const hides = seen.w.min(1).toVar(), veil = smoothstep(1.0, 1.9, seen.w).mul(-0.72).add(1).toVar(); // (in the shade of whoever stands there the water throws no light back, or the hem would turn pale in it)
-  const sun = skyUniforms.uSunColor, sunward = max(dot(view.xz.div(max(length(view.xz), 1e-3)), skyUniforms.uSunDir.xz.div(max(length(skyUniforms.uSunDir.xz), 1e-3))).negate(), 0).toVar();
+  const hides = seen.w.min(1).toVar(), hem = smoothstep(1.0, 1.9, seen.w).toVar(), veil = hem.mul(-0.72).add(1).toVar(); // (in the shade of whoever stands there the water throws no light back and mirrors only dark cloth, or the hem would turn pale in it)
+  const sun = skyUniforms.uSunColor, toSun = skyUniforms.uSunDir.xz.div(max(length(skyUniforms.uSunDir.xz), 1e-3)).toVar(), sunward = max(dot(view.xz.div(max(length(view.xz), 1e-3)), toSun).negate(), 0).toVar();
+  // A telephone draws no small ripples, only their mean, and so the sun would lie over all the water in front of one. There the flashes keep to a way that leads to the sun, broad far off and narrow
+  // before one's feet; near the eye they are fewer, larger and softer, with dark water between them
+  const close = PHONE ? smoothstep(45.0, 5.0, away).toVar() : float(0), astray = view.x.mul(toSun.y).sub(view.z.mul(toSun.x)).div(mix(float(0.2), float(0.075), close)).toVar(), way = PHONE ? exp(astray.mul(astray).negate()).toVar() : float(1);
   mat.colorNode = Fn(() => {
     const broad = tableNoise(xz.mul(0.011).add(7.3)), weed = smoothstep(0.52, 0.72, tableNoise(xz.mul(0.034)).z.mul(0.6).add(broad.x.mul(0.4))).mul(smoothstep(0.7, 1.6, depth));
     const shallow = mix(color(0x2a6d69), color(0x5f9a84), exp(max(depth, 0).mul(-0.8)));
@@ -428,28 +433,36 @@ function createSea(environment) {
     // (dashes, wider than high, as one sees every little mirror from the side; near the eye they are larger and fewer)
     const near = smoothstep(60.0, 4.0, away).toVar(), size = vec2(max(screenSize.y.div(200), 3.8), max(screenSize.y.div(420), 2.2)).toVar(), cell = floor(screenCoordinate.xy.div(size)).toVar(), own = hash2D(cell).toVar(), turn = time.mul(4.5).add(own.mul(7)).toVar(), when = floor(turn).toVar();
     const half = normalize(view.add(skyUniforms.uSunDir)), miss = half.xz.div(max(half.y, 0.05)).negate().sub(tilt).toVar(), spread = rough.add(0.0035).toVar();
-    const chance = exp(dot(miss, miss).div(spread).negate()).div(spread).mul(0.0085).mul(smoothstep(1.0, 45.0, away).mul(0.88).add(0.12)).min(0.7), lucky = hash2D(cell.add(when.mul(19.7).add(3))).add(own.div(256)).add(1e-5).lessThan(chance); // (that hash has 256 steps, too few for what is rare)
+    const chance = exp(dot(miss, miss).div(spread).negate()).div(spread).mul(0.0085).mul(smoothstep(1.0, 45.0, away).mul(0.88).add(0.12)).min(0.7), lucky = hash2D(cell.add(when.mul(19.7).add(3))).add(own.div(256)).add(1e-5).lessThan(PHONE ? chance.mul(way).mul(close.mul(-0.7).add(1)) : chance); // (that hash has 256 steps, too few for what is rare)
     const place = fract(screenCoordinate.xy.div(size)).sub(0.5).sub(vec2(hash2D(cell.add(when.mul(7.1))), hash2D(cell.add(when.mul(3.3).add(50)))).sub(0.5).mul(0.5));
     const spark = lucky.select(smoothstep(0.5, 0.1, length(place.mul(vec2(1, near.mul(0.5).add(1))))).mul(sin(fract(turn).mul(Math.PI))).mul(hash2D(cell.add(when.mul(5.3).add(90))).add(0.35)), 0).mul(sun).mul(3.4);
-    return through.add(spark).mul(foam.oneMinus()).add(seen.xyz.mul(hides).mul(mirror)).mul(thin);
+    return through.add(spark).mul(foam.oneMinus()).add(seen.xyz.mul(hides).mul(mirror).mul(hem.mul(-0.9).add(1))).mul(thin);
   })();
   // The sun in the water is no sheet of light but many small mirrors that turn, each of which shows it for a moment. They are as large as a few
   // points of the picture, whatever the distance: round on the water, and so drawn out into dashes where one looks along it. Far off they are
   // too many to be told apart and run together
   const mirrors = Fn(() => {
-    const level = log2(max(min(length(gx), length(gy)), 1e-4).mul(PHONE ? 4 : 4.6)).toVar(), low = floor(level).toVar();
+    const level = log2(max(min(length(gx), length(gy)), 1e-4).mul(PHONE ? close.mul(4.5).add(4) : float(4.6))).toVar(), low = floor(level).toVar();
     const at = (k) => {
       const p = xz.div(exp2(k)).add(k.mul(17.3)).toVar(), t = time;
-      return smoothstep(0.52, 0.8, tableNoise(p.add(vec2(t.mul(1.3), t.mul(-0.8)))).x.mul(0.5).add(tableNoise(vec2(p.y.mul(1.31), p.x.mul(-1.31)).add(vec2(t.mul(-1.1), t.mul(1.6)))).z.mul(0.5))).pow(1.35); // (few of them flash, most only gleam)
+      return smoothstep(PHONE ? close.mul(0.06).add(0.52) : float(0.52), PHONE ? close.mul(0.1).add(0.8) : float(0.8), tableNoise(p.add(vec2(t.mul(1.3), t.mul(-0.8)))).x.mul(0.5).add(tableNoise(vec2(p.y.mul(1.31), p.x.mul(-1.31)).add(vec2(t.mul(-1.1), t.mul(1.6)))).z.mul(0.5))).pow(1.35); // (few of them flash, most only gleam)
     };
     return mix(float(0.8), mix(at(low), at(low.add(1)), smoothstep(0.25, 0.75, level.sub(low))).mul(4.4).add(0.03), smoothstep(3.6, 1.2, long.div(exp2(level))));
   })().toVar();
-  mat.setupLightingModel = () => new WaterLight(mirrors);
+  // Haze lies on what the water itself shows, not on what shines through it, which has its own already: with it twice, a black hem under the water was pale
+  mat.setupFog = (builder, out) => {
+    if (!builder.fogNode) return out;
+    const own = vec4(out).toVar(), a = own.a.max(0.004).toVar();
+    output.assign(vec4(own.rgb.div(a), own.a));
+    return vec4(vec4(builder.fogNode.toVar()).rgb.mul(a), own.a);
+  };
+  mat.setupLightingModel = () => new WaterLight(PHONE ? mirrors.mul(way.mul(0.97).add(0.03)) : mirrors);
   mat.setupSpecular = function () {
-    specularColor.assign(vec3(0.02).mul(thin));
-    specularColorBlended.assign(vec3(0.02).mul(thin));
+    const sky = hides.mul(-0.9).add(1).mul(hem.mul(-0.9).add(1)).toVar();
+    specularColor.assign(vec3(0.02).mul(thin).mul(sky));
+    specularColorBlended.assign(vec3(0.02).mul(thin).mul(sky));
     // (steep little waves mirror less of the bright low sky: of a rough sea one sees the sides that look at the eye)
-    specularF90.assign(paws.mul(-0.26).add(1).mul(strength.mul(-0.42).add(1)).mul(hides.mul(-0.9).add(1)).mul(thin));
+    specularF90.assign(paws.mul(-0.26).add(1).mul(strength.mul(-0.42).add(1)).mul(sky).mul(thin));
   };
 
   // Rings around the camera that widen outwards: on one huge triangle the depth is so coarse that hulls stand half a metre out
