@@ -555,13 +555,13 @@ export async function create(tale) {
         stream.set(world(a.x + sx * 0.006 + cz * 0.012, a.y - 0.075, a.z + cz * 0.006 - sx * 0.012, c), world(a.x + sx * 0.03 + cz * 0.02, a.y - 0.5, a.z + cz * 0.03 - sx * 0.02, b), 0.06 * spill, 1, null, 0.32);
       } else stream.set(mine.at, world(MOUTH.x + 0.01, MOUTH.y - lerp(0.42, 0.12, full), MOUTH.z + 0.01, b), runs || warm > 0 ? 1 : 0, warm > 0 ? 1 : stream0, c.set(way.x * 0.12, 0, way.z * 0.12)); // (once at the start as well, so that it is ready)
       // (the last of it: a puddle on the bottom, with the light in it)
-      const level = stage === 'pours' ? 0.3 + 0.65 * full : ['offered', 'drinks', 'round'].includes(stage) ? 0.95 : 0;
+      const level = stage === 'pours' ? 0.3 + 0.65 * Math.min(1, full) : ['offered', 'drinks', 'round'].includes(stage) ? 0.95 : 0;
       inJar.visible = true;
       inJar.position.set(MOUTH.x, MOUTH.y - JAR.h * lerp(0.9, 0.1, level), MOUTH.z);
       inJar.scale.setScalar(JAR.h * (level > 0.8 ? lerp(0.235, 0.137, (level - 0.8) / 0.15) : level > 0.2 ? 0.27 : lerp(0.15, 0.27, level * 5)));
       still.userData.stir.value = runs ? 1 : 0.16;
     } else {
-      ladle.group.visible = false; // (what stands in the jar is drawn on: put away and fetched back it would have to be built once more, in the middle of the story)
+      ladle.group.visible = inJar.visible = false;
       stream.set(a, a, 0, 0);
       mine.air = his.air = 0;
       mine.size = 1; his.size = 1;
