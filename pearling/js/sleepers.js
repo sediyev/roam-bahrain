@@ -102,9 +102,9 @@ function shutEyes(material, skin, { wide = 0, age = 0 }) {
   for (const e of [1, -1]) {
     const x0 = e * 0.0315 * (1 + 0.045 * wide * grown), on = (a, up, k = 1) => [x0 + Math.sin(a) * Math.cos(up) * r * k, 1.627 + Math.sin(up) * r * k, 0.0652 + Math.cos(a) * Math.cos(up) * r * k];
     // (it takes the light nearly as flat as the cheek beside it, so that no ball stands out)
-    const at = Array.from({ length: 11 }, (_, i) => Array.from({ length: 15 }, (_, j) => { const a = (j / 7 - 1) * 1.05, up = 0.8 - i * 0.17, p = on(a, up); return m.vertex(p, [Math.sin(a) * 0.35 + e * 0.25, Math.sin(up) * 0.45, 0.86], lid, j / 14, i / 10); }));
+    const at = Array.from({ length: 11 }, (_, i) => Array.from({ length: 15 }, (_, j) => { const a = (j / 7 - 1) * 1.55, up = 1.25 - i * 0.25; return m.vertex(on(a, up), [Math.sin(a) * 0.45 + e * 0.25, Math.sin(up) * 0.45, 0.5 + 0.4 * Math.cos(a)], lid, j / 14, i / 10); }));
     for (let i = 0; i < 10; i++) for (let j = 0; j < 14; j++) { const [a, b, c, d] = [at[i][j], at[i][j + 1], at[i + 1][j + 1], at[i + 1][j]]; m.triangle(a, d, c); m.triangle(a, c, b); }
-    m.tube(Array.from({ length: 13 }, (_, i) => { const t = i / 6 - 1; return on(t * 1.0, -0.42 + 0.3 * t * t, 1.015); }), (t) => 0.0008 * Math.sin(Math.PI * clamp(t, 0.12, 0.88)), 4, lash);
+    m.tube(Array.from({ length: 13 }, (_, i) => { const t = i / 6 - 1; return on(t * 1.2, -0.42 + 0.34 * t * t, 1.015); }), (t) => 0.0008 * Math.sin(Math.PI * clamp(t, 0.12, 0.88)), 4, lash);
   }
   return Object.assign(meshOf(m, material, 'Lids'), { frustumCulled: false });
 }
