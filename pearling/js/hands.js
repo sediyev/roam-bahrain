@@ -625,4 +625,4 @@ function demo({ heightAt }) {
   return { group, hands };
 }
 
-export { createHand, POSES, soaked, demo };
+export { createHand, POSES, soaked, demo, skinOf };

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, abs, attribute, cameraPosition, cross, dot, float, length, max, min, mix, mrt, normalize, positionGeometry, positionWorld, renderGroup, smoothstep, step, uniform, varying, vec2, vec3, vec4
+  Fn, If, abs, attribute, cameraPosition, cross, dot, float, floor, fract, length, max, min, mix, mrt, normalize, positionGeometry, positionWorld, renderGroup, smoothstep, step, uniform, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { mulberry32 } from './engine/random.js';
 import { skyUniforms, tableNoise } from './engine/shading.js';
@@ -30,8 +30,21 @@ const under = (where = positionWorld) => Fn(() => {
     const ragged = tableNoise(at.mul(3.0)).z.mul(0.3);
     out.assign(vec2(smoothstep(0.0, 0.16, max(off, abs(at.y).sub(HALF)).negate().sub(ragged.sub(0.12))).mul(smoothstep(0.3, 0.7, below)), holes(at)));
   });
+  // Over the yard at noon hangs a mat of its own
+  const spot = p.xz.sub(vec2(YARD.x, YARD.z)).toVar();
+  If(uYard.mul(step(dot(spot, spot), 4.0)).greaterThan(0.01), () => {
+    const sun = skyUniforms.uSunDir;
+    out.assign(vec2(uYard, ribs(spot.add(sun.xz.div(max(sun.y, 0.2)).mul(float(1.9).sub(p.y))))));
+  });
   return out;
 })();
+/** A mat of palm ribs over the place in the yard where they count (chapters/women.js), when it hangs there: narrow stripes of sun between the ribs, spots where a leaf is gone */
+const YARD = { x: -900.35, z: 700.4 }, uYard = uniform(0);
+const ribs = (at) => {
+  const turned = vec2(at.x.mul(0.86).add(at.y.mul(0.5)), at.y.mul(0.86).sub(at.x.mul(0.5))).toVar(), bent = turned.x.add(tableNoise(turned.mul(vec2(0.5, 0.4))).x.mul(0.09)).div(0.058).toVar(), rib = floor(bent), off = abs(fract(bent).sub(0.5)).mul(2.0);
+  const wide = smoothstep(0.35, 0.8, tableNoise(vec2(rib.mul(0.137), turned.y.mul(0.55))).y).mul(0.72).add(0.06), cords = smoothstep(0.02, 0.05, abs(fract(turned.y.div(0.37)).sub(0.5)).mul(0.37));
+  return smoothstep(wide.add(0.16), wide.sub(0.16), off).mul(smoothstep(0.0, 0.3, wide)).mul(cords).max(smoothstep(0.7, 0.86, tableNoise(at.mul(3.1)).x));
+};
 
 /** The sun's way from the mats to the ground, metres to the side for each down: a little from the north too, so that its beams are seen from within the lane */
 const slant = () => { const sun = skyUniforms.uSunDir; return sun.xz.div(max(sun.xz.length(), 0.01)).mul(min(sun.xz.length().div(max(sun.y, 0.05)), 0.85)).add(vec2(WAY[1], -WAY[0]).mul(0.25)); };
@@ -78,4 +91,4 @@ const throughCovers = (color, where) => {
 
 const sunColor = uniform(new THREE.Color()).setGroup(renderGroup); // (where the light has no colorNode of its own yet)
 
-export { COVERS, createBeams, throughCovers, sunColor, under };
+export { COVERS, YARD, createBeams, throughCovers, sunColor, uYard, under };

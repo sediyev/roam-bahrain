@@ -40,6 +40,7 @@ import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 const BLOOM_SCALE = 0.35; // of the CSS pixels, so that the glow is as wide on every screen
 const LOOKS = {
   dawn: { exposure: 1.02, contrast: 1.11, saturation: 1.00, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
+  sunrise: { exposure: 1.02, contrast: 1.05, saturation: 1.00, balance: [1.025, 1.00, 0.985], bloom: 0.26, threshold: 1.25 },
   morning: { exposure: 0.66, contrast: 1.06, saturation: 1.05, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.3 },
   noon: { exposure: 0.42, contrast: 1.06, saturation: 1.05, balance: [1.010, 1.00, 0.985], bloom: 0.16, threshold: 1.45 },
   dusk: { exposure: 1.10, contrast: 1.09, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.22, threshold: 1.35 },

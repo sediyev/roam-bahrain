@@ -198,6 +198,30 @@ const PEOPLE = {
     }
   },
 
+  // One woman who sings her child to sleep behind a wall: soft, slow, a few notes that rock to and fro, long pauses for breath. The tune is made up
+  lullaby: {
+    seconds: 24, loop: true, rms: 0.075,
+    *make(tape, rand) {
+      const LOW = 207.7, LINES = [
+        [[0, 300], [0.35, 500], [1.1, 500], [1.35, 300], [2.0, 500], [2.3, 700], [3.1, 700], [3.4, 500], [4.4, 300], [4.9, 300]],
+        [[0, 500], [0.3, 300], [1.0, 300], [1.3, 150], [2.0, 300], [2.4, 150], [3.0, 0], [3.7, 0], [4.9, -10]],
+        [[0, 700], [0.35, 850], [1.0, 700], [1.4, 500], [2.0, 700], [2.4, 500], [3.0, 300], [3.4, 500], [4.3, 300], [4.9, 300]],
+        [[0, 300], [0.3, 500], [1.0, 300], [1.3, 150], [2.1, 300], [2.5, 0], [3.2, 0], [4.0, -200], [4.4, 0], [4.9, 0]]];
+      const WAYS = [[0, 'u'], [0.3, 'a'], [0.95, 'a'], [1.15, 'm'], [1.35, 'o'], [1.9, 'u'], [2.05, 'm'], [2.35, 'a'], [2.95, 'i'], [3.15, 'm'], [3.45, 'a'], [4.3, 'A'], [4.8, 'm']];
+      const LOUD = [[0, 0], [0.22, 0.75], [0.95, 0.8], [1.14, 0.35], [1.35, 0.8], [1.95, 0.6], [2.06, 0.3], [2.35, 0.95], [2.95, 0.7], [3.12, 0.35], [3.45, 0.85], [4.2, 0.5], [4.9, 0]];
+      for (let i = 0; i < 4; i++) {
+        const cents = track(LINES[i]), loud = track(LOUD), unsteady = wander(rand, 6, 0.4);
+        yield* tape.voice(i * 6 + 0.1, 4.95, {
+          f0: (t) => LOW * 2 ** ((cents(t) + 20 * ease((t - 0.4) / 0.8) * Math.sin(TAU * 5.1 * t + i) + 26 * (unsteady(t) - 0.5)) / 1200), loud: (t) => loud(t) * (0.82 + 0.18 * unsteady(t)),
+          mouth: mouths(WAYS, 1.17), breath: 0.22, dull: 2600, rough: 0.05, wide: 1.2, bright: 1.1
+        });
+        yield;
+      }
+      yield* tape.colour(230, 0.7, 'high');
+      yield* tape.echo([[0.031, 0.2], [0.067, 0.14], [0.121, 0.08]], 1500);
+    }
+  },
+
   // A boy, at the top of his voice, running: two short calls and a long one
   shout: {
     seconds: 2.3, n: 2, rms: 0.12,

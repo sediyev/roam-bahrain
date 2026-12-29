@@ -1097,4 +1097,4 @@ function createBank({ sky, hull }) {
   return it;
 }
 
-export { createBank, inBag, CENTRE };
+export { createBank, inBag, CENTRE, Growth, LIFE, SORT, block, bagMesh, ceilingMesh, clouds, createBubbles, createRopes, crusted, domeMesh, facing, fishBody, flatless, layers, lifeMaterial, lump, reefMap, relief, sandMap, smooth, snowMesh, stoneGeometry, swimmerMaterial, tone };

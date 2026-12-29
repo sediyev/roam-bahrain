@@ -384,6 +384,53 @@ function mirror(object, material = null) {
   return images;
 }
 
+/**
+ * People against the light show in wet sand as one dark shape each, whole at the soles and broken up by the ripples more and more towards the
+ * head. The first layer drawn puts its pixels out of reach of the next one, so that sleeves and folds do not show through each other;
+ * `under`, to be drawn after them, gives the sand its depth back. Returns { images, under }
+ */
+function silhouettes(objects, sand) {
+  const far = varyingProperty('float', 'vFar'), whole = new Map(), images = [];
+  const material = (cloth) => {
+    const mat = new THREE.MeshBasicNodeMaterial({ ...MIRROR, depthWrite: true, side: THREE.DoubleSide });
+    mat.name = 'Silhouette';
+    if (cloth.positionNode) mat.positionNode = cloth.positionNode;
+    mat.vertexNode = Fn(() => {
+      const p = positionWorld.toVar(), y = min(surfaceAt(p.xz), tide.add(0.12)).toVar(), up = max(p.y.sub(y), 0).toVar(), to = normalize(p.xz.sub(cameraPosition.xz)).toVar();
+      const sway = sin(up.mul(17).sub(time.mul(2.1)).add(p.x)).mul(0.6).add(sin(up.mul(41).add(time.mul(3.3)).add(p.z.mul(2))).mul(0.4)).mul(up.mul(0.016).add(0.002));
+      far.assign(up);
+      return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(p.x.sub(to.y.mul(sway)), y.sub(up), p.z.add(to.x.mul(sway)), 1));
+    })();
+    mat.depthNode = float(1);
+    mat.colorNode = vec3(0.075, 0.042, 0.038);
+    mat.opacityNode = Fn(() => {
+      const eye = max(cameraPosition.y.sub(tide), 0.05), at = mix(cameraPosition.xz, positionWorld.xz, eye.div(eye.add(far))).toVar(), run = length(at.sub(cameraPosition.xz)).toVar(), rise = eye.div(length(vec2(run, eye)));
+      const m = texture(bedMap(), mapAt(at)), film = smoothstep(-0.17, -0.05, tide.sub(m.r.add(FLAT))), glass = pow(rise.oneMinus(), 3);
+      // Ripples lie across the line of sight, and seem the closer together the farther away they are
+      const across = at.x.mul(0.725).add(at.y.mul(0.689)), rows = tableNoise(vec2(across.mul(1.6).add(time.mul(0.13)), run.mul(5.2).add(time.mul(0.21)))).x.mul(0.62).add(tableNoise(vec2(across.mul(4.3), run.mul(17).sub(time.mul(0.33)))).y.mul(0.38));
+      const gone = far.mul(0.36).add(-0.06), broken = smoothstep(gone.sub(0.1), gone.add(0.14), rows);
+      return film.mul(m.a).mul(glass).mul(broken).mul(far.mul(-0.2).add(1)).mul(1.15).clamp(0, 0.86);
+    })();
+    if (!PHONE) mat.mrtNode = mrt({ normal: cameraViewMatrix.transformDirection(vec3(0, 1, 0)) });
+    return mat;
+  }, found = [];
+  for (const object of objects) object.traverse((o) => { if (o.isMesh && (o.layers.mask & 1) && !o.material.transparent) found.push(o); });
+  for (const o of found) {
+    if (!whole.has(o.material)) whole.set(o.material, material(o.material));
+    const twin = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, whole.get(o.material), 1) : new THREE.Mesh(o.geometry, whole.get(o.material));
+    if (o.isInstancedMesh) twin.instanceMatrix = o.instanceMatrix;
+    Object.defineProperty(twin, 'count', { get: () => o.count, set() {} });
+    Object.assign(twin, { name: `${o.name}Mirrored`, renderOrder: -1.8, frustumCulled: o.frustumCulled });
+    twin.userData.mirror = true;
+    o.add(twin);
+    images.push(twin);
+  }
+  const bare = new THREE.MeshBasicNodeMaterial({ colorWrite: false, fog: false });
+  bare.name = 'SandAgain';
+  bare.positionNode = sand.material.positionNode;
+  return { images, under: Object.assign(new THREE.Mesh(sand.geometry, bare), { name: 'SandAgain', frustumCulled: false, renderOrder: -1.6 }) };
+}
+
 function setTide(metres) { tide.value = metres; }
 
-export { FLAT, FORT, LANDING, SPRING, START, WEST, bed, beyond, mirror, mirrorMaterial, noise, own, sandMesh, seaBeds, setTide, tide, toShore, way };
+export { FLAT, FORT, LANDING, SPRING, START, WEST, bed, beyond, mirror, mirrorMaterial, noise, own, sandMesh, seaBeds, setTide, silhouettes, tide, toShore, way };

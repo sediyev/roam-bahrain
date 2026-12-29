@@ -24,6 +24,9 @@ class Hud {
     this.next = ['', '']; // what the large button does while nothing is at hand: goes there by itself (see go)
     pressed($('act'), () => { input.acts++; });
     pressed($('side'), () => { input.seconds++; });
+    // As long as a finger stays on it (chapters/spring.js)
+    for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'lostpointercapture']) $('act').addEventListener(type, () => { if (type === 'pointerdown') input.held.add('Hold'); else input.held.delete('Hold'); });
+    $('act').addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   write(id, text) {

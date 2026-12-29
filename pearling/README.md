@@ -1,13 +1,13 @@
 # Muharraq 1912
 
-One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about a quarter of an hour and eight
-chapters. One signs on with a captain, rides and wades to the boat, sails out with the fleet, dives and opens the shells; then one waits on
-the beach as the diver's wife when the boats come home; and at the end one learns what is left of the money, and goes home with it. In the last chapter one is
-the clerk of the merchant and follows the best pearl to Paris.
+One pearling season in Muharraq, Bahrain, in 1912, at the height of the natural pearl trade, told in about twenty-five minutes and ten
+chapters. One signs on with a captain, rides and wades to the boat, sails out with the fleet, dives, opens the shells and fetches sweet water from a spring in the sea bed; then one keeps house as the diver's wife in July, and waits on
+the beach when the boats come home; then one learns what is left of the money, and goes home with it; and at the end one is the clerk of the merchant and follows the
+best pearl to Paris.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: all five steps of the first version, and the day the fleet comes home.** The whole season can be played, with sound and with 29
+**State: the first version and four chapters more.** The whole season can be played, with sound and with 34
 history cards.
 
 | Chapter | `?chapter=` | What one does |
@@ -17,6 +17,8 @@ history cards.
 | Under sail | `sail` | Take the wheel and steer the sambuk out with the fleet |
 | Eight fathoms | `bank` | Dive on one breath with a stone on the foot, gather shells, be hauled up |
 | Opening the shells | `shells` | Open them with a crooked knife the next morning, under the captain's eyes |
+| Sweet water under the sea | `spring` | Give away the last water, dive to a spring in the sea bed, fill a skin over it, meet two sea cows, and drink |
+| The town of the women | `women` | As the diver's wife in July: count the rice, fetch sweet water at low tide with the others, bake bread, decide what of it to sell, and hold out the arms for the first steps of the little one |
 | The day the fleet comes home | `home` | As the diver's wife: go down to the beach, light a palm branch, hold it to the sea, look for him among the men who wade ashore |
 | What the sea was worth | `sale` | Wait outside while the pearls are sold, see the account, walk home and sit down to eat |
 | The buyer from Paris | `buyer` | As the merchant's clerk: sort the pearls in brass sieves, weigh the best one, hold it into the light, bargain under a cloth with a buyer from Paris, and see what it costs there |
@@ -75,19 +77,23 @@ Every push to this branch also makes a Vercel preview of the whole repository; t
 | Women and children on the beach when the first sails were reported, and singing | Told by several sources of today (Pearling Path, News of Bahrain); not found in a book of the time |
 | The song *tawb tawb ya bahar* sung by the women when the boats came home, and palm branches with it | Shown by the Bahrain Authority for Culture and Antiquities at its [Heritage Festival of 2016](https://culture.gov.bh/en/events/AnnualFestivalsandEvents/HeritageFestival/HeritageFestival2016/TheFourthInstallation/); known to us from summaries only, the page itself could not be read |
 | Lighting the tips of the branches and holding them into the sea | Told from memory, most clearly in Kuwait ([Al-Jarida](https://www.aljarida.com/articles/1511428732293963000)), for Bahrain perhaps in *The Many Faces of Jamila* (Middle East Critique, 2026, [doi](https://doi.org/10.1080/19436149.2026.2664948)); known to us from summaries only. **To be checked with somebody who knows before this is shown officially.** In which order, how often and by whom is imagined. The cat that was dipped into the sea is told of Kuwait and left out |
-| What the women did in the four months: bread, fish, water, the money | Told later (News of Bahrain and others), not described by Lorimer |
+| What the women did in the four months: bread, fish, water, the money | Told later (News of Bahrain and others), not described by Lorimer. That they went to springs on the flats in a row, the six stones, what they sold and for how much, and everybody one meets in July are imagined |
+| Rice lent to the families in May, written down at half as much again; round bread as thin as blotting paper | Documented (Harrison 1924). That it was baked in the yard on an iron plate is a guess from how ragag is made today |
 | What the women on the beach and the family wear | Drawn after photographs of the Gulf from the first half of the century, and simplified; colours are free |
 | The people who wait longer than the others | Imagined; that men did not come back is documented |
 | The diver's yard, his hut of palm fronds, the meal, the shell for his daughter | Imagined. That divers usually lived in huts of palm sticks is documented (Harrison 1924) |
+| Springs of sweet water in the sea bed, called kaukab, from which pearl divers drew water in the season | Documented (Lorimer 1908; Persian Gulf Pilot 1920). Diving for it with a skin: Ibn Majid, about 1500, as quoted in Bahrain today. Three fathoms: a book of travels of 1829 |
+| Who drinks first and last, two men at one spring, a day away from the bank to fetch water, how the spring looks | Imagined |
+| Sea cows (dugongs) on the seagrass round Bahrain, the furrows they leave | Documented (Preen 2004; Khamis and others 2023). That two of them come to the spring and look at a diver is imagined |
 | House fronts, goods, people, boats at their places | Imagined, after Lorimer's Gazetteer (1908 and 1915), Harrison's *The Arab at Home* (1924) and photographs |
 | Manama across the harbour, the north of the island | Rough background only |
-| Sounds, the crews' song and the women's | Made up by the program, no recordings. The men's song imitates how fjiri is built (a leader, a low hum of many, claps); it quotes none. The women's is a line and its answer to a tune made up here, with vowels instead of words |
+| Sounds, the crews' song and the women's | Made up by the program, no recordings. The men's song imitates how fjiri is built (a leader, a low hum of many, claps); it quotes none. The women's is a line and its answer to a tune made up here, with vowels instead of words; so is the lullaby in July |
 
 No real person is shown.
 
 ## History cards
 
-`js/notes.js` holds 29 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
+`js/notes.js` holds 34 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
 it is read. The menu lists all of them. Each names its source: mostly Lorimer's *Gazetteer of the Persian Gulf* (1908 and 1915) and
 Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India Office Records in the Qatar Digital Library, UNESCO (World Heritage List
 [1364](https://whc.unesco.org/en/list/1364), Intangible Heritage [01747](https://ich.unesco.org/en/RL/01747)),
@@ -102,11 +108,12 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `js/shore-1902.js`, `js/plots.js`: the data; `js/land.js`, `js/ground.js`, `js/sea.js`: land and water
 - `js/way.js`, `js/lane.js`, `js/houses.js`: the lane and the town; `js/covers.js`: the sun through the mats over it; `js/souq.js`: where goods, people and boats are
 - `js/room.js`: the pearl merchant's room, its lamp and the cloth over the two hands
+- `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night; `js/courtyard.js`: the yard in summer, the rice and the six weeks; `js/bread.js`: two hands, dough and a hot iron; `js/toddler.js`: a child of one year and his first steps; `js/sleepers.js`: children asleep under the stars; `js/farshore.js`: the edge of the town from the flats; `js/jar.js`: the water jar
 - `js/upper-room.js`, `js/window-light.js`: the merchant's upper room and the sun through its coloured windows; `js/sieves.js`: pearls that roll, sieves, scales; `js/clerk.js`: the hands that sort them, the bag, the buyer's case, the cloth under which one bargains; `js/paris.js`: the way there, the window, hats, a suit of 1912; `js/coats.js`: sleeves that crease, and the overcoats of that winter; `js/listener.js`: the daughter with the shell on the beach
-- `js/homecoming.js`: the boats that come in, the heap of palm branches, the fire on the beach; `js/fire.js`: flames, sparks, smoke and their light; `js/yard.js`: the diver's yard at night
 - `js/props.js`, `js/people.js`, `js/mounts.js`, `js/boats.js`, `js/shells.js`, `js/hands.js`: how things, people, animals and boats are made
 - `js/opening.js`: the two hands and the knife that open a shell, one movement after the other
 - `js/vessel.js` is the boat one sails and dives from, `js/flats.js` the sand at low water, `js/bank.js` the pearl bank
+- `js/spring.js`: the spring in the sea bed, its shimmer and the meadow round it; `js/dugong.js`: the sea cows; `js/waterskin.js`: the goatskin, the ladle and water that falls
 - `js/sound.js`, `js/engine/synth*.js`: everything one hears; `js/notes.js`: the history cards
 - `js/reckoning.js`: the money. `node tests/reckoning.mjs` checks it over many seasons
 - `js/engine/`: shapes, the shared material, sky, picture and people, taken over from Roam Bahrain and changed

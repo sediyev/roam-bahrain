@@ -37,16 +37,17 @@ function lit(x, y, z) {
   return light * (1 - 0.88 * Math.max(0, 1 - Math.hypot(f[0], f[2]) / 0.46)); // (under its own foot, and beside what it stands on)
 }
 
-/** A child asleep on its side under a cotton sheet, and what of it shows */
-function sleeper(m, at, turn) {
-  const c = Math.cos(turn), s = Math.sin(turn), size = 0.7, P = (x, y, z) => [at.x + (x * c + z * s) * size, 0.035 + (y - 0.035) * size, at.z + (z * c - x * s) * size], sheet = look(0x8d8478, KIND.cloth, { extra: 0.25 }), rand = mulberry32(7), p = [rand() * 6, rand() * 6];
+/** A child asleep on its side under a cotton sheet, and what of it shows. size: against a grown person; big: how much larger the head is than a grown one's at that size */
+function sleeper(m, at, turn, size = 0.7, cotton = 0x8d8478, seed = 7, big = 1) {
+  const c = Math.cos(turn), s = Math.sin(turn), P = (x, y, z) => [at.x + (x * c + z * s) * size, 0.035 + (y - 0.035) * size, at.z + (z * c - x * s) * size], sheet = look(cotton, KIND.cloth, { extra: 0.25 }), rand = mulberry32(seed), p = [rand() * 6, rand() * 6];
   const along = [[-0.47, 0.03], [-0.4, 0.055], [-0.28, 0.07], [-0.12, 0.1], [0.05, 0.135], [0.2, 0.15], [0.33, 0.155], [0.42, 0.12]], n = 14; // how high it lies along it, feet to shoulder
   m.skin(along.map(([x, h], i) => Array.from({ length: n + 1 }, (_, j) => {
     const v = j / n * 2 - 1, wide = lerp(0.17, 0.235, i / 7), knees = 0.07 * Math.exp(-((x + 0.08) ** 2) / 0.02) * (v > 0 ? 1 : 0.4);
     const body = Math.max(0, 1 - Math.abs(v * 1.18 - 0.1) ** 2.3), y = 0.035 + (h + knees * 0.6) * body + 0.006 * Math.sin(x * 34 + v * 9 + p[0]) * body + 0.005 * Math.sin(v * 15 + x * 11 + p[1]);
-    return P(x + 0.012 * Math.sin(v * 7), y, (v * wide * 1.25 + knees * (v > 0.2 ? 1 : 0)));
+    return P(x + 0.012 * Math.sin(v * 7), 0.035 + (y - 0.035) * (1 + (big - 1) * 0.8), (v * wide * 1.25 + knees * (v > 0.2 ? 1 : 0)));
   })), sheet, { both: true });
   const ball = (x, y, z, r, tint, squash = [1, 1, 1]) => {
+    x = 0.45 + (x - 0.45) * big; y = 0.035 + (y - 0.035) * big; z *= big; r *= big;
     const rows = Array.from({ length: 9 }, (_, i) => { const a = i / 8 * Math.PI; return Array.from({ length: 13 }, (_, j) => { const b = j / 12 * TAU; return P(x + Math.sin(a) * Math.cos(b) * r * squash[0], y + Math.cos(a) * r * squash[1], z + Math.sin(a) * Math.sin(b) * r * squash[2]); }); });
     m.skin(rows, tint, { closed: true });
   };
@@ -121,11 +122,20 @@ function build(material) {
 }
 
 /** Stars, as many as one sees over a town without lights */
-function stars() {
+function stars(band = 0) {
   const rand = mulberry32(1330), p = [], c = [], index = [], v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < (PHONE ? 420 : 700); i++) {
-    const t = rand() * TAU, h = 0.06 + 0.94 * rand(), r = Math.sqrt(1 - h * h), bright = 0.12 + 1.5 * rand() ** 5, size = 0.6 + 0.75 * bright, warm = rand();
-    v.set(Math.cos(t) * r, h, Math.sin(t) * r).multiplyScalar(900);
+  const many = PHONE ? 420 : 700, pole = new THREE.Vector3(0.42, 0.55, 0.72).normalize();
+  for (let i = 0; i < many + band; i++) {
+    const t = rand() * TAU, h = 0.06 + 0.94 * rand(), r = Math.sqrt(1 - h * h), dust = i >= many, bright = dust ? 0.08 + 0.42 * rand() ** 3 : 0.12 + 1.5 * rand() ** 5, size = dust ? 0.45 + rand() * 0.3 : 0.6 + 0.75 * bright, warm = rand();
+    v.set(Math.cos(t) * r, h, Math.sin(t) * r);
+    // (band: so many faint ones more in the Milky Way, which engine/sky.js draws round the same pole: in clouds, with a dark rift along the middle)
+    if (dust) {
+      const wide = (rand() + rand() + rand() - 1.5) * 0.24, along = Math.atan2(v.dot(b.set(pole.z, 0, -pole.x).normalize()), v.y);
+      if (Math.abs(wide - 0.03 * Math.sin(along * 5)) < 0.022 + 0.02 * Math.sin(along * 3 + 1) || rand() > 0.62 + 0.38 * Math.sin(along * 7 + wide * 20)) continue;
+      v.addScaledVector(pole, wide - v.dot(pole)).normalize();
+      if (v.y < 0.06) continue;
+    }
+    v.multiplyScalar(900);
     a.crossVectors(up, v).normalize().multiplyScalar(size);
     b.crossVectors(v, a).normalize().multiplyScalar(size);
     const n = p.length / 3;
@@ -211,3 +221,5 @@ export function createYard(sky) {
     dispose() { fires.dark(); material.dispose(); }
   };
 }
+
+export { sits, sleeper, stars };

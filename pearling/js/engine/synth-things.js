@@ -221,6 +221,34 @@ const THINGS = {
   },
 
   // Cotton drawn over cotton
+  // A handful of rice falls into the sack's folds, on cloth, on other rice: hundreds of small hard ticks that thin out
+  grain: {
+    seconds: 1.7, n: 3, rms: 0.07,
+    *make(tape, rand) {
+      tape.burst(0, 0.12, { attack: 0.09, hold: 0.22, decay: 0.12, lo: 1500, hi: 7000, grains: 900 });
+      yield;
+      for (let i = 0; i < 230; i++) { const f = rand.pitch(2300, 6400); tape.burst(0.85 + 0.6 * rand() ** 1.25, 0.2 * rand.of(0.25, 1), { attack: 0.0004, decay: rand.of(0.0015, 0.004), lo: f * 0.7, hi: f * 1.5 }); }
+      yield;
+    }
+  },
+
+  // Water runs into the narrow neck of a clay jar: the note of the air in it climbs as it fills, and stops when it is full
+  pour: {
+    seconds: 3.0, n: 2, rms: 0.12,
+    *make(tape, rand) {
+      const long = 2.35;
+      for (let i = 0; i < 120; i++) {
+        const u = i / 120, at = 0.05 + long * u + rand.of(0, 0.03), f = 230 * 2 ** (1.75 * u ** 1.4) * rand.of(0.94, 1.07);
+        tape.bubble(at, f, 0.34 * rand.of(0.35, 1) * (1 - 0.3 * u), rand.of(0.05, 0.2));
+        if (i % 40 === 39) yield;
+      }
+      tape.burst(0.02, 0.16, { attack: 0.12, hold: long - 0.3, decay: 0.2, lo: 500, hi: 2600, hi2: 3600, grains: 420 });
+      yield;
+      for (let i = 0; i < 12; i++) tape.bubble(long + 0.1 + 0.5 * rand(), rand.pitch(600, 1700), 0.12 * rand(), 0.1);
+      yield;
+    }
+  },
+
   cloth: {
     seconds: 0.95, n: 4, rms: 0.09,
     *make(tape, rand) {

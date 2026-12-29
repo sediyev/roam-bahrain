@@ -1109,7 +1109,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
         const cloaked = look.flag('cloaked'), cut = mix(look.sleeve, 0.4, cloaked);
         const sleeved = P.ARM.mul(max(float(1.0).sub(bare), cloaked))
           .mul(mix(smoothstep(cut.sub(0.02), cut.sub(0.1), extra.z).mul(-0.35), 0.22, cloaked.mul(step(0.34, extra.z))));
-        const out = girth.sub(1.0).add(cloth.mul(hang)).sub(seat).add(trousers).add(sleeved);
+        const out = girth.sub(1.0).mul(P.ARM.mul(smoothstep(0.36, 0.54, extra.z)).oneMinus()).add(cloth.mul(hang)).sub(seat).add(trousers).add(sleeved);
         const from = mix(robe.x.add(0.03), 0.13, pose.element(base.add(LAP)).x);
         const hidden = P.LEG.mul(robed).mul(smoothstep(from, from.add(0.1), pos.y));
         p.addAssign(vec3(extra.x.mul(mix(1.0, 0.72, cloth)), 0.0, extra.y.mul(mix(1.0, 1.12, cloth))).mul(mix(out, float(-1.0), hidden)));
@@ -1134,7 +1134,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       // (hairs by their kind; the fewer the brows of women and children have)
       const kind = floor(extra.w), of = (k) => step(abs(kind.sub(k)), 0.25), full = look.is.beard(BEARD.FULL);
       const hairShown = of(KIND.BEARD).mul(full).add(of(KIND.MOUSTACHE).mul(max(full, look.is.beard(BEARD.MOUSTACHE))))
-        .add(of(KIND.BROW).mul(step(morphB.x, mix(1.0, 0.62, look.flag('soft'))))).add(of(KIND.LASH))
+        .add(of(KIND.BROW).mul(step(morphB.x, mix(1.0, 0.62, look.flag('soft')).add(face.age.min(0.0).mul(0.5))))).add(of(KIND.LASH))
         .add(of(KIND.FRINGE).mul(float(1.0).sub(max(look.scarfed, look.flag('shaved')))).mul(step(look.fringeUnder, pos.y).oneMinus()));
       const shown = float(1.0).sub(P.SCARF.mul(float(1.0).sub(look.scarfed))).sub(P.TURBAN.mul(float(1.0).sub(turban)))
         .sub(P.TAIL.mul(float(1.0).sub(turban).sub(wound.mul(look.flag('soft').oneMinus())))).sub(P.AGAL.mul(look.is.agal(AGAL.NONE)))
@@ -1263,7 +1263,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             const L = leg(0), R = leg(1), apart = L.c.sub(R.c).toVar(), gap = max(length(apart), 1e-4).toVar();
             const left = clamp(dot(L.dir.add(R.dir), apart).div(gap).mul(0.5).add(0.5), 0.0, 1.0).toVar();
             const tight = mix(0.062, 0.098, smoothstep(0.48, 0.95, y));
-            const round = mix(float(1.04), mix(robe.y, look.cloakWidth, cloak), smoothstep(-0.02, 0.82, t));
+            const round = mix(girth.mul(1.04), mix(robe.y, look.cloakWidth, cloak), smoothstep(-0.02, 0.82, t));
             // (what it needs to reach round a bent leg it has less to spare; wet it clings)
             const slack = max(round.sub(gap.add(max(L.out, R.out).mul(0.7)).div(s).mul(2.0)).div(Math.PI * 2).sub(tight), 0.0).mul(wetHem.mul(-0.72).add(1.0)).toVar();
             const d = normalize(mix(R.dir, L.dir, left)).toVar();
@@ -1339,7 +1339,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     // (the face lies flat round the head on a tile of its own, its lines deeper the older)
     const onFace = P.HEAD.add(P.EYE).add(P.STRAND);
     return mix(vec3(at.add(vec2(look.fold.mul(5.3), look.fold.mul(8.9))), deep),
-      vec3(atan(posAttr.x, posAttr.z.add(0.012)).mul(0.1 / SKIN.size).add(0.5), posAttr.y.sub(SKIN.y).div(SKIN.size), P.HEAD.mul(face.age.mul(mix(1.1, 0.45, look.flag('soft'))).add(0.1))), onFace);
+      vec3(atan(posAttr.x, posAttr.z.add(0.012)).mul(0.1 / SKIN.size).add(0.5), posAttr.y.sub(SKIN.y).div(SKIN.size), P.HEAD.mul(face.age.max(0.0).mul(mix(1.1, 0.45, look.flag('soft'))).add(0.1))), onFace);
   })()), 'vPersonCloth');
   const vFace = varying(P.HEAD.add(P.EYE).add(P.STRAND), 'vPersonFace');
   const cloth = texture(clothTexture(), vCloth.xy).depth(int(step(0.5, vFace))).toVar();
@@ -1677,6 +1677,10 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const hairy = smoothstep(hairline.sub(0.005), hairline.add(0.007), q.y.add(cropped.sub(0.3).mul(0.007))).mul(float(1.0).sub(fLook.scarfed)).toVar();
     // (the strands of a beard go where they are finer than the points of the screen)
     const strandAt = atan(q.x, q.z.max(0.001)).mul(31.0).add(q.y.mul(46.0)).add(cropped.mul(1.4)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).toVar();
+    // (a small child has little hair yet: thin and soft, the skin shows through)
+    const babe = fLive.age.negate().clamp(0.0, 1.0).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
+    const down = smoothstep(-0.02, 0.035, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.088).add(1.6))).mul(cropped.mul(0.4).add(0.5)).mul(float(1.0).sub(fLook.scarfed));
+    hairy.assign(mix(hairy, down, babe));
     const col = skin.mul(1.12).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
     // Blood under light skin reddens it, sun and its lack show on dark skin as lighter and darker; the brow stays paler under a cloth
     const light = smoothstep(0.03, 0.3, skin.y).toVar();
@@ -1694,7 +1698,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       col.mulAssign(float(1.0).sub(near.mul(lean ? mix(0.55, 0.8, soft) : mix(0.3, 0.55, soft))));
       // The shadow of the hairs: under the brows, and where a beard grows or was shaved, thinner towards its edge and with gaps
       const bx = ex.add(0.0005).div(0.0205), browY = float(1.6434).add(bx.add(1.0).mul(0.5).mul(2.2).sin().mul(0.0062)).sub(bx.add(1.0).mul(0.5).pow(2.0).mul(0.0068));
-      const brow = smoothstep(mix(0.0066, 0.0038, soft), 0.0006, abs(q.y.sub(browY))).mul(smoothstep(1.08, 0.72, abs(bx))).mul(front);
+      const brow = smoothstep(mix(0.0066, 0.0038, soft), 0.0006, abs(q.y.sub(browY))).mul(smoothstep(1.08, 0.72, abs(bx))).mul(front).mul(babe.mul(-0.72).add(1.0));
       const ragged = cropped.sub(0.3).mul(0.012).add(cloth.z.sub(0.75).mul(0.01)), jawLine = mix(1.569, 1.6015, smoothstep(0.03, 0.068, u)).add(ragged);
       const jaw = smoothstep(jawLine.add(0.007), jawLine.sub(0.012), q.y).mul(float(1.0).sub(lips)).mul(is.beard(BEARD.MOUSTACHE).oneMinus());
       const lipY = q.y.add(u.mul(u).mul(9.0)).add(ragged.mul(0.5)), moustache = smoothstep(1.565, 1.5695, lipY).mul(smoothstep(1.5815, 1.5755, lipY)).mul(smoothstep(0.036, 0.028, u)).mul(front).mul(lips.oneMinus());
@@ -1894,7 +1898,7 @@ const _qChest = new THREE.Quaternion();
 const _qUpper = new THREE.Quaternion();
 const _qRoot = new THREE.Quaternion();
 const _v = new THREE.Vector3();
-const _v2 = new THREE.Vector3();
+const _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3();
 const _dir = new THREE.Vector3();
 const _pelvis = new THREE.Vector3();
 const _chest = new THREE.Vector3();
@@ -2054,21 +2058,30 @@ class PersonRig {
   /**
    * Makes the rig somebody (else): only while nobody sees it, the body changes too.
    * @param {object} o - seed (what they look like), outfit (one of OUTFITS), scale (height / 1.75 m), girth (build, ~0.9-1.1),
-   *   armSwing & stride (gait personality, ~1), stoop (how bent the back is, radians), manner (what the hands do, see HANDS), headScale (children: how much larger the head is than it would be)
+   *   armSwing & stride (gait personality, ~1), stoop (how bent the back is, radians), manner (what the hands do, see HANDS), headScale (children: how much larger the head is than it would be),
+   *   wears: what is cut otherwise than the outfit has it (fields of dressPerson()), face: the same for the face (FACE_KEYS, age: below 0
+   *   for a child that has just learnt to walk), sunk: how deep the head sits between the shoulders (m)
    */
-  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang', headScale = 1 } = {}) {
-    Object.assign(this, { seed, s: scale, girth, armSwing, stoop, manner, headScale, hold: null });
-    const look = dressPerson(seed, outfit);
+  dress({ seed = 0, outfit = 'townsman', scale = 1, girth = 1, armSwing = 1, stride = 1, stoop = 0, manner = 'hang', headScale = 1, wears = null, face = null, sunk = 0 } = {}) {
+    Object.assign(this, { seed, s: scale, girth, armSwing, stoop, manner, headScale, sunk, hold: null });
+    const look = Object.assign(dressPerson(seed, outfit), wears);
     // a robe to the ankles keeps the steps shorter
     this.stride = look.robeHem < 0.22 ? stride * 0.9 : stride;
     this.pose.set(packPerson(look), LOOKS * 4);
     const { shape, age } = faceOf(look, (salt) => prand(seed, salt));
+    if (face) FACE_KEYS.forEach((k, i) => { shape[i] = face[k] ?? shape[i]; });
     this.pose.set(shape, FACE * 4);
-    this.pose[LIVE.age] = age;
+    this.pose[LIVE.age] = face?.age ?? age;
     this.soft = look.soft;
     this.pose.set([look.robeHem, look.robeWidth, 0, 0], ROBE * 4);
     this.pose.set([look.loose, look.woman ? 1 : 0, girth, look.beard === BEARD.FULL ? look.beardLength : 0, 0], BUILD * 4);
     this.placed = false;
+  }
+
+  /** How far down the arm the sleeves reach (m) and how wide they end: they slide back when somebody stretches out their arms */
+  cuffs(long, wide) {
+    this.pose[LOOKS * 4 + 9] = long;
+    this.pose[LOOKS * 4 + 10] = wide;
   }
 
   get legLength() {
@@ -2635,6 +2648,39 @@ class PersonRig {
       side * ARM_BIND_ABDUCTION);
   }
 
+  /**
+   * Asleep on the back: the joint of the head at `at`, the feet towards yaw, rolled by `roll` to the left (rad), the face turned `face`
+   * further that way, the eyes shut. hands: [left, right], each [out, up, ahead] in the bind pose
+   */
+  lie(dt, at, yaw, roll, face, hands) {
+    const s = this.s, by = (b) => _v3.copy(BIND[b]);
+    Object.assign(this, { x: at.x, z: at.z, yaw, gait: 0, speed: 0, placed: false, posture: null });
+    this.time += dt;
+    this.pose.set([0, at.y], LAP * 4);
+    this.feel(dt);
+    this.pose[LIVE.blink] = 1;
+    this.hangRobe(0);
+    qY(_qRoot, yaw).multiply(qX(_q, -Math.PI / 2)).multiply(qY(_q, roll));
+    _qChest.copy(_qRoot);
+    this.headAt.copy(at);
+    this.headQ.copy(_qRoot).multiply(qY(_q, face)).multiply(qX(_q, 0.08));
+    this.writeBone(BONE.HEAD, this.headQ, at, s * this.headScale);
+    _chest.copy(at).sub(by(BONE.HEAD).sub(BIND[BONE.CHEST]).multiplyScalar(s).applyQuaternion(_qRoot));
+    _pelvis.copy(_chest).sub(by(BONE.CHEST).sub(BIND[BONE.PELVIS]).multiplyScalar(s).applyQuaternion(_qRoot));
+    this.writeBone(BONE.CHEST, _qRoot, _chest);
+    this.writeBone(BONE.PELVIS, _qRoot, _pelvis);
+    for (let i = 0; i < 2; i++) {
+      for (const b of [LIMB.thigh[i], LIMB.shin[i], LIMB.foot[i], LIMB.toe[i]]) this.writeBone(b, _qRoot, this.jointFrom(BONE.PELVIS, b, _qRoot, _pelvis, _v));
+      this.reachTo(i, hands[i], [1, -0.3, -0.2], _qChest, _chest);
+    }
+  }
+
+  /** Where the elbow is, in the world */
+  elbowAt(i, out) {
+    const o = LIMB.forearm[i] * 8, a = this.pose;
+    return out.copy(BIND[LIMB.forearm[i]]).multiplyScalar(a[o + 7]).applyQuaternion(_q.fromArray(a, o)).add(_v.fromArray(a, o + 4));
+  }
+
   /** Where the palm of hand i is, in the world */
   handAt(i, out) {
     const o = LIMB.forearm[i] * 8, a = this.pose, d = UPPER_ARM + FOREARM + 0.07;
@@ -2665,7 +2711,7 @@ class PersonRig {
     const idle = 1 - this.gait, wander = Math.sin(this.time * 0.37 + this.seed) * 0.2 * idle * idle * (1 - this.heed);
     qY(_qa, this.yaw + this.headTurn + wander + this.gazeYaw).multiply(qX(_q,
       level + this.gazePitch + 0.012 * idle * Math.sin(this.time * 0.9 + this.seed * 3)));
-    this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, this.headAt);
+    this.jointFrom(BONE.CHEST, BONE.HEAD, _qChest, _chest, this.headAt).y -= this.sunk * this.s;
     this.headQ.copy(_qa);
     this.writeBone(BONE.HEAD, _qa, this.headAt, this.s * this.headScale);
   }

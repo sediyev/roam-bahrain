@@ -139,10 +139,40 @@ const NOTES = [
     source: LORIMER
   },
   {
-    id: 'women', chapter: 'home', title: 'The town of the women', when: ({ hud }, t) => t > 5 && /beach|branch/.test(hud.shown.goal || ''),
+    id: 'skins', chapter: 'spring', title: 'Water for a pearling boat', when: between(3, 30),
+    text: ['On the reef of Khor Fasht, about seven miles north-west of the main island, a spring comes up three feet under the sea at low tide. As much as 700 gallons were taken from it in a day, and “pearl divers make use of the spring in the pearling season”. Such a spring is called a kaukab, a star. In a rough sea it is hard to find.',
+      'The navigator Ahmad ibn Majid wrote about the year 1500 that a man can dive into the salt sea with a skin and fill it with sweet water. A book of travels of 1829 tells of a spring in three fathoms that gushes up through the sand. How the men share the work here is imagined.'],
+    source: 'J. G. Lorimer, Gazetteer of the Persian Gulf, 1908. The Persian Gulf Pilot, 1920. Ibn Majid as quoted in Bahrain today.'
+  },
+  {
+    id: 'twoseas', chapter: 'spring', title: 'Two seas', when: ({ hud }) => /again/.test(hud.shown.act || ''),
+    text: ['Al Bahrain means the two seas. The name is old, and nobody knows for certain which two it meant at first. In the islands one is told: the salt sea, and the sweet one under it that breaks through its bed.',
+      'Deep wells were drilled in the 20th century, and more water was taken than came in from Arabia. The natural springs have ceased to flow. Many of those in the sea have turned salty, or lie buried under new land.'],
+    source: 'Bahrain Authority for Culture and Antiquities, Eternal Springs, 2017. Fanack Water, Water Resources in Bahrain.'
+  },
+  {
+    id: 'dugong', chapter: 'spring', title: 'The cows of the sea', when: ({ hud }) => /Fill the jar|Drink/.test(hud.shown.goal || ''),
+    text: ['A dugong grows to almost three metres and lives on seagrass. It pulls the plants out with their roots, and leaves a bare furrow through the meadow. Like us it has to come up for air.',
+      'The Gulf has more of them than any other sea except the one round Australia. A count from the air in 1986 came to nearly 6,000, with about 600 in one single herd between Bahrain and Qatar. Herds as large are still seen near the Hawar Islands. That two of them came to this spring is imagined.'],
+    source: 'A. Preen, Biological Conservation 118, 2004. A. Khamis and others, Aquatic Conservation 33, 2023.'
+  },
+  {
+    id: 'credit', chapter: 'women', title: 'Rice on credit', when: between(3, 26),
+    text: ['When the season begins, a diver’s family is lent rice, so that there is something to eat while he is away. In the captain’s book it is written down at about half as much again as it costs in the market.',
+      'How much a family got, and for how long it had to last, no book says. The six stones in this yard are made up.'],
+    source: 'Harrison, 1924.'
+  },
+  {
+    id: 'women', chapter: 'women', title: 'A summer without men', when: ({ hud }) => /steady/.test(hud.shown.goal || ''),
     text: ['For four months nearly every man who can work is at sea. The women keep house and family going by themselves, and many bake bread or catch fish to earn something.',
-      'The books of the time say much about the boats and hardly a word about this. It comes from what people remembered and told later.'],
-    source: 'News of Bahrain, Bahrain’s Pearl-Diving Legacy: Stories of Life Beneath the Sea.'
+      'The books of the time say much about the boats and hardly a word about this. It comes from what people remembered and told later. The women on the wet sand, their way and their spring are imagined after it.'],
+    source: 'News of Bahrain, Bahrain’s Pearl-Diving Legacy: Stories of Life Beneath the Sea. Springs on the flats: Lorimer, 1908.'
+  },
+  {
+    id: 'bread', chapter: 'women', title: 'Bread as thin as paper', when: ({ hud }) => /Spread|Lift it off/.test(hud.shown.act || ''),
+    text: ['A doctor who lived in Bahrain describes round breads almost half a metre across and hardly thicker than blotting paper. Bread like it is still made on a hot iron plate in the Gulf. It is called ragag.',
+      'Fish was the only food that Bahrain had of its own in plenty. It was caught in fences of palm ribs that fall dry with the tide. Whether a diver’s wife baked and sold just so in 1912 is a guess.'],
+    source: 'Harrison, 1924; Lorimer, 1908.'
   },
   {
     id: 'rite', chapter: 'home', title: 'Repent, O sea', when: ({ hud }) => /fire|water/.test(hud.shown.goal || ''),
