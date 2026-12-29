@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, attribute, cameraPosition, cameraViewMatrix, float, length, lights, max, min, mix, mrt, positionGeometry, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
+import { Fn, attribute, cameraPosition, cameraViewMatrix, float, length, lights, max, min, mix, mrt, positionGeometry, sin, smoothstep, time, uniform, uv, vec2, vec3, vec4 } from 'three/tsl';
 import { mulberry32 } from './engine/random.js';
 import { skyUniforms, tableNoise } from './engine/shading.js';
 import { PHONE } from './stage.js';
@@ -71,8 +71,9 @@ function sparkMesh(count) {
   const g = squares(count, { sAt: 4 }), m = glowing('Sparks'), at = attribute('sAt', 'vec4'); // where, and how hot
   m.positionNode = Fn(() => {
     // (never smaller than a point one can see, only paler)
-    const p = positionGeometry, r = max(float(0.0045), length(at.xyz.sub(cameraPosition)).mul(0.0008));
-    return at.xyz.add(right().mul(p.x.mul(r))).add(above().mul(p.y.mul(2).sub(1).mul(r)));
+    // (near the eye a thin splinter that turns, not a ball)
+    const p = positionGeometry, far = length(at.xyz.sub(cameraPosition)), r = max(min(float(0.0045), far.mul(0.0016)), far.mul(0.0008)).mul(vec2(sin(at.w.mul(90).add(at.x.mul(40))).mul(0.4).add(0.6), sin(at.w.mul(70).add(at.z.mul(60))).mul(0.4).add(0.8)));
+    return at.xyz.add(right().mul(p.x.mul(r.x))).add(above().mul(p.y.mul(2).sub(1).mul(r.y)));
   })();
   const spot = smoothstep(1.0, 0.1, uv().sub(0.5).length().mul(2)), pale = min(float(1), float(0.0046).div(max(length(at.xyz.sub(cameraPosition)).mul(0.0008), 0.0001)));
   m.colorNode = mix(vec3(1.6, 0.22, 0.02), vec3(6.5, 2.1, 0.28), at.w).mul(spot).mul(pale.mul(0.75).add(0.25)).mul(smoothstep(0.0, 0.25, at.w));
