@@ -627,7 +627,7 @@ function buildPersonGeometry(detail = 1, lean = false) {
   });
 
   // Head: the second shape has a full beard; eyes, and hair by the strand
-  B.geometries.push(...headGeometries(detail, { PART, bone: BONE.HEAD, hairline: hairlineAt, lean }));
+  B.geometries.push(...headGeometries(detail, { PART, bone: BONE.HEAD, lean }));
   B.loft((near ? [0.02, 0.12, 0.28, 0.46, 0.64, 0.8, 0.92, 1] : [0.04, 0.45, 1])
     .map((f) => ({ pts: hairRing(f, detail > 1 ? 28 : near ? 18 : 8), skin: rigid(BONE.HEAD) })), PART.HAIR, { capStart: true });
 
@@ -1090,8 +1090,7 @@ function personLook(pose, base) {
     skin: a0.x, hair: a0.y, top: a0.z, scarf: a0.w, robe: a1.x, cloak: a1.y, accent: a1.z, second: a1.w,
     sleeve: a2.y, cuff: a2.z, legHem: a2.w, cloakHem: a3.x, cloakWidth: a3.y, wear: a3.z, fold: a3.w,
     is, flag: (name) => float(field(name)),
-    scarfed: step(HEADWEAR.HUNG - 0.5, float(field('head'))),
-    fringeUnder: select(float(field('head')).greaterThan(0.5), 1.68, 1.76) // (hair under a cap or a turban does not stick through it)
+    scarfed: step(HEADWEAR.HUNG - 0.5, float(field('head')))
   };
 }
 
@@ -1216,8 +1215,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       // (hairs by their kind; the fewer the brows of women and children have)
       const kind = floor(extra.w), of = (k) => step(abs(kind.sub(k)), 0.25), full = look.is.beard(BEARD.FULL);
       const hairShown = of(KIND.BEARD).mul(full).add(of(KIND.MOUSTACHE).mul(max(full, look.is.beard(BEARD.MOUSTACHE))))
-        .add(of(KIND.BROW).mul(step(morphB.x, mix(1.0, 0.62, look.flag('soft')).add(face.age.min(0.0).mul(0.5))))).add(of(KIND.LASH))
-        .add(of(KIND.FRINGE).mul(float(1.0).sub(max(look.scarfed, look.flag('shaved')))).mul(step(look.fringeUnder, pos.y).oneMinus()));
+        .add(of(KIND.BROW).mul(step(morphB.x, mix(1.0, 0.62, look.flag('soft')).add(face.age.min(0.0).mul(0.5))))).add(of(KIND.LASH));
       const shown = float(1.0).sub(P.SCARF.mul(float(1.0).sub(look.scarfed))).sub(P.TURBAN.mul(float(1.0).sub(turban)))
         .sub(P.TAIL.mul(float(1.0).sub(turban).sub(wound.mul(look.flag('soft').oneMinus())))).sub(P.AGAL.mul(look.is.agal(AGAL.NONE)))
         .sub(P.HAIR.mul(max(look.scarfed, look.flag('shaved'))))
@@ -1676,7 +1674,8 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     }).ElseIf(part.lessThan(6.5), () => {
       // Close-cropped hair, thinning towards its edge
       const curl = cloth.w.mul(0.5).add(wave(q.x.mul(170.0)).mul(wave(q.y.mul(150.0).add(q.z.mul(110.0)))).mul(fine)).mul(0.5);
-      out.assign(mix(unpackColor(fLook.hair).mul(curl.add(0.75)), skin.mul(1.08), smoothstep(0.7, 1.0, along).mul(0.48)));
+      const lock = atan(q.x, q.z.add(0.02)).mul(33.0).add(q.y.mul(46.0)).toVar(), thin = smoothstep(0.72, 1.0, along.add(wave(lock).mul(wave(lock.mul(0.37).add(0.3)).mul(0.7).add(0.3)).sub(0.3).mul(smoothstep(0.45, 0.2, fwidth(lock))).mul(0.3)));
+      out.assign(mix(unpackColor(fLook.hair).mul(curl.add(0.75)), skin.mul(1.08), thin.mul(mix(0.05, 0.3, smoothstep(0.45, 0.75, normalize(vec2(q.x, q.z.add(0.01))).y)))));
     }).ElseIf(part.lessThan(7.5), () => {
       // Caps: a skullcap quilted in rings and ribs, or a stiff one with its band
       const ribs = wave(atan(q.x, q.z.add(0.0125)).mul(26 / (2 * Math.PI))).mul(wave(q.y.mul(110.0))).mul(fine);
@@ -1805,10 +1804,11 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const { is, flag } = fLook, hair = unpackColor(fLook.hair).toVar(), bearded = beardHair().toVar();
     const hairline = hairlineNode(normalize(vec2(q.x, q.z.add(0.01))).y), soft = flag('soft').toVar();
     const cropped = cloth.w.sub(0.5).mul(1.1).add(cloth.z.sub(0.75).mul(1.4)).add(0.45).clamp(0.0, 1.0).toVar(); // (no two places alike)
-    // (it thins out over a finger's breadth: nobody's hair ends in a line)
-    const hairy = smoothstep(hairline.sub(0.017), hairline.add(0.011), q.y.add(cropped.sub(0.4).mul(0.009))).mul(float(1.0).sub(fLook.scarfed)).toVar();
     // (the strands of a beard go where they are finer than the points of the screen)
     const strandAt = atan(q.x, q.z.add(0.02).max(0.001)).mul(33.0).add(q.y.mul(46.0)).add(cropped.mul(4.0)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).toVar();
+    const lock = atan(q.x, q.z.add(0.02)).mul(33.0).add(q.y.mul(46.0)).toVar();
+    // (it thins out over a finger's breadth: nobody's hair ends in a line)
+    const hairy = smoothstep(hairline.sub(0.017), hairline.add(0.011), q.y.add(cropped.sub(0.4).mul(0.009)).add(wave(lock).mul(wave(lock.mul(0.37).add(0.3)).mul(0.7).add(0.3)).sub(0.3).mul(shown).mul(0.01))).mul(float(1.0).sub(fLook.scarfed)).toVar();
     // (a small child has little hair yet: thin and soft, the skin shows through)
     const babe = smoothstep(0.55, 1.0, fLive.age.negate()).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
     // (it lies from a whorl at the crown down to all sides, dense up there and hardly any over the temples)

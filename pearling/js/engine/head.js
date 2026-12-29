@@ -298,7 +298,7 @@ function bearded(p, out = new THREE.Vector3()) {
 // ============================================================================
 // 2. THE MESHES
 // ============================================================================
-const KIND = { BEARD: 0, MOUSTACHE: 1, BROW: 2, LASH: 3, FRINGE: 4 }; // of a hair
+const KIND = { BEARD: 0, MOUSTACHE: 1, BROW: 2, LASH: 3 }; // of a hair
 
 /** A direction in one number of 24 bits */
 function packNormal({ x, y, z }) {
@@ -432,8 +432,8 @@ function eyes(part, bone, detail) {
   return m;
 }
 
-/** Hairs, each one narrow triangle: over the beard and its edge, the lip, the brows, the lids, and along the hairline of who goes bare-headed */
-function hairs(part, bone, detail, hairline) {
+/** Hairs, each one narrow triangle: over the beard and its edge, the lip, the brows and the lids. (The hair ends in painted strands: engine/pedestrians.js) */
+function hairs(part, bone, detail) {
   const m = new Patch(part, bone), random = mulberry32(77), many = detail > 1 ? 1 : 0.16, thick = detail > 1 ? 1 : 2;
   const hair = (root, way, long, wide, kind, { lidU = 0, lidL = 0, bend = null, rank = random() } = {}) => {
     const n = slope(root, 0.001, new THREE.Vector3()), across = new THREE.Vector3().crossVectors(way, n).normalize().multiplyScalar(wide * 0.5 * thick);
@@ -480,13 +480,6 @@ function hairs(part, bone, detail, hairline) {
       hair(root, way, (0.0036 + 0.0024 * smooth(-0.4, 0.8, k)) * (0.8 + random() * 0.3), 0.00042, KIND.LASH, { lidU: 1, bend: new THREE.Vector3(0, 0.0022, 0) });
     }
   }
-  if (hairline) for (let i = 0; i < 260 * many; i++) {
-    const a = random() * Math.PI * 2, s = Math.sin(a), y = hairline(s) + (random() - 0.35) * 0.009;
-    from(y, SKULL.z, Math.cos(a), 0, s, root);
-    slope(root, 0.002, _n);
-    way.set((random() - 0.5) * 1.2, -0.5 - 0.6 * random(), 0).addScaledVector(_n, 0.35).normalize();
-    hair(root, way, 0.004 + random() * 0.005, 0.0011, KIND.FRINGE);
-  }
   return m;
 }
 
@@ -501,7 +494,7 @@ function overSkin(a, y, out) {
 }
 
 /** What of a person is a head: geometries for the BodyBuilder. detail 0 far, 1 near, 2 right in front */
-function headGeometries(detail, { PART, bone, hairline, lean = false }) {
+function headGeometries(detail, { PART, bone, lean = false }) {
   const rows = headRows(detail, lean);
   fair = true;
   const soft = headRows(detail, lean);
@@ -509,7 +502,7 @@ function headGeometries(detail, { PART, bone, hairline, lean = false }) {
   const skin = skinPatch(rows, soft, PART.HEAD, bone);
   ears(skin, detail);
   // (single hairs are finer than a phone's points, which draws no edges smooth: they would only be loose dots, so there hair is painted)
-  return detail ? [skin, eyes(PART.EYE, bone, detail), ...(lean ? [] : [hairs(PART.STRAND, bone, detail, hairline)])].map((m) => m.geometry(m === skin)) : [skin.geometry(true)];
+  return detail ? [skin, eyes(PART.EYE, bone, detail), ...(lean ? [] : [hairs(PART.STRAND, bone, detail)])].map((m) => m.geometry(m === skin)) : [skin.geometry(true)];
 }
 
 // ============================================================================

@@ -22,7 +22,10 @@ async function main() {
       device[name] = (d) => { made.push(`${d.label || '?'} for ${drawn?.name || drawn?.type} in ${drawn?.parent?.name || drawn?.parent?.type}`); return make(d); };
     }
     let now = null, since = 0;
+    const behind = () => { renderer._nodes.nodeFrame.update(); sky.update(); path.render(1 / 60); };
     const draw = async () => {
+      // (what is drawn once behind the page of a chapter, so that nothing has to be built later, is no burden on the way)
+      while (sky.near?.fresh > 0) behind();
       // (without the animation loop nobody else begins a new frame: the scene would not be drawn again, and the counts would only grow)
       renderer.info.reset();
       renderer._nodes.nodeFrame.update();
@@ -44,7 +47,7 @@ async function main() {
       go(dt, time);
       if (!journey.going || !journey.at) return;
       if (begun !== journey.at) { begun = journey.at; first = 0; }
-      if (first++ < 5) { renderer._nodes.nodeFrame.update(); sky.update(); path.render(1 / 60); }
+      if (first++ < 5) behind();
     };
     await new Function(`return ${play}`)()(window.stage, {
       last,

@@ -471,7 +471,7 @@ function suit(person, material, { linen = 0x66717d, vest = 0x3f4752, tie = 0x5a1
   m.skin(grid(10, 8, (i, j) => { const y = lerp(1.285, 1.505, i); return front((j - 0.5) * 2 * (gap(y) + 0.01), y, 0.0026); }), white, { at: (i, j) => [j * 0.02, i * 0.05] });
   m.skin(grid(12, 6, (i, j) => { const y = lerp(1.285, 1.497, i), w = i > 0.86 ? lerp(0.0105, 0.0145, (i - 0.86) / 0.14) : lerp(0.024, 0.0095, i / 0.86), u = (j - 0.5) * 2; return front(u * w, y, 0.0045 + (1 - u * u) * (i > 0.86 ? 0.009 : 0.0035)); }), silk, { at: (i, j) => [j * 0.012, i * 0.07] });
   // (and white round the neck, as far as the jacket leaves it open)
-  m.skin(grid(6, 24, (i, j) => { const y = lerp(1.462, 1.53, i), a = (j - 0.5) * 2.7, [W, f, , c] = at(y), w = Math.min(W, 0.105) + 0.0035; return [Math.sin(a) * w, y, c + Math.cos(a) * f + 0.0032]; }), white, { at: (i, j) => [j * 0.03, i * 0.02], both: true });
+  m.skin(grid(6, 24, (i, j) => { const y = lerp(1.462, 1.53, i), [W, f, , c] = at(y), a = (j - 0.5) * 2 * Math.min(1.35, Math.asin(Math.min(1, 0.105 / W))), off = 0.0032 + 0.0065 * Math.sin(Math.PI * i) * soft(0.092, 0.07, Math.abs(Math.sin(a) * W)), w = W + off; return [Math.sin(a) * w, y, c + Math.cos(a) * f + off]; }), white, { at: (i, j) => [j * 0.03, i * 0.02], both: true });
   // The waistcoat: two halves that meet in the middle, with a vee of their own
   for (const s of [-1, 1]) {
     const inner = (y) => (y < 1.31 ? -0.003 : 0.048 * ((y - 1.31) / 0.125) ** 0.85);
