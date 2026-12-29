@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
-  abs, asin, attribute, cameraViewMatrix, clamp, color, cos, dFdx, dFdy, dot, exp, float, floor, Fn, fract, If, length, max, mix, normalize, normalWorldGeometry,
-  positionWorld, sin, smoothstep, step, vec2, vec3, vec4
+  abs, asin, attribute, cameraViewMatrix, clamp, color, cos, dFdx, dFdy, dot, exp, exp2, float, floor, Fn, fract, If, length, log2, max, mix, normalize, normalWorldGeometry,
+  positionWorld, property, sin, smoothstep, step, vec2, vec3, vec4
 } from 'three/tsl';
 import { skyUniforms, tableCell, tableNoise } from './engine/shading.js';
 import { GRAIN, SLOPE, TILE, grainAt, grainTexture } from './engine/grain.js';
@@ -118,30 +118,67 @@ function groundMaterial() {
         const foot = (o) => {
           const l = vec2(o.x.mul(cs).add(o.y.mul(sn)), o.y.mul(cs).sub(o.x.mul(sn))).div(size).toVar();
           l.y.assign(l.y.div(float(1.0).add(sin(l.x.mul(2.6).add(0.5)).mul(0.16)))); // (the heel narrower than the ball)
-          const l2 = l.mul(l).toVar(), d = dot(l2, l2).sqrt().sqrt(); // (blunt at both ends)
-          return smoothstep(1.25, 0.3, d); // (a shallow dent with soft sides: one lit, one in the shade)
+          const l2 = l.mul(l).toVar(), d = dot(l2, l2).sqrt().sqrt().toVar(); // (blunt at both ends)
+          // (what is pressed down there stands as a soft rim around it, and in the middle of a hoof the sand comes up again)
+          return smoothstep(1.12, 0.5, d).sub(smoothstep(1.05, 1.32, d).mul(smoothstep(2.0, 1.4, d)).mul(0.42)).sub(smoothstep(0.6, 0.15, length(l.add(vec2(0.25, 0)))).mul(hoof).mul(0.45));
         };
-        const e = 0.012, h = foot(q).toVar(), old = smoothstep(0.32, 0.9, who.w).mul(more.z.mul(0.5).add(0.5)).mul(trodden).toVar();
+        const e = 0.012, h = foot(q).toVar(), old = smoothstep(0.2, 0.7, who.w).mul(more.z.mul(0.6).add(0.4)).mul(max(trodden, town.mul(0.5))).toVar();
         out.addAssign(vec3(h, foot(q.add(vec2(e, 0))).sub(h).div(e), foot(q.add(vec2(0, e))).sub(h).div(e)).mul(old));
       }
-      out.mulAssign(step2.mul(beaten.mul(-0.35).add(1.0)).mul(float(1.0).sub(max(wet.mul(0.8), damp.mul(0.45)))));
+      out.mulAssign(step2.mul(beaten.mul(-0.4).add(1.0)).mul(float(1.0).sub(max(wet.mul(0.8), damp.mul(0.45)))));
     });
     return out;
   })().toVar();
 
+  // Whatever lies on the sand stays in the picture as long as it is not much smaller than a point of it, and its edge is never sharper than one
+  const close = smoothstep(0.036, 0.028, wide).toVar(), seen = (r) => smoothstep(1.7, 0.6, wide.div(r)), inside = (d, r, soft) => { const w = max(float(soft), wide.div(r).mul(0.45)).toVar(); return smoothstep(w.add(1), float(1).sub(w), d); };
   // Bits of shell and small stones, each with its shadow beside it, straw and droppings. x: how much there is, y: which
   const bits = Fn(() => {
     const out = vec4(0.0).toVar();
-    If(near.greaterThan(0.01), () => {
+    If(close.greaterThan(0.01), () => {
       const p = xz.mul(13.0).toVar(), c = floor(p).toVar(), who = tableCell(c).toVar(), o = tableCell(c.add(61.0)).toVar(), q = fract(p).sub(0.5).sub(o.xy.sub(0.5).mul(0.56)).toVar();
-      const r = who.y.mul(who.y).mul(0.14).add(0.045), stretched = vec2(1.0, o.z.mul(0.8).add(0.8)), many = step(who.x, patch.z.mul(0.2).add(loose.mul(0.16)).add(0.03));
-      out.x.assign(smoothstep(r, r.mul(0.6), length(q.mul(stretched))).mul(many).mul(near));
-      out.y.assign(smoothstep(r.mul(1.7), r.mul(0.7), length(q.add(skyUniforms.uSunDir.xz.mul(r).mul(0.9)).mul(stretched))).mul(many).mul(near)); // (its shadow)
+      const r = who.y.mul(who.y).mul(0.19).add(0.07).toVar(), stretched = vec2(1.0, o.z.mul(0.8).add(0.8)), many = step(who.x, patch.z.mul(0.26).add(loose.mul(0.24)).add(town.mul(0.1)).add(0.03)).mul(seen(r.div(13))).mul(close).toVar();
+      out.x.assign(inside(length(q.mul(stretched)).div(r.mul(0.85)), r.div(13), 0.2).mul(many));
+      out.y.assign(smoothstep(r.mul(1.7), r.mul(0.7), length(q.add(skyUniforms.uSunDir.xz.mul(r).mul(0.9)).mul(stretched))).mul(many)); // (its shadow)
       out.z.assign(who.z);
       // Straw and bits of palm leaf, where nobody treads
       const s = xz.mul(5.2).toVar(), sc = floor(s).toVar(), sw = tableCell(sc.add(17.0)).toVar(), sq = fract(s).sub(0.5).sub(sw.xy.sub(0.5).mul(0.4)).toVar(), a = sw.z.mul(6.28), cs = cos(a), sn = sin(a);
-      const along = sq.x.mul(cs).add(sq.y.mul(sn)), off = sq.y.mul(cs).sub(sq.x.mul(sn)).add(along.mul(along).mul(0.6));
-      out.w.assign(smoothstep(0.034, 0.016, abs(off)).mul(smoothstep(0.34, 0.28, abs(along))).mul(step(sw.w, loose.mul(0.5).add(town.mul(0.12)))).mul(near));
+      const along = sq.x.mul(cs).add(sq.y.mul(sn)), off = sq.y.mul(cs).sub(sq.x.mul(sn)).add(along.mul(along).mul(sw.y.sub(0.5).mul(2.2)));
+      const thick = max(float(0.02), wide.mul(5.2 * 0.55)).toVar(); // (thinner than a point of the picture it fades instead)
+      out.w.assign(smoothstep(thick.mul(1.5), thick.mul(0.7), abs(off)).mul(float(0.042).div(thick).min(1)).mul(smoothstep(0.36, 0.28, abs(along))).mul(step(sw.w, loose.mul(0.5).add(town.mul(beaten.mul(-0.12).add(0.22))))).mul(close));
+    });
+    return out;
+  })().toVar();
+  // Stones from a pea to a fist, more of them along the walls. x how much, y their shadow, z w their round backs as a slope
+  const hue = property('float', 'StoneHue');
+  const stones = Fn(() => {
+    const out = vec4(0.0).toVar();
+    hue.assign(0.5);
+    If(close.greaterThan(0.01), () => {
+      const p = xz.mul(4.3).add(patch.xy.mul(0.7)).toVar(), c = floor(p).toVar(), who = tableCell(c.add(131.0)).toVar(), o = tableCell(c.add(173.0)).toVar(), q = fract(p).sub(0.5).sub(o.xy.sub(0.5).mul(0.5)).toVar(), a = o.z.mul(6.28), cs = cos(a).toVar(), sn = sin(a).toVar();
+      const r = who.y.pow(3).mul(0.17).add(0.055).toVar(), across = o.w.mul(0.5).add(1.0).toVar(), turned = (v) => vec2(v.x.mul(cs).add(v.y.mul(sn)), v.y.mul(cs).sub(v.x.mul(sn)).mul(across)).div(r), blunt = (v) => { const w = abs(v).pow(2.7); return w.x.add(w.y).pow(1 / 2.7); };
+      const l = turned(q).toVar(), d = blunt(l.add(sin(l.yx.mul(2.3).add(who.z.mul(20))).mul(0.09))).toVar(), there = step(who.x, loose.mul(0.3).add(patch.z.mul(0.15)).add(town.mul(0.13))).mul(seen(r.div(4.3))).mul(close).mul(wet.oneMinus()).toVar();
+      hue.assign(who.w);
+      out.x.assign(inside(d, r.div(4.3), 0.08).mul(there));
+      out.y.assign(max(smoothstep(1.7, 0.7, blunt(turned(q.add(skyUniforms.uSunDir.xz.mul(r).mul(0.7))))), smoothstep(1.45, 0.95, d).mul(0.8)).mul(there));
+      out.zw.assign(q.div(r).mul(smoothstep(0.2, 1.0, d)).mul(-0.85).mul(out.x));
+    });
+    return out;
+  })().toVar();
+  // Droppings of donkeys, a heap of balls that feet have scattered, and the stones of dates. x dung, y date stones, z w the slope
+  const dirt = Fn(() => {
+    const out = vec4(0.0).toVar();
+    If(close.greaterThan(0.01).and(town.greaterThan(0.01)), () => {
+      const p = xz.mul(0.8).toVar(), c = floor(p).toVar(), who = tableCell(c.add(211.0)).toVar(), far = length(fract(p).sub(0.5).sub(who.xy.sub(0.5).mul(0.6))).div(who.w.mul(0.09).add(0.07)).toVar();
+      // (two layers of balls that lie over one another, or they would stand in rows)
+      const here = step(who.z, 0.2).mul(smoothstep(1.35, 1.0, far)).toVar(), ball = (b, salt) => {
+        const bc = floor(b).toVar(), own = tableCell(bc.add(salt)).toVar(), q = fract(b).sub(0.5).sub(own.xy.sub(0.5).mul(0.42)).div(own.z.mul(0.1).add(0.27)).toVar(), k = inside(length(q.mul(vec2(1, own.x.mul(0.5).add(0.9)))), float(0.016), 0.24).mul(step(far.mul(far).mul(0.9).add(0.08), own.w)).mul(here).toVar();
+        out.zw.assign(mix(out.zw, q.mul(-0.8), k)); out.x.assign(max(out.x, k.mul(own.z.mul(0.35).add(0.65))));
+      };
+      ball(xz.mul(19.0), 29.0); ball(vec2(xz.x.mul(13.9).add(xz.y.mul(15.5)), xz.y.mul(13.9).sub(xz.x.mul(15.5))), 43.0);
+      const s = xz.mul(6.7).toVar(), sc = floor(s).toVar(), sw = tableCell(sc.add(251.0)).toVar(), at = fract(s).sub(0.5).sub(sw.xy.sub(0.5).mul(0.6)).toVar(), a = sw.z.mul(6.28), cs = cos(a).toVar(), sn = sin(a).toVar(), l = vec2(at.x.mul(cs).add(at.y.mul(sn)).div(0.078), at.y.mul(cs).sub(at.x.mul(sn)).div(0.027)).toVar();
+      out.y.assign(smoothstep(1.1, 0.8, length(l)).mul(smoothstep(0.0, 0.3, abs(l.y)).mul(0.4).add(0.6)).mul(step(sw.w, loose.mul(0.2).add(0.09))));
+      out.mulAssign(vec4(close, seen(float(0.011)), close, close).mul(town));
     });
     return out;
   })().toVar();
@@ -156,12 +193,20 @@ function groundMaterial() {
     const dung = smoothstep(0.66, 0.8, trod.y.mul(0.55).add(dents.w.mul(0.3)).add(grit.w.mul(0.2)).add(0.22)).mul(town);
     c.assign(mix(c, c.mul(color(0xb09a7c)), dung.mul(0.5)));
     c.mulAssign(swept.x.sub(0.5).mul(inLane).mul(0.2).add(patch.z.sub(0.5).mul(0.14)).add(heaps.w.mul(0.34)).add(dents.w.mul(0.5)).add(grit.w.mul(0.7)).add(1.0));
-    c.mulAssign(smoothstep(0.12, 0.6, dents.z).mul(0.2).add(0.84).mul(smoothstep(0.2, 0.6, heaps.z).mul(0.12).add(0.9))); // (less light in the hollows)
-    c.mulAssign(float(1.0).sub(tread.x.mul(0.34)));
+    c.mulAssign(smoothstep(0.12, 0.6, dents.z).mul(loose.mul(0.14).add(0.26)).add(0.8).mul(smoothstep(0.2, 0.6, heaps.z).mul(0.16).add(0.88))); // (less light in the hollows)
+    // Sand is coarse and fine at every size one looks at it: grain as large as a few points of the picture, near and far
+    const level = log2(max(wide, 1e-4).mul(1.5)).toVar(), low = floor(level).toVar(), grains = (k) => tableNoise(xz.div(exp2(k)).add(k.mul(17.3))), speck = mix(grains(low), grains(low.add(1)), smoothstep(0.2, 0.8, level.sub(low))).toVar();
+    const coarse = smoothstep(0.1, 0.02, wide).mul(float(1.0).sub(max(wet.mul(0.8), film))).toVar();
+    c.mulAssign(speck.x.sub(0.5).mul(0.4).sub(smoothstep(0.66, 0.78, speck.y).mul(0.2)).add(smoothstep(0.7, 0.8, speck.z).mul(0.16)).mul(coarse).mul(town.mul(0.3).add(inLane.mul(0.25)).add(0.45)).add(1.0));
+    c.mulAssign(float(1.0).sub(tread.x.mul(tread.x.greaterThan(0).select(0.44, 0.34)))); // (dark in a print, light on its rim: in the shade it is all one sees of it)
     c.mulAssign(trodden.mul(float(1.0).sub(inLane)).mul(0.07).add(1.0)); // (a path is beaten paler)
     c.mulAssign(float(1.0).sub(bits.y.mul(0.5)));
-    c.assign(mix(c, mix(color(0x857a68), color(0xe4dac6), step(0.45, bits.z)), bits.x.mul(0.85)));
-    c.assign(mix(c, mix(color(0x8a6f42), color(0xdcc68c), patch.w), bits.w.mul(0.75)));
+    c.assign(mix(c, mix(color(0x7d674b), color(0xefe2c8), step(0.45, bits.z)), bits.x.mul(0.85)));
+    c.mulAssign(float(1.0).sub(stones.y.mul(0.5)));
+    c.assign(mix(c, mix(mix(color(0x7b6448), color(0xf0dfbf), hue), color(0x5d4c3b), smoothstep(0.86, 0.9, hue)).mul(grit.w.add(dents.w.mul(0.5)).add(1.0)), stones.x.mul(0.94)));
+    c.assign(mix(c, mix(color(0x4d3d26), color(0x927a4c), hair.y.mul(0.5).add(dents.w).add(smoothstep(0.5, 1.0, dirt.x).mul(0.45))), smoothstep(0.0, 0.5, dirt.x).mul(0.92)));
+    c.assign(mix(c, color(0x5e3d24), dirt.y.mul(0.9)));
+    c.assign(mix(c, mix(color(0x6d542f), color(0xf3e0a8), step(0.38, hair.w)), bits.w.mul(0.85)));
     // Broken shell in the line of the tide, sand that dries from the top of its ripples downwards
     const crumbs = lineAt(0.3, 0.2).mul(smoothstep(0.57, 0.68, hair.y.mul(0.6).add(strand.w.mul(0.4)))).mul(near.mul(0.6).add(0.4));
     c.assign(mix(c, color(0xe9e0cd), crumbs.mul(0.5)));
@@ -172,7 +217,7 @@ function groundMaterial() {
     If(rise.lessThan(0.0).and(wide.lessThan(0.4)), () => { c.mulAssign(mix(float(1.0), raysAt(xz, rise.negate(), gx, gy), smoothstep(0.0, 0.12, rise.negate()).mul(0.62))); });
     return c.mul(open);
   })();
-  mat.roughnessNode = mix(mix(mix(float(0.97), float(0.7), damp), float(0.42), wet), float(0.14), film).add(dents.w.mul(-0.12)).add(wrack.mul(0.25)).add(smoothstep(-0.005, -0.03, rise)).clamp(0.1, 1.0);
+  mat.roughnessNode = mix(mix(mix(float(0.97), float(0.7), damp), float(0.42), wet), float(0.14), film).add(dents.w.mul(-0.12)).add(wrack.mul(0.25)).add(smoothstep(-0.09, -0.16, rise)).clamp(0.1, 1.0); // (what a wave that runs back lays bare shines too)
   // Light off the walls of the lane; and, in the shade of the houses too, the paler spots under the holes of the mats
   const mats = under().toVar(), spot = mats.x.mul(mats.y).mul(0.17);
   mat.emissiveNode = mat.colorNode.mul(color(0xffdcae).mul(skyUniforms.uBounce).mul(town).mul(0.2).mul(mats.x.mul(-0.35).add(1.0)).add(skyUniforms.uSunColor.mul(spot)));
@@ -180,14 +225,14 @@ function groundMaterial() {
   mat.normalNode = Fn(() => {
     const n = normalWorldGeometry.toVar();
     If(mid.greaterThan(0.01), () => {
-      const flat = float(1.0).sub(wet.mul(0.72)).sub(film.mul(0.18)).toVar(), much = mid.mul(flat).toVar(), slope = dents.xy.mul(0.85).add(heaps.xy.mul(0.8)).add(grit.xy.mul(0.4)).toVar();
+      const flat = float(1.0).sub(wet.mul(0.72)).sub(film.mul(0.18)).toVar(), much = mid.mul(flat).toVar(), slope = dents.xy.mul(loose.mul(0.35).sub(beaten.mul(0.3)).add(0.95)).add(heaps.xy.mul(loose.mul(0.7).add(0.85))).add(grit.xy.mul(0.45)).mul(stones.x.oneMinus()).add(stones.zw).add(dirt.zw).toVar();
       // The wind draws ripples on dry sand that nobody treads, and the water on what it covers
       const dry = smoothstep(0.42, 0.6, patch.w.mul(0.5).add(broad.w.mul(0.5))).mul(float(1.0).sub(max(town.mul(0.55), max(inLane, trodden)))).mul(float(1.0).sub(damp)).toVar(), below = smoothstep(-0.04, -0.2, rise).toVar();
       const bend = tableNoise(xz.mul(0.61)).toVar(), dir = vec2(0.93, 0.37), phase = xz.dot(dir).mul(58.0).add(bend.x.mul(21.0)).add(bend.y.mul(11.0)).add(patch.x.mul(15.0)).toVar(), seen = smoothstep(0.05, 0.014, wide);
       slope.addAssign(dir.mul(cos(phase).add(cos(phase.mul(2.0).add(0.7)).mul(0.4))).mul(max(dry, below.mul(0.6))).mul(bend.z.mul(0.6).add(0.4)).mul(seen).mul(0.24).div(flat));
       slope.addAssign(vec2(strand.x.sub(0.5), hair.y.sub(0.5)).mul(wrack).mul(1.4));
       // From along and across the lane back to east and south (over the few metres of a street its way hardly changes)
-      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(-0.06);
+      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(-0.05);
       slope.addAssign(vec2(way.x.mul(t.x).add(way.y.mul(mix(float(1.0), float(-1.0), step(0.5, inLane))).mul(t.y)), way.y.mul(t.x).add(way.x.mul(t.y))));
       slope.mulAssign(much);
       n.assign(normalize(n.sub(vec3(slope.x, 0, slope.y))));
@@ -206,7 +251,7 @@ function createDrifts(lines, heightAt, seed = 5, { much = 1, every = 0.55 } = {}
       const [a, b] = [line[i], line[i + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(l / every)), nx = (b[1] - a[1]) / l, nz = (a[0] - b[0]) / l;
       for (let k = 0; k <= n; k++) {
         const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, ends = Math.min(1, Math.min(k, n - k) * l / n / 1.3), heaped = much > 1 ? ends * Math.max(0, 0.5 + 0.5 * Math.sin(x * 0.9 + z * 0.7 + Math.sin(x * 0.37 - z * 0.53) * 2.2)) ** 2 * (much - 1) : 0; // (the wind heaps it here and leaves it out there)
-        const high = 0.035 + 0.1 * rand() * rand() + 0.24 * heaped, wide = 0.2 + 0.26 * rand() + 1.1 * heaped, first = position.length / 3;
+        const high = 0.045 + 0.17 * rand() * rand() + 0.24 * heaped, wide = 0.27 + 0.4 * rand() + 1.1 * heaped, first = position.length / 3;
         for (const [out, up, open] of [[-0.03, high, 0.42], [wide * 0.4, high * 0.42, 0.8], [wide, 0.004, 1]]) {
           const X = x + nx * out, Z = z + nz * out, [s, side, w] = laneAt(X, Z), tilt = open < 1 ? high / wide * 0.9 : 0, m = Math.hypot(1, tilt);
           position.push(X, heightAt(X, Z) + up, Z);

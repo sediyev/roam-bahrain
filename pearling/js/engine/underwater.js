@@ -148,9 +148,9 @@ function throughWater(air, dist, dir) {
     const wrapped = diffuseColor.rgb.mul(beam).mul(pow(dot(normalWorld, water.sun).mul(0.5).add(0.5), 1.6)).mul(0.95);
     const lit = mix(output.rgb, wrapped, steady.mul(0.8)).mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
     // Light comes from all sides down here, most of it from above, and a little is thrown back by the sand
-    lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(0.8));
+    lit.addAssign(max(diffuseColor.rgb, vec3(0.05)).add(0.012).mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-1.15, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(1.15));
     // What is near and turns away from the eye takes on the water's own light: the soft rim on an arm, a rope, a shell
-    const rim = pow(float(1).sub(abs(dot(normalWorld, dir))), 2.5).mul(exp(dist.mul(-0.55))).mul(sky);
+    const rim = pow(float(1).sub(abs(dot(normalWorld, dir))), 2.5).mul(exp(dist.mul(-0.55))).mul(sky.mul(0.6).add(0.4));
     lit.addAssign(mix(side, above, sky).mul(day).mul(flicker.mul(0.5).add(0.5)).mul(rim).mul(0.3));
     out.assign(mix(out, veil(haze(lit, dist, dir)), wet(dir, dist)));
   });
