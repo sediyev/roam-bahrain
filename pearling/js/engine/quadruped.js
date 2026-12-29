@@ -647,7 +647,7 @@ function addSkin(mesh, skin) {
     [[0.02, 0.3], [0.05, 0.28], [0.11, 0.22], [0.2, 0.16], [0.32, 0.1]].forEach(([h, much]) => { shade -= much * clamp((h - f(v[0] + n[0] * h, v[1] + n[1] * h, v[2] + n[2] * h)) / h); });
     if (leg[i] > 3) shade = 1 - 0.25 * (leg[i] - 3);
     const inHead = shares[i][BONE.HEAD] > 0.6, s = inHead ? ((v[1] - root[1]) * axis[1] + (v[2] - root[2]) * axis[2]) / long : 0, near = Math.hypot(v[0] - eye[0], v[1] - eye[1], v[2] - eye[2]);
-    const dark = Math.max(inHead ? smooth(0.8, 0.93, s) : 0, smooth(0.046, 0.026, near), v[2] < J.hip[2] - 0.1 && leg[i] < 0.2 ? smooth(0.05, 0.01, v[0]) * smooth(J.hip[1] + 0.06, J.hip[1] - 0.02, v[1]) : 0);
+    const dark = Math.max(inHead ? smooth(0.7, 0.9, s) : 0, smooth(0.046, 0.026, near), v[2] < J.hip[2] - 0.1 && leg[i] < 0.2 ? smooth(0.05, 0.01, v[0]) * smooth(J.hip[1] + 0.06, J.hip[1] - 0.02, v[1]) : 0);
     const under = leg[i] > 0.6 ? 0 : smooth(-0.2, -0.75, n[1]) * smooth(J.hip[1], J.hip[1] - 0.12, v[1]), inner = leg[i] > 0 && leg[i] < 1.2 ? smooth(-0.1, -0.7, n[0]) : 0;
     const pale = Math.max(inHead ? smooth(0.6, 0.76, s) : 0, smooth(0.08, 0.045, near), under, inner * 0.9);
     const breath = leg[i] > 0.3 ? 0 : smooth(J.pelvis[2] - 0.02, J.back[2], v[2]) * smooth(J.shoulder[2] - 0.12, J.chest[2] - 0.05, v[2]) * smooth(of.withers[0] - 0.05, of.withers[0] - 0.3, v[1]);
@@ -805,8 +805,9 @@ function addTail(mesh, { kind }, near) {
       lay(u, end + 0.32 * chance(i, 1) ** 1.5, a, 0.012, 0.03 + 0.03 * chance(i, 2), near ? 0.03 : 0.06, i * 0.61, 0.9);
     }
   } else {
-    const n = near ? 16 : 4;
-    for (let i = 0; i < n; i++) lay(2.9 + 1 * (i / n), end + 0.13 * chance(i, 1), i * 2.4, 0.008, 0.017 + 0.012 * chance(i, 2), near ? 0.017 : 0.032, i * 0.61, 0.6);
+    // (a tuft from the lower half on: the locks lie close to each other and end one after the other, so that it runs out soft)
+    const n = near ? 26 : 5;
+    for (let i = 0; i < n; i++) lay(2.3 + 1.7 * (i / n), end + 0.2 * chance(i, 1) * (1 - i / n), i * 2.4, 0.007, 0.011 + 0.01 * chance(i, 2), near ? 0.0155 : 0.032, i * 0.61, 0.45);
   }
 }
 
@@ -910,7 +911,7 @@ function coatMaterial(pose, near) {
     }).ElseIf(part.lessThan(3.5), () => {
       const strand = fract(h.y.mul(0.618)).toVar();
       out.assign(l1.xyz.mul(strand.mul(0.5).add(0.75)));
-      out.assign(mix(out, color(HENNA).mul(strand.mul(0.4).add(0.8)), smoothstep(0.25, 0.75, h.x.add(strand.mul(0.3))).mul(l4.y).mul(0.85)));
+      out.assign(mix(out, color(0x4a2413).mul(strand.mul(0.7).add(0.6)), smoothstep(0.05, 0.5, h.x.add(strand.mul(0.2))).mul(l4.y).mul(0.92))); // (old henna on hair is a red brown)
       out.mulAssign(grain);
     }).Else(() => {
       out.assign(mix(l3.xyz.mul(1.3), mix(l0.xyz, l2.xyz, 0.6), pale));
@@ -952,7 +953,7 @@ function coatMaterial(pose, near) {
     const strands = tufts.x.sub(0.5).mul(0.3).add(hairs.x.sub(0.5).mul(fine).mul(0.9)).toVar();
     const noise = vec4(tableNoise(p.zy.mul(13.0).add(vec2(seed, p.x.sign().mul(5.0)))).x, tableNoise(p.zy.mul(25.0).add(seed)).y, wavy.z, tableNoise(p.zy.mul(7.0).add(seed.mul(3.0)).add(p.x.mul(6.0))).w).toVar();
     const hairy = select(part.lessThan(0.5), float(1.0).sub(vMask.y.mul(0.75)), select(part.greaterThan(2.5).and(part.lessThan(3.5)), 1.6, 0.0)).toVar();
-    const col = paint(looks, p, n, leg, vMask.y, vMask.z, part, vHair, noise, strands.mul(hairy).mul(0.42).add(1.0)).out.toVar();
+    const col = paint(looks, p, n, leg, vMask.y, vMask.z, part, vHair, noise, strands.mul(hairy).mul(0.62).add(1.0)).out.toVar();
     const light = vAt.w.toVar();
     col.mulAssign(light.mul(0.62).add(0.38));
     // The tips of the hair catch the light where the body turns away
@@ -965,7 +966,7 @@ function coatMaterial(pose, near) {
   mat.roughnessNode = surface.element(1).x;
   mat.aoNode = surface.element(1).y;
   mat.emissiveNode = glow(surface.element(0));
-  mat.normalNode = bumpNormal(surface.element(1).z.mul(0.0006));
+  mat.normalNode = bumpNormal(surface.element(1).z.mul(0.0009));
   return mat;
 }
 
@@ -1244,7 +1245,7 @@ class Beast {
     const hoof = first + (foot.hind ? HIND.HOOF : FORE.HOOF), pastern = hoof - 1, cannon = hoof - 2;
     this.turn[hoof].copy(qHoof);
     mirrorX(crown, _v).sub(mirrorX(L.toe, _w)).multiplyScalar(s).applyQuaternion(qHoof);
-    const C = this.joint[hoof].set(foot.x + _v.x, foot.y + _v.y, foot.z + _v.z);
+    const C = this.joint[hoof].set(foot.x + _v.x, foot.y + _v.y - 0.013 * s * foot.load, foot.z + _v.z); // (the sand gives under the weight)
     this.put(hoof, mirrorX(crown, _w), C, this.turn[hoof]);
     const sink = foot.load * 0.12 * (0.5 + this.trot * 0.6 + this.canter * 0.5) * (1 - foot.tip) - foot.tip * 0.14 + (foot.air ? 0.35 * foot.fold / 1.4 : 0);
     turned(qHoof, 0, -sink * (foot.air ? -1 : 1));
@@ -1328,11 +1329,11 @@ class Beast {
       if (time > ear.at) {
         const r = chance(seed + Math.floor(time * 7), k + 1), r2 = chance(seed + Math.floor(time * 5), k + 3);
         if (r < 0.3) ear.flick = 1; else { ear.wantYaw = r2 < 0.5 ? 0 : (r2 - 0.4) * 2.2; ear.wantTilt = r2 < 0.5 ? 0.04 : -0.25 * r2 - 0.08; }
-        ear.at = time + (r < 0.3 ? 0.9 : 1.4) + 3.5 * r2;
+        ear.at = time + (r < 0.3 ? 0.7 : 1.1) + 2.4 * r2;
       }
       ear.flick = Math.max(0, ear.flick - dt * 3.2);
       const e = near1(dt, 0.12), flick = Math.sin(ear.flick * 19) * ear.flick, loose = horse ? 0.02 : 0.07;
-      ear.yaw += (ear.wantYaw * (1 - 0.6 * go) - ear.yaw) * e;
+      ear.yaw += (ear.wantYaw * (1 - 0.3 * go) - ear.yaw) * e;
       ear.tilt += (ear.wantTilt - 0.3 * C - ear.tilt) * e;
       const bone = BONE.EAR + k, at = _far.set(this.plan.ears.x * side, this.plan.ears.y, this.plan.ears.z), q = this.turn[bone].copy(this.turn[BONE.HEAD]);
       turned(q, side * (ear.yaw + flick * 0.5), ear.tilt - loose * go * Math.sin(2 * P * (clock - 0.3)), -side * ((horse ? 0 : 0.1 * this.lowered) + flick * 0.22));
