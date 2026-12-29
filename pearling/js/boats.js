@@ -1095,7 +1095,7 @@ function grapnel(m, matrix, bow, heightAt) {
 
 /**
  * list: [{ type: 'sambuk' | 'jalbut' | 'batil' | 'mashuwah', x, z, turn: the bearing of the bow (0 = +x, PI / 2 = +z),
- * state: 'anchored' | 'beached', sail: 'furled' | 'set' | 'none', seed }]
+ * state: 'anchored' | 'beached', sail: 'furled' | 'set' | 'none', seed, cable: false leaves out the cable of a beached one }]
  */
 export function createFleet(list, { heightAt, material }) {
   const group = new THREE.Group(), colliders = [], ashore = list.filter((b) => b.state === 'beached');
@@ -1109,12 +1109,12 @@ export function createFleet(list, { heightAt, material }) {
     group.add(o);
     return o;
   };
-  const boats = list.map(({ type, x, z, turn = 0, state = 'anchored', sail = 'furled', seed = 1 }) => {
+  const boats = list.map(({ type, x, z, turn = 0, state = 'anchored', sail = 'furled', seed = 1, cable: line = true }) => {
     const spec = TYPES[type], rand = mulberry32(seed * 7919 + 17), anchored = state === 'anchored', variant = rand() < 0.5 ? 1 : 0;
     const set = sail === 'furled' ? (rand() < 0.5 ? 'hoisted' : 'lowered') : sail;
     const { near, far } = geometryOf(type, set, variant, anchored);
     const boat = {
-      type, x, z, turn, size: 0.93 + rand() * 0.14, phase: range(5, () => rand() * 6.28), lean: rand() < 0.5 ? 1 : -1,
+      type, x, z, turn, line, size: 0.93 + rand() * 0.14, phase: range(5, () => rand() * 6.28), lean: rand() < 0.5 ? 1 : -1,
       pace: 0.85 + rand() * 0.3, small: type === 'mashuwah' ? 1.7 : 1, reach: spec.reach + 6.5, anchored,
       near: mesh(near, type), far: mesh(far, type), flag: spec.flags && rand() < 0.4 ? mesh(flagGeometry(), 'Flag') : null
     };
@@ -1152,7 +1152,7 @@ export function createFleet(list, { heightAt, material }) {
     const matrix = b.near.matrix.clone();
     colliders.push(beach(b, matrix, heightAt, gear, mulberry32(Math.round(b.phase[2] * 1000))));
     const [x, y] = TYPES[b.type].hull.stem(1);
-    if (b.type !== 'mashuwah') grapnel(gear, matrix, [x - 0.4, y + 0.08], heightAt);
+    if (b.line && b.type !== 'mashuwah') grapnel(gear, matrix, [x - 0.4, y + 0.08], heightAt);
   }
   if (gear) {
     const props = mesh(gear.geometry(), 'Props');

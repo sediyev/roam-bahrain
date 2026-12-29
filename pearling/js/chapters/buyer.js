@@ -44,6 +44,7 @@ export async function create(tale) {
 
   await tale.step('Cleaning the sieves');
   const sieves = createSieves(light, room.free, { hero: { ...hero, size }, floor: CLOTH, at: STACK }), brass = sieves.frames[0].mesh.material, scales = createScales(light, room.free, brass, { at: [SCALES[0], CLOTH + 0.003, SCALES[1]], turn: 0.06 });
+  await tale.step('Washing the hands');
   const clerk = createClerk(room), { left, right } = clerk, pinch = clerk.pinch(size / 1000), blur = createBlur(light), box = createCase(room.material), cover = createShawl(room.material, { floor: ORIGIN.y + 0.03 });
   room.group.add(sieves.group, scales.group, blur.mesh, box.group, ...scales.weights);
   group.add(cover.mesh);
@@ -84,10 +85,10 @@ export async function create(tale) {
   await tale.step('Drawing up the boats');
   // The beach of Muharraq in the winter: the boats on the sand, and the daughter with the shell that her father gave her
   const beachZ = -22, her = { x: shoreX(beachZ) + 1.5, z: beachZ }, sand = new THREE.Group(), still = periodMaterial();
-  const lying = createFleet([{ type: 'jalbut', x: her.x - 4.5, z: her.z + 7.1, turn: -0.93, state: 'beached', sail: 'none', seed: 5 }], { heightAt, material: still });
+  const lying = createFleet([{ type: 'jalbut', x: her.x - 4.5, z: her.z + 7.1, turn: -0.93, state: 'beached', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
   // One valve of a pearl oyster, brown and scaly outside and white inside; the hollow of it lies at her ear
   const shell = createOyster({ seed: 1 }).lower, ears = [V(0, 0, 0), V(0, 0, 0)], atEar = new THREE.Quaternion(), inHands = new THREE.Quaternion(), turned2 = new THREE.Quaternion();
-  shell.scale.set(1.35, -1.35, 1.35);
+  shell.scale.set(1.6, -1.6, 1.6);
   const LISTENS = [[0.075, 1.0, 0.17], [0.165, 1.52, -0.07]], HOLDS = [[0.045, 1.06, 0.225], [0.05, 1.05, 0.23]], listens = [{ at: [...LISTENS[0]], elbow: [1, -0.5, -0.2], grip: 0.4 }, { at: [...LISTENS[1]], elbow: [0.7, -1, 0.25], grip: 0.5 }];
   // (she stands turned along the beach; what she looks at first lies in the sand before her, and then on the horizon)
   const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', ...her, facing: -2.95 }], { heightAt, material: still }), [girl] = child.people, gaze = girl.gaze = V(0, 0, 0);
@@ -118,17 +119,19 @@ export async function create(tale) {
     });
   };
   const early = (on) => { ahead = on; bare(SETS.flat(), on); };
-  let ready = 0, doing = false, pause = 0.3, mirrored = 'room';
+  let ready = 0, doing = false, pause = 0.3, mirrored = 'room', since = 0;
   const prepare = (dt, elapsed) => {
-    if (doing) { bare(LATER[ready++], false); doing = false; pause = 0.3; return; }
-    if (ready >= LATER.length || (pause -= dt) > 0) return;
+    if (doing) { if (rendered() > since) { bare(LATER[ready++], false); doing = false; pause = 0.3; } return; } // (until a picture with it has been drawn)
+    if (ready >= LATER.length || ((pause -= dt) > 0 && here === 'room')) return;
     bare(LATER[ready], doing = true);
+    since = rendered();
     if (ready) { child.update(dt, elapsed, shoreCam(), null); return; }
     near.position.copy(PARIS).add(way.set(0, 1.5, 3)); near.lookAt(PARIS); near.updateMatrixWorld();
     paris.update(dt, elapsed, near);
     reflect('paris');
     if (here === 'room') reflect('room');
-  };
+    since = rendered();
+  }, rendered = () => tale.renderer.info.render.calls;
   /** What shining things mirror: the room, or the window in Paris with all its lamps on */
   const reflect = (name) => {
     if (mirrored === name && ready) return;
@@ -143,7 +146,7 @@ export async function create(tale) {
     wide: [[0.62, 1.36, 1.22], [-0.1, 0.8, -1.3], 74, 60], seat: [[0.07, 1.0, 0.34], [0, 0.42, -0.72], 66, 52],
     pour: [[0.03, 0.63, -0.05], [0.018, 0.395, -0.375], 40, 34], shake: [[0.024, 0.54, -0.115], [0.022, 0.383, -0.388], 38, 32], row: [[0.0, 0.79, -0.03], [-0.008, 0.35, -0.262], 48, 40],
     head: [[0.03, 0.52, 0.0], [0.03, 0.36, -0.15], 40, 34], scales: [[0.17, 0.53, 0.13], [0.2, 0.425, -0.3], 46, 34],
-    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.12, 1.12, 0.62], [-0.1, 0.56, -1.0], 62, 42], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
+    door: [[0.1, 1.22, 0.28], [1.95, 1.33, -0.6], 52, 40], meet: [[-1.25, 1.2, 0.35], [-0.2, 0.6, -1.04], 62, 44], hands: [[-0.1, 1.0, 0.25], [-0.1, 0.44, -0.9], 58, 42], deal: [[-0.12, 1.13, 0.76], [-0.1, 0.58, -1.0], 63, 42], face: [[-0.3, 0.84, -0.32], [0.42, 0.72, -1.04], 44, 36],
     opens: [[CASE[0] + 0.03, CLOTH + 0.19, CASE[1] + 0.19], [CASE[0], CLOTH + 0.018, CASE[1] - 0.006], 27, 23], shines: [[CASE[0] + 0.006, CLOTH + 0.092, CASE[1] + 0.07], [CASE[0], CLOTH + 0.0175, CASE[1] - 0.002], 21, 18],
     case: [[0.07, 0.49, -0.2], [CASE[0], CLOTH + 0.02, CASE[1]], 38, 32], inside: [[CASE[0], CLOTH + 0.092, CASE[1] + 0.062], [CASE[0], CLOTH + 0.014, CASE[1] - 0.003], 22, 19]
   };
@@ -377,11 +380,12 @@ export async function create(tale) {
   const across = V(0, 0, 0), along = V(0, 0, 0), over2 = V(0, 0, 0), frame3 = new THREE.Matrix4();
   /** The shell at her ear, or in both her hands */
   const carryShell = () => {
-    const { rig } = girl, size2 = 0.66;
+    const { rig } = girl;
     // (hers: x to her left, y up, z ahead)
-    over2.set(1, 0.12, 0.1).applyQuaternion(rig.headQ).normalize(); along.set(0.0, 0.55, 0.83).applyQuaternion(rig.headQ); across.crossVectors(over2, along).normalize(); along.crossVectors(across, over2);
+    over2.set(0.74, 0.1, 0.67).applyQuaternion(rig.headQ).normalize(); along.set(-0.06, 0.98, -0.1).applyQuaternion(rig.headQ); // (cupped behind it, its hinge down in her fingers)
+    across.crossVectors(over2, along).normalize(); along.crossVectors(across, over2);
     atEar.setFromRotationMatrix(frame3.makeBasis(across, over2, along));
-    ears[0].set(-0.107, 0.088, 0.004).multiplyScalar(size2).applyQuaternion(rig.headQ).add(rig.headAt).addScaledVector(along, -0.04);
+    rig.handAt(1, ears[0]).addScaledVector(along, 0.006).addScaledVector(over2, 0.012);
     over2.set(0, 1, 0.35).normalize(); along.set(0, -0.35, 1).normalize(); across.crossVectors(over2, along);
     inHands.setFromRotationMatrix(frame3.makeBasis(across, over2, along)).premultiply(turned2.setFromAxisAngle(camera.up, girl.facing));
     rig.handAt(0, ears[1]); rig.handAt(1, across); ears[1].add(across).multiplyScalar(0.5);
@@ -439,7 +443,7 @@ export async function create(tale) {
         under[i * 6 + 2 + f].splice(0, 7, x + dx * 0.016, p.y + 0.061 - 0.005 * Math.abs(f - 1.3), z, 0.0155, x - dx * 0.05, p.y + 0.046 + 0.034 * beat, z);
       }
     });
-    under[12].splice(0, 7, spare.x, spare.y + 0.01, spare.z, 0.054, spare2.x, spare2.y, spare2.z);
+    under[12].splice(0, 7, spare.x, spare.y + 0.002, spare.z + 0.01, 0.07, spare2.x, spare2.y + 0.002, spare2.z + 0.012);
   };
   const turnTo = (p, m, x, y, z) => { m.turn = Math.atan2(Math.sin(Math.atan2(x - p.x, z - p.z) - p.facing), Math.cos(Math.atan2(x - p.x, z - p.z) - p.facing)); m.up = Math.atan2(y - p.rig.headAt.y, Math.hypot(x - p.x, z - p.z)); };
   const reaching = { k: 0 };

@@ -74,7 +74,7 @@ async function createParis(tale, origin, hero) {
   const u = { time: uniform(0), glow: uniform(0), street: uniform(0.0) }, on = uniformArray(BULBS.map(() => 0), 'float');
   const warm = new THREE.Color(0xffc787);
   // The evening is blue: what is left of the day over the roofs, and a gas lamp a few steps on. In the window there is only a trace of it
-  const hemi = new THREE.HemisphereLight(0x7a97d6, 0x4a5064, 0.9), dim = new THREE.HemisphereLight(0x5a6c8c, 0x2a2420, 1.2), keys = [-0.4, 0.4].map((x) => { const l = new THREE.PointLight(warm, 0, 6, 1.8); l.position.copy(origin).add(_V.set(x, 1.74, 0.02)); return l; }), gas = new THREE.PointLight(0xffb868, 0, 12, 1.5);
+  const hemi = new THREE.HemisphereLight(0x4a94d8, 0x2f5068, 0.78), dim = new THREE.HemisphereLight(0x5a6c8c, 0x2a2420, 1.2), keys = [-0.4, 0.4].map((x) => { const l = new THREE.PointLight(warm, 0, 6, 1.8); l.position.copy(origin).add(_V.set(x, 1.74, 0.02)); return l; }), gas = new THREE.PointLight(0xffb868, 0, 12, 1.5);
   gas.position.copy(origin).add(_V.set(2.3, 2.7, 2.5));
   const out = new THREE.PointLight(warm, 0, 14, 1.6); // what falls through the glass on the pavement and on those who stop
   out.position.copy(origin).add(_V.set(0, 1.55, 0.12));
@@ -96,7 +96,7 @@ async function createParis(tale, origin, hero) {
     return mesh;
   };
   const grid = (n, k, f) => Array.from({ length: n + 1 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => f(i / n, j / k)));
-  const velvet = look(0x06070f, KIND.cloth, { extra: 0.12 }), wine = look(0x2e0812, KIND.cloth, { extra: 0.9 }), wood = look(0x24473a, KIND.wood, { extra: 0.1 }), panel = look(0x32604e, KIND.wood, { extra: 0.1 }), gilt = look(0xd0a04a, KIND.metal, { extra: 0.15 }), stone = look(0x8d8578, KIND.plaster), marble = look(0xb9b2a6, KIND.plain, { extra: 0.9 });
+  const velvet = look(0x0a1448, KIND.cloth, { extra: 0.12 }), wine = look(0x2e0812, KIND.cloth, { extra: 0.9 }), wood = look(0x24473a, KIND.wood, { extra: 0.1 }), panel = look(0x32604e, KIND.wood, { extra: 0.1 }), gilt = look(0xd0a04a, KIND.metal, { extra: 0.15 }), stone = look(0x8d8578, KIND.plaster), marble = look(0xb9b2a6, KIND.plain, { extra: 0.9 });
 
   make((m) => {
     // The desk in the window: marble, on it steps of dark velvet, a curtain of velvet behind
@@ -260,7 +260,7 @@ async function createParis(tale, origin, hero) {
     const she = p.add(r.mul(float(LADY.z + 0.05).sub(p.z).div(r.z.max(0.02)))).xy.sub(vec2(LADY.x + 0.05, 1.5)).toVar(), face = smoothstep(0.1, 0.055, length(she.mul(vec2(1.25, 0.86)))), eyes = smoothstep(0.02, 0.006, length(vec2(abs(she.x.sub(0.012)).sub(0.03), she.y.sub(0.012)).mul(vec2(0.8, 1.5)))).add(smoothstep(0.022, 0.008, length(she.sub(vec2(0.014, -0.052)).mul(vec2(0.8, 2.4)))).mul(0.6));
     const collar = smoothstep(0.17, 0.1, length(she.add(vec2(0, 0.17)).mul(vec2(0.9, 1.6)))), brim = smoothstep(0.012, -0.012, abs(she.y.sub(0.085)).sub(0.02)).mul(smoothstep(0.18, 0.15, abs(she.x))), self2 = vec3(0.62, 0.4, 0.28).mul(face).mul(eyes.mul(0.65).oneMinus()).add(vec3(0.24, 0.16, 0.1).mul(collar)).mul(brim.oneMinus()).mul(u.glow).mul(0.2);
     const edge = float(1).sub(abs(v.z)).pow(3).mul(0.5).add(1), gone = smoothstep(0.05, 0.3, eyeLocal.z); // (one goes through it)
-    return vec4(vec3(1.0, 0.72, 0.42).mul(street).mul(0.5).add(vec3(0.5, 0.66, 1.0).mul(sky)).mul(dark.oneMinus()).mul(u.street).mul(0.55).mul(edge).add(self2).add(vec3(1.0, 0.8, 0.56).mul(drop).mul(u.glow.mul(0.13).add(u.street.mul(0.02)))).mul(gone), 1);
+    return vec4(vec3(1.0, 0.72, 0.42).mul(street).mul(0.5).add(vec3(0.5, 0.66, 1.0).mul(sky)).mul(dark.oneMinus()).mul(u.street).mul(0.55).mul(edge).mul(smoothstep(0.7, 2.2, eyeLocal.z)).add(self2).add(vec3(1.0, 0.8, 0.56).mul(drop).mul(u.glow.mul(0.13).add(u.street.mul(0.02)))).mul(gone), 1);
   })();
   const pane = new THREE.Mesh(new THREE.PlaneGeometry(PANE.x[1] - PANE.x[0], PANE.y[1] - PANE.y[0]).translate(0, (PANE.y[0] + PANE.y[1]) / 2, 0.01), glass);
   pane.name = 'Glass';
@@ -273,8 +273,8 @@ async function createParis(tale, origin, hero) {
   {
     const p = here.toVar(), kerb = p.z.sub(2.9).toVar(), flag = p.xz.mul(vec2(1.25, 1.7)).toVar(), row2 = floor(flag.y), f = vec2(flag.x.add(fract(row2.mul(0.5))), flag.y).toVar(), px = fwidth(f).toVar(), e = min(fract(f), fract(f).oneMinus()).toVar(), joint = max(smoothstep(px.x.add(0.012), 0.004, e.x), smoothstep(px.y.add(0.012), 0.004, e.y)).mul(step(kerb, 0)).toVar();
     const sett = p.xz.mul(vec2(7, 9)).toVar(), g = fract(vec2(sett.x.add(fract(floor(sett.y).mul(0.5))), sett.y)).toVar(), stones = smoothstep(0.0, 0.16, min(min(g.x, g.x.oneMinus()), min(g.y, g.y.oneMinus())));
-    const n = tableNoise(p.xz.mul(1.3)).toVar(), fine = tableNoise(p.xz.mul(17)).toVar(), snow = smoothstep(0.52, 0.72, n.x.add(fine.y.mul(0.24)).add(smoothstep(1.4, 3.4, p.z).mul(0.14)).add(smoothstep(0.28, 0.12, p.z).mul(0.3))).toVar();
-    const base = mix(vec3(0.075, 0.073, 0.072).mul(hash2D(vec2(floor(f.x), row2)).mul(0.5).add(0.75)), vec3(0.045, 0.045, 0.05), step(0, kerb)).mul(joint.mul(0.6).oneMinus());
+    const n = tableNoise(p.xz.mul(1.3)).toVar(), fine = tableNoise(p.xz.mul(17)).toVar(), trodden = smoothstep(2.4, 0.7, abs(p.x.add(0.1))).mul(smoothstep(0.1, 0.34, p.z)).mul(smoothstep(2.2, 1.2, p.z)), snow = smoothstep(0.6, 0.76, n.x.add(fine.y.mul(0.24)).add(smoothstep(1.4, 3.4, p.z).mul(0.1)).add(smoothstep(0.24, 0.1, p.z).mul(0.36)).sub(trodden.mul(0.5))).toVar(); // (where people stop it has melted)
+    const base = mix(vec3(0.05, 0.055, 0.066).mul(hash2D(vec2(floor(f.x), row2)).mul(0.5).add(0.75)), vec3(0.045, 0.045, 0.05), step(0, kerb)).mul(joint.mul(0.6).oneMinus());
     ground.colorNode = mix(base, vec3(0.5, 0.55, 0.66), snow.mul(0.9));
     ground.emissiveNode = Fn(() => {
       const v = normalize(p.sub(eyeLocal)).toVar(), r = vec3(v.x.add(fine.x.sub(0.5).mul(0.05)).add(joint.mul(0.1)), v.y.negate(), v.z.add(fine.z.sub(0.5).mul(0.03))).toVar(), t = p.z.div(r.z.negate().max(0.02)), h = p.add(r.mul(t)).toVar(), blur = t.mul(0.12).add(0.05).toVar();
