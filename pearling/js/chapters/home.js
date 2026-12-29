@@ -547,7 +547,7 @@ export async function create(tale) {
         camera.position.z -= Math.sin(Math.PI * k) * 1.4;
         camera.lookAt(_d);
         LENS.focus = camera.position.distanceTo(aim);
-        LENS.blur = 0.45 * k;
+        LENS.blur = 0.28 * k;
         camera.fov = lerp(wide, last.fov * (camera.aspect < 1 ? 1.2 : 0.85), k);
         camera.updateProjectionMatrix();
       }
