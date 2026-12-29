@@ -138,7 +138,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
       const worn = smoothstep(0.42, 0.75, grain.y.mul(0.5).add(blotch.x.mul(0.5)).add(g.w.mul(0.2))).toVar(), silver = mix(base, color(0xa39a8a), extra.mul(worn.mul(0.5).add(0.45)).mul(0.85)).toVar();
       // Sun, salt and hands: the ridges of the grain bleach and are rubbed, the pores and cracks stay dark
       const seam = gap.mul(mix(float(0.72), smoothstep(0.3, 0.6, grain.z).mul(0.4).add(0.34), isHull)).toVar();
-      albedo.assign(silver.mul(own.z.sub(0.5).mul(0.3).add(g.w.mul(0.92)).add(blotch.y.sub(0.5).mul(0.24)).add(1.0).max(0.12)).mul(float(1.0).sub(seam)));
+      albedo.assign(silver.mul(own.z.sub(0.5).mul(0.3).add(g.w.mul(isDeck.mul(-0.36).add(0.92))).add(blotch.y.sub(0.5).mul(0.24)).add(1.0).max(0.12)).mul(float(1.0).sub(seam)));
       albedo.mulAssign(smoothstep(0.1, 0.0, min(f, float(1.0).sub(f))).mul(seen).mul(-0.22).add(1.0));
       slope.assign(g.xy.mul(vec2(mix(0.9, 1.5, extra), 1.0)));
       slope.x.addAssign(smoothstep(0.075, 0.0, f).sub(smoothstep(0.925, 1.0, f)).mul(seen).mul(0.09)); // (the edges of the boards are not sharp)
@@ -180,7 +180,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
         albedo.mulAssign(damp.mul(-0.42).add(1.0));
         rough.assign(mix(rough, float(0.62), path.mul(0.6)));
         rough.assign(mix(rough, float(0.2), damp.mul(0.85)));
-        slope.mulAssign(float(1.0).sub(path.mul(0.45)).mul(float(1.0).sub(damp.mul(0.5))));
+        slope.mulAssign(isDeck.mul(-0.4).add(1.0).mul(float(1.0).sub(path.mul(0.45))).mul(float(1.0).sub(damp.mul(0.5)))); // (feet have worn the ridges down)
         // A rail: forty years of hands and ropes have polished it
         const held = smoothstep(0.3, 0.62, lie2.x.mul(0.55).add(grain.x.mul(0.45))).mul(isRail).toVar();
         albedo.assign(mix(albedo, base.mul(vec3(0.98, 0.85, 0.7)).mul(g.w.mul(0.5).add(0.98)), held.mul(0.6)));

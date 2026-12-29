@@ -340,7 +340,7 @@ class Masonry {
   }
 
   /** A round pole, spar or rope along points [[x, y, z] ...]; radius: metres, or (t 0..1 along it) => metres */
-  tube(points, radius, sides, s, { caps = true } = {}) {
+  tube(points, radius, sides, s, { caps = true } = {}) { // (caps 'far': only the last end is closed, the first is stuck in a wall)
     const V = (p) => new THREE.Vector3(...p), P = points.map(V), n = P.length, r = typeof radius === 'function' ? radius : () => radius;
     const way = P.map((_, i) => P[Math.min(n - 1, i + 1)].clone().sub(P[Math.max(0, i - 1)]).normalize());
     let side = new THREE.Vector3(0, 1, 0).cross(way[0]);
@@ -365,7 +365,7 @@ class Masonry {
       }
     }
     if (!caps) return;
-    for (const [i, sign] of [[0, -1], [n - 1, 1]]) {
+    for (const [i, sign] of caps === 'far' ? [[n - 1, 1]] : [[0, -1], [n - 1, 1]]) {
       const d = way[i].clone().multiplyScalar(sign), up = way[i].clone().cross(side), R = r(i ? 1 : 0), p = P[i];
       if (R < 0.004) continue;
       // (the last `side` is near enough for the first end too: the cap only has to close it)

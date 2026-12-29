@@ -30,7 +30,7 @@ function laneAt(x, z) {
 /** A grid over the land around `centre`, its cells small near by and growing outwards; heights: another land than that of land.js */
 function gridGeometry(rings, centre, heightAt) {
   const axis = [0];
-  let at = 0, step = PHONE ? 1.6 : 0.8;
+  let at = 0, step = PHONE ? 1.7 : 0.8;
   while (at < rings) {
     if (at > 70) step *= PHONE ? 1.2 : 1.13;
     at += step;

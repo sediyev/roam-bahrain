@@ -136,7 +136,7 @@ function createLane() {
   colliders.push(outlineCollider(gate, gy - 1, gy + 4.2));
 
   for (const [name, m] of [['LaneWalls', body], ['LaneDetail', detail]]) group.add(meshOf(m, material, name));
-  group.add(createDrifts(feet, heightAt));
+  group.add(createDrifts(feet, heightAt, 5, { every: PHONE ? 0.9 : 0.55 }));
   return { group, colliders, shops, outlines };
 }
 
@@ -235,7 +235,7 @@ function farLandmarks(material) {
   const palms = look(0x5a6247, KIND.plain);
   for (let i = 0; i < 420; i++) {
     const t = rand(), x = -5200 + t * 3600, z = 1650 + t * 500 + rand() * 260, h = 9 + rand() * 6;
-    far.lathe(x, z, [[2, 1], [6 + rand() * 5, h - 3], [4, h], [0, h + 1.5]], 4, palms);
+    far.lathe(x, z, [[2, 1], [6 + rand() * 5, h - (PHONE ? 2 : 3)], ...(PHONE ? [] : [[4, h]]), [0, h + 1.5]], 4, palms);
   }
   far.prism([pt(-6500, 1500), pt(-4100, 1470), pt(-2500, 1900), pt(-2300, 3200), pt(-6500, 3200)], -2, 1.2, look(0xcbb48e, KIND.plain));
   for (const m of [mosque, fort, far]) group.add(meshOf(m, material, 'Far'));

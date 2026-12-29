@@ -23,11 +23,15 @@ function along(a, b) {
 
 /** The ends of the roof poles, in a row that nobody measured */
 function poleEnds(m, w, y, rand, { from = 0.3, to = w.l - 0.3, reach = 0.2, pitch = 0.46 } = {}) {
-  const s = look(POLE, KIND.pole, { extra: 0.6 });
+  const s = look(POLE, KIND.pole, { extra: 0.6 }), poles = [];
   for (let u = from + rand() * 0.2; u < to; u += pitch * (0.8 + rand() * 0.4)) {
     if (rand() < 0.06) continue;
-    const out = reach * (0.55 + rand() * 0.8), p = w.at(u, -0.05), q = w.at(u, out), h = y + (rand() - 0.5) * 0.05;
-    m.tube([[p.x, h, p.z], [q.x, h, q.z]], 0.045 + rand() * 0.02, PHONE ? 5 : 6, s);
+    poles.push([u, reach * (0.55 + rand() * 0.8), y + (rand() - 0.5) * 0.05, 0.045 + rand() * 0.02]);
+  }
+  const n = PHONE ? Math.ceil(poles.length * 0.76) : poles.length; // (phones: fewer of them, a little farther apart)
+  for (let i = 0; i < n; i++) {
+    const [u0, out, h, r] = poles[i], u = PHONE ? from + (u0 - from) * poles.length / n : u0, p = w.at(Math.min(u, to), -0.05), q = w.at(Math.min(u, to), out);
+    m.tube([[p.x, h, p.z], [q.x, h, q.z]], r, PHONE ? 5 : 6, s, { caps: 'far' });
   }
 }
 
