@@ -42,6 +42,8 @@ async function main() {
   if (how === 'never') {
     await expect('no picture at all', { step: 2, stops: 2, failed: true });
     await told();
+    await page.waitForTimeout(20000); // (what was being built goes on to its end, and may not cover that again)
+    if (!await page.evaluate(() => document.body.matches('.failed') && getComputedStyle(document.getElementById('cover')).visibility === 'visible')) fault('the message goes away again');
     return close();
   }
   await ready();

@@ -65,13 +65,16 @@ function doWithout(to, chapter, again) {
   return true;
 }
 
+// A page put aside may lose its graphics to another app, and finds out when one comes back to it: that is not its fault
+let shown = -Infinity;
+document.addEventListener('visibilitychange', () => { if (!document.hidden) shown = performance.now(); });
+
 /** The graphics stopped. Starts again in this chapter by itself; false: that was tried, and there is nothing left to do without */
 function startAgain(chapter, why = '', doing = '') {
-  const before = stops(), tried = before.some(({ at, step, away }) => step === MOST && !away && (Date.now() - at) / 1000 < FRESH);
-  write(STOPS, [...before, { at: Date.now(), step: level, chapter, away: document.hidden, why: String(why).slice(0, 300), doing: String(doing).slice(0, 300) }].slice(-5));
-  // (a page put aside may lose its graphics to another app: that is not its fault)
-  if (level === MOST && tried && !document.hidden) return false;
-  if (!document.hidden) less();
+  const away = document.hidden || performance.now() - shown < 15000, before = stops(), tried = before.some((s) => s.step === MOST && !s.away && (Date.now() - s.at) / 1000 < FRESH);
+  write(STOPS, [...before, { at: Date.now(), step: level, chapter, away, why: String(why).slice(0, 300), doing: String(doing).slice(0, 300) }].slice(-5));
+  if ((level === MOST && tried && !away) || !stops().length) return false; // (where nothing may be kept, it would start again for ever)
+  if (!away) less();
   const go = () => { if (!document.hidden) reopen(chapter); };
   document.addEventListener('visibilitychange', go);
   go();

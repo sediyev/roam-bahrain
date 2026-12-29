@@ -42,6 +42,7 @@ async function begin() {
   stage.run((dt, elapsed) => journey.update(dt, elapsed));
   journey.behindCover = !wanted;
   await journey.go(wanted || 'souq', { quiet: true });
+  if (document.body.matches('.failed')) return; // (the graphics stopped on the way)
   if (!wanted) {
     journey.held = true;
     cover.words.textContent = 'The middle of May, the day the pearling fleet sails';
