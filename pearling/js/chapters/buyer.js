@@ -365,11 +365,12 @@ export async function create(tale) {
     const { state: s } = sky;
     if (s?.sunDir && sky.activePresetId === 'dusk evening') {
       s.sunDir.copy(LOW_SUN); s.lightDir.copy(s.sunDir);
-      s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0x9fcbd8); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
+      s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0xb2c6d4); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
       s.skyTint.setHex(0xfff0cc); s.skyExposure = 0.06; s.glowZenith.setHex(0x1b74b4); s.glowHorizon.setHex(0xb4a37c); s.mieCoefficient = 0.0032; s.glare = 0.8;
       s.cirrus = 0.4; s.bands = 0.1; s.cloudLit.setHex(0xffd09a); s.cloudShade.setHex(0x84aac4); s.cloudLight = 0.85; s.dust = 0.0005; s.fogDensity = 0.00022;
       sky.applyState(s);
     }
+    sea.setLift(0.07); // (the film of water ends by the map of depths, not in the steps of the sand's mesh)
     sea.setSwell(0.2);
     sea.setBreeze(0.75, 1.6, 1.9, 0);
   };
@@ -610,6 +611,7 @@ export async function create(tale) {
       dispatchEvent(new Event('resize')); // (the stage sets its own angle of view again)
       scene.environmentIntensity = intensity;
       sea.mesh.visible = true;
+      sea.setLift(0);
       sky.bakeEnvironmentMap();
       clerk.dispose();
       room.dispose();

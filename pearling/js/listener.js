@@ -42,7 +42,7 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
   const group = new THREE.Group(), shell = createOyster({ seed: 1 }).lower, wind = uniform(1);
   group.name = 'Listener';
   shell.scale.set(1.4, -1.4, 1.4); // (one valve, brown and scaly outside; the inside of it is what one sees)
-  const listens = [{ at: [...LISTENS[0]], elbow: [1, -0.5, -0.2], grip: 0.4 }, { at: [...LISTENS[1]], elbow: [0.9, -1, 0.1], grip: 0.55 }];
+  const listens = [{ at: [...LISTENS[0]], elbow: [1, -0.5, -0.2], grip: 0.4 }, { at: [...LISTENS[1]], elbow: [0.5, 0, -0.85], grip: 0.55 }];
   const child = createPeople([{ outfit: 'girl', seed: 1359, size: 0.66, pose: 'stand', x, z, facing }], { heightAt, material }), [girl] = child.people, gaze = girl.gaze = V(x, 0, z);
   girl.rig.hold = listens;
 
