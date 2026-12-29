@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, abs, attribute, color, dot, exp, float, fwidth, max, min, mix, normalGeometry, normalWorld, positionGeometry, select, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
+import { Fn, abs, attribute, color, dot, exp, float, fwidth, max, min, mix, normalGeometry, normalWorld, positionGeometry, positionViewDirection, select, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
 import { bumpNormal, skyUniforms, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
 import { PHONE } from './stage.js';
@@ -305,20 +305,24 @@ function handParts(who) {
   return (_made[who] = out);
 }
 
-/** Where one bone's skin meets another's the pull of both runs over a few millimetres; farther round the root of the thumb, which moves most */
+/** Where one bone's skin meets another's the pull of both runs over a few millimetres. In the web between thumb and forefinger it runs over
+ *  centimetres: with less the skin there turned inside out as soon as the thumb came over to the fingers, and looked torn */
 function soften(pull, position, quads) {
-  const n = position.length / 3, near = Array.from({ length: n }, () => []);
+  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.037, -0.006, 0.065);
   for (let i = 0; i < quads.length; i += 4) for (let k = 0; k < 4; k++) near[quads[i + k]].push(quads[i + (k + 1) % 4], quads[i + (k + 3) % 4]);
-  const next = new Float32Array(pull.length), wide = Uint8Array.from({ length: n }, (_, v) => { const [x, z] = [position[v * 3], position[v * 3 + 2]]; return z > -0.02 && z < 0.082 && pull[v * 18 + 4] + pull[v * 18 + 5] < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0; }), web = V(-0.037, -0.006, 0.07);
-  for (let v = 0; v < n; v++) if (Math.hypot(position[v * 3] - web.x, position[v * 3 + 1] - web.y, position[v * 3 + 2] - web.z) < 0.022) wide[v] = 16;
-  for (let round = 0; round < 16; round++) {
-    next.set(pull);
-    for (let v = 0; v < n; v++) {
-      if (wide[v] <= round) continue;
-      const list = near[v];
-      for (let b = 0; b < 18; b++) { let s = 0; for (const u of list) s += pull[u * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * 0.4 + s / list.length * 0.6; }
+  const rounds = Uint8Array.from({ length: n }, (_, v) => {
+    const [x, y, z] = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]], thumb = pull[v * 18 + 4] + pull[v * 18 + 5];
+    const some = z > -0.02 && z < 0.082 && thumb < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0, last = pull[v * 18 + 5] + pull[v * 18 + 8];
+    return last > 0.5 ? some : Math.max(some, 250 * clamp((0.045 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
+  });
+  const list = Uint32Array.from({ length: n }, (_, v) => v).sort((a, b) => rounds[b] - rounds[a]), next = new Float32Array(pull);
+  for (let round = 0, count = n; round < rounds[list[0]]; round++) {
+    while (count && rounds[list[count - 1]] <= round) count--;
+    for (let i = 0; i < count; i++) {
+      const v = list[i], to = near[v];
+      for (let b = 0; b < 18; b++) { let s = 0; for (const u of to) s += pull[u * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * 0.4 + s / to.length * 0.6; }
     }
-    pull.set(next);
+    for (let i = 0; i < count; i++) for (let b = list[i] * 18, end = b + 18; b < end; b++) pull[b] = next[b];
   }
 }
 
@@ -498,7 +502,9 @@ function skinMaterial() {
     return mix(mix(mix(skin, claw, nail), hide, leather), dustColor.mul(pores.x.mul(0.2).add(0.85)), powder);
   })();
   mat.roughnessNode = mix(mix(float(0.54).add(pores.z.mul(0.14)).add(net.mul(0.1)), float(0.32), nail), float(0.74), leather).add(soaked.mul(0.4)).add(dust.mul(0.35)).min(1);
-  mat.normalNode = bumpNormal(folds.mul(-0.00026).add(sinews.mul(0.0006)).sub(lines.mul(0.0001)).sub(net.mul(0.000019)).add(print.mul(0.000018)).add(pores.x.mul(close).mul(0.00004)).add(broad.w.mul(0.0003)).mul(nail.oneMinus()).add(leather.mul(pores.w.mul(close).mul(0.0003).add(broad.x.mul(0.0008)))).add(seam.mul(-0.0005)));
+  const skinWay = bumpNormal(folds.mul(-0.00026).add(sinews.mul(0.0006)).sub(lines.mul(0.0001)).sub(net.mul(0.000019)).add(print.mul(0.000018)).add(pores.x.mul(close).mul(0.00004)).add(broad.w.mul(0.0003)).mul(nail.oneMinus()).add(leather.mul(pores.w.mul(close).mul(0.0003).add(broad.x.mul(0.0008)))).add(seam.mul(-0.0005))).toVar();
+  // (where the skin folds under itself, between the thumb and the fingers, it would be lit from behind: there it is bent back to the eye)
+  mat.normalNode = skinWay.add(positionViewDirection.mul(float(0.14).sub(dot(skinWay, positionViewDirection)).max(0))).normalize();
   // A little of the light that has gone into the flesh comes out again, redder, on the side away from it
   const lee = dot(normalWorld, skyUniforms.uSunDir).toVar();
   mat.emissiveNode = tone.mul(skyUniforms.uSunColor).mul(vec3(0.075, 0.034, 0.02)).mul(smoothstep(-0.5, 0.1, lee).mul(smoothstep(0.55, 0.0, lee))).mul(leather.oneMinus()).mul(0.9);
