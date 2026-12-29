@@ -37,12 +37,13 @@ const rod = (x, y, z, ax, ay, az, bx, by, bz, ra, rb) => {
 /** Distance to the skin (below 0 inside), without ears and hair */
 function field(x, y, z) {
   x = Math.abs(x);
+  const m = x < 0.01 ? x * x * 50 + 0.005 : x; // (what runs across the middle does so without an edge)
   let d = egg(x, y, z, 0, 1.667, -0.02, 0.0765, 0.085, 0.0965); // skull
   d = least(d, egg(x, y, z, 0, 1.674, 0.02, 0.0615, 0.052, 0.0625), 0.03); // forehead
   d = least(d, egg(x, y, z, 0, 1.6, -0.044, 0.056, 0.062, 0.05), 0.03); // nape
   if (z < -0.03) return d;
   d = least(d, egg(x, y, z, 0, 1.589, 0.02, 0.0585, 0.066, 0.0585), 0.03); // face
-  d = least(d, rod(x, y, z, 0.0465, 1.565, 0.002, 0.018, 1.531, 0.06, 0.0135, 0.0135), 0.028); // jaw
+  d = least(d, rod(m, y, z, 0.0465, 1.565, 0.002, 0.018, 1.531, 0.06, 0.0135, 0.0135), 0.028); // jaw
   d = least(d, egg(x, y, z, 0, 1.546, 0.03, 0.04, 0.021, 0.044), 0.02); // the floor of the mouth
   d = least(d, egg(x, y, z, 0, 1.5305, 0.0715, 0.019, 0.0155, 0.0175), 0.018); // chin
   d = least(d, rod(x, y, z, 0.04, 1.6035, 0.0605, 0.0625, 1.61, 0.018, 0.0125, 0.0108), 0.024); // cheekbone
@@ -62,19 +63,21 @@ function field(x, y, z) {
   d = cut(d, egg(x, y, z, 0.0063, 1.581, 0.0948, 0.0036, 0.0052, 0.0062), 0.003);
   // Lips: the upper with its bow and the groove above it, the lower fuller; and the crease over the chin
   d = cut(d, rod(x, y, z, 0, 1.5795, 0.0935, 0, 1.5705, 0.0936, 0.0032, 0.0036), 0.006);
-  d = cut(d, rod(x, y, z, 0, 1.5435, 0.0995, 0.022, 1.5455, 0.0915, 0.0115, 0.0105), 0.012);
+  d = cut(d, rod(m, y, z, 0, 1.5435, 0.0995, 0.022, 1.5455, 0.0915, 0.0115, 0.0105), 0.012);
   d = least(d, Math.min(rod(x, y, z, 0.0035, 1.566, 0.0866, 0.0225, 1.5622, 0.0744, 0.0046, 0.0018), 10), 0.0045);
-  d = least(d, rod(x, y, z, 0, 1.5549, 0.0852, 0.0195, 1.5595, 0.0757, 0.0056, 0.0022), 0.0045);
-  d = cut(d, rod(x, y, z, 0, 1.5605, 0.0925, 0.0245, 1.5611, 0.0775, 0.0012, 0.0009), 0.0035);
-  d = cut(d, Math.hypot(x - 0.0275, y - 1.5608, z - 0.0815) - 0.0042, 0.006); // the corners of the mouth lie in
+  d = least(d, rod(m, y, z, 0, 1.5549, 0.0852, 0.0195, 1.5595, 0.0757, 0.0056, 0.0022), 0.0045);
+  d = cut(d, rod(m, y, z, 0, 1.5605, 0.0925, 0.0245, 1.5611, 0.0775, 0.0012, 0.0009), 0.0035);
+  d = cut(d, Math.hypot(x - 0.0275, y - 1.5608, z - 0.0815) - 0.0026, 0.006); // the corners of the mouth lie in
   // The lids lie over the balls of the eyes
   d = least(d, Math.hypot(x - EYE.x, y - EYE.y, z - EYE.z) - EYE.lid, 0.0062);
   return d;
 }
 const slope = (p, e, out) => {
   const d = field(p.x, p.y, p.z);
-  return out.set(field(p.x + e, p.y, p.z) - d, field(p.x, p.y + e, p.z) - d, field(p.x, p.y, p.z + e) - d).normalize();
+  return out.set(Math.abs(p.x) < e / 4 ? 0 : field(p.x + e, p.y, p.z) - d, field(p.x, p.y + e, p.z) - d, field(p.x, p.y, p.z + e) - d).normalize();
 };
+// The same from both sides of the point, for what is as small as a nostril: from one side only, the two halves of a nose would differ
+const slopeFine = ({ x, y, z }, e, out) => out.set(field(x + e, y, z) - field(x - e, y, z), field(x, y + e, z) - field(x, y - e, z), field(x, y, z + e) - field(x, y, z - e)).normalize();
 const _g = new THREE.Vector3();
 /** p moved onto the skin */
 function onto(p, steps = 4) {
@@ -106,6 +109,7 @@ const seam = (x) => MOUTH.y + 0.0006 * (x / MOUTH.half) ** 2;
 const lipTop = (x) => { const k = Math.abs(x) / MOUTH.half; return seam(x) + (k > 1 ? 0.0006 : 0.0006 + 0.0087 * (1 - k ** 1.6) - 0.0011 * bell(x, 0, 0.0032)); };
 const browAt = (k) => 1.6434 + 0.0062 * Math.sin(k * 2.2) - 0.0068 * k * k; // k: 0 beside the nose .. 1 the end
 const lipLow = (x) => { const k = Math.abs(x) / MOUTH.half; return seam(x) - (k > 1 ? 0.0006 : 0.0006 + 0.0092 * (1 - k ** 2.4)); };
+const jawEdge = (x) => 1.518 + 0.04 * smooth(0.012, 0.078, Math.abs(x)); // from the chin up to the ear, round
 // [front line over |x|, height at the back of the head, what is special]
 const LINES = [
   [(x) => 1.6455 + 0.0012 * bell(x, 0.03, 0.016), 1.646],
@@ -124,10 +128,10 @@ const LINES = [
   [(x) => seam(x) - 0.0008, 1.58, 'lowIn'],
   [(x) => seam(x), 1.58, 'lowRim'],
   [(x) => lipLow(x), 1.573],
-  [() => 1.5435, 1.567],
-  [() => 1.531, 1.561],
-  [(x) => 1.518 + 0.03 * smooth(0.012, 0.062, Math.abs(x)), 1.556],
-  [(x) => 1.5205 + 0.026 * smooth(0.012, 0.06, Math.abs(x)), 1.552, 'under']
+  [(x) => Math.max(1.5435, Math.min(1.5565, jawEdge(x) + 0.0085)), 1.567],
+  [(x) => Math.max(1.531, jawEdge(x) + 0.0045), 1.561],
+  [(x) => jawEdge(x), 1.556],
+  [(x) => jawEdge(x) + 0.0025, 1.552, 'under']
 ];
 // How many rows lie between one line and the next, and the rows over the brow by their angle above the horizon
 const CUT = [
@@ -181,7 +185,7 @@ function headRows(detail, lean) {
           x = Math.abs(_p.x);
         }
         const v = point(_p);
-        if (kind === 'under') { v.p.set(dx * 0.037, lerp(1.5265, 1.545, smooth(0.3, 1.6, off)), -0.004 + dz * 0.04); v.n.set(dx * 0.4, -1, dz * 0.4).normalize(); v.jaw = 0.4 * smooth(-0.03, 0.03, v.p.z); }
+        if (kind === 'under') { v.p.set(dx * 0.037, lerp(1.5265, 1.549, smooth(0.3, 1.5, off)), -0.004 + dz * 0.04); v.n.set(dx * 0.4, -1, dz * 0.4).normalize(); v.jaw = 0.4 * smooth(-0.03, 0.03, v.p.z); }
         if (kind === 'upperIn' || kind === 'lowerIn') {
           v.p.z -= 0.0024; v.code = Math.abs(across(v.p.x)) < 1.05 ? 0.3 : 0;
           const r2 = (Math.abs(v.p.x) - EYE.x) ** 2 + (v.p.y - EYE.y) ** 2, ball = EYE.ball - 0.0006;
@@ -213,7 +217,7 @@ function headRows(detail, lean) {
         });
       }
     }
-    for (const row of free) for (const v of row) slope(v.p, E, v.n);
+    for (const row of free) for (const v of row) slopeFine(v.p, E * 1.4, v.n);
   }
   if (!detail) return rows;
   // What the lids and the jaw take along
@@ -231,13 +235,13 @@ function headRows(detail, lean) {
   return rows;
 }
 
-// A full beard: the jaw and chin drawn out and down, from the sideburns to the chin
+// A full beard: it follows the jaw from the ear, stands off it by a finger's breadth, and ends below the chin in a round, not in a point
 function bearded(p, out = new THREE.Vector3()) {
-  const jaw = lerp(1.5815, 1.604, smooth(0.028, 0.066, Math.abs(p.x))), on = smooth(jaw, jaw - 0.02, p.y) * smooth(-0.03, 0.012, p.z);
-  const lips = 1 - 0.85 * bell(p.y, 1.56, 0.0095) * smooth(0.034, 0.02, Math.abs(p.x)) * smooth(0.04, 0.06, p.z);
-  const r = Math.hypot(p.x, p.z) || 1, chin = on * smooth(0, 0.07, p.z), full = on * lips;
-  const low = smooth(1.57, 1.53, p.y); // (it stands off the cheeks by a finger's breadth at most, and draws in towards its end)
-  return out.set(p.x * (1 + ((0.0045 - 0.006 * low) * full) / r), p.y - 0.034 * chin * smooth(1.556, 1.512, p.y) - 0.004 * full, p.z * (1 + (0.0075 * full) / r) + 0.004 * chin * lips);
+  const u = Math.abs(p.x), jaw = lerp(1.5815, 1.604, smooth(0.028, 0.066, u)), on = smooth(jaw, jaw - 0.024, p.y) * smooth(-0.03, 0.016, p.z);
+  const lips = 1 - 0.85 * bell(p.y, 1.56, 0.0095) * smooth(0.034, 0.02, u) * smooth(0.04, 0.06, p.z);
+  const r = Math.hypot(p.x, p.z) || 1, full = on * lips, low = smooth(1.568, 1.532, p.y), broad = Math.sqrt(Math.max(0, 1 - (u / 0.066) ** 2));
+  const down = on * smooth(1.562, 1.518, p.y) * broad * smooth(-0.01, 0.05, p.z);
+  return out.set(p.x * (1 + ((0.0048 + 0.0036 * low) * full) / r), p.y - 0.0235 * down - 0.003 * full, p.z * (1 + ((0.0068 + 0.002 * low) * full) / r));
 }
 
 // ============================================================================
@@ -441,7 +445,8 @@ function headGeometries(detail, { PART, bone, hairline, lean = false }) {
 // ============================================================================
 // 3. WHO THEY ARE AND WHAT THEY FEEL
 // ============================================================================
-// How a face differs from the mean, -1 .. 1 each: 12 numbers in the pose buffer, then what changes from moment to moment
+// How a face differs from the mean, -1 .. 1 each: 12 numbers in the pose buffer, then what changes from moment to moment. age: 0 ten years,
+// 0.25 thirty, 0.5 forty-five, 0.75 fifty-five, 1 seventy; below 0 a small child, -0.2 nine years, -0.45 five, -1 one
 const FACE_KEYS = ['noseLong', 'noseWide', 'noseHigh', 'lips', 'wide', 'jaw', 'chin', 'brow', 'thin', 'eyes', 'mouthWide', 'skull'];
 const LIVE_KEYS = ['smile', 'open', 'worry', 'blink', 'gazeYaw', 'gazePitch', 'wet', 'age'];
 const FACE_ROWS = (FACE_KEYS.length + LIVE_KEYS.length) / 4;
@@ -452,12 +457,12 @@ const PUSHES = {
   noseWide: [[[0.0125, 1.589, 0.088], [0.0085, 0.0095, 0.015], [0.0034, 0, 0]], [[0, 1.612, 0.09], [0.012, 0.02, 0.02], [0, 0, -0.0016]]],
   noseHigh: [[[0, 1.6165, 0.0905], [0.0085, 0.0105, 0.016], [0, 0.001, 0.0036]]],
   lips: [[[0, 1.5665, 0.088], [0.021, 0.0052, 0.016], [0, 0.0011, 0.0022]], [[0, 1.554, 0.087], [0.019, 0.0058, 0.016], [0, -0.0013, 0.0026]]],
-  jaw: [[[0.048, 1.55, 0.012], [0.02, 0.022, 0.036], [0.0062, -0.0022, 0]]],
+  jaw: [[[0.048, 1.55, 0.012], [0.02, 0.022, 0.036], [0.0062, -0.0022, 0]], [[0.033, 1.533, 0.045], [0.017, 0.018, 0.032], [0.0052, -0.0014, 0]]],
   chin: [[[0, 1.524, 0.078], [0.021, 0.0145, 0.03], [0, -0.0052, 0.0042]]],
   brow: [[[0.026, 1.6445, 0.076], [0.023, 0.0078, 0.026], [0, -0.0009, 0.0036]]],
   thin: [[[0.042, 1.574, 0.05], [0.016, 0.02, 0.028], [-0.0068, 0, -0.0052]], [[0.054, 1.606, 0.044], [0.018, 0.009, 0.03], [0.0022, 0.0004, 0.0016]], [[0.062, 1.662, 0.035], [0.012, 0.018, 0.028], [-0.0034, 0, 0]]],
   mouthWide: [[[0.0235, 1.56, 0.076], [0.0105, 0.011, 0.02], [0.0034, 0, -0.0009]]],
-  smile: [[[0.0265, 1.56, 0.075], [0.0125, 0.0115, 0.022], [0.0058, 0.0052, -0.0036]], [[0.0385, 1.5895, 0.066], [0.0155, 0.0125, 0.026], [0.0014, 0.0032, 0.0036]], [[0, 1.5665, 0.088], [0.018, 0.006, 0.018], [0, 0.001, -0.0012]]],
+  smile: [[[0.0265, 1.56, 0.075], [0.0125, 0.0115, 0.022], [0.0052, 0.0046, -0.003]], [[0.0375, 1.5915, 0.064], [0.0175, 0.0145, 0.028], [0.0018, 0.0036, 0.0046]], [[0, 1.5665, 0.088], [0.018, 0.006, 0.018], [0, 0.001, -0.0012]]],
   worry: [[[0.011, 1.6455, 0.084], [0.0095, 0.0085, 0.024], [-0.0012, 0.0036, 0.0012]], [[0.043, 1.6465, 0.064], [0.014, 0.009, 0.026], [0, -0.0022, 0]], [[0.0255, 1.5595, 0.076], [0.0095, 0.009, 0.02], [0, -0.0026, 0]]],
   open: [[[0.0245, 1.56, 0.076], [0.011, 0.012, 0.022], [-0.0042, 0, 0.0014]]]
 };
@@ -472,14 +477,12 @@ function faceOf({ outfit, origin, soft }, lane) {
   if (origin === 'indian') add({ noseHigh: 0.15, lips: 0.1, wide: -0.3 });
   const child = outfit === 'girl' || outfit === 'boy', woman = soft && !child;
   let age = 0.12 + 0.55 * lane(331);
-  if (child) { add({ noseLong: -0.95, noseHigh: -0.9, noseWide: -0.2, jaw: -0.7, chin: -1.0, brow: -1.1, thin: -1.0, eyes: 0.9, wide: 0.5, mouthWide: -0.7, lips: 0.2 }); age = 0; }
-  if (woman) { add({ noseLong: -0.45, noseHigh: -0.35, noseWide: -0.35, jaw: -0.95, chin: -0.55, brow: -1.0, thin: -0.35, eyes: 0.5, wide: -0.2, mouthWide: -0.25, lips: 0.45 }); age = 0.08 + 0.35 * lane(331) ** 2; }
-  if (outfit === 'diver' || outfit === 'porter' || outfit === 'boatman') add({ thin: 0.65, brow: 0.3, eyes: -0.2 }); // thin after a summer at sea
-  if (outfit === 'merchant') add({ thin: -0.6, wide: 0.3 });
-  if (outfit === 'elder') { add({ thin: 0.7, brow: 0.35, noseLong: 0.5, eyes: -0.35 }); age = 1; }
-  if (outfit === 'captain') age = 0.75;
-  if (outfit === 'player') { Object.assign(f, { noseLong: 0.1, noseWide: -0.2, noseHigh: 0.35, lips: 0.05, wide: -0.1, jaw: 0.2, chin: 0.1, brow: 0.2, thin: 0.45, eyes: 0.1, mouthWide: 0, skull: 0 }); age = 0.25; }
-  if (outfit === 'wife') { Object.assign(f, { noseLong: -0.35, noseWide: -0.5, noseHigh: 0.05, lips: 0.5, wide: -0.25, jaw: -0.9, chin: -0.4, brow: -1, thin: -0.15, eyes: 0.65, mouthWide: -0.1, skull: 0 }); age = 0.1; }
+  if (child) { add({ noseLong: -0.8, noseHigh: -0.8, noseWide: -0.2, jaw: -0.7, chin: -1.0, brow: -1.1, thin: -1.1, eyes: 0.8, wide: 0.4, mouthWide: -0.6, lips: 0.25 }); age = outfit === 'girl' ? -0.24 : -0.4; }
+  if (woman) { add({ noseLong: -0.45, noseHigh: -0.35, noseWide: -0.35, jaw: -0.95, chin: -0.55, brow: -1.0, thin: -0.5, eyes: 0.6, wide: -0.2, mouthWide: -0.2, lips: 0.45 }); age = 0.08 + 0.35 * lane(331) ** 2; }
+  if (outfit === 'diver' || outfit === 'porter' || outfit === 'boatman') add({ thin: 0.5, brow: 0.2, eyes: -0.1 }); // thin after a summer at sea
+  if (outfit === 'merchant') add({ thin: -0.7, wide: 0.3 });
+  if (outfit === 'elder') { add({ thin: 0.5, brow: 0.3, noseLong: 0.5, eyes: -0.2 }); age = 1; }
+  if (outfit === 'captain') age = 0.7;
   const out = FACE_KEYS.map((k) => Math.max(-1.6, Math.min(1.6, f[k])));
   return { shape: out, age };
 }
@@ -492,9 +495,10 @@ function faceNodes(row) {
 
 /**
  * Shapes a point p of the head (skin, eyes, hairs) and its normal n for the person (both are variables and are changed).
- * lids: vec2 how far it goes with the upper and the lower lid; jaw: with the jaw; ball: 1 for the eyes themselves
+ * lids: vec2 how far it goes with the upper and the lower lid; jaw: with the jaw; ball: 1 for the eyes themselves; inner: 1 for the inside of a lid,
+ * which has to stay behind the ball however narrow the eye
  */
-function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed }) {
+function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, inner }) {
   const s = sign(p.x).toVar(), q = vec3(abs(p.x), p.y, p.z).toVar(), m = vec3(n.x.mul(s), n.y, n.z).toVar();
   const at = vec3(q).toVar(), still = ball.oneMinus().toVar();
   for (const [key, list] of Object.entries(PUSHES)) {
@@ -518,10 +522,10 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed }) {
     point.assign(vec3(point.x, dy.mul(c).sub(dz.mul(si)).add(y), dy.mul(si).add(dz.mul(c)).add(z)));
     if (normal) normal.assign(vec3(normal.x, normal.y.mul(c).sub(normal.z.mul(si)), normal.y.mul(si).add(normal.z.mul(c))));
   };
-  const squint = F.smile.max(0.0).mul(0.055).add(0.075).add(F.age.mul(0.05)).sub(F.eyes.mul(0.06)).add(F.gazePitch.negate().mul(0.3).clamp(-0.05, 0.13)).toVar();
+  const squint = F.smile.max(0.0).mul(0.075).add(0.065).add(F.age.max(0.0).mul(0.05)).sub(F.eyes.mul(0.06)).add(F.gazePitch.negate().mul(0.3).clamp(-0.05, 0.13)).toVar();
   const close = mix(squint, 0.66, F.blink).mul(lids.x).sub(mix(F.smile.max(0.0).mul(0.16).add(F.eyes.mul(-0.03)), 0.1, F.blink).mul(lids.y)).toVar();
   // (each lid keeps its distance from the ball, whatever the push did to it)
-  const eye = vec3(EYE.x, EYE.y, EYE.z), held = lids.x.add(lids.y).clamp(0.0, 1.0).toVar();
+  const eye = vec3(EYE.x, EYE.y, EYE.z), held = lids.x.add(lids.y).clamp(0.0, 1.0).mul(inner.oneMinus()).toVar();
   turn(q, null, eye.y, eye.z, close.mul(still));
   const from0 = q.sub(eye).toVar(), r = length(from0).max(1e-5);
   q.addAssign(from0.div(r).mul(max(float(EYE.lid - 0.0006).sub(r), 0.0)).mul(held).mul(still));
@@ -533,7 +537,8 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed }) {
   const babe = F.age.negate().clamp(0.0, 1.0).toVar();
   If(babe.greaterThan(0.01), () => {
     const e = q.sub(eye).toVar(), low = float(EYE.y).sub(q.y).toVar(), high = smoothstep(1.632, 1.7, q.y).toVar();
-    q.addAssign(e.mul(max(ball, exp(dot(e, e).div(-0.0006)))).mul(babe).mul(0.24));
+    // (the teeth belong to the same part as the eyes, but they stay behind the lips)
+    q.addAssign(e.mul(max(ball.mul(smoothstep(1.585, 1.6, at.y)), exp(dot(e, e).div(-0.0006)))).mul(babe).mul(0.24));
     const nose = vec3(q.x, q.y.sub(1.598), 0.0).div(vec3(0.013, 0.017, 1.0)).toVar(); // (hardly any of it yet)
     q.z.subAssign(exp(dot(nose, nose).negate()).mul(smoothstep(0.07, 0.1, q.z)).mul(babe).mul(0.0095));
     q.y.addAssign(babe.mul(low.clamp(0.0, 0.09).mul(0.2).add(smoothstep(1.645, 1.75, q.y).mul(0.017))));
@@ -546,10 +551,10 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed }) {
 // ============================================================================
 // 4. THE SKIN CLOSE UP: LINES, PORES, BLOOD
 // ============================================================================
-// A tile of 21 cm round the face by 21 cm up it. R, G: slope of the lines; B: how deep a place lies; A: how much blood and sun shows
+// Two tiles of 21 cm round the face by 21 cm up it, a face without a line and one of seventy. R, G: slope of the lines; B: how deep a place lies; A: how much blood and sun shows
 const SKIN = { size: 0.21, y: 1.495 };
 function faceTile(n) {
-  const h = new Float32Array(n * n), random = mulberry32(1911), S = SKIN.size;
+  const h = new Float32Array(n * n), young = new Float32Array(n * n), random = mulberry32(1911), S = SKIN.size;
   const cells = Array.from({ length: 64 * 64 }, () => random());
   const noise = (x, y) => {
     const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, f = u * u * (3 - 2 * u), g = v * v * (3 - 2 * v), at = (a, b) => cells[(b & 63) * 64 + (a & 63)];
@@ -581,29 +586,31 @@ function faceTile(n) {
   let freckles = 0; // (worked out for every other point)
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
     const u = U[i], y = Y[j];
-    let v = h[j * n + i];
+    let v = 0;
     // the fold over the upper lid, small upright lines in the lips
     const k = (u - EYE.x) / EYE.half;
     if (Math.abs(k) < 1.15 && y > EYE.y && y < EYE.y + 0.02) v -= 0.0006 * bell(y, lidsMeet(k) + upper(u) + 0.0046 - 0.0012 * k * k, 0.0011) * smooth(1.15, 0.8, Math.abs(k));
     if (u < MOUTH.half && Math.abs(y - MOUTH.y) < 0.012 && y < lipTop(u) && y > lipLow(u)) v += 0.00014 * Math.sin(u * 2900 + noise(i * 0.3, j * 0.04) * 5) * smooth(0, 0.003, Math.min(lipTop(u) - y, y - lipLow(u)));
     v += (noise(i * 0.42, j * 0.42) - 0.5) * 0.00016 + (noise(i * 0.95 + 9, j * 0.95) - 0.5) * 0.0001; // pores
-    h[j * n + i] = v;
+    young[j * n + i] = v;
+    h[j * n + i] += v;
     // Blood near the surface: cheeks, nose, ears; sun: the bridge of the nose, cheekbones and brow; and freckles of both
-    if (!(i & 1)) freckles = (noise(i * 0.022, j * 0.022) - 0.5) * 0.2 + (noise(i * 0.09, j * 0.09) - 0.5) * 0.13;
-    tone[j * n + i] = 0.5 + 0.2 * uCheek[i] * yCheek[j] + 0.2 * uNose[i] * yNose[j] + 0.07 * yBrow[j]
-      - 0.16 * uEye[i] * yEye[j] - 0.08 * yJaw[j] + freckles;
+    if (!(i & 1)) freckles = (noise(i * 0.022, j * 0.022) - 0.5) * 0.1 + (noise(i * 0.09, j * 0.09) - 0.5) * 0.07;
+    tone[j * n + i] = 0.5 + 0.2 * uCheek[i] * yCheek[j] + 0.13 * uNose[i] * yNose[j] + 0.04 * yBrow[j] - 0.04 * yJaw[j] + freckles;
   }
-  const data = new Uint8Array(n * n * 4), byte = (v) => Math.round(255 * clamp01(v)), at = (x, y) => h[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))], step1 = S / n;
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const su = (at(i + 1, j) - at(i - 1, j)) / (2 * step1), sv = (at(i, j + 1) - at(i, j - 1)) / (2 * step1);
-    const mean = (at(i - 4, j) + at(i + 4, j) + at(i, j - 4) + at(i, j + 4)) / 4;
-    const k = j * n + i;
-    data[k * 4] = byte(su * 0.5 + 0.5);
-    data[k * 4 + 1] = byte(sv * 0.5 + 0.5);
-    data[k * 4 + 2] = byte(0.75 + (h[k] - mean) / 0.0012);
-    data[k * 4 + 3] = byte(tone[k]);
-  }
-  return data;
+  const byte = (v) => Math.round(255 * clamp01(v)), step1 = S / n;
+  return [young, h].map((from, old) => {
+    const data = new Uint8Array(n * n * 4), at = (x, y) => from[Math.max(0, Math.min(n - 1, y)) * n + Math.max(0, Math.min(n - 1, x))];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const su = (at(i + 1, j) - at(i - 1, j)) / (2 * step1), sv = (at(i, j + 1) - at(i, j - 1)) / (2 * step1), k = j * n + i;
+      const mean = (at(i - 4, j) + at(i + 4, j) + at(i, j - 4) + at(i, j + 4)) / 4;
+      data[k * 4] = byte(su * 0.5 + 0.5);
+      data[k * 4 + 1] = byte(sv * 0.5 + 0.5);
+      data[k * 4 + 2] = byte(0.75 + (from[k] - mean) / 0.0012);
+      data[k * 4 + 3] = byte(tone[k] - old * 0.13 * uEye[i] * yEye[j]);
+    }
+    return data;
+  });
 }
 
 // ============================================================================
@@ -625,10 +632,12 @@ function eyeColour(q, yaw, pitch, soft, fine) {
   const w = float(0.05).toVar();
   const iris = smoothstep(float(0.5).add(w), float(0.5).sub(w), off).toVar(), pupil = smoothstep(0.21, 0.16, off);
   const ring = smoothstep(0.34, 0.5, off), rays = sin(d.x.sub(look.x).atan(d.y.sub(look.y)).mul(23.0)).mul(0.14).mul(fine).add(1.0);
-  const brown = mix(vec3(0.05, 0.028, 0.016), vec3(0.017, 0.01, 0.007), ring).mul(rays);
-  const white = mix(vec3(0.47, 0.425, 0.385), vec3(0.38, 0.27, 0.215), smoothstep(0.65, 1.25, abs(d.x)).mul(0.35));
+  const brown = mix(vec3(0.085, 0.043, 0.02), vec3(0.02, 0.012, 0.008), ring).mul(rays);
+  const white = mix(vec3(0.5, 0.475, 0.445), vec3(0.42, 0.33, 0.285), smoothstep(0.75, 1.3, abs(d.x)).mul(0.3));
+  // (a soft light in it, of the sky or of a door that stands open: it does not turn with the eye)
+  const light = smoothstep(0.13, 0.03, length(d.sub(normalize(vec3(sin(y).mul(0.55).sub(0.15), sin(pitch).mul(0.5).add(0.17), 1.0))))).mul(iris.mul(0.6).add(0.4));
   // (the lid and the brow shade the upper half of the ball)
-  return { colour: mix(white, mix(brown, vec3(0.004), pupil), iris).mul(smoothstep(0.5, -0.2, d.y).mul(0.5).add(0.5)), iris };
+  return { colour: mix(white, mix(brown, vec3(0.004), pupil), iris).mul(smoothstep(0.55, -0.1, d.y).mul(0.5).add(0.5)).add(vec3(0.26, 0.27, 0.28).mul(light)), iris };
 }
 
 export { overSkin, EYE, MOUTH, SKIN, KIND, FACE_KEYS, LIVE_KEYS, FACE_ROWS, faceOf, faceNodes, shapeFace, headGeometries, faceTile, lipMask, eyeColour };

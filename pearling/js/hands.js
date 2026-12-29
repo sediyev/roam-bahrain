@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu';
-import { Fn, abs, attribute, color, dot, float, fwidth, mix, normalWorld, positionGeometry, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
+import { Fn, abs, attribute, color, dot, exp, float, fwidth, max, min, mix, normalGeometry, normalWorld, positionGeometry, positionViewDirection, select, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
 import { bumpNormal, skyUniforms, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
 import { steady } from './engine/underwater.js';
@@ -244,7 +244,7 @@ function handParts(who) {
     const [a, b, c, d] = [quads[i], quads[i + 1], quads[i + 2], quads[i + 3]], far = (p, q) => (position[p * 3] - position[q * 3]) ** 2 + (position[p * 3 + 1] - position[q * 3 + 1]) ** 2 + (position[p * 3 + 2] - position[q * 3 + 2]) ** 2;
     if (far(a, c) < far(b, d)) index.push(a, b, c, a, c, d); else index.push(a, b, d, b, c, d);
   }
-  const n = position.length / 3, out = { position: new Float32Array(position), normal: new Float32Array(n * 3), tone: new Float32Array(n * 3), more: new Float32Array(n * 4), bones: new Uint16Array(n * 4), weights: new Float32Array(n * 4), index };
+  const n = position.length / 3, out = { position: new Float32Array(position), normal: new Float32Array(n * 3), tone: new Float32Array(n * 3), more: new Float32Array(n * 4), where: new Float32Array(n * 3), bones: new Uint16Array(n * 4), weights: new Float32Array(n * 4), index };
   const pull = new Float32Array(n * 18), c = new THREE.Color(), e = 0.0007, p = V(0, 0, 0), way = V(0, 0, 0);
   for (let v = 0; v < n; v++) {
     const x = position[v * 3], y = position[v * 3 + 1], z = position[v * 3 + 2];
@@ -261,11 +261,10 @@ function handParts(who) {
       }
     }
     const w = [];
-    let joint = 1, after = 0;
+    let after = 0;
     if (z < 0.0) {
       const turn = smooth(-0.19, -0.09, z), hand = smooth(-0.024, 0.006, z);
       w.push([0, (1 - turn) * (1 - hand)], [1, turn * (1 - hand)], [2, hand]);
-      joint = normal[1] / l < 0 ? Math.abs(z + 0.004) : 1;
     } else {
       const { joints } = CHAIN[finger], length = joints[near].distanceTo(joints[near + 1]), first = finger ? 0.0105 : 0.02;
       const bend = near === 0 ? first : 0.0055, before = smooth(-bend, bend, along);
@@ -275,10 +274,12 @@ function handParts(who) {
       const prior = near === 0 ? 2 : bone(finger, near - 1);
       w.push([bone(finger, near), (near === 0 ? own : before) * (1 - after)], [prior, near === 0 ? 1 - own : 1 - before]);
       if (near < 2) w.push([bone(finger, near + 1), (near === 0 ? own : 1) * after]);
-      joint = near === 0 && along < length / 2 ? 1 : Math.min(Math.abs(along), Math.abs(along - length));
-      if (near === 2 && along > length / 2) joint = 1;
-      if (joint < 1) joint = Math.abs(joint) + Math.max(0, best - 0.0012) * 5; // (no folds of a finger on the palm)
     }
+    // Where on its finger it is: across it, and along it in lengths (0 the knuckle, 1 and 2 the joints, 3 the tip), one number that runs on without a
+    // break, so that the folds over the joints can be drawn sharp whatever the triangles do
+    const long = CHAIN[finger].joints[near].distanceTo(CHAIN[finger].joints[near + 1]), a = CHAIN[finger].joints[near], b = CHAIN[finger].joints[near + 1];
+    out.where.set([z < 0 ? -1 : near + along / long, (x - lerp(a.x, b.x, clamp(along / long))) * (finger ? 1 : 0.8) + (finger ? 0 : (y - lerp(a.y, b.y, clamp(along / long))) * 0.5), long], v * 3);
+    const mine = near ? smooth(0.0045, 0.0012, best) : 0;
     if (z > -0.012 && z < 0.09 && (finger || !near)) {
       const [root, next] = CHAIN[0].joints, way = next.distanceTo(root), on = ((x - root.x) * (next.x - root.x) + (y - root.y) * (next.y - root.y) + (z - root.z) * (next.z - root.z)) / way;
       const thumb = limb(x, y, z, root, next, 0.012, 0.0106), palm = Math.min(limb(x, y, z, wristOf[0], CHAIN[1].joints[0], 0.0135, 0.0118), limb(x, y, z, wristOf[1], CHAIN[2].joints[0], 0.0135, 0.0118));
@@ -295,7 +296,7 @@ function handParts(who) {
     const deep = flesh(x + normal[0] / l * 0.006, y + normal[1] / l * 0.006, z + normal[2] / l * 0.006) / 0.006;
     c.lerp(TONE.crease, clamp((1 - deep) * 0.8) * 0.75);
     c.toArray(out.tone, v * 3);
-    out.more.set([joint === 1 ? 1 : clamp(joint, 0, 0.03) / 0.03, inside, 0, Math.abs(normal[1] / l)], v * 4);
+    out.more.set([mine, inside, 0, Math.abs(normal[1] / l)], v * 4);
   }
   soften(pull, position, quads);
   for (let v = 0; v < n; v++) {
@@ -305,20 +306,25 @@ function handParts(who) {
   return (_made[who] = out);
 }
 
-/** Where one bone's skin meets another's the pull of both runs over a few millimetres; farther round the root of the thumb, which moves most */
+/** Where one bone's skin meets another's the pull of both runs over a few millimetres. In the web between thumb and forefinger it runs over
+ *  centimetres: with less the skin there turned inside out as soon as the thumb came over to the fingers, and looked torn */
 function soften(pull, position, quads) {
-  const n = position.length / 3, near = Array.from({ length: n }, () => []);
+  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.037, -0.006, 0.065);
   for (let i = 0; i < quads.length; i += 4) for (let k = 0; k < 4; k++) near[quads[i + k]].push(quads[i + (k + 1) % 4], quads[i + (k + 3) % 4]);
-  const next = new Float32Array(pull.length), wide = Uint8Array.from({ length: n }, (_, v) => { const [x, z] = [position[v * 3], position[v * 3 + 2]]; return z > -0.02 && z < 0.082 && pull[v * 18 + 4] + pull[v * 18 + 5] < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0; }), web = V(-0.037, -0.006, 0.07);
-  for (let v = 0; v < n; v++) if (Math.hypot(position[v * 3] - web.x, position[v * 3 + 1] - web.y, position[v * 3 + 2] - web.z) < 0.022) wide[v] = 16;
-  for (let round = 0; round < 16; round++) {
-    next.set(pull);
-    for (let v = 0; v < n; v++) {
-      if (wide[v] <= round) continue;
-      const list = near[v];
-      for (let b = 0; b < 18; b++) { let s = 0; for (const u of list) s += pull[u * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * 0.4 + s / list.length * 0.6; }
+  const rounds = Uint8Array.from({ length: n }, (_, v) => {
+    const [x, y, z] = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]], thumb = pull[v * 18 + 4] + pull[v * 18 + 5];
+    const some = z > -0.02 && z < 0.082 && thumb < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0, last = pull[v * 18 + 5] + pull[v * 18 + 8];
+    return last > 0.5 ? some : Math.max(some, 175 * clamp((0.045 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
+  });
+  const list = Uint32Array.from({ length: n }, (_, v) => v).sort((a, b) => rounds[b] - rounds[a]), next = new Float32Array(pull);
+  for (let round = 0, count = n; round < rounds[list[0]]; round++) {
+    const first = round < 16 ? 0 : 2, last = round < 16 ? 18 : 10, much = round < 16 ? 0.6 : 0.85; // (later on only the hand, the thumb and the next two fingers)
+    while (count && rounds[list[count - 1]] <= round) count--;
+    for (let i = 0; i < count; i++) {
+      const v = list[i], to = near[v];
+      for (let b = first; b < last; b++) { let s = 0; for (let k = 0; k < to.length; k++) s += pull[to[k] * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * (1 - much) + s / to.length * much; }
     }
-    pull.set(next);
+    for (let i = 0; i < count; i++) for (let b = first; b < last; b++) pull[list[i] * 18 + b] = next[list[i] * 18 + b];
   }
 }
 
@@ -338,7 +344,7 @@ function furnish(caps, TONE) {
       part.position.push(q.x, q.y, q.z);
       part.normal.push(0, 0, 0);
       part.tone.push(tone.r, tone.g, tone.b);
-      part.more.push(1, w, kind, extra);
+      part.more.push(0, w, kind, extra);
     };
     const grid = (rows, columns) => {
       for (let i = 0; i + 1 < rows; i++) for (let j = 0; j + 1 < columns; j++) {
@@ -398,8 +404,8 @@ function geometryOf(side, caps, who) {
   const id = `${side},${caps},${who}`;
   if (cache.has(id)) return cache.get(id);
   const skin = handParts(who), parts = furnish(caps, WHO[who].tone), n = skin.position.length / 3, all = parts.reduce((s, p) => s + p.position.length / 3, n);
-  const position = new Float32Array(all * 3), normal = new Float32Array(all * 3), tone = new Float32Array(all * 3), more = new Float32Array(all * 4), bones = new Uint16Array(all * 4), weights = new Float32Array(all * 4), index = [...skin.index];
-  position.set(skin.position); normal.set(skin.normal); tone.set(skin.tone); more.set(skin.more); bones.set(skin.bones); weights.set(skin.weights);
+  const position = new Float32Array(all * 3), normal = new Float32Array(all * 3), tone = new Float32Array(all * 3), more = new Float32Array(all * 4), where = new Float32Array(all * 4).fill(side), bones = new Uint16Array(all * 4), weights = new Float32Array(all * 4), index = [...skin.index];
+  position.set(skin.position); normal.set(skin.normal); tone.set(skin.tone); more.set(skin.more); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) where[i * 4 + k] = skin.where[i * 3 + k]; bones.set(skin.bones); weights.set(skin.weights);
   let from = n;
   for (const p of parts) {
     position.set(p.position, from * 3); normal.set(p.normal, from * 3); tone.set(p.tone, from * 3); more.set(p.more, from * 4);
@@ -417,7 +423,7 @@ function geometryOf(side, caps, who) {
   g.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
   g.setAttribute('aTone', new THREE.BufferAttribute(tone, 3));
   g.setAttribute('aMore', new THREE.BufferAttribute(more, 4));
-  g.setAttribute('aSide', new THREE.BufferAttribute(new Float32Array(all).fill(side), 1));
+  g.setAttribute('aWhere', new THREE.BufferAttribute(where, 4));
   g.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4));
   g.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4));
   g.setIndex(index);
@@ -427,24 +433,42 @@ function geometryOf(side, caps, who) {
 
 /** 0: skin shines a little with water and sweat; 1: under water, where it has nothing to shine against */
 const soaked = uniform(0);
+const taut = uniform(new THREE.Vector4()).onObjectUpdate(({ object }, self) => { const t = object.userData.hand?.taut; if (t) self.value.fromArray(t); else self.value.setScalar(0); }); // how far each finger is stretched, 0 .. 1
 const dust = uniform(0).onObjectUpdate(({ object }) => object.userData.hand?.dust || 0), dustColor = uniform(new THREE.Color()).onObjectUpdate(({ object }, self) => self.value.set(object.userData.hand?.dustColor ?? 0xd9cdb6));
 let _skin = null;
 function skinMaterial() {
   if (_skin) return _skin;
   const mat = (_skin = new THREE.MeshStandardNodeMaterial({ metalness: 0 }));
   mat.name = 'Hands';
-  const tone = attribute('aTone', 'vec3'), more = attribute('aMore', 'vec4'), kind = more.z, p = positionGeometry;
-  const at = vec2(p.x.add(p.y.mul(0.7)), p.z.add(p.y.mul(0.4))).toVar();
-  const broad = tableNoise(at.mul(70)), pores = tableNoise(at.mul(900)), close = smoothstep(1.1, 0.35, fwidth(at.x).add(fwidth(at.y)).mul(900)).toVar();
-  const leather = smoothstep(0.75, 0.9, kind), nail = smoothstep(0.25, 0.45, kind).mul(leather.oneMinus());
-  // Folds of skin across the joints: three fine lines, bent a little, deeper on the back of the hand
-  const d = more.x.mul(0.03).add(broad.x.sub(0.5).mul(0.0024)).add(pores.x.sub(0.5).mul(0.0003)), folds = Fn(() => {
-    const line = sin(d.mul(2300)).mul(0.5).add(0.5);
-    return line.mul(line).mul(smoothstep(0.0056, 0.0012, abs(d)));
-  })().mul(leather.oneMinus()).mul(nail.oneMinus()).mul(smoothstep(0.2, 0.8, more.w)).toVar();
+  const tone = attribute('aTone', 'vec3'), more = attribute('aMore', 'vec4'), where = attribute('aWhere', 'vec4'), kind = more.z, p = positionGeometry;
+  // (looked up from the side the skin faces, or its grain would be drawn out into lines round the fingers)
+  const lies = normalGeometry.mul(normalGeometry).toVar(), flat = lies.mul(lies).toVar(), share = flat.div(flat.x.add(flat.y).add(flat.z).max(1e-5)).toVar();
+  const side = select(share.y.greaterThan(max(share.x, share.z)), p.xz, select(share.x.greaterThan(share.z), p.yz, p.xy.add(0.31))), wide = max(fwidth(p.x), max(fwidth(p.y), fwidth(p.z))).toVar();
+  const from3 = (k) => (PHONE ? tableNoise(side.mul(k)) : tableNoise(p.yz.mul(k)).mul(share.x).add(tableNoise(p.xz.mul(k)).mul(share.y)).add(tableNoise(p.xy.mul(k).add(7.3)).mul(share.z)));
+  const broad = tableNoise(vec2(p.x.add(p.y.mul(0.7)), p.z.add(p.y.mul(0.4))).mul(70)).toVar(), pores = from3(620).toVar(), close = smoothstep(0.0011, 0.0003, wide).toVar();
+  const leather = smoothstep(0.75, 0.9, kind), nail = smoothstep(0.25, 0.45, kind).mul(leather.oneMinus()), bare = leather.oneMinus().mul(nail.oneMinus()).toVar();
+  // Folds of skin across the joints, each bent a little its own way: over the back a deep one and two slighter ones on either side, inside one or two
+  const at1 = where.x.sub(1).toVar(), at2 = where.x.sub(2).toVar(), d = select(abs(at1).lessThan(abs(at2)), at1, at2).mul(where.z).toVar(), back = more.y.oneMinus().toVar();
+  const groove = (x, w) => exp(x.div(max(float(w), wide.mul(0.7))).mul(x.div(max(float(w), wide.mul(0.7)))).negate()).mul(float(w).div(max(float(w), wide.mul(0.7))));
+  const folds = Fn(() => {
+    const bent = d.add(broad.x.sub(0.5).mul(0.0026)).add(pores.x.sub(0.5).mul(0.0004)).add(where.y.mul(where.y).mul(11)).toVar(), other = d.sub(broad.y.sub(0.5).mul(0.0024)).sub(where.y.mul(where.y).mul(8)).toVar();
+    const above = groove(bent, 0.0004).add(groove(other.sub(0.0021), 0.0003).mul(0.7)).add(groove(other.add(0.0024), 0.0003).mul(0.75)).add(groove(bent.sub(0.0043), 0.00026).mul(0.45)).add(groove(bent.add(0.0046), 0.00026).mul(0.4));
+    const below = groove(bent.add(0.0006), 0.00036).add(groove(other.sub(0.0014), 0.0003).mul(select(abs(at1).lessThan(abs(at2)), 0.8, 0.2)));
+    const wrist = groove(p.z.add(0.004).add(broad.x.sub(0.5).mul(0.003)), 0.0005).add(groove(p.z.add(0.009).add(broad.y.sub(0.5).mul(0.003)), 0.0004).mul(0.7)).mul(smoothstep(0.4, 0.9, more.w));
+    return mix(above, below, more.y).mul(more.x).add(wrist.mul(more.y)).min(1);
+  })().mul(bare).toVar();
+  // Everywhere the skin is crossed by two sets of fine lines that shut in small lozenges; on the pads of the fingers they run round in a print
+  const net = Fn(() => {
+    const u = select(share.x.greaterThan(share.y), p.y, p.x).add(broad.x.sub(0.5).mul(0.003)).add(pores.x.sub(0.5).mul(0.0009)), v = p.z.add(broad.y.sub(0.5).mul(0.003)).add(pores.z.sub(0.5).mul(0.0009)), thread = (x) => { const k = abs(x.fract().sub(0.5)).mul(2); return k.mul(k).mul(k); };
+    return max(thread(u.mul(980).add(v.mul(560))), thread(u.mul(-900).add(v.mul(640)))).mul(smoothstep(0.2, 0.7, pores.y).mul(0.75).add(0.25));
+  })().mul(bare).mul(smoothstep(0.0004, 0.00012, wide)).toVar();
+  const print = Fn(() => {
+    const y = where.x.sub(2.52).mul(where.z), x = where.y, r = x.mul(x).mul(1.7).add(y.mul(y).mul(y.greaterThan(0).select(1, 0.55))).add(1e-7).sqrt();
+    return sin(r.add(broad.x.sub(0.5).mul(0.0016)).mul(11500)).mul(0.5).add(0.5);
+  })().mul(bare).mul(more.x).mul(smoothstep(2.12, 2.3, where.x)).mul(smoothstep(0.35, 0.8, more.y)).mul(smoothstep(0.00026, 0.0001, wide)).toVar();
   // The lines of the palm: round the ball of the thumb, across the middle, and under the fingers; and finer ones that cross them
   const lines = Fn(() => {
-    const x = p.x.mul(attribute('aSide', 'float')).add(broad.w.sub(0.5).mul(0.0035)).toVar(), z = p.z.add(broad.z.sub(0.5).mul(0.0035)).toVar(), thin = broad.x.mul(0.0003).add(0.00045);
+    const x = p.x.mul(where.w).add(broad.w.sub(0.5).mul(0.0035)).toVar(), z = p.z.add(broad.z.sub(0.5).mul(0.0035)).toVar(), thin = broad.x.mul(0.0003).add(0.00045);
     const life = abs(vec2(x.add(0.037).div(0.031), z.sub(0.036).div(0.039)).length().sub(1)).mul(0.033);
     const head = abs(z.sub(0.0635).add(x.add(0.004).mul(0.5)).add(x.add(0.004).mul(x.add(0.004)).mul(5.1))).mul(0.87);
     const heart = abs(z.sub(0.0735).add(x.sub(0.012).mul(0.4375)).sub(x.sub(0.012).mul(x.sub(0.012)).mul(6.08))).mul(0.9);
@@ -452,26 +476,38 @@ function skinMaterial() {
     const main = fold(life).mul(smoothstep(-0.037, -0.03, x)).mul(smoothstep(0.0, 0.02, z)).max(fold(head).mul(smoothstep(0.034, 0.016, x)).mul(smoothstep(-0.034, -0.03, x)).mul(0.85)).max(fold(heart).mul(smoothstep(-0.016, -0.008, x)));
     const fine = fold(abs(sin(x.mul(210).add(z.mul(95)).add(broad.x.mul(5)))).mul(0.0045), 0.4).max(fold(abs(sin(z.mul(230).sub(x.mul(120)).add(broad.y.mul(6)))).mul(0.0045), 0.4)).mul(smoothstep(0.45, 0.65, broad.y)).mul(0.3);
     return main.max(fine).mul(smoothstep(0.55, 0.9, more.y)).mul(smoothstep(0.35, 0.75, more.w)).mul(smoothstep(0.093, 0.085, z)).mul(smoothstep(0.004, 0.012, z)).mul(smoothstep(-0.05, -0.044, x));
-  })().mul(leather.oneMinus()).mul(nail.oneMinus()).toVar();
+  })().mul(bare).toVar();
+  // The sinew of each finger stands out over the back of the hand as it is stretched, and is gone as it bends
+  const sinews = Fn(() => {
+    const x = p.x.mul(where.w), high = float(0).toVar();
+    SINEWS.forEach(({ a, b }, i) => {
+      const t = p.z.sub(a.z).div(b.z - a.z).toVar(), off = x.sub(t.mul(b.x - a.x).add(a.x)).div(0.0021);
+      high.addAssign(exp(off.mul(off).negate()).mul([taut.x, taut.y, taut.z, taut.w][i]).mul(smoothstep(0, 0.35, t)).mul(smoothstep(1.08, 0.9, t)));
+    });
+    return high.mul(smoothstep(0.35, 0.05, more.y));
+  })().mul(bare).toVar();
   const seam = smoothstep(0.02, 0.008, abs(more.y.sub(0.22))).mul(leather);
   mat.colorNode = Fn(() => {
     steady.assign(0.92); // (under water the net of light plays only faintly on skin)
-    const skin = tone.mul(broad.y.sub(0.5).mul(0.34).add(pores.x.sub(0.5).mul(0.22)).add(1)).mul(folds.mul(0.26).oneMinus()).mul(mix(vec3(1), vec3(0.62, 0.52, 0.47), lines.mul(0.68))).toVar();
+    const skin = tone.mul(broad.y.sub(0.5).mul(0.2).add(pores.x.sub(0.5).mul(0.13)).add(1)).mul(folds.mul(0.2).add(net.mul(0.05)).oneMinus()).mul(mix(vec3(1), vec3(0.62, 0.52, 0.47), lines.mul(0.68))).toVar();
     // Knuckles and fingertips have more blood in them
     skin.mulAssign(mix(vec3(1), vec3(1.07, 0.97, 0.93), broad.z));
     // The skin over the joints is darker on the back of a brown hand, and the palm is rosier
-    skin.mulAssign(mix(vec3(1), vec3(0.74, 0.69, 0.66), smoothstep(0.013, 0.001, abs(d)).mul(more.y.oneMinus()).mul(0.75)));
+    skin.mulAssign(mix(vec3(1), vec3(0.74, 0.69, 0.66), smoothstep(0.012, 0.001, abs(d)).mul(more.x).mul(back).mul(0.6)));
     skin.mulAssign(mix(vec3(1), vec3(1.05, 0.95, 0.9), more.y));
     const hide = tone.mul(broad.x.sub(0.5).mul(0.7).add(pores.y.sub(0.5).mul(0.3)).add(1)).mul(seam.mul(0.55).oneMinus());
-    const moon = mix(color(0xa27c67), tone, smoothstep(0.08, 0.3, more.y)), edge = smoothstep(0.86, 0.9, more.y.sub(abs(more.w).mul(abs(more.w)).mul(-0.03)));
+    // (a nail: the pale moon at its root, the rosy bed, the free edge, and a rim of skin round it)
+    const moon = mix(mix(color(0xc4a48f), tone, 0.45), tone.mul(vec3(1.1, 0.93, 0.89)), smoothstep(0.2, 0.27, more.y.add(more.w.mul(more.w).mul(0.14)))), edge = smoothstep(0.86, 0.9, more.y.sub(abs(more.w).mul(abs(more.w)).mul(-0.03)));
     const claw = mix(moon, color(0xa08a72), edge.mul(broad.x.mul(0.5).add(0.12))).mul(smoothstep(1.0, 0.8, abs(more.w)).mul(0.5).add(0.5)).mul(smoothstep(0.0, 0.1, more.y).mul(0.45).add(0.55)).mul(sin(more.w.mul(26)).mul(0.02).add(1)).mul(smoothstep(0.02, 0.0, abs(more.y.sub(0.87))).mul(-0.25).add(1));
     // (what is dry and fine lies in patches, thick in the folds and round the nails, and wears off where the hand rubs)
     const much = dust.mul(smoothstep(-0.12, -0.02, p.z).mul(0.65).add(0.35)), lies = broad.y.mul(0.34).add(pores.y.mul(0.34)).add(pores.x.mul(0.2)).add(folds.max(lines).mul(0.35)).add(more.y.mul(0.08));
     const powder = smoothstep(much.oneMinus().mul(0.95), much.oneMinus().mul(0.95).add(0.85), lies.add(0.12)).mul(much.min(1)).mul(0.92);
     return mix(mix(mix(skin, claw, nail), hide, leather), dustColor.mul(pores.x.mul(0.2).add(0.85)), powder);
   })();
-  mat.roughnessNode = mix(mix(float(0.5).add(pores.z.mul(0.16)), float(0.3), nail), float(0.74), leather).add(soaked.mul(0.4)).add(dust.mul(0.35)).min(1);
-  mat.normalNode = bumpNormal(folds.mul(close).mul(-0.0003).sub(lines.mul(0.0001)).add(pores.x.mul(close).mul(0.0001)).add(broad.w.mul(0.0004)).mul(nail.oneMinus()).add(leather.mul(pores.w.mul(close).mul(0.0003).add(broad.x.mul(0.0008)))).add(seam.mul(-0.0005)));
+  mat.roughnessNode = mix(mix(float(0.54).add(pores.z.mul(0.14)).add(net.mul(0.1)), float(0.32), nail), float(0.74), leather).add(soaked.mul(0.4)).add(dust.mul(0.35)).min(1);
+  const skinWay = bumpNormal(folds.mul(-0.00026).add(sinews.mul(0.0006)).sub(lines.mul(0.0001)).sub(net.mul(0.000019)).add(print.mul(0.000018)).add(pores.x.mul(close).mul(0.00004)).add(broad.w.mul(0.0003)).mul(nail.oneMinus()).add(leather.mul(pores.w.mul(close).mul(0.0003).add(broad.x.mul(0.0008)))).add(seam.mul(-0.0005))).toVar();
+  // (where the skin folds under itself, between the thumb and the fingers, it would be lit from behind: there it is bent back to the eye)
+  mat.normalNode = skinWay.add(positionViewDirection.mul(float(0.14).sub(dot(skinWay, positionViewDirection)).max(0))).normalize();
   // A little of the light that has gone into the flesh comes out again, redder, on the side away from it
   const lee = dot(normalWorld, skyUniforms.uSunDir).toVar();
   mat.emissiveNode = tone.mul(skyUniforms.uSunColor).mul(vec3(0.075, 0.034, 0.02)).mul(smoothstep(-0.5, 0.1, lee).mul(smoothstep(0.55, 0.0, lee))).mul(leather.oneMinus()).mul(0.9);
@@ -542,6 +578,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
   const now = {};
   for (const name of NAMES) now[name] = [...POSES.open[name]];
   const set = () => {
+    for (let f = 1; f < 5; f++) it.taut[f - 1] = Math.min(1, Math.max(0, (0.5 - now[NAMES[f]][1]) / 0.6));
     NAMES.forEach((name, f) => {
       const v = now[name], axis = rests[f];
       const root = bones[bone(f, 0)], k = f ? 1 : 3;
@@ -551,9 +588,8 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
       bones[bone(f, 2)].quaternion.setFromAxisAngle(axis, v[f ? 3 : 4]);
     });
   };
-  set();
   const it = {
-    group, mesh, bones, side: flip, above, dust: 0, dustColor: null,
+    group, mesh, bones, side: flip, above, dust: 0, dustColor: null, taut: [0, 0, 0, 0],
     /** Moves the fingers `amount` of the way (0 .. 1) from where they are to a pose: one of POSES by name, or an object like them */
     pose(name, amount = 1) {
       const to = typeof name === 'string' ? POSES[name] || POSES.open : name;
@@ -581,6 +617,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
     /** The meshes themselves go with the chapter's group */
     dispose() { mesh.skeleton.dispose(); }
   };
+  set();
   mesh.userData.hand = it;
   if (above) above.userData.hand = it;
   return it;
@@ -597,7 +634,7 @@ function upperArm(who) {
       const a = j / sides * Math.PI * 2;
       position.push(Math.cos(a) * r * 0.94, Math.sin(a) * r * 1.04, z);
       tone.push(TONE.back.r, TONE.back.g, TONE.back.b);
-      more.push(1, 0, 0, 0);
+      more.push(0, 0, 0, 0);
       if (i && j < sides) { const p = (i - 1) * (sides + 1) + j, q = p + sides + 1; index.push(p, q, p + 1, p + 1, q, q + 1); }
     }
   });
@@ -605,7 +642,7 @@ function upperArm(who) {
   g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
   g.setAttribute('aTone', new THREE.Float32BufferAttribute(tone, 3));
   g.setAttribute('aMore', new THREE.Float32BufferAttribute(more, 4));
-  g.setAttribute('aSide', new THREE.Float32BufferAttribute(new Array(position.length / 3).fill(1), 1));
+  g.setAttribute('aWhere', new THREE.Float32BufferAttribute(new Array(position.length / 3 * 4).fill(0).map((_, i) => (i % 4 === 0 ? -1 : i % 4 === 3 ? 1 : 0)), 4));
   g.setIndex(index);
   g.computeVertexNormals();
   return (_upper[who] = g);
