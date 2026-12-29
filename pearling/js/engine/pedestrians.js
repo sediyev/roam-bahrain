@@ -926,7 +926,7 @@ const KNOWN = {
   wife: { as: [['wife']], wears: {},
     face: { noseLong: -0.35, noseWide: -1, noseHigh: 0.2, lips: 0.6, wide: -0.55, jaw: -0.75, chin: -0.1, brow: -1, thin: -0.1, eyes: 0.8, mouthWide: -0.15, skull: 0, age: 0.12 } },
   daughter: { as: [['girl', 1359]], wears: { skin: 0xa0744f, topColor: 0x8a4a3a, robeColor: 0x8a4a3a },
-    face: { noseLong: -1.4, noseWide: -0.7, noseHigh: -1.1, lips: 0.4, wide: 0.6, jaw: -1.2, chin: -1.4, brow: -1.4, thin: -1.1, eyes: 1.35, mouthWide: -0.9, skull: 0.4, age: -0.5 } },
+    face: { noseLong: -1.4, noseWide: -0.7, noseHigh: -1.1, lips: 0.4, wide: 0.6, jaw: -1.2, chin: -1.4, brow: -1.4, thin: -1.1, eyes: 1.35, mouthWide: -0.9, skull: -0.3, age: -0.36 } },
   boy: { as: [['boy', 1331]], wears: { skin: 0x9b7150, head: HEADWEAR.CAP },
     face: { noseLong: -1, noseWide: 0, noseHigh: -1, lips: 0.4, wide: 0.5, jaw: -1.2, chin: -1, brow: -1.2, thin: -0.8, eyes: 1.15, mouthWide: -0.7, skull: 0.5, age: -0.5 } },
   captain: { as: [['captain', 401, 811, 1302]], wears: { skin: 0x9b7150, hair: 0x1b1613, beard: BEARD.FULL, beardLength: 0.8, head: HEADWEAR.WOUND, agal: AGAL.NONE, chequered: true, scarf: 0xc3b8a2, second: 0x22222c },
@@ -1195,7 +1195,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       const t = extra.z, side = extra.x, wide = look.flag('cloaked').toVar(), way = armWay(side);
       const over = bone(skin.x), fore = bone(skin.y), overWay = qrot(over[0], way).toVar(), foreWay = qrot(fore[0], way).toVar();
       const bent = dot(overWay, foreWay).oneMinus().clamp(0.0, 1.0).toVar(), end = mix(look.cuff, 0.118, wide).toVar();
-      const len = fallenBack(mix(look.sleeve, 0.4, wide), end, foreWay.y).toVar(), d = mix(float(-0.024), len, t).toVar();
+      const len = fallenBack(mix(look.sleeve, 0.4, wide), end, foreWay.y).toVar(), d = mix(float(-0.05), len, t).toVar();
       const round = pos.sub(way.mul(t)).toVar(), about = extra.w.mul(Math.PI * 2).toVar(), seed = look.fold.mul(29.0).add(side).toVar(), loose = smoothstep(0.02, 0.2, d).toVar();
       const upper = step(0.15, d).toVar();
       const a = bone(mix(float(BONE.CHEST), skin.x, upper)), b = bone(mix(skin.x, skin.y, upper));
@@ -1203,7 +1203,8 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       const along = normalize(mix(qrot(a[0], way), qrot(b[0], way), w)).toVar(), ringN = normalize(mix(qrot(a[0], round), qrot(b[0], round), w)).toVar();
       // How wide the arm is, and how much wider the cloth; how far this stretch of the arm is from hanging straight down
       const held = look.flag('soft').mul(look.scarfed).mul(smoothstep(0.2, 0.02, d)).toVar(); // (a woman's headcloth presses it down)
-      const arm = mix(float(0.0595), 0.0445, smoothstep(0.0, 0.2, d)).mul(smoothstep(-0.026, 0.03, d).mul(0.5).add(0.5)).mul(girth).add(wide.mul(0.006)).sub(held.mul(0.01)).toVar();
+      const cap = float(0.03).sub(d).div(0.086).clamp(0.0, 0.95).toVar(), dome = cap.mul(cap).oneMinus().sqrt().toVar(); // (over the shoulder it closes in a dome)
+      const arm = mix(float(0.0635), 0.0445, smoothstep(0.0, 0.2, d)).mul(dome).mul(girth).add(wide.mul(0.006)).sub(held.mul(0.01)).toVar();
       const slack = max(mix(float(0.062), end, smoothstep(0.03, 0.33, d)).sub(arm), 0.0).mul(smoothstep(-0.02, 0.07, d)).toVar(), high = smoothstep(-0.1, 0.55, along.y).toVar(); // (it grows out of the shoulder of the shirt)
       slack.mulAssign(high.mul(-0.38).add(1.0)); // (raised, half of it has slid down and lies in folds round the upper arm)
       const level = float(1.0).sub(along.y.mul(along.y)).toVar(), under = smoothstep(-0.35, 1.0, ringN.y.negate()).toVar(), falls = slack.mul(max(level, high.mul(0.75))).mul(wide.mul(-0.6).add(2.4)).toVar();
@@ -1213,12 +1214,9 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       const inside1 = max(smoothstep(-0.5, 0.8, dot(ringN, foreWay.sub(overWay))), high).mul(max(bent.mul(0.8).add(0.2), high)).mul(exp(d.sub(0.3).div(0.085).mul(d.sub(0.3).div(0.085)).negate())).mul(0.0062).toVar(), c3 = d.mul(105.0).add(sin(about.mul(2.0).add(seed)).mul(1.1));
       const ruck = sin(a1).mul(0.6).add(sin(a2).mul(0.45)).toVar(), drapes = sin(c1).mul(0.6).add(sin(c2).mul(0.4)).toVar();
       const flat = mix(float(0.3), 0.9, round.z.mul(round.z)).mul(mix(float(1.0), 0.1, max(level, high))); // (hanging it is wide from front to back and lies against the body)
-      const p = vec3(side.mul(SHOULDER[0]), SHOULDER[1], SHOULDER[2]).add(way.mul(d)).sub(vec3(side.mul(smoothstep(0.05, -0.024, d)).mul(0.034), 0.0, 0.0)).sub(vec3(side.mul(0.02), 0.017, 0.0).mul(held)).toVar();
+      const p = vec3(side.mul(SHOULDER[0]), SHOULDER[1], SHOULDER[2]).add(way.mul(d)).sub(vec3(side.mul(float(0.05).sub(d).div(0.086).clamp(0.0, 1.2).pow(2.0)).mul(0.05), 0.0, 0.0)).sub(vec3(side.mul(0.02), 0.017, 0.0).mul(held)).toVar();
       outP.assign(mix(place(a, p), place(b, p), w).add(ringN.mul(arm.add(slack.mul(flat)).add(ruck.mul(pipes)).add(drapes.mul(hung)).add(sin(c3).mul(inside1))).mul(size)));
       outP.y.subAssign(falls.mul(under).mul(size));
-      // (over the shoulder it is a dome, not the end of a pipe: the points in front, behind and outside lie lower than the one on top)
-      const dome = smoothstep(0.1, -0.024, d), outer = max(round.x.mul(side), 0.0);
-      outP.addAssign(along.mul(dome.mul(round.z.mul(round.z).mul(0.045).add(outer.mul(outer).mul(0.026))).mul(size)));
       foldAt.assign(mix(ruck.mul(loose), drapes, under.mul(level)).mul(0.8).add(sin(c3).mul(inside1).mul(110.0)));
       // The way it faces: straight out from the arm, level where it hangs down from it, and turned by the folds
       const across = cross(along, ringN).toVar(), under1 = ringN.y.negate().add(0.35).div(1.35).clamp(0.0, 1.0), steep = under1.mul(under1.oneMinus()).mul(6.0 / 1.35);
@@ -1226,7 +1224,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       ringN.assign(normalize(cross(skirt, along)));
       ringN.subAssign(across.mul(cos(a1).mul(1.8).add(cos(a2).mul(2.25)).mul(pipes).div(arm.add(slack.mul(0.5)))));
       ringN.subAssign(along.mul(cos(c1).mul(27.6).add(cos(c2).mul(29.2)).mul(hung).add(cos(c3).mul(105.0).mul(inside1))).mul(0.8));
-      ringN.subAssign(along.mul(smoothstep(0.1, -0.02, d)).mul(1.1)); // (the top of the shoulder looks up)
+      ringN.subAssign(along.mul(cap.div(dome)));
       outN.assign(normalize(ringN).mul(mix(1.0, -1.0, skin.z)));
       const none = max(look.is.top(TOP.BARE).mul(float(1.0).sub(wide)), woman);
       outP.assign(mix(outP, pose.element(base.add(1)).xyz, none));
@@ -1284,7 +1282,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
             const left = clamp(dot(dirP, apart).div(gap).mul(0.75).add(0.5), 0.0, 1.0).toVar(), ground = lap.y.add(0.012);
             const over = max(float(0.5).sub(y), 0.0).toVar(), falls = smoothstep(-0.12, 0.09, float(0.5).sub(y)).toVar();
             // (it drops from the knee, and what is left of it lies on the ground in folds)
-            const outwards = falls.mul(0.024).add(0.02).add(over.mul(0.05)).add(smoothstep(0.08, 0.3, over).mul(fold.mul(0.03).add(0.016))).add(fold.mul(falls).mul(0.012));
+            const outwards = falls.mul(0.024).add(0.02).add(left.mul(left.oneMinus()).mul(0.26)).add(over.mul(0.05)).add(smoothstep(0.08, 0.3, over).mul(fold.mul(0.03).add(0.016))).add(fold.mul(falls).mul(0.012));
             const sag = left.mul(float(1.0).sub(left)).mul(gap).mul(0.45);
             const front = mix(R, L, left).add(dirP.mul(outwards).mul(s)).toVar();
             front.y.addAssign(float(0.08).sub(falls.mul(falls).mul(0.05)).sub(over).sub(sag).mul(s));
@@ -2276,7 +2274,9 @@ class PersonRig {
   // How the robe hangs, for the shader: trailing behind, and stirred by the breeze off the land
   hangRobe(breeze = 1) {
     const o = ROBE * 4, t = this.time;
-    this.pose[o + 2] = this.trailX + breeze * (0.012 + 0.01 * Math.sin(t * 1.3 + this.x) + 0.006 * Math.sin(t * 3.7));
+    // (a stronger breath of wind comes over a square now and then and reaches one after the other)
+    const gust = Math.max(0, Math.sin((t - this.seed * 7.3) * 0.42 - (this.x + this.z) * 0.16)) ** 3;
+    this.pose[o + 2] = this.trailX + breeze * (0.012 + 0.032 * gust + 0.01 * Math.sin(t * 1.3 + this.x) + 0.006 * Math.sin(t * 3.7));
     this.pose[o + 3] = this.trailZ + breeze * (0.004 + 0.008 * Math.sin(t * 1.1 + this.z + 1));
   }
 

@@ -37,12 +37,13 @@ const rod = (x, y, z, ax, ay, az, bx, by, bz, ra, rb) => {
 /** Distance to the skin (below 0 inside), without ears and hair */
 function field(x, y, z) {
   x = Math.abs(x);
+  const m = x < 0.01 ? x * x * 50 + 0.005 : x; // (what runs across the middle does so without an edge)
   let d = egg(x, y, z, 0, 1.667, -0.02, 0.0765, 0.085, 0.0965); // skull
   d = least(d, egg(x, y, z, 0, 1.674, 0.02, 0.0615, 0.052, 0.0625), 0.03); // forehead
   d = least(d, egg(x, y, z, 0, 1.6, -0.044, 0.056, 0.062, 0.05), 0.03); // nape
   if (z < -0.03) return d;
   d = least(d, egg(x, y, z, 0, 1.589, 0.02, 0.0585, 0.066, 0.0585), 0.03); // face
-  d = least(d, rod(x, y, z, 0.0465, 1.565, 0.002, 0.018, 1.531, 0.06, 0.0135, 0.0135), 0.028); // jaw
+  d = least(d, rod(m, y, z, 0.0465, 1.565, 0.002, 0.018, 1.531, 0.06, 0.0135, 0.0135), 0.028); // jaw
   d = least(d, egg(x, y, z, 0, 1.546, 0.03, 0.04, 0.021, 0.044), 0.02); // the floor of the mouth
   d = least(d, egg(x, y, z, 0, 1.5305, 0.0715, 0.019, 0.0155, 0.0175), 0.018); // chin
   d = least(d, rod(x, y, z, 0.04, 1.6035, 0.0605, 0.0625, 1.61, 0.018, 0.0125, 0.0108), 0.024); // cheekbone
@@ -62,19 +63,21 @@ function field(x, y, z) {
   d = cut(d, egg(x, y, z, 0.0063, 1.581, 0.0948, 0.0036, 0.0052, 0.0062), 0.003);
   // Lips: the upper with its bow and the groove above it, the lower fuller; and the crease over the chin
   d = cut(d, rod(x, y, z, 0, 1.5795, 0.0935, 0, 1.5705, 0.0936, 0.0032, 0.0036), 0.006);
-  d = cut(d, rod(x, y, z, 0, 1.5435, 0.0995, 0.022, 1.5455, 0.0915, 0.0115, 0.0105), 0.012);
+  d = cut(d, rod(m, y, z, 0, 1.5435, 0.0995, 0.022, 1.5455, 0.0915, 0.0115, 0.0105), 0.012);
   d = least(d, Math.min(rod(x, y, z, 0.0035, 1.566, 0.0866, 0.0225, 1.5622, 0.0744, 0.0046, 0.0018), 10), 0.0045);
-  d = least(d, rod(x, y, z, 0, 1.5549, 0.0852, 0.0195, 1.5595, 0.0757, 0.0056, 0.0022), 0.0045);
-  d = cut(d, rod(x, y, z, 0, 1.5605, 0.0925, 0.0245, 1.5611, 0.0775, 0.0012, 0.0009), 0.0035);
-  d = cut(d, Math.hypot(x - 0.0275, y - 1.5608, z - 0.0815) - 0.0042, 0.006); // the corners of the mouth lie in
+  d = least(d, rod(m, y, z, 0, 1.5549, 0.0852, 0.0195, 1.5595, 0.0757, 0.0056, 0.0022), 0.0045);
+  d = cut(d, rod(m, y, z, 0, 1.5605, 0.0925, 0.0245, 1.5611, 0.0775, 0.0012, 0.0009), 0.0035);
+  d = cut(d, Math.hypot(x - 0.0275, y - 1.5608, z - 0.0815) - 0.0026, 0.006); // the corners of the mouth lie in
   // The lids lie over the balls of the eyes
   d = least(d, Math.hypot(x - EYE.x, y - EYE.y, z - EYE.z) - EYE.lid, 0.0062);
   return d;
 }
 const slope = (p, e, out) => {
   const d = field(p.x, p.y, p.z);
-  return out.set(field(p.x + e, p.y, p.z) - d, field(p.x, p.y + e, p.z) - d, field(p.x, p.y, p.z + e) - d).normalize();
+  return out.set(Math.abs(p.x) < e / 4 ? 0 : field(p.x + e, p.y, p.z) - d, field(p.x, p.y + e, p.z) - d, field(p.x, p.y, p.z + e) - d).normalize();
 };
+// The same from both sides of the point, for what is as small as a nostril: from one side only, the two halves of a nose would differ
+const slopeFine = ({ x, y, z }, e, out) => out.set(field(x + e, y, z) - field(x - e, y, z), field(x, y + e, z) - field(x, y - e, z), field(x, y, z + e) - field(x, y, z - e)).normalize();
 const _g = new THREE.Vector3();
 /** p moved onto the skin */
 function onto(p, steps = 4) {
@@ -214,7 +217,7 @@ function headRows(detail, lean) {
         });
       }
     }
-    for (const row of free) for (const v of row) slope(v.p, E, v.n);
+    for (const row of free) for (const v of row) slopeFine(v.p, E * 1.4, v.n);
   }
   if (!detail) return rows;
   // What the lids and the jaw take along
