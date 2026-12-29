@@ -247,8 +247,10 @@ function lashing(m, at, way, r, turns, s = ROPE) {
     m.tube(range(Math.round(turns * 7) + 1, (i) => round(i / 7 * Math.PI * 2, r, (i / 7 - turns / 2) * 0.034)), 0.015, 3, s, { caps: false });
     return;
   }
-  const P = [-0.5, 0, 0.5].map((e) => range(9, (k) => round(k / 8 * Math.PI * 2, r + (e ? 0 : 0.016), e * turns * 0.036)));
-  surface(m, P, P.map(() => range(9, (k) => add(round(k / 8 * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [i * turns / 2, j / 8 * r * 6]);
+  // (round a mast it needs more sides than round a yard, and must stand clear of the wood on the flats between its corners, or the mast looks through it in patches)
+  const big = r > 0.12, n = big && !PHONE ? 14 : 8, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
+  const P = rows.map(([e, lift]) => range(n + 1, (k) => round(k / n * Math.PI * 2, out + lift, e * turns * 0.036)));
+  surface(m, P, P.map(() => range(n + 1, (k) => add(round(k / n * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [(rows[i][0] + 0.5) * turns, j / n * r * 6]);
 }
 
 /** A pulley block */

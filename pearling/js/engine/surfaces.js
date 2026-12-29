@@ -6,6 +6,7 @@ import {
 import { filteredPulse, skyUniforms, tableCell, tableNoise } from './shading.js';
 import { GRAIN, SLOPE, TILE, grainAt, grainTexture } from './grain.js';
 import { KIND } from './shapes.js';
+import { PHONE } from '../stage.js';
 
 // The one material of everything built: walls, boats, mats, baskets. A vertex attribute tells them apart (KIND in
 // shapes.js), so that a whole street is a few draw calls and one shader:
@@ -60,7 +61,9 @@ function periodMaterial({ moving = false, own = false } = {}) {
     const slope = vec2(0.0).toVar(), lip = float(0.0).toVar(); // slope: metres up for each step along `at`; lip: the same along the edge of what has come off
     const is = (k) => kind.lessThan(k + 0.5);
     // A look into a tile of grain.js: at `q` in tiles, whose step for each of `at` is `k`. x y the slope for each step of `at`, z the height 0 .. 1, w the tone around 0
-    const look = (layer, q, k) => { const g = grainAt(layer, q, gx.mul(k), gy.mul(k)).toVar(); return vec4(g.xy.sub(128 / 255).mul(255 / 127 * SLOPE).mul(k).mul(vec2(...TILE[layer])), g.z, g.w.sub(128 / 255)); };
+    // (A telephone takes one sample per point: the fine lines of planks, looked up sharp, beat against the rows of points and turn into dots)
+    const blur = (layer) => (PHONE && layer === GRAIN.wood ? 1.8 : 1);
+    const look = (layer, q, k) => { const g = grainAt(layer, q, gx.mul(k).mul(blur(layer)), gy.mul(k).mul(blur(layer))).toVar(); return vec4(g.xy.sub(128 / 255).mul(255 / 127 * SLOPE).mul(k).mul(vec2(...TILE[layer])), g.z, g.w.sub(128 / 255)); };
     const lens = (layer, k = 1, off = 0) => { const [u, v] = TILE[layer]; return look(layer, lie.mul(vec2(k / u, k / v)).add(off), vec2(k / u, k / v)); };
 
     If(is(KIND.stone), () => {

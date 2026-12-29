@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu';
 import {
   Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, mrt, normalLocal, normalView, normalize, positionGeometry, property,
-  sin, smoothstep, time, uniform, varying, vec2, vec3, vec4
+  sin, smoothstep, time, uniform, varying, varyingProperty, vec2, vec3, vec4
 } from 'three/tsl';
 import { BOATS, HELM, RIGS, RUDDER, YARD_SLING, boatGeometry, deckHeight, hullProfile, railAt, rudderGeometry, wheelGeometry, yardGeometry, yardSag } from './boats.js';
 import { createPeople } from './people.js';
@@ -108,8 +108,8 @@ function clothMaterial() {
     base.assign(mix(base, color(0x82693f).mul(sin(metres.x.add(metres.y).mul(120)).mul(0.2).add(0.9)), rope));
     const weave = tableNoise(metres.mul(vec2(150, 60))).x.sub(0.5).mul(smoothstep(0.012, 0.003, wide));
     // (hand spun yarn is thick in one place and thin in the next: streaks a finger wide along both ways of the weave, and they show most against the light)
-    const yarn = tableNoise(metres.mul(vec2(46, 1.3)).add(own.x)).x.add(tableNoise(metres.mul(vec2(1.1, 41)).add(own.x)).y).sub(1).mul(smoothstep(0.034, 0.008, wide)).mul(sail).toVar();
-    base.mulAssign(weave.mul(0.22).add(yarn.mul(0.3)).add(1));
+    const yarn = tableNoise(metres.mul(vec2(46, 1.3)).add(own.x)).x.add(tableNoise(metres.mul(vec2(2.3, 41)).add(own.x)).y).sub(1).mul(smoothstep(0.034, 0.008, wide)).mul(sail).toVar();
+    base.mulAssign(weave.mul(0.22).add(yarn.mul(0.2)).add(1));
     // Two rows of stitches hold every seam
     const stitch = smoothstep(0.004, 0.002, beside.sub(0.016).abs()).mul(smoothstep(0.42, 0.48, fract(metres.y.mul(46)))).mul(smoothstep(0.006, 0.002, wide)).mul(sail);
     base.mulAssign(stitch.mul(-0.4).add(1));
@@ -378,21 +378,23 @@ class Curl {
     this.bright = uniform(1);
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
     geometry.setIndex(index);
-    const mat = airy(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })), g = positionGeometry, at = varying(g, 'vCurlAt');
+    const mat = airy(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })), g = positionGeometry, at = varying(g, 'vCurlAt'), rise = varyingProperty('float', 'vCurlRise');
     mat.name = 'Curl';
     // Every line from the hull to the edge is the way of the water that left there one after the other: v tells how long ago
     mat.positionNode = Fn(() => {
       const n = tableNoise(vec2(g.x.mul(1.3).sub(clock.mul(0.5)).add(g.y.mul(0.2)), g.z.mul(3).add(clock.mul(0.23)))), s = force.mul(g.x.oneMinus().pow(0.6)).mul(n.x.mul(0.9).add(0.55)).toVar(), t = g.y.mul(0.5).mul(s.mul(0.35).add(0.65)).toVar();
       const ripple = n.y.sub(0.5).mul(0.22).mul(g.y);
-      return vec3(float(5.62).sub(g.x.mul(2.3)).sub(speed.mul(0.42).mul(t)), low.add(0.03).add(s.mul(2.7).add(0.35).mul(t)).sub(t.mul(t).mul(4.9)).add(ripple.mul(s)), g.z.mul(mix(float(beams[0]), float(beams[1]), g.x).mul(0.93).add(s.mul(1.9).add(0.7).mul(t)).add(ripple)));
+      rise.assign(float(0.03).add(s.mul(2.7).add(0.35).mul(t)).sub(t.mul(t).mul(4.9)).add(ripple.mul(s)));
+      return vec3(float(5.62).sub(g.x.mul(2.3)).sub(speed.mul(0.42).mul(t)), low.add(rise), g.z.mul(mix(float(beams[0]), float(beams[1]), g.x).mul(0.93).add(s.mul(1.9).add(0.7).mul(t)).add(ripple)));
     })();
     // (white in threads that run with the water, clear between them)
-    const run = vec2(at.x.mul(5).add(at.z.mul(3)), at.y.mul(1.1).sub(clock.mul(1.9))), threads = smoothstep(0.4, 0.72, tableNoise(run.mul(vec2(4.6, 0.7)).add(9)).x).toVar();
+    const run = vec2(at.x.mul(5).add(at.z.mul(3)), at.y.mul(1.1).sub(clock.mul(1.9))), threads = smoothstep(0.3, 0.78, tableNoise(run.mul(vec2(7.4, 1.3)).add(9)).x).toVar();
     mat.colorNode = skyUniforms.uSunColor.mul(0.26).add(vec3(0.48, 0.52, 0.54)).mul(threads.mul(0.75).add(0.7)).mul(this.bright);
     mat.opacityNode = Fn(() => {
       const veins = tableNoise(run.mul(vec2(1.7, 0.6))).x, drops = tableNoise(run.mul(vec2(5.3, 4.1))).y, n = veins.mul(0.5).add(drops.mul(0.5)).toVar();
       const torn = at.y.mul(0.42).add(at.x.mul(0.12)).add(0.08), film = smoothstep(torn, torn.add(0.2), n);
-      return film.mul(threads.mul(0.75).add(0.22)).mul(at.y.oneMinus().sqrt()).mul(smoothstep(1, 0.7, at.x)).mul(smoothstep(0.03, 0.35, force)).mul(0.9);
+      // (it is lost in the foam before it touches the water: where the two would cut each other one saw strips of paper)
+      return film.mul(threads.mul(0.45).add(0.4)).mul(smoothstep(1, 0.55, at.y)).mul(smoothstep(1, 0.7, at.x)).mul(smoothstep(0.02, 0.22, rise)).mul(smoothstep(0.03, 0.35, force)).mul(0.85);
     })();
     this.mesh = new THREE.Mesh(geometry, mat);
     Object.assign(this.mesh, { name: 'Curl', frustumCulled: false, renderOrder: 7 });
