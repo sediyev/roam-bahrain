@@ -68,7 +68,7 @@ export class Homecoming {
     this.sails = new Sails(sails + 1, 16, 8, { shadows: false });
     this.group.add(this.sails.mesh);
     this.pole = new THREE.Mesh(flagPole(), material);
-    this.pole.matrixAutoUpdate = false;
+    Object.assign(this.pole, { matrixAutoUpdate: false, frustumCulled: false }); // (or its shaders would be built only when the boat with the flag comes into the picture)
     this.group.add(this.pole);
     this.since = 1;
     this.blow = new THREE.Vector3(0.3, 0, 0.95);

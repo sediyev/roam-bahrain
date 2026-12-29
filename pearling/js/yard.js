@@ -158,7 +158,7 @@ export function createYard(sky) {
     group, crowd, colliders, heightAt: ground, place, door: place(DOOR.x - 0.75, DOOR.z), seat: place(1.45, 0.55), wall: place(DOOR.x, 0).x,
     he, hearth: embers.at,
     /** Draws it all once although nobody is there yet */
-    ahead(on) { group.visible = on; house.frustumCulled = !on; shell.visible = on; shell.frustumCulled = !on; },
+    ahead(on) { group.visible = on; house.frustumCulled = bed.frustumCulled = !on; shell.visible = on; shell.frustumCulled = !on; },
     /** He gives her the shell */
     give() { gives = 1e-6; },
     update(dt, elapsed, camera, walker) {
