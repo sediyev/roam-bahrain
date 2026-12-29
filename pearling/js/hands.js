@@ -481,10 +481,11 @@ function skinMaterial() {
   const groove = (x, w) => exp(x.div(max(float(w), wide.mul(0.7))).mul(x.div(max(float(w), wide.mul(0.7)))).negate()).mul(float(w).div(max(float(w), wide.mul(0.7))));
   const folds = Fn(() => {
     const bent = d.add(broad.x.sub(0.5).mul(0.0026)).add(pores.x.sub(0.5).mul(0.0004)).add(where.y.mul(where.y).mul(11)).toVar(), other = d.sub(broad.y.sub(0.5).mul(0.0024)).sub(where.y.mul(where.y).mul(8)).toVar();
-    const above = groove(bent, 0.0004).add(groove(other.sub(0.0021), 0.0003).mul(0.7)).add(groove(other.add(0.0024), 0.0003).mul(0.75)).add(groove(bent.sub(0.0043), 0.00026).mul(0.45)).add(groove(bent.add(0.0046), 0.00026).mul(0.4));
+    const above = groove(bent, 0.0006).add(groove(other.sub(0.0021), 0.00045).mul(0.65)).add(groove(other.add(0.0024), 0.00045).mul(0.65)).add(groove(bent.sub(0.0043), 0.00026).mul(0.45)).add(groove(bent.add(0.0046), 0.00026).mul(0.4));
     const below = groove(bent.add(0.0006), 0.00036).add(groove(other.sub(0.0014), 0.0003).mul(select(abs(at1).lessThan(abs(at2)), 0.8, 0.2)));
     const wrist = groove(p.z.add(0.004).add(broad.x.sub(0.5).mul(0.003)), 0.0005).add(groove(p.z.add(0.009).add(broad.y.sub(0.5).mul(0.003)), 0.0004).mul(0.7)).mul(smoothstep(0.4, 0.9, more.w));
-    return mix(above, below, more.y).mul(more.x).add(wrist.mul(more.y)).min(1);
+    // (none runs round the finger as deep as it began: it breaks off here and is stronger there)
+    return mix(above, below, more.y).mul(more.x).mul(smoothstep(0.25, 0.7, pores.w.mul(0.35).add(broad.z.mul(0.65))).mul(0.5).add(0.22)).add(wrist.mul(more.y)).min(1);
   })().mul(bare).toVar();
   // Everywhere the skin is crossed by two sets of fine lines that shut in small lozenges; on the pads of the fingers they run round in a print
   const net = Fn(() => {
