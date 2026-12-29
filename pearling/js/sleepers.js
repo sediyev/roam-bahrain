@@ -87,7 +87,7 @@ export function layDown(p, there, turn, how, clock) {
   p.update = (dt) => {
     const breath = Math.sin(clock() * BREATH[how] + there.x * 9);
     _at.set(there.x, side ? 0.126 : 0.134 + 0.002 * breath, there.z);
-    rig.lie(dt, _at, turn, side ? 1.42 : 0.16, side ? 0.0 : 0.34, [[0.08, 0.98, 0.1], [0.08, 0.98, 0.1]]);
+    rig.lie(dt, _at, turn, side ? 1.42 : 0.16, side ? 0.0 : 0.34, [[0.08, 0.98, 0.1], [0.08, 0.98, 0.1]], true);
     // (their arms and legs are the sheet's affair: here they are drawn together in the breast and in the hip)
     for (let b = 3; b < 15; b++) rig.writeBone(b, rig.headQ, _hip.set(there.x + Math.sin(turn) * (b < 7 ? 0.2 : 0.5) * k, _at.y, there.z + Math.cos(turn) * (b < 7 ? 0.2 : 0.5) * k), 1e-4);
   };
