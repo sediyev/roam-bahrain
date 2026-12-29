@@ -248,7 +248,7 @@ function lashing(m, at, way, r, turns, s = ROPE) {
     return;
   }
   // (round a mast it needs more sides than round a yard, and must stand clear of the wood on the flats between its corners, or the mast looks through it in patches)
-  const big = r > 0.12, n = big && !PHONE ? 14 : 8, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
+  const big = r > 0.12, n = !PHONE ? (big ? 14 : 8) : big || aboard > 1 ? 8 : 6, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
   const P = rows.map(([e, lift]) => range(n + 1, (k) => round(k / n * Math.PI * 2, out + lift, e * turns * 0.036)));
   surface(m, P, P.map(() => range(n + 1, (k) => add(round(k / n * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [(rows[i][0] + 0.5) * turns, j / n * r * 6]);
 }
@@ -1029,13 +1029,13 @@ function heads(m, fine) {
 // --- The fleet --------------------------------------------------------------------------------------------------------------------
 
 const cache = new Map();
-/** The two geometries of a boat, one to walk up to and one for the distance: { near, far } */
-function geometryOf(type, set, variant, anchored) {
-  const id = [type, set, variant, anchored].join();
+/** The two geometries of a boat, one to walk up to and one for the distance: { near, far }. own: one stands on it, among its ropes and baskets */
+function geometryOf(type, set, variant, anchored, own = false) {
+  const id = [type, set, variant, anchored, own].join();
   if (!cache.has(id)) {
     const make = (fine) => {
       const m = new Masonry({ x: 0, z: 0 });
-      aboard = fine && (set === 'live' || (anchored && set === 'hoisted')) ? 2 : 1;
+      aboard = fine && own ? 2 : 1;
       TYPES[type].build(m, TYPES[type], { set, variant, anchored }, mulberry32(variant * 77 + type.length * 13 + 5), fine);
       return m.geometry();
     };
