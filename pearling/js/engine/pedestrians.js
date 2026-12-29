@@ -1240,7 +1240,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
         const pelvis = bone(BONE.PELVIS), t = extra.z.toVar(), up1 = vec3(0.0, 1.0, 0.0);
         const low = max(float(1.0).sub(cloak), step(0.001, t)).toVar(); // (not a row of the cloak's shoulders)
         const dir = vec3(extra.x, 0.0, extra.y).add(morphB.mul(cloak.mul(low).mul(woman))).toVar();
-        const y = mix(mix(float(ROBE_TOP), 1.0, cloak), hem, t).toVar(), s = pelvis[1].w, wetHem = wetTo(face.wet, y).toVar();
+        const y = mix(mix(float(ROBE_TOP), 1.0, cloak), hem, t).toVar(), s = pelvis[1].w, wetHem = smoothstep(0.85, -0.1, y.sub(face.wet.mul(1.9)).add(0.1)).mul(smoothstep(0.02, 0.1, face.wet)).toVar(); // (cloth is drawn in little by little towards the water)
         const inner = inside.mul(cloak).toVar();
 
         // The upper edge: the hips' oval, or the shoulders of a cloak

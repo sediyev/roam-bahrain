@@ -135,7 +135,11 @@ export async function create(tale) {
       f.x = x; f.z = z; f.wide = high * 0.21; f.high = high + Math.min(0, heightAt(x, z)); f.color.setRGB(r * k, g * k, b * k); mirrored.push(f);
     };
     add(walker.x, walker.z, 1.6, 2);
-    for (let i = 0; i < crowd.people.length; i++) { const p = crowd.people[i]; if (!p.hidden) add(p.x, p.z, 1.62 * (p.role.size || 1), i); }
+    for (let i = 0; i < crowd.people.length; i++) {
+      const p = crowd.people[i], depth = -heightAt(p.x, p.z);
+      if (depth > 0) p.wet = Math.max(p.wet, (depth + 0.16) / 1.7); // (who only stands there is wet as well, a hand higher than the water)
+      if (!p.hidden) add(p.x, p.z, 1.62 * (p.role.size || 1), i);
+    }
     tale.sea.setFigures(mirrored);
   };
   const send = (p, points, { speed = 1.2, wait = 0, then = null } = {}) => { p.goes = { points, i: 0, speed, wait, then }; };
