@@ -421,7 +421,7 @@ function createVessel({ type = 'sambuk', sail = 'set', crew = [], anchored = fal
     frame.add(mesh);
     return mesh;
   };
-  const hull = part(boatGeometry(type, live ? 'live' : sail, 0, anchored).near, type);
+  const hull = part(boatGeometry(type, live ? 'live' : sail, 0, anchored, true).near, type);
   const deckAt = (x, z) => deckHeight(type, x, z);
   const people = crew.length ? createPeople(crew, { heightAt: deckAt, material, frame }) : null;
   if (people) frame.add(people.group);
