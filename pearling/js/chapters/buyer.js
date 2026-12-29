@@ -62,8 +62,8 @@ export async function create(tale) {
     seat('merchant', 907, SEATS.master, 1.08, 0.05), seat('european', 35, SEATS.buyer, -0.75, 0.1), seat('indianTrader', 77, SEATS.broker, 0.05, 0.16),
     stands('european', 35, 1.86, -0.62, -1.35), stands('indianTrader', 77, 2.2, -0.36, -1.4)
   ], { heightAt: () => ORIGIN.y, material: room.material }), [master, buyer, broker, comes, behind] = crowd.people;
-  for (const { material } of crowd.group.children) if (material?.isMeshStandardNodeMaterial) material.lightsNode = room.free;
-  const worn = hats(crowd, [null, ['panama', 0xd8c9a2], null, ['panama', 0xd8c9a2]], room.free), [, onFloor] = worn.meshes;
+  for (const { material } of crowd.group.children) if (material?.isMeshStandardNodeMaterial) material.lightsNode = room.folk;
+  const worn = hats(crowd, [null, ['panama', 0xd8c9a2], null, ['panama', 0xd8c9a2]], room.folk), [, onFloor] = worn.meshes;
   onFloor.userData.off = true; // (indoors he takes it off, and lays it beside him)
   onFloor.position.set(0.8, 0.022, -0.86).add(ORIGIN);
   onFloor.rotation.set(0.03, 0.8, 0);
@@ -552,7 +552,7 @@ export async function create(tale) {
         if (inCase) { for (const f of sieves.frames) f.mesh.visible = false; sieves.spots.visible = sieves.shades.visible = sieves.strays.visible = sieves.tweezers.visible = false; }
         // (on computers the light that is thrown back is worked out for each place, and little of it reaches the people: the wall and the carpet give them more)
         airy += ((PHONE || stage === 'light' || stage === 'raise' || stage === 'shows' || stage === 'close' ? 1 : stage === 'look' || people2.has(stage) ? 1.5 : 1.25) - airy) * toward(dt, 0.5);
-        room.hemi.intensity = 4.1 * airy * glow;
+        room.hemi.intensity = 4.1 * airy * glow; room.side.intensity = 5 * airy * glow;
         shades();
         people(dt, elapsed);
         if (covered) { feel(elapsed); cover.step(Math.min(dt, 0.033), under); cover.show(); } else if (!ahead) cover.mesh.visible = false;
