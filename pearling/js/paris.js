@@ -353,7 +353,7 @@ async function createParis(tale, origin, hero) {
       g.x += (goal.x + origin.x - g.x) * Math.min(1, dt / (i ? 0.28 : 0.4)); g.y += (goal.y + origin.y - g.y) * Math.min(1, dt / 0.3); g.z += (goal.z + origin.z - g.z) * Math.min(1, dt / 0.3);
     });
     // From one foot to the other, more often than people do who wait in the warm
-    for (const [i, p] of [man, lady].entries()) { const { rig } = p; if (rig.leanAt - rig.time > 3.4 + i) rig.leanAt = rig.time + 3.4 + i; }
+    for (const [i, p] of [man, lady].entries()) { const { rig } = p; if (rig.leanAt - rig.time > 3.4 + i) rig.leanAt = rig.time + 3.4 + i; if (i) rig.leanTarget = Math.max(-0.2, Math.min(0.2, rig.leanTarget)); } // (in a narrow skirt one does not bend a knee far)
   }, breathe = () => [man, lady].forEach(({ rig }, i) => {
     const m = mouths.array[i], a = ahead.array[i], s = rig.s ?? 1;
     m.set(0, 0.026, 0.112).multiplyScalar(s).applyQuaternion(rig.headQ).add(rig.headAt).sub(origin); a.set(0, -0.08, 1).applyQuaternion(rig.headQ);

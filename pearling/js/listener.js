@@ -1,5 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { attribute, cos, faceDirection, float, mix, normalLocal, positionLocal, positionWorld, sin, smoothstep, time, transformNormalToView, uniform, varying, vec3 } from 'three/tsl';
+import { sleeves } from './coats.js';
+import { KIND, look } from './engine/shapes.js';
 import { createPeople } from './people.js';
 import { createOyster } from './shells.js';
 import { PHONE } from './stage.js';
@@ -9,7 +11,31 @@ import { PHONE } from './stage.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z), mixed = (a, b, t) => a + (b - a) * t, ease = (t) => { const k = Math.min(1, Math.max(0, t)); return k * k * (3 - 2 * k); };
 /** Where her hands are, [to the side, up, ahead] from between the feet of a grown person: left and right, while she listens and when she has lowered it */
+/** Where the look of a person begins among the numbers of its pose (engine/pedestrians.js, packPerson): there 9 is how long the sleeves are, 10 how wide */
+const LOOK = 120;
 const LISTENS = [[0.06, 1.02, 0.17], [0.18, 1.585, -0.042]], HOLDS = [[0.045, 1.06, 0.225], [0.05, 1.05, 0.23]];
+
+/** Phones have no shadow maps: the long shadow of her on the sand as the low sun draws it, sharp at her feet and softer the further it falls */
+function longShadow(x, z, sun, heightAt) {
+  const flat = Math.hypot(sun.x, sun.z), [dx, dz] = [-sun.x / flat, -sun.z / flat], rise = (heightAt(x + dx * 2, z + dz * 2) - heightAt(x, z)) / 2, long = 1 / (sun.y / flat + rise), N = 40, M = 10, position = [], at = [], index = [];
+  for (let i = 0; i <= N; i++) for (let j = 0; j <= M; j++) {
+    const v = i / N * 1.12, u = (j / M - 0.5) * 0.9, px = x + dx * v * long - dz * u, pz = z + dz * v * long + dx * u;
+    position.push(px, heightAt(px, pz) + 0.012, pz); at.push(u, v);
+    if (i < N && j < M) { const q = i * (M + 1) + j; index.push(q, q + 1, q + M + 1, q + 1, q + M + 2, q + M + 1); }
+  }
+  const g = new THREE.BufferGeometry(), m = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide, fog: false, color: 0x14131c });
+  g.setAttribute('position', new THREE.Float32BufferAttribute(position, 3)); g.setAttribute('aCast', new THREE.Float32BufferAttribute(at, 2)); g.setIndex(index);
+  m.name = 'LongShadow';
+  m.polygonOffset = true; m.polygonOffsetFactor = -3; m.polygonOffsetUnits = -3;
+  const q = attribute('aCast', 'vec2'), v = q.y, soft = v.mul(0.16).add(0.03), edge = (half, d) => smoothstep(half.add(soft), half.sub(soft), d);
+  // (her dress widens to the hem, her elbows stand out, and the headcloth is round)
+  const body = mix(float(0.1), float(0.15), smoothstep(0.0, 0.07, v)).sub(smoothstep(0.1, 0.62, v).mul(0.04)).add(sin(v.mul(31).add(q.x.sign())).mul(0.012)).add(sin(v.mul(13).sub(q.x.sign().mul(2))).mul(0.014)).add(smoothstep(0.55, 0.66, v).mul(smoothstep(0.82, 0.68, v)).mul(0.04)).sub(smoothstep(0.78, 0.88, v).mul(0.05));
+  m.opacityNode = edge(body, q.x.abs()).mul(smoothstep(soft.add(0.9), float(0.9).sub(soft), v)).max(edge(float(0.098), q.x.pow(2).add(v.sub(0.93).pow(2)).sqrt())).mul(smoothstep(0.0, 0.03, v)).mul(mix(float(0.52), float(0.26), v));
+  const mesh = new THREE.Mesh(g, m);
+  mesh.name = 'LongShadow';
+  mesh.renderOrder = 1;
+  return mesh;
+}
 
 /** at: { x, z }; facing: where she looks (rad); floor: how high the sand is there; sun: the way to it. material: of the people outdoors */
 function createListener({ x, z, facing, floor, sun, heightAt, material }) {
@@ -43,7 +69,7 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
 
   // The tips of her fingers round the edge of the shell, and her thumb before its hinge: the hand itself stands behind it. In the metres of the
   // shell as she holds it: x to the back of her head, y out of the hollow, z up
-  const skin = new THREE.MeshStandardNodeMaterial({ color: 0x8f5f42, roughness: 0.62 }), fingers = new THREE.Group();
+  const skin = new THREE.MeshStandardNodeMaterial({ color: 0xa5704f, roughness: 0.62 }), fingers = new THREE.Group();
   skin.name = 'Fingers';
   const finger = (points, r) => {
     const curve = new THREE.CatmullRomCurve3(points.map((p) => V(...p))), tube = new THREE.TubeGeometry(curve, 16, r, 10, false), p = tube.attributes.position, c = V(0, 0, 0), q = V(0, 0, 0);
@@ -54,15 +80,11 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
     mesh.name = 'Finger'; mesh.castShadow = mesh.receiveShadow = true;
     fingers.add(mesh);
   };
-  for (const [a, long] of [[0.92, 0.95], [0.52, 1], [0.13, 0.96], [-0.24, 0.8]]) { const c = Math.cos(a), s = Math.sin(a), at2 = (r, y) => [c * r * long + (1 - long) * 0.02, y, 0.046 + s * r]; finger([at2(0.02, -0.03), at2(0.043, -0.022), at2(0.0535, -0.004), at2(0.047, 0.0085), at2(0.036, 0.0095)], 0.0062); }
+  for (const [a, long] of [[1.5, 0.94], [1.12, 1], [0.74, 0.97], [0.37, 0.84]]) { const c = Math.cos(a), s = Math.sin(a), at2 = (r, y) => [c * r * long + (1 - long) * 0.02, y, 0.046 + s * r]; finger([at2(0.012, -0.022), at2(0.036, -0.019), at2(0.0495, -0.006), at2(0.047, 0.005), at2(0.038, 0.0075)], 0.0072); }
   finger([[0.026, -0.022, -0.026], [0.012, -0.004, -0.017], [0.0, 0.01, -0.003], [-0.006, 0.0125, 0.012], [-0.009, 0.0105, 0.021]], 0.0072);
 
   // Wet sand mirrors her: the same body upside down, drawn only where the sand hides it, a dark shape that breaks up away from her feet
   const mirrored = new THREE.Group(), shade = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false });
-  // Phones have no shadow maps: there the same body lies flat on the sand once more, drawn out along the beach by the low sun
-  const fallen = new THREE.Group(), cast = new THREE.MeshBasicNodeMaterial({ transparent: true, fog: false, color: 0x0e1018 }), RISE = 0.088, slant = sun.y - RISE * sun.x;
-  cast.name = 'LongShadow';
-  cast.polygonOffset = true; cast.polygonOffsetFactor = -3; cast.polygonOffsetUnits = -3;
   shade.name = 'Mirrored';
   const twins = [];
   mirrored.scale.y = -1;
@@ -79,15 +101,12 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
     twin.renderOrder = 1;
     mirrored.add(twin);
     twins.push([twin, mesh]);
-    if (!PHONE) continue;
-    const flat = twin.clone(), f = cast.clone(), p = vec3(mesh.material.positionNode), far = p.y.sub(floor).sub(p.x.sub(x).mul(RISE)).div(slant).toVar();
-    f.positionNode = p.sub(vec3(sun.x, sun.y, sun.z).mul(far)).add(vec3(0, 0.012, 0));
-    f.opacityNode = smoothstep(6.5, 0.3, varying(far)).mul(0.5);
-    flat.material = f;
-    fallen.add(flat);
-    twins.push([flat, mesh]);
   }
-  group.add(child.group, shell, fingers, loose, mirrored, fallen);
+  // Near to, the wide sleeve of the crowd tears where an arm is bent so far: she wears two of her own, with folds and the gold border of her dress
+  const arms = sleeves(girl, material, look(0xa89470, KIND.cloth, { extra: 0.5 }), { wide: 1.22, long: 0.485, cuff: 0.076, band: look(0x8f6a33, KIND.cloth, { extra: 0.7 }) });
+  girl.rig.pose[LOOK + 9] = 0.16; girl.rig.pose[LOOK + 10] = 0.05;
+  group.add(child.group, shell, fingers, loose, mirrored, ...arms.map((a) => a.mesh));
+  if (PHONE) group.add(longShadow(x, z, sun, heightAt));
 
   const across = V(0, 0, 0), along = V(0, 0, 0), out = V(0, 0, 0), ears = [V(0, 0, 0), V(0, 0, 0)], atEar = new THREE.Quaternion(), inHands = new THREE.Quaternion(), turned = new THREE.Quaternion(), up = V(0, 1, 0), frame = new THREE.Matrix4();
   let low = 0, lids = 0;
@@ -105,6 +124,7 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
       if (lids > 0.01) rig.blinkAt = rig.time + dt - 0.085 * lids;
       child.update(dt, elapsed, camera, null);
       for (const [twin, mesh] of twins) { twin.visible = mesh.visible; twin.count = mesh.count; }
+      for (const a of arms) a.update();
       loose.position.copy(across.set(0, 0.055, -0.088).multiplyScalar(rig.s ?? 0.66).applyQuaternion(rig.headQ)).add(rig.headAt);
       loose.quaternion.setFromAxisAngle(up, facing + 0.12 * Math.sin(elapsed * 0.7));
       // The shell stands behind her ear like a cupped hand, open to the front and a little to the side, where the sun and we are

@@ -87,7 +87,7 @@ export async function create(tale) {
   // The beach of Muharraq in the winter: the boats on the sand, and the daughter with the shell that her father gave her
   // One looks south along the water, the sun low over the sea on the right; she stands where the waves run out, and looks past it
   const beachZ = -22, her = { x: shoreX(beachZ) + 0.4, z: beachZ }, sand = new THREE.Group(), still = periodMaterial(), AHEAD = [-0.342, 0.94], RIGHT = [-0.94, -0.342], LOW_SUN = V(-0.9065, 0.1132, 0.4036).normalize();
-  const lying = createFleet([{ type: 'jalbut', x: her.x + 2.5, z: her.z + 16.7, turn: -0.45, state: 'beached', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
+  const lying = createFleet([{ type: 'jalbut', x: her.x - 13, z: her.z + 23, turn: -0.45, state: 'anchored', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
   const listener = createListener({ ...her, facing: -2.162, floor: heightAt(her.x, her.z), sun: LOW_SUN, heightAt, material: still }), { gaze } = listener;
   sand.add(lying.group, listener.group);
   group.add(sand);
@@ -325,7 +325,7 @@ export async function create(tale) {
     account() { },
     winter() {
       if (t < 1.1) return;
-      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity; winterSun(); shore(0); hud.dim(0, 1.6); }
+      if (!told) { told = 1; show('beach'); scene.environmentIntensity = intensity * 0.74; winterSun(); shore(0); hud.dim(0, 1.6); }
       shore(clamp((t - 1.5) / 12.5));
       if (told === 1 && t > 1.8) { told = 2; hud.say('Muharraq, the same winter. She has the pearl shell that her father kept for her.', 5); }
       if (told === 2 && t > 7.4) { told = 3; hud.say('She says that one can hear the summer in it.', 4.6); }
@@ -365,9 +365,9 @@ export async function create(tale) {
     const { state: s } = sky;
     if (s?.sunDir && sky.activePresetId === 'dusk evening') {
       s.sunDir.copy(LOW_SUN); s.lightDir.copy(s.sunDir);
-      s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0xaebfd8); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
-      s.skyTint.setHex(0xffe9c0); s.skyExposure = 0.115; s.glowZenith.setHex(0x2465ba); s.glowHorizon.setHex(0xa39a90); s.mieCoefficient = 0.0032; s.glare = 0.8;
-      s.cirrus = 0.45; s.bands = 0.16; s.cloudLit.setHex(0xffb988); s.cloudShade.setHex(0x86a0c8); s.cloudLight = 0.85; s.dust = 0.0005; s.fogDensity = 0.00022;
+      s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0x9fcbd8); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
+      s.skyTint.setHex(0xfff0cc); s.skyExposure = 0.06; s.glowZenith.setHex(0x1b74b4); s.glowHorizon.setHex(0xa8a580); s.mieCoefficient = 0.0032; s.glare = 0.8;
+      s.cirrus = 0.4; s.bands = 0.1; s.cloudLit.setHex(0xffd09a); s.cloudShade.setHex(0x84aac4); s.cloudLight = 0.85; s.dust = 0.0005; s.fogDensity = 0.00022;
       sky.applyState(s);
     }
     sea.setSwell(0.2);
