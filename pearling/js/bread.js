@@ -19,7 +19,7 @@ const near = (dt, s) => 1 - Math.exp(-dt / s);
 const PLATE = 0.235, R = 0.2, N = 96; // m: the iron, the bread; points across the map of it
 const BOWL = V(0.33, -0.1, -0.06), STACK = V(-0.375, -0.115, 0.02);
 const BEND = 0.045; // m, how tightly the bread bends where it leaves the iron
-const TOP = 0.36; // m, how high she holds it up
+const TOP = 0.31; // m, how high she holds it up
 
 /** What lies on the iron: how thick, and how far baked, painted by the hand as it goes over it */
 class Film {
@@ -132,6 +132,8 @@ function breadMaterial(film, { lies = false } = {}) {
     // (a film so thin lets the iron show through while it lies there)
     const see = smoothstep(0.02, 0.4, thick.add(b.w.sub(0.5).mul(0.16)));
     col.assign(mix(vec3(0.035, 0.028, 0.024), col, lies ? float(1) : max(see, smoothstep(0.02, 0.1, H))));
+    // (what is baked and dry on the tray has no sun behind it: its own warm brown)
+    if (lies) col.mulAssign(mix(vec3(1.08, 0.88, 0.62), vec3(0.8, 0.52, 0.28), smoothstep(0.8, 0.97, q.length())));
     const shade = PHONE ? smoothstep(0.62, 0.14, q.sub(hand.xy).length()).mul(hand.z).mul(0.62).oneMinus() : float(1);
     return vec3(col).mul(shade);
   })().toVar();
@@ -155,16 +157,21 @@ function disc() {
   return g;
 }
 
-/** The iron plate, seasoned black by years of bread */
+/** The iron plate, seasoned black by years of bread: fine scratches in circles where it is rubbed clean, ash that has blown on to it, dust of flour, a dull shine at the rim */
 function plateMesh(hand) {
-  const mat = new THREE.MeshStandardNodeMaterial(), p = positionGeometry, r = p.xz.length().div(PLATE), a = tableNoise(p.xz.mul(8)), b = bent(p.xz, 37, 0.7, a.zw.sub(0.5).mul(2.5)), c = bent(p.xz, 140, 1.2, b.zw.sub(0.5).mul(2.5));
+  const mat = new THREE.MeshStandardNodeMaterial(), p = positionGeometry, r = p.xz.length().div(PLATE);
   mat.name = 'Iron';
-  const rub = smoothstep(0.94, 0.7, r).toVar(), old = smoothstep(0.42, 0.7, a.x.mul(0.55).add(b.y.mul(0.45))).toVar();
+  const broad = bent(p.xz, 15, 0.7, 0).toVar(), mid = bent(p.xz, 52, 1.2, broad.zw.sub(0.5).mul(0.8)).toVar(), fine = bent(p.xz, 210, 0.4, mid.zw.sub(0.5)).toVar(), dust = bent(p.xz, 640, 1.0, fine.zw).toVar();
+  // (each hand that scours has its own middle, so the circles cross)
+  const ring = (x, z, k, by) => { const q = p.xz.sub(vec2(x, z)); return tableNoise(vec2(q.length().mul(k), q.x.add(q.y.mul(0.6)).mul(11).add(by))); };
+  const s1 = ring(0.012, -0.02, 1100, 3).toVar(), s2 = ring(-0.03, 0.025, 760, 17).toVar(), s3 = ring(0.05, 0.03, 1400, 31).toVar();
+  const lines = smoothstep(0.68, 0.94, s1.x).mul(smoothstep(0.35, 0.6, broad.y)).add(smoothstep(0.7, 0.95, s2.y).mul(smoothstep(0.62, 0.4, broad.x))).add(smoothstep(0.74, 0.96, s3.z).mul(smoothstep(0.4, 0.7, mid.y)).mul(0.8)).clamp(0, 1).toVar();
+  const rim = smoothstep(0.86, 0.985, r).toVar(), ash = smoothstep(0.5, 0.82, broad.z.mul(0.5).add(mid.x.mul(0.3)).add(fine.x.mul(0.2)).add(smoothstep(0.55, 1.0, r).mul(0.16))).toVar(), flour = smoothstep(0.7, 0.86, dust.x.mul(0.6).add(mid.w.mul(0.4))).mul(smoothstep(0.45, 0.62, broad.w)).toVar();
   const shade = PHONE ? smoothstep(0.55, 0.12, p.xz.div(R).sub(hand.xy).length()).mul(hand.z).mul(0.6).oneMinus() : float(1);
-  mat.colorNode = mix(mix(vec3(0.052, 0.041, 0.034), vec3(0.022, 0.019, 0.018), rub), vec3(0.085, 0.058, 0.038), old.mul(0.7)).mul(c.x.mul(0.5).add(0.75)).add(smoothstep(0.66, 0.9, b.x.mul(0.45).add(c.y.mul(0.55))).mul(smoothstep(0.7, 0.98, r)).mul(vec3(0.15, 0.105, 0.06))).mul(shade);
-  mat.metalnessNode = float(0.55);
-  mat.roughnessNode = mix(float(0.62), float(0.33), rub).add(b.z.sub(0.5).mul(0.28)).add(old.mul(0.16)).clamp(0.16, 1);
-  mat.normalNode = bumpNormal(dents(p.xz, 39).mul(0.0007).add(dents(p.zx, 103).mul(0.0003)).add(c.x.mul(0.0003)));
+  mat.colorNode = mix(mix(mix(vec3(0.03, 0.026, 0.024), vec3(0.052, 0.042, 0.035), mid.z), vec3(0.12, 0.108, 0.098), lines.mul(0.55).add(rim.mul(0.45))), vec3(0.2, 0.175, 0.15), ash.mul(0.42).mul(fine.y.mul(0.6).add(0.6)).clamp(0, 1)).add(vec3(0.42, 0.37, 0.29).mul(flour).mul(0.5)).mul(shade);
+  mat.metalnessNode = float(0.72).sub(ash.mul(0.5)).sub(flour.mul(0.6)).clamp(0, 1);
+  mat.roughnessNode = float(0.56).add(mid.y.sub(0.5).mul(0.16)).sub(lines.mul(0.14)).sub(rim.mul(0.12)).add(ash.mul(0.26)).add(flour.mul(0.3)).clamp(0.3, 1);
+  mat.normalNode = bumpNormal(dents(p.xz, 31).mul(0.0002).add(fine.x.mul(0.00012)).sub(lines.mul(0.00007)).add(flour.mul(0.00025)));
   const profile = [[0.0001, 0.0], [0.09, -0.0006], [0.17, -0.0024], [0.214, -0.005], [0.229, -0.009], [PLATE, -0.0135], [0.2345, -0.0175], [0.222, -0.018], [0.1, -0.0145], [0.0001, -0.0135]].map(([x, y]) => new THREE.Vector2(x, y));
   const mesh = new THREE.Mesh(new THREE.LatheGeometry(profile.reverse(), PHONE ? 48 : 80), mat);
   return Object.assign(mesh, { name: 'Iron', castShadow: true, receiveShadow: true });
@@ -172,14 +179,19 @@ function plateMesh(hand) {
 
 /** A wide sleeve that has slipped back to the elbow, dark red with a worked border, and two bangles: in the forearm's own metres, along -z from the wrist */
 function sleeve(m, seed) {
-  const cloth = look(0x5a2c2b, KIND.cloth, { extra: 0.28, glow: 0.12 }), band = look(0x8c6a33, KIND.cloth, { extra: 0.2, glow: 0.08 }), silver = look(0xb9b2a6, KIND.metal, { extra: 0.28 }), rand = mulberry32(seed), p = [rand() * 6, rand() * 6, rand() * 6], n = PHONE ? 30 : 48;
+  const cloth = look(0x5a2c2b, KIND.cloth, { extra: 0.28, glow: 0.12 }), band = look(0x8c6a33, KIND.cloth, { extra: 0.2, glow: 0.08 }), silver = look(0xb9b2a6, KIND.metal, { extra: 0.28 }), rand = mulberry32(seed), p = [rand() * 6, rand() * 6, rand() * 6], n = PHONE ? 34 : 84;
   const ring = (z, wide, sag) => Array.from({ length: n + 1 }, (_, j) => {
-    const a = -j / n * TAU, fold = 1 + 0.09 * Math.sin(a * 4 + p[0] + z * 17) + 0.055 * Math.sin(a * 7 + p[1] - z * 29) + 0.03 * Math.sin(a * 11 + p[2] + z * 41);
-    return [Math.cos(a) * wide * fold * 0.92, Math.sin(a) * wide * fold - sag * (1 - Math.sin(a)) * 0.5, z + 0.012 * Math.sin(a * 2 + p[0]) - 0.03 * Math.sin(a)];
+    const a = -j / n * TAU, fold = 1 + 0.1 * Math.sin(a * 3 + p[0] + z * 13) + 0.08 * Math.sin(a * 5 + p[1] - z * 21 + 0.6 * Math.sin(a * 2)) + 0.022 * Math.sin(a * 9 + p[2] + z * 31)
+      + clamp((-0.115 - z) / 0.1) * (0.11 * (1 - Math.abs(Math.sin(a * 1.5 + z * 9 + p[2]))) ** 3 + 0.09 * (1 - Math.abs(Math.sin(a * 2 - z * 13 + p[0]))) ** 3); // (creases that run up from the hem to the elbow)
+    return [Math.cos(a) * wide * fold * 0.92, Math.sin(a) * wide * fold - sag * (1 - Math.sin(a)) * 0.5, z + 0.012 * Math.sin(a * 2 + p[0]) - 0.03 * Math.sin(a) + 0.007 * Math.sin(a * 3 + p[0] + 1) + 0.006 * Math.sin(a * 5 + p[1])];
   });
-  const rows = [[-0.114, 0.071, 0.052], [-0.118, 0.075, 0.056], [-0.128, 0.077, 0.055], [-0.14, 0.075, 0.05], [-0.165, 0.069, 0.038], [-0.2, 0.07, 0.034], [-0.235, 0.066, 0.024], [-0.28, 0.074, 0.026], [-0.33, 0.071, 0.02], [-0.42, 0.078, 0.02], [-0.56, 0.084, 0.02], [-0.75, 0.095, 0.02], [-1.0, 0.105, 0.02], [-1.3, 0.12, 0.02]].map((r) => ring(...r));
-  m.skin(rows.slice(0, 4), band, { both: true, closed: true });
-  m.skin(rows.slice(3), cloth, { both: true, closed: true });
+  // (from far inside, where it is dark, out to the hem: that is turned in and sewn, a round edge as thick as three layers of cloth)
+  const lining = look(0x3a1d1c, KIND.cloth, { extra: 0.28, shade: 0.7 }), inner = [[-0.3, 0.062, 0.02], [-0.22, 0.062, 0.028], [-0.165, 0.064, 0.038], [-0.132, 0.067, 0.047], [-0.119, 0.0692, 0.05]].map((r) => ring(...r));
+  const hem = [[-0.119, 0.0692, 0.05], [-0.1145, 0.0702, 0.0512], [-0.1122, 0.072, 0.052], [-0.1121, 0.0742, 0.0528], [-0.114, 0.0762, 0.0535], [-0.118, 0.0772, 0.0538], [-0.121, 0.0764, 0.0536], [-0.1225, 0.0757, 0.0533], [-0.127, 0.0759, 0.0525], [-0.133, 0.0752, 0.05]].map((r) => ring(...r));
+  const rows = [[-0.133, 0.0752, 0.05], [-0.1345, 0.0738, 0.0495], [-0.147, 0.0732, 0.046], [-0.165, 0.071, 0.039], [-0.2, 0.0715, 0.034], [-0.235, 0.069, 0.026], [-0.28, 0.074, 0.026], [-0.33, 0.071, 0.02], [-0.42, 0.078, 0.02], [-0.56, 0.084, 0.02], [-0.75, 0.095, 0.02], [-1.0, 0.105, 0.02], [-1.3, 0.12, 0.02]].map((r) => ring(...r));
+  m.skin(inner, lining, { both: true, closed: true });
+  m.skin(hem, band, { both: true, closed: true });
+  m.skin(rows, cloth, { both: true, closed: true });
   for (const [z, r, tilt] of [[-0.036, 0.0315, 0.12], [-0.047, 0.033, -0.08]]) m.tube(Array.from({ length: 29 }, (_, i) => { const a = i / 28 * TAU; return [Math.cos(a) * r, Math.sin(a) * r * 0.82 - 0.002, z + Math.sin(a) * r * tilt]; }), 0.0024, 6, silver, { caps: false });
 }
 
@@ -361,7 +373,7 @@ function createBakery(material, worn) {
         H = TOP * up + 0.05 * Math.sin(Math.PI * over) - (TOP) * down;
         H = Math.max(0, H);
         base.lerpVectors(ZERO, away, over);
-        base.y += 0.1 * span(1.5, 2.2, t) * (1 - down);
+        base.y += 0.05 * span(1.5, 2.2, t) * (1 - down);
         bread.position.copy(base);
         atEdge(H, base);
         if (t > 3.7) { stage = 'laid'; t = 0; count++; stack.count = Math.min(9, count); bread.visible = false; H = 0; }
