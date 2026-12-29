@@ -80,7 +80,7 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
     mesh.name = 'Finger'; mesh.castShadow = mesh.receiveShadow = true;
     fingers.add(mesh);
   };
-  for (const [a, long] of [[1.5, 0.94], [1.12, 1], [0.74, 0.97], [0.37, 0.84]]) { const c = Math.cos(a), s = Math.sin(a), at2 = (r, y) => [c * r * long + (1 - long) * 0.02, y, 0.046 + s * r]; finger([at2(0.012, -0.022), at2(0.036, -0.019), at2(0.0495, -0.006), at2(0.047, 0.005), at2(0.038, 0.0075)], 0.0072); }
+  for (const [a, long] of [[1.4, 0.94], [1.08, 1], [0.76, 0.97], [0.46, 0.86]]) { const c = Math.cos(a), s = Math.sin(a), at2 = (r, y) => [c * r * long + (1 - long) * 0.02, y, 0.046 + s * r]; finger([at2(0.012, -0.022), at2(0.036, -0.019), at2(0.0495, -0.006), at2(0.0465, 0.0055), at2(0.034, 0.0082)], 0.0074); }
   finger([[0.026, -0.022, -0.026], [0.012, -0.004, -0.017], [0.0, 0.01, -0.003], [-0.006, 0.0125, 0.012], [-0.009, 0.0105, 0.021]], 0.0072);
 
   // Wet sand mirrors her: the same body upside down, drawn only where the sand hides it, a dark shape that breaks up away from her feet
@@ -103,7 +103,7 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
     twins.push([twin, mesh]);
   }
   // Near to, the wide sleeve of the crowd tears where an arm is bent so far: she wears two of her own, with folds and the gold border of her dress
-  const arms = sleeves(girl, material, look(0xa89470, KIND.cloth, { extra: 0.5 }), { wide: 1.22, long: 0.485, cuff: 0.076, band: look(0x8f6a33, KIND.cloth, { extra: 0.7 }) });
+  const arms = sleeves(girl, material, look(0xa89470, KIND.plain, { extra: 0.75 }), { wide: 1.02, long: 0.49, cuff: 0.06, band: look(0x8f6a33, KIND.cloth, { extra: 0.7 }) });
   girl.rig.pose[LOOK + 9] = 0.16; girl.rig.pose[LOOK + 10] = 0.05;
   group.add(child.group, shell, fingers, loose, mirrored, ...arms.map((a) => a.mesh));
   if (PHONE) group.add(longShadow(x, z, sun, heightAt));

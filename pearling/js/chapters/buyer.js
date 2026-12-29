@@ -87,7 +87,7 @@ export async function create(tale) {
   // The beach of Muharraq in the winter: the boats on the sand, and the daughter with the shell that her father gave her
   // One looks south along the water, the sun low over the sea on the right; she stands where the waves run out, and looks past it
   const beachZ = -22, her = { x: shoreX(beachZ) + 0.4, z: beachZ }, sand = new THREE.Group(), still = periodMaterial(), AHEAD = [-0.342, 0.94], RIGHT = [-0.94, -0.342], LOW_SUN = V(-0.9065, 0.1132, 0.4036).normalize();
-  const lying = createFleet([{ type: 'jalbut', x: her.x - 13, z: her.z + 23, turn: -0.45, state: 'anchored', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
+  const lying = createFleet([{ type: 'jalbut', x: her.x - 15.1, z: her.z + 22.2, turn: -0.75, state: 'anchored', cable: false, sail: 'none', seed: 5 }], { heightAt, material: still });
   const listener = createListener({ ...her, facing: -2.162, floor: heightAt(her.x, her.z), sun: LOW_SUN, heightAt, material: still }), { gaze } = listener;
   sand.add(lying.group, listener.group);
   group.add(sand);
@@ -366,7 +366,7 @@ export async function create(tale) {
     if (s?.sunDir && sky.activePresetId === 'dusk evening') {
       s.sunDir.copy(LOW_SUN); s.lightDir.copy(s.sunDir);
       s.lightColor.setHex(0xffae66); s.lightIntensity = 4.9; s.hemiSky.setHex(0x9fcbd8); s.hemiGround.setHex(0xb89a7c); s.hemiIntensity = 0.95;
-      s.skyTint.setHex(0xfff0cc); s.skyExposure = 0.06; s.glowZenith.setHex(0x1b74b4); s.glowHorizon.setHex(0xa8a580); s.mieCoefficient = 0.0032; s.glare = 0.8;
+      s.skyTint.setHex(0xfff0cc); s.skyExposure = 0.06; s.glowZenith.setHex(0x1b74b4); s.glowHorizon.setHex(0xb4a37c); s.mieCoefficient = 0.0032; s.glare = 0.8;
       s.cirrus = 0.4; s.bands = 0.1; s.cloudLit.setHex(0xffd09a); s.cloudShade.setHex(0x84aac4); s.cloudLight = 0.85; s.dust = 0.0005; s.fogDensity = 0.00022;
       sky.applyState(s);
     }
@@ -448,7 +448,7 @@ export async function create(tale) {
       h[0] = mix(lap[0], -leftward, k); h[1] = mix(lap[1], MEET.y, k); h[2] = mix(lap[2], ahead2, k);
       p.way.chest = 0.16 + 0.12 * k + 0.012 * Math.sin(elapsed * 1.3 + i * 2);
       const eats = i && ['sit', 'shows'].includes(stage) ? Math.max(0, Math.sin(elapsed * 0.9 + 0.4)) ** 4 : 0;
-      p.way.hands[0].splice(0, 3, mix(i ? 0.22 : 0.2, 0.05, eats), mix(i ? 0.36 : 0.23, 0.6, eats), mix(i ? 0.27 : 0.24, 0.17, eats));
+      p.way.hands[0].splice(0, 3, mix(i ? 0.22 : 0.2, 0.05, eats), mix(i ? 0.36 + 0.115 * k : 0.23, 0.6, eats), mix(i ? 0.27 : 0.24, 0.17, eats));
     });
     const [m, b, k, c, d] = mind;
     for (const q of mind) q.at = q.at || 'x';
@@ -539,8 +539,8 @@ export async function create(tale) {
           // While they bargain it stands at the edge of the table, turned to the one who looks and leaning back a little (and drawn larger, for one sees it from the other end of the room)
           const far3 = stage === 'bargain' || (stage === 'covers' && t > 4.4) ? 1 : 0;
           nearer += (far3 - nearer) * toward(dt, 0.45); if (Math.abs(far3 - nearer) < 0.002) nearer = far3;
-          const big = 1 + 0.75 * nearer, back = 0.62 * nearer;
-          box.group.position.set(mix(CASE[0], 0.27, nearer), CLOTH + 0.004 + 0.034 * nearer, mix(CASE[1], -0.12, nearer)); box.group.rotation.set(back, -0.24 * nearer, 0, 'YXZ'); box.group.scale.setScalar(big);
+          const big = 1 + 0.58 * nearer, back = 0.62 * nearer;
+          box.group.position.set(mix(CASE[0], 0.27, nearer), CLOTH + 0.004 + 0.034 * nearer, mix(CASE[1], -0.1, nearer)); box.group.rotation.set(back, -0.24 * nearer, 0, 'YXZ'); box.group.scale.setScalar(big);
           sieves.best.position.set(0, box.bed.y + bestP * 0.9, 0).multiplyScalar(big).applyQuaternion(box.group.quaternion).add(box.group.position);
           sieves.best.scale.setScalar(bestP * big);
           box.lid(lidOpen);
