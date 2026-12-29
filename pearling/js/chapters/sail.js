@@ -5,6 +5,7 @@ import { HELM, RIGS, createFleet, deckHeight, flagPole, sailingGeometry, yardGeo
 import { createGround } from '../ground.js';
 import { heightAt, inland, smooth } from '../land.js';
 import { Trail } from '../sea.js';
+import { keepOff } from '../flats-life.js';
 import { PHONE } from '../stage.js';
 import { KIND, Masonry, look, meshOf } from '../engine/shapes.js';
 import { periodMaterial } from '../engine/surfaces.js';
@@ -268,10 +269,11 @@ class Gulls {
     this.birds = Array.from({ length: count }, (_, i) => ({ home: i % 3, r: 5 + rand() * 13, high: 3.5 + rand() * 9, pace: (0.16 + rand() * 0.16) * (rand() < 0.5 ? 1 : -1), a: rand() * 6.28, b: rand() * 6.28 }));
   }
 
-  update(t, homes) {
+  update(t, homes, eye) {
     this.birds.forEach((b, i) => {
       const { x, z } = homes[b.home], a = b.a + t * b.pace, r = b.r * (1 + 0.3 * Math.sin(t * 0.13 + b.b)), y = b.high + 1.6 * Math.sin(t * 0.31 + b.b);
       _p.set(x + Math.cos(a) * r, y, z + Math.sin(a) * r * 0.8);
+      keepOff(_p, eye);
       const way = Math.atan2(-Math.sin(a) * b.pace, Math.cos(a) * 0.8 * b.pace); // (0 looks along +z)
       this.mesh.setMatrixAt(i, _m.compose(_p, _q.setFromEuler(_e.set(0.05 * Math.sin(t * 0.7 + b.b), way, Math.sign(b.pace) * -0.35, 'YXZ')), _s.setScalar(1.15)));
     });
@@ -523,7 +525,7 @@ export async function create(tale) {
       lying.update(dt, elapsed, camera);
       fishing.position.set(FISH.x, sea.heightAt(FISH.x, FISH.z), FISH.z);
       fishing.rotation.set(0.05 * Math.sin(t * 1.3), 0.6 + 0.06 * Math.sin(t * 0.13), 0.02 * Math.sin(t * 1.1 + 1), 'YZX');
-      gulls.update(t, [FISH, boat, SHOAL]);
+      gulls.update(t, [FISH, boat, SHOAL], camera.position);
       // Whenever the sail is trimmed, they haul
       const { swing, shake } = boat.sailing, moved = Math.abs(swing - swung) / Math.max(dt, 1e-3);
       swung = swing;

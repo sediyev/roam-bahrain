@@ -565,10 +565,10 @@ export async function create(tale) {
       boats.update(dt, sea, camera);
       small.update(dt, elapsed, camera);
       // (the darker it gets, the wider the fire is seen to shine)
-      hearth.lamp = lerp(5, 80, ease(sun * 1.3));
-      hers.lamp = lerp(2.4, 14, sun);
-      line.lamp = lerp(5, 26, sun);
-      for (const i of KEEPS) torches[i].lamp = lerp(4, 24, sun);
+      hearth.lamp = lerp(14, 80, ease(sun * 1.3));
+      hers.lamp = lerp(6, 16, sun);
+      line.lamp = lerp(10, 28, sun);
+      for (const i of KEEPS) torches[i].lamp = lerp(10, 26, sun);
       spray.bright.value = lerp(0.8, 0.2, ease(sun * 1.6));
       fires.update(dt, time);
       spray.update(dt);

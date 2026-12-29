@@ -11,7 +11,7 @@ import * as goods from './props.js';
 import { createSleepers } from './sleepers.js';
 import { PHONE } from './stage.js';
 import { BABY, LONG, createBangles } from './toddler.js';
-import { sits, stars } from './yard.js';
+import { sits } from './yard.js';
 
 // The yard of the diver's house in summer, while he is away: they sleep on mats under the sky, bake over three stones, and count. Kin to
 // the one in js/yard.js, by day and seen from other sides; it stands alone as well and is shown instead of the town. How it looked in
@@ -282,7 +282,7 @@ export async function createCourtyard(sky, step) {
   const frame = new THREE.Group(), material = periodMaterial({ own: true }), worn = periodMaterial({ moving: true }), ground = () => 0;
   frame.name = 'Court';
   frame.position.set(AWAY.x, 0, AWAY.z);
-  const at = (x, y, z) => V(AWAY.x + x, y, AWAY.z + z), house = build(material), night = stars(PHONE ? 900 : 4200);
+  const at = (x, y, z) => V(AWAY.x + x, y, AWAY.z + z), house = build(material);
   await step?.();
   const bakery = createBakery(material, worn), weeks = createWeeks(material, worn, bakery);
   bakery.group.position.copy(HEARTH);
@@ -303,7 +303,7 @@ export async function createCourtyard(sky, step) {
   clear.opacityNode = rim.pow(2.2).mul(0.6).add(0.07);
   const lantern = meshOf(box, material, 'Lantern');
   lantern.add(Object.assign(new THREE.Mesh(meshOf(globe, material, 'Glass').geometry, clear), { name: 'LampGlass', renderOrder: 3 }));
-  frame.add(house, night, bakery.group, weeks.group, lantern);
+  frame.add(house, bakery.group, weeks.group, lantern);
   frame.updateMatrixWorld(true);
   const role = (outfit, seed, x, z, facing, more) => ({ outfit, seed, x: AWAY.x + x, z: AWAY.z + z, facing, ...more });
   const cast = [
@@ -335,7 +335,7 @@ export async function createCourtyard(sky, step) {
   const ring = (x, z, w, d, h) => outlineCollider(boxRing(AWAY.x + x, AWAY.z + z, 0, w, d), -1, h);
   const colliders = [ring(WALL + 0.21, -2.3, 0.21, 2.3, 2.45), ring(WALL + 0.21, 3.2, 0.21, 2.2, 2.45), ring(WALL + 0.21, DOOR, 0.21, 0.6, 2.45), ring(-1.15, -3.35, 2.4, 1.25, 2.2), ring(2.7, -4.05, 1.3, 0.14, 2.0), ring(-4.72, -2.75, 0.12, 1.4, 1.75), ring(-4.78, 2.68, 0.12, 2.4, 1.75), ring(-0.4, 5.1, 4.4, 0.14, 1.8)];
   return {
-    group, frame, crowd, colliders, bakery, weeks, fires, fire, house, sleepers, dish, night, wife, daughter, son, bangles, at, centre: { x: AWAY.x, z: AWAY.z },
+    group, frame, crowd, colliders, bakery, weeks, fires, fire, house, sleepers, dish, wife, daughter, son, bangles, at, centre: { x: AWAY.x, z: AWAY.z },
     /** Somebody sits or stands here from now on. how: 'sits' | 'open' | null for on one's feet */
     put(p, x, z, facing, how = null, hands = REST, chest, head) {
       Object.assign(p, { x: AWAY.x + x, z: AWAY.z + z, facing, hidden: false });
@@ -351,7 +351,6 @@ export async function createCourtyard(sky, step) {
     /** The lantern beside the beds, and embers that light up more in the dark */
     dark(on) { lamp.at.copy(at(LAMP.x, 0.6, LAMP.z - 0.04)); lantern.visible = on; lamp.strong = on ? 1 : 0; lamp.lamp = on ? 2.0 : 0; fire.lamp = on ? 5 : 1.2; },
     update(dt, elapsed, camera) {
-      night.position.set(camera.position.x - AWAY.x, 0, camera.position.z - AWAY.z);
       crowd.update(dt, elapsed, camera, null);
       sleepers.update(dt);
       if (dish.visible) {

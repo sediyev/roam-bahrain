@@ -162,7 +162,6 @@ export async function create(tale) {
     for (const p of [wife, daughter, son]) { Object.assign(p, { hidden: true, gaze: null, mood: null }); p.rig.grip = null; }
     court.sleepers.on(false);
     court.dish.visible = false;
-    court.night.visible = false;
     court.house.castShadow = true;
     uYard.value = 0;
     weeks.group.visible = false;
@@ -274,7 +273,6 @@ export async function create(tale) {
     night() {
       enterYard(['night', 'night', 0]);
       court.sleepers.on(true);
-      court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
       court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.25, 'sits', [[0.12, 0.25, 0.3], [0.2, 0.17, 0.7]], 0.5, 0.2);

@@ -29,7 +29,7 @@ const CHEST = { a: [-0.91, -0.01], o: [-0.59, -0.11], y: [0, 0.33] };
 /** How much of the evening (0 .. 1) and of the lamp (0 .. 1) arrives at a point that looks along n; both in the room's coordinates */
 function lightAt([a, y, o], [na, ny, no]) {
   // The evening comes in from the lane: less of it further in, and into corners
-  let sky = lerp(0.2, 1, Math.min(1, Math.max(0, (o + 2) / 2.5)) ** 1.5) * (0.62 + 0.38 * no);
+  let sky = lerp(0.13, 1, Math.min(1, Math.max(0, (o + 2) / 2.5)) ** 1.5) * (0.62 + 0.38 * no);
   const corner = (d, n) => { sky *= 1 - 0.5 * Math.exp(-Math.max(0, d) / 0.22) * (1 - Math.abs(n)); };
   if (o < 0) { corner(WIDE - Math.abs(a), na); corner(HIGH - y, ny); corner(y, ny); corner(o + DEEP, no); }
   for (const [ba, by, bo, r] of BODIES) {
@@ -205,18 +205,18 @@ function roomMaterial({ hemi, lamp }) {
 
 /** The flame: a warm light that flickers, one for the room with its painted shadows and one for the people */
 function createLamp(position) {
-  const power = uniform(1), tone = uniform(new THREE.Color(0xffa860)), make = (node) => {
-    const light = new THREE.PointLight(0xffffff, 1, 5, 1.9);
+  const power = uniform(1), tone = uniform(new THREE.Color(0xffa65c)), make = (node) => {
+    const light = new THREE.PointLight(0xffffff, 1, 5, 2.6);
     light.position.copy(position);
     light.updateMatrixWorld();
     light.colorNode = node;
     return light;
   };
-  const STRONG = 2.3;
+  const STRONG = 2.9;
   return {
     power, position,
     painted: (lit) => make(tone.mul(power).mul(STRONG).mul(varying(lit))),
-    free: make(tone.mul(power).mul(STRONG * 1.6)),
+    free: make(tone.mul(power).mul(STRONG * 2.3)),
     flicker(t) { power.value = 1 + 0.035 * Math.sin(t * 7.3) + 0.03 * Math.sin(t * 11.9 + 1.3) + 0.04 * Math.sin(t * 2.1) * Math.sin(t * 3.7); }
   };
 }
@@ -227,7 +227,7 @@ function lightPeople(crowd, { sun, hemi, lamp }) {
     if (!material?.isMeshStandardNodeMaterial) continue;
     material.lightsNode = lights([sun, hemi, lamp.free]);
     const inside = smoothstep(2.0, 1.2, length(positionWorld.sub(vec3(...lamp.position.toArray()))));
-    material.aoNode = (material.aoNode ? float(material.aoNode) : float(1)).mul(mix(float(1), float(0.42), inside));
+    material.aoNode = (material.aoNode ? float(material.aoNode) : float(1)).mul(mix(float(1), float(0.6), inside));
   }
 }
 

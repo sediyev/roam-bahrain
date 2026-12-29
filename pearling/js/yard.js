@@ -5,7 +5,6 @@ import { periodMaterial } from './engine/surfaces.js';
 import { Fires } from './fire.js';
 import { createPeople } from './people.js';
 import * as goods from './props.js';
-import { PHONE } from './stage.js';
 
 // The yard of the diver's house at night, where the season ends: a hut of palm fronds with a fence round it, as the divers had them, a
 // wall and a door towards the lane, a mat, a lantern and a tray of rice with fish. It stands at a place of its own where nothing else
@@ -121,35 +120,6 @@ function build(material) {
   return Object.assign(meshOf(m, material, 'Yard'), { castShadow: false, receiveShadow: false });
 }
 
-/** Stars, as many as one sees over a town without lights */
-function stars(band = 0) {
-  const rand = mulberry32(1330), p = [], c = [], index = [], v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
-  const many = PHONE ? 420 : 700, pole = new THREE.Vector3(0.42, 0.55, 0.72).normalize();
-  for (let i = 0; i < many + band; i++) {
-    const t = rand() * TAU, h = 0.06 + 0.94 * rand(), r = Math.sqrt(1 - h * h), dust = i >= many, bright = dust ? 0.08 + 0.42 * rand() ** 3 : 0.12 + 1.5 * rand() ** 5, size = dust ? 0.45 + rand() * 0.3 : 0.6 + 0.75 * bright, warm = rand();
-    v.set(Math.cos(t) * r, h, Math.sin(t) * r);
-    // (band: so many faint ones more in the Milky Way, which engine/sky.js draws round the same pole: in clouds, with a dark rift along the middle)
-    if (dust) {
-      const wide = (rand() + rand() + rand() - 1.5) * 0.24, along = Math.atan2(v.dot(b.set(pole.z, 0, -pole.x).normalize()), v.y);
-      if (Math.abs(wide - 0.03 * Math.sin(along * 5)) < 0.022 + 0.02 * Math.sin(along * 3 + 1) || rand() > 0.62 + 0.38 * Math.sin(along * 7 + wide * 20)) continue;
-      v.addScaledVector(pole, wide - v.dot(pole)).normalize();
-      if (v.y < 0.06) continue;
-    }
-    v.multiplyScalar(900);
-    a.crossVectors(up, v).normalize().multiplyScalar(size);
-    b.crossVectors(v, a).normalize().multiplyScalar(size);
-    const n = p.length / 3;
-    for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { p.push(v.x + a.x * x + b.x * y, v.y + a.y * x + b.y * y, v.z + a.z * x + b.z * y); c.push(bright * (0.8 + 0.3 * warm), bright * 0.92, bright * (1.15 - 0.4 * warm)); }
-    index.push(n, n + 1, n + 2, n, n + 2, n + 3);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
-  g.setIndex(index);
-  const mesh = new THREE.Mesh(g, new THREE.MeshBasicNodeMaterial({ vertexColors: true, transparent: true, depthWrite: false, fog: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending }));
-  return Object.assign(mesh, { name: 'Stars', frustumCulled: false, renderOrder: -1 });
-}
-
 /** Cross-legged round the tray; hands: [left, right], each [out, up, ahead] */
 const sits = (hands, chest = 0.16, head = 0.16) => ({ lap: true, pelvis: [0.115, -0.08], tilt: -0.02, chest, feet: [[-0.09, 0.075, 0.2, true], [-0.05, 0.085, 0.27, true]], knee: [1, 0.42, 0.45], hands, elbow: [0.85, -0.6, -0.4], head });
 const REST = [[0.21, 0.235, 0.23], [0.2, 0.235, 0.24]];
@@ -160,8 +130,8 @@ export function createYard(sky) {
   frame.name = 'Home';
   frame.position.set(AWAY.x, 0, AWAY.z);
   frame.updateMatrixWorld(true);
-  const place = (x, z) => ({ x: AWAY.x + x, z: AWAY.z + z }), house = build(material), night = stars();
-  frame.add(house, night);
+  const place = (x, z) => ({ x: AWAY.x + x, z: AWAY.z + z }), house = build(material);
+  frame.add(house);
   const role = (outfit, seed, [x, z, facing], more) => ({ outfit, seed, ...place(x, z), facing, pose: 'custom', way: sits(REST.map((h) => [...h])), ...more });
   const cast = [
     role('player', 1912, SEATS.he), role('wife', 1912, SEATS.wife), role('girl', 1359, SEATS.daughter, { size: 0.66 }), role('shorewoman', 1292, SEATS.old)
@@ -196,7 +166,6 @@ export function createYard(sky) {
     give() { gives = 1e-6; },
     update(dt, elapsed, camera, walker) {
       t += dt;
-      night.position.set(camera.position.x - AWAY.x, 0, camera.position.z - AWAY.z);
       if (gives) gives += dt;
       // Out of the bundle, over to her, and into her two hands
       const k = (a, b) => { const v = Math.min(1, Math.max(0, (gives - a) / (b - a))); return v * v * (3 - 2 * v); }, reach = k(0.2, 1.6) * (1 - k(3.1, 4.3)), takes = k(1.1, 2.3), eats = gives ? 0 : 0.5 + 0.5 * Math.sin(t * 0.9);
@@ -222,4 +191,4 @@ export function createYard(sky) {
   };
 }
 
-export { sits, sleeper, stars };
+export { sits, sleeper };

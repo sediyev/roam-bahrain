@@ -279,7 +279,7 @@ export async function create(tale) {
         camera.position.copy(eye.copy(eye1).lerp(look1, nearer).lerp(eye0, 1 - k));
         camera.lookAt(aim.copy(look1).lerp(look0, 1 - k).add(eye.set(drift, drift * 0.4, 0)));
         LENS.focus = camera.position.distanceTo(look1);
-        LENS.blur = 0.5 * k;
+        LENS.blur = step === 'account' ? 0 : 0.17 * k; // (the book is there to be read)
         tale.lens(LENS);
       }
     },

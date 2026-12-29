@@ -361,6 +361,14 @@ const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Eule
  * Birds in flocks: [{ kind, n, spots: [[x, z] ...] where they feed, one after the other as they are put up, spread (m), seed }], and
  * gulls that never land: [{ x, z, r, y } ...]
  */
+/** Birds in the air stay so far from the eye: closer, one sees what they are made of. It moves p out to there, straight away from it */
+const ROOM = 12;
+function keepOff(p, eye) {
+  const far = p.distanceTo(eye);
+  if (far < ROOM) { p.sub(eye).multiplyScalar(ROOM / Math.max(far, 0.01)).add(eye); p.y = Math.max(p.y, eye.y + 1.5); }
+  return p;
+}
+
 class Birds {
   constructor(flocks, soaring) {
     this.group = new THREE.Group();
@@ -404,7 +412,9 @@ class Birds {
   put(mesh, x, y, z, yaw, pitch, bank, size, beat, stroke) {
     const i = mesh.count++;
     _q.setFromEuler(_e.set(-pitch, yaw, bank));
-    mesh.setMatrixAt(i, _m.compose(_p.set(x, y, z), _q, _one.setScalar(size)));
+    _p.set(x, y, z);
+    if (stroke) keepOff(_p, this.eye); // (in the air)
+    mesh.setMatrixAt(i, _m.compose(_p, _q, _one.setScalar(size)));
     mesh.geometry.attributes.aBeat.setXY(i, beat, stroke);
   }
 
@@ -429,10 +439,11 @@ class Birds {
   }
 
   update(dt, elapsed, walker, camera) {
+    this.eye = camera.position;
     for (const { ground, air } of Object.values(this.meshes)) { for (const g of ground) g.count = 0; air.count = 0; }
     for (const f of this.flocks) {
       const mesh = this.meshes[f.kind], [hx, hz] = f.spots[f.at];
-      if (!f.up && walker && Math.hypot(hx - walker.x, hz - walker.z) < f.shy + f.birds.length * 0.12) this.start(f, walker);
+      if (!f.up && walker && Math.hypot(hx - walker.x, hz - walker.z) < Math.max(ROOM, f.shy + f.birds.length * 0.12)) this.start(f, walker);
       const seen = f.up || Math.hypot(hx - camera.position.x, hz - camera.position.z) < f.seen;
       let flying = 0;
       for (const b of f.birds) {
@@ -613,4 +624,4 @@ class Litter {
   }
 }
 
-export { Birds, Litter, Splashes, TRAP, fort, spring, trap, village, waterSkin };
+export { Birds, Litter, keepOff, Splashes, TRAP, fort, spring, trap, village, waterSkin };
