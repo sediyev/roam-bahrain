@@ -7,7 +7,6 @@ import { Fires } from './fire.js';
 import { createPeople } from './people.js';
 import * as goods from './props.js';
 import { bedding, layDown, rise } from './sleepers.js';
-import { PHONE } from './stage.js';
 import { BABY } from './toddler.js';
 
 // The yard of the diver's house at night, where the season ends: a hut of palm fronds with a fence round it, as the divers had them, a

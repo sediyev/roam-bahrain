@@ -281,6 +281,7 @@ export async function create(tale) {
     night() {
       enterYard(['night', 'night', 0]);
       court.sleepers.on(true);
+      court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
       court.put(wife, BEDSIDE.x, BEDSIDE.z, 0.75, 'sits', [[0.14, 0.24, 0.27], [0.2, 0.17, 0.6]], 0.5, 0.2);
