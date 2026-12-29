@@ -241,8 +241,8 @@ const _spot = new THREE.Matrix4();
 /** Soft dark spots for the ground under people's feet */
 function feetSpots(count) {
   const material = new THREE.MeshBasicNodeMaterial({ color: 0x2a1c10, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  material.opacityNode = smoothstep(0.5, 0.08, uv().sub(0.5).length()).mul(0.5);
-  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 1.15).rotateX(-Math.PI / 2), material, count);
+  material.opacityNode = smoothstep(0.5, 0.05, uv().sub(0.5).length()).mul(0.8);
+  const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.35, 1.35).rotateX(-Math.PI / 2), material, count);
   mesh.name = 'Feet';
   mesh.frustumCulled = false;
   return mesh;
@@ -263,7 +263,7 @@ function feetSpots(count) {
  */
 export function createPeople(cast, { heightAt, material, frame = null, outfit = 'player' }) {
   const group = new THREE.Group(), made = {}, eye = { position: new THREE.Vector3(), getWorldDirection: (v) => v.copy(eye.way), way: new THREE.Vector3() }, back = new THREE.Matrix4();
-  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 6, shadows: !PHONE, lean: PHONE }), view = new THREE.Vector3();
+  const crowd = new PersonCrowd(cast.length + 1, { farDistance: PHONE ? 5.5 : 12, frontDistance: PHONE ? 1.7 : 4, front: PHONE ? 2 : 6, shadows: PHONE ? 26 : 60, lean: PHONE }), view = new THREE.Vector3();
   group.add(...crowd.meshes);
   const spots = PHONE ? feetSpots(cast.length + 1) : null; // where no shadows are drawn
   if (spots) group.add(spots);

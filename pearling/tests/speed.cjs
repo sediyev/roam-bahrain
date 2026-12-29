@@ -5,7 +5,7 @@
 const { open } = require('./browser.cjs');
 const { play } = require('./player.cjs');
 
-const CALLS = 130, TRIANGLES = 520000, LATE = 3; // at most, in the version for phones
+const CALLS = 130, TRIANGLES = 520000, LATE = 3, SHADOW = 25; // at most, in the version for phones; the shadow map's triangles are counted apart
 
 async function main() {
   const args = process.argv.slice(2), at = args.indexOf('--every'), every = at < 0 ? 1.5 : Number(args.splice(at, 2)[1]), [first = 'souq', last = first] = args;
@@ -29,8 +29,9 @@ async function main() {
       sky.update();
       path.render(1 / 60);
       await new Promise((r) => setTimeout(r));
-      const { drawCalls, triangles } = renderer.info.render;
+      const shade = sky.near?.drawn ?? { calls: 0, triangles: 0 }, { drawCalls } = renderer.info.render, triangles = renderer.info.render.triangles - shade.triangles;
       now.calls = Math.max(now.calls, drawCalls);
+      now.shadow = [Math.max(now.shadow[0], shade.calls), Math.max(now.shadow[1], shade.triangles)];
       if (triangles > now.triangles) Object.assign(now, { triangles, where: `${now.time.toFixed(0)} s` });
       now.pictures++;
       if (made.length && now.pictures > 1) now.late.push(`${now.time.toFixed(0)} s: ${[...new Set(made)].join(', ')}`);
@@ -47,7 +48,7 @@ async function main() {
     };
     await new Function(`return ${play}`)()(window.stage, {
       last,
-      enter: (id) => { now = { id, calls: 0, triangles: 0, where: '', pictures: 0, late: [], time: 0 }; since = 99; made = []; },
+      enter: (id) => { now = { id, calls: 0, triangles: 0, shadow: [0, 0], where: '', pictures: 0, late: [], time: 0 }; since = 99; made = []; },
       step: async (id, time) => { now.time = time; since += 0.05; if (since >= every) { since = 0; await draw(); } },
       leave: () => { out.push({ ...now, memory: Object.fromEntries(Object.entries(renderer.info.memory).filter(([, v]) => typeof v === 'number')) }); },
       wrong: (text) => console.error(text)
@@ -55,9 +56,9 @@ async function main() {
     return out;
   }, [play, last, every]).catch((error) => fault(error.message));
   for (const c of found || []) {
-    say(`${c.id}: up to ${c.calls} draw calls, ${c.triangles} triangles (at ${c.where}); ${c.pictures} pictures; memory ${JSON.stringify(c.memory)}`);
+    say(`${c.id}: up to ${c.calls} draw calls, ${c.triangles} triangles (at ${c.where}) and ${c.shadow[1]} for shadows in ${c.shadow[0]} of the calls; ${c.pictures} pictures; memory ${JSON.stringify(c.memory)}`);
     if (c.late.length) say(`   built late: ${c.late.join(' | ')}`);
-    if (c.calls > CALLS || c.triangles > TRIANGLES) fault(`${c.id} is too heavy for a phone`);
+    if (c.calls > CALLS || c.triangles > TRIANGLES || c.shadow[0] > SHADOW) fault(`${c.id} is too heavy for a phone`);
     if (c.late.length > LATE) fault(`${c.id} builds ${c.late.length} times in the middle of the way`);
   }
   await close();

@@ -381,7 +381,7 @@ class Spots {
   constructor(many) {
     if (!_dark) {
       _dark = new THREE.MeshBasicNodeMaterial({ color: 0x2a1c10, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      _dark.opacityNode = smoothstep(0.5, 0.05, uv().sub(0.5).length()).mul(0.5);
+      _dark.opacityNode = smoothstep(0.5, 0.05, uv().sub(0.5).length()).mul(0.78);
     }
     this.mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1.15, 2.5).rotateX(-Math.PI / 2), _dark, many);
     Object.assign(this.mesh, { name: 'UnderAnimals', frustumCulled: false, count: 0 });
@@ -415,7 +415,7 @@ export function createMount(kind = 'donkey', { heightAt, seed = 11, ...o } = {})
   claim(beast);
   dress(beast, { ...ride, seed, load: 'saddle' });
   const { near: hair, far: plain, tack } = herd(), troops = [new Troop('Mount', bodyShape(kind, 'near'), hair, 1), new Troop('MountTack', tackShape(kind, 'saddle'), tack, 1)];
-  if (!PHONE) troops.push(new Troop('MountShadow', bodyShape(kind, 'far'), plain, 1, { shadow: true }));
+  troops.push(new Troop('MountShadow', bodyShape(kind, 'far'), plain, 1, { shadow: true }));
   const spots = PHONE ? new Spots(1) : null, around = new THREE.Sphere(new THREE.Vector3(), 1.9);
   for (const t of troops) { t.mesh.boundingSphere = around; t.mesh.frustumCulled = true; t.begin(); t.add(beast.slot); t.end(); group.add(t.mesh); }
   if (spots) group.add(spots.mesh);
@@ -600,7 +600,7 @@ export function createAnimals(list, { heightAt }) {
     if (!troops[kind]) {
       troop(kind, 'AnimalsNear', bodyShape(kind, 'near'), hair);
       troop(`${kind} far`, 'AnimalsFar', bodyShape(kind, 'far'), plain);
-      if (!PHONE) troop(`${kind} shadow`, 'AnimalsShadow', bodyShape(kind, 'far'), plain, { shadow: true });
+      troop(`${kind} shadow`, 'AnimalsShadow', bodyShape(kind, 'far'), plain, { shadow: true });
     }
     if (!troops[`${kind} ${load}`]) troop(`${kind} ${load}`, 'AnimalsTack', tackShape(kind, load), tack);
   }
@@ -622,7 +622,7 @@ export function createAnimals(list, { heightAt }) {
       spots?.begin();
       for (const a of animals) {
         const dx = a.x - cx, dy = a.beast.groundY + 0.9 - cy, dz = a.z - cz, d = Math.hypot(dx, dy, dz), ahead = dx * _view.x + dy * _view.y + dz * _view.z;
-        const seen = d < FAR && (d < 2.5 || Math.acos(clamp(ahead / d, -1, 1)) < half + Math.asin(Math.min(1, 2 / d))), shaded = !PHONE && d < 60; // (its shadow may fall into the picture when it does not)
+        const seen = d < FAR && (d < 2.5 || Math.acos(clamp(ahead / d, -1, 1)) < half + Math.asin(Math.min(1, 2 / d))), shaded = d < (PHONE ? 26 : 60); // (its shadow may fall into the picture when it does not)
         a.update(dt, animals, walker, (seen && (a.role.path || d < 45)) || (shaded && d < 20));
         const { kind, load } = a.o, { slot } = a.beast;
         if (seen && d < NEAR) { troops[kind].add(slot); troops[`${kind} ${load}`].add(slot); } else if (seen) troops[`${kind} far`].add(slot);
@@ -648,7 +648,7 @@ export async function demo({ heightAt }) {
   ].map((a, i) => ({ ...a, x: 2 + i * 1.7, z: -4 - i * 0.35, facing: 0.6 }));
   const others = createAnimals([...row, { kind: 'pack', load: 'panniers', seed: 12, path: [[4, 1.5], [16, -0.5]], speed: 1.25 }], { heightAt });
   // One that trots round with a rider, one that canters along the beach and back
-  const crowd = new PersonCrowd(3, { farDistance: PHONE ? 7 : 12, shadows: !PHONE }), rides = [
+  const crowd = new PersonCrowd(3, { farDistance: PHONE ? 7 : 12 }), rides = [
     { mount: createMount('donkey', { heightAt }), at: (d) => [14 + 5.5 * Math.sin(d / 5.5), -13 + 5.5 * Math.cos(d / 5.5)], speed: 3.2 },
     { mount: createMount('horse', { heightAt, seed: 5 }), at: (d) => { const l = 16, r = 4, all = 2 * l + 2 * Math.PI * r, e = ((d % all) + all) % all; // a long oval
       if (e < l) return [5.5 + e, -20]; if (e < l + Math.PI * r) { const a = (e - l) / r; return [5.5 + l + Math.sin(a) * r, -20 - r + Math.cos(a) * r]; } if (e < 2 * l + Math.PI * r) return [5.5 + l - (e - l - Math.PI * r), -20 - 2 * r]; const a = (e - 2 * l - Math.PI * r) / r; return [5.5 - Math.sin(a) * r, -20 - r - Math.cos(a) * r]; }, speed: 5.8 }

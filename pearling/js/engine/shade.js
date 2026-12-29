@@ -3,8 +3,8 @@ import { float, max, min, normalWorld, positionWorld, renderGroup, smoothstep, t
 
 // The shade of the houses for phones, instead of the sun's shadow maps: with those an iPhone 17 gave up in Roam Bahrain, twice.
 // Houses stand still and so does the sun, so it is enough to work out once, for every place on a grid, how high up the shade
-// reaches there. After that a point's shade costs a single look into one texture. What moves casts none (people.js puts a soft
-// spot under everybody's feet).
+// reaches there. After that a point's shade costs a single look into one texture. What moves has a small map of its own
+// (engine/near-shadow.js).
 
 const SIZE = 640, CELL = 0.25;
 const LOW = -4;

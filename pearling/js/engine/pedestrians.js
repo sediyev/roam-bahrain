@@ -1763,7 +1763,7 @@ class PersonCrowd {
    * maxCount: most people drawn at once; beyond farDistance (m) people use the far level of detail, and within frontDistance the first
    * `front` of them a finer head. Those are written from the end of the near ones' buffer, which their mesh reads backwards: the same material, no pipeline more
    */
-  constructor(maxCount, { farDistance = 13, frontDistance = 3.5, front = 4, shadows = true, lean = false } = {}) {
+  constructor(maxCount, { farDistance = 13, frontDistance = 3.5, front = 4, shadows = 60, lean = false } = {}) {
     Object.assign(this, { farDistance, frontDistance, updates: 0 });
     front = Math.min(front, maxCount);
     const level = (detail, shade = false) => {
@@ -1775,6 +1775,7 @@ class PersonCrowd {
     this.front = { ...near, detail: 2, max: front, last: maxCount + front - 1 };
     this.lods = [near, this.front, level(0), ...(shadows ? [level(0, true)] : [])];
     this.shadows = shadows ? this.lods[3] : null;
+    this.shadeTo = shadows; // m from the eye to which people have one
     this.lods.forEach((l, i) => {
       const mesh = l.mesh = new THREE.Mesh(buildPersonGeometry(l.detail, lean), l.material);
       mesh.name = ['PeopleNear', 'PeopleInFront', 'PeopleFar', 'PeopleShadows'][i];
@@ -1796,7 +1797,7 @@ class PersonCrowd {
   add(rig, distance = 0, seen = true) {
     const { lods: [near, front, far], shadows } = this;
     const level = !seen ? null : distance > this.farDistance ? far : distance < this.frontDistance && front.count < front.max ? front : near;
-    for (const l of [level, distance < 60 ? shadows : null]) {
+    for (const l of [level, distance < this.shadeTo ? shadows : null]) {
       if (!l || l.count >= l.max) continue;
       l.pose.value.array.set(rig.pose, (l.last === undefined ? l.count : l.last - l.count) * STRIDE * 4);
       l.count++;

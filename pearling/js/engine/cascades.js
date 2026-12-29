@@ -1,10 +1,12 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, dot, float, int, interleavedGradientNoise, ivec2, max, min, mix, normalView, normalWorld, positionView, property, renderGroup, screenCoordinate, shadowPositionWorld, smoothstep, texture, textureLoad, textureSize, uniform, vec2, vec3, vec4, vogelDiskSample
+  Fn, If, dot, float, int, interleavedGradientNoise, ivec2, max, min, mix, normalView, normalWorld, positionGeometry, positionView, positionViewDirection, property, renderGroup, screenCoordinate, shadowPositionWorld, smoothstep, texture, textureLoad, textureSize, uniform, vec2, vec3, vec4, vogelDiskSample
 } from 'three/tsl';
 import { SunLightShadow } from 'three/addons/lights/SunLightShadow.js';
 import { SunLightNode } from 'three/addons/lights/SunLightNode.js';
 import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js';
+import { uYard, under } from '../covers.js';
+import { NearShadow, NearShadowNode } from './near-shadow.js';
 
 // The sun's shadows on computers: three maps side by side, each fitted to a piece of what the camera sees (three.js has two that share
 // the distance evenly, which leaves 3 cm to a point right before one's feet; here it is 6 mm). A shadow is sharp where it begins and
@@ -12,6 +14,7 @@ import { SunShadowNode } from 'three/addons/lights/SunShadowNode.js';
 
 const COUNT = 3, FADE = 0.12;
 const FAR = [7, 30]; // m from the eye to which the first two maps reach; the last one goes on to the shadow's end
+const SELDOM = 3, SMALL = [0, 0.07, 0.45]; // the last map is drawn for every third picture; what is smaller (m, half its size) throws no shadow into a map
 const SUN_WIDE = 0.016; // how much wider the half shadow gets with every metre (a clear sky's sun: 0.009; dust in the air widens it)
 
 const _turn = new THREE.Matrix4(), _toLight = new THREE.Matrix4(), _dir = new THREE.Vector3(), _up = new THREE.Vector3(), _middle = new THREE.Vector3();
@@ -39,7 +42,19 @@ class Cascades extends SunLightShadow {
     // (made here and not with the first material, for whoever wants to read it: engine/fine.js)
     this.depths = new THREE.DepthTexture(2, 2);
     Object.assign(this.depths, { name: 'Sun Shadow / Depth', compareFunction: THREE.LessEqualCompare, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+    this.count = 0;
+    this.keep = false; // the last map stands as it was drawn before
+    this.stood = { place: new THREE.Vector3(1e9, 0, 0), way: new THREE.Vector3(), light: new THREE.Vector3(), here: new THREE.Vector3() }; // where the camera and the sun were then, and where the camera is now
     this.soft = uniform(1).setGroup(renderGroup); // 0: five looks into the map and the same edge everywhere, as slower computers need it
+  }
+
+  /** Far off little moves, and slowly: that map can wait for its turn, unless the camera turns or goes far, or the light does */
+  mayKeep(light, view) {
+    const { stood } = this, way = view.getWorldDirection(_middle);
+    stood.here.setFromMatrixPosition(view.matrixWorld);
+    const keep = ++this.count % SELDOM !== 0 && this.count > 6 && stood.place.distanceToSquared(view.position) < 0.6 && way.dot(stood.way) > 0.9995 && light.position.distanceToSquared(stood.light) < 1e-6;
+    if (!keep) { stood.place.copy(view.position); stood.way.copy(way); stood.light.copy(light.position); }
+    return (this.keep = keep);
   }
 
   updateMatrices(light, view) {
@@ -65,7 +80,7 @@ class Cascades extends SunLightShadow {
     }
     // Everything tall between the sun and the picture stays in front of the maps' near plane
     top += far + Math.ceil(this.tower / Math.max(this.minSun, _turn.elements[9]));
-    for (let i = 0; i < COUNT; i++) {
+    for (let i = 0; i < (this.keep ? COUNT - 1 : COUNT); i++) {
       const from = i ? this._cascadeData[i - 1].z : splits[0], to = splits[i + 1];
       this._cascadeData[i].set(i ? from : -1e10, to, to - FADE * (to - splits[i]), 0);
       const a = (from - near) / (far - near), b = (to - near) / (far - near);
@@ -101,6 +116,30 @@ class Cascades extends SunLightShadow {
   }
 }
 
+/** Does a thing lie so near that all of its shadow falls into the first map? What one holds in one's hands is often the heaviest thing there is */
+function close(object, shadow) {
+  if ((object.count ?? 1) > 1 || object.userData.span > 1.2) return false;
+  const far = _middle.copy(object.geometry.boundingSphere?.center ?? _middle.set(0, 0, 0)).applyMatrix4(object.matrixWorld).distanceTo(shadow.stood.here);
+  return far + object.userData.span * Math.min(12, 1.2 / Math.max(0.05, shadow.stood.light.y)) < FAR[0] * 0.9;
+}
+
+/** Half the size of a thing, or of one of many alike, in m */
+function span(object) {
+  const { geometry, userData } = object;
+  if (userData.span === undefined) {
+    if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+    userData.span = (geometry.boundingSphere?.radius || 1e9) * object.matrixWorld.getMaxScaleOnAxis();
+  }
+  return userData.span;
+}
+
+let _sheet = null;
+function wipe() {
+  const material = new THREE.NodeMaterial();
+  Object.assign(material, { name: 'Wipe', depthFunc: THREE.AlwaysDepth, colorWrite: false, vertexNode: vec4(positionGeometry.xy, 1, 1) });
+  return new THREE.QuadMesh(material);
+}
+
 const LOOKS = 7, TAPS = 14; // into the map: for what throws the shadow, and for its edge
 
 class CascadesNode extends SunShadowNode {
@@ -118,7 +157,37 @@ class CascadesNode extends SunShadowNode {
   /** The hands right before the eye (js/hands.js, half of all triangles there) throw their shadow into the nearest map only */
   getShadowRenderObjectFunction(renderer, shadow) {
     const draw = super.getShadowRenderObjectFunction(renderer, shadow);
-    return (this._draw ||= (object, scene, camera, ...rest) => { if (!object.isSkinnedMesh || camera === shadow.getCamera(0)) draw(object, scene, camera, ...rest); });
+    return (this._draw ||= (object, scene, camera, ...rest) => {
+      const i = shadow._cameras.indexOf(camera);
+      if (i > 0 && (object.isSkinnedMesh || span(object) < SMALL[i] || close(object, shadow))) return;
+      draw(object, scene, camera, ...rest);
+    });
+  }
+
+  /** As three's own, but the last map may stay as it is: then only the others are wiped, each with a sheet as far off as can be */
+  renderShadow(frame) {
+    const { shadow, shadowMap, light } = this, { renderer, scene, camera } = frame, { width, height } = shadow.mapSize, keep = shadow.mayKeep(light, camera) && shadowMap.width === width * COUNT;
+    shadow.keep = keep;
+    shadow.updateMatrices(light, camera);
+    shadowMap.setSize(width * COUNT, height);
+    this._atlasSize.set(width * COUNT, height);
+    const { name } = scene;
+    scene.name = 'Shadow Map';
+    renderer.autoClear = false;
+    if (!keep) renderer.clear();
+    for (let i = 0; i < (keep ? COUNT - 1 : COUNT); i++) {
+      if (keep) {
+        const draw = renderer.getRenderObjectFunction();
+        shadowMap.viewport.set(width * i, 0, width, height);
+        renderer.setRenderObjectFunction(null);
+        (_sheet ||= wipe()).render(renderer);
+        renderer.setRenderObjectFunction(draw);
+      }
+      const v = shadow.getViewport(i);
+      shadowMap.viewport.set(width * v.x, shadowMap.height - height * (v.y + v.w), width * v.z, height * v.w);
+      renderer.render(scene, shadow.getCamera(i));
+    }
+    scene.name = name;
   }
 
   /** How much of the sun arrives at a place in the maps; size: see Cascades.sizes */
@@ -167,21 +236,27 @@ class CascadesNode extends SunShadowNode {
         value.assign(mix(this.setupShadowFilter(builder, { depthTexture: shadowMap.depthTexture, shadowCoord: at.toVar(), i }), value, smoothstep(range.z, range.y, depth)));
       });
     }
-    return mix(1, value, uniform(1).setGroup(renderGroup).onRenderUpdate(() => shadow.intensity));
+    // (under the mats of the souq the sun falls in as covers.js has it, steeper than it does: what stands in its true way must not take it off again)
+    return mix(1, max(value, under().x.mul(uYard.oneMinus())), uniform(1).setGroup(renderGroup).onRenderUpdate(() => shadow.intensity));
   }
 }
 
+const RIM = 5;
 /** What of the sun arrives at the surface that is drawn, 0 .. 1, with the slope of the surface: for engine/fine.js, which darkens only that part where something close stands in the way */
 const sunArrives = property('float', 'SunArrives');
 
 class CascadesLightNode extends SunLightNode {
   static get type() { return 'CascadesLightNode'; }
 
-  setupShadowNode() { return new CascadesNode(this.light); }
+  setupShadowNode() { return this.near ? new NearShadowNode(this.light) : new CascadesNode(this.light); }
+
+  get near() { return this.light.shadow instanceof NearShadow; } // (phones)
 
   setupDirect(builder) {
-    const direct = super.setupDirect(builder), lightColor = vec3(direct.lightColor).toVar();
-    if (this.light.castShadow) sunArrives.assign(dot(lightColor, LUMA).div(max(dot(this.full, LUMA), 1e-4)).mul(max(dot(normalView, direct.lightDirection), 0)));
+    const direct = super.setupDirect(builder), edge = max(dot(normalView, positionViewDirection), 0).oneMinus(), against = max(dot(positionViewDirection.negate(), direct.lightDirection), 0);
+    // Against the light, hair, cloth and skin pass some of it on at their edges: a bright line round whoever stands before a low sun
+    const rim = edge.mul(edge).mul(edge).mul(against.mul(against)).mul(smoothstep(0.75, 0.4, normalWorld.y)).mul(RIM), lightColor = vec3(direct.lightColor).mul(rim.add(1)).toVar();
+    if (this.light.castShadow && !this.near) sunArrives.assign(dot(lightColor, LUMA).div(max(dot(this.full, LUMA), 1e-4)).mul(max(dot(normalView, direct.lightDirection), 0)));
     return { ...direct, lightColor };
   }
 
