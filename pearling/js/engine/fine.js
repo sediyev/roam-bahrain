@@ -162,6 +162,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
   })();
 
   let fresh = 3; // pictures in which all of them are drawn, wanted or not: so that every shader is built while one waits for the first chapter
+  let small = false;
   const running = { bounce: [rough, smooth], air: [beams, airy], lens: [half, lens], contact: [] };
   return {
     color, through, amount, strength, shafts, gi,
@@ -176,8 +177,9 @@ function createFine({ renderer, camera, scenePass, sky }) {
     },
     /** Turns one of them on or off, with a short fade */
     set(name, on) { wanted[name] = on ? 1 : 0; },
-    /** focus: m to what is sharp; blur: how open the lens is, 0 .. 1. Without anything: all sharp */
-    lens({ focus: at = null, blur: much = 0 } = {}) {
+    /** focus: m to what is sharp; blur: how open the lens is, 0 .. 1; plain: no light thrown back, for things as small as a pearl. Without anything: all sharp */
+    lens({ focus: at = null, blur: much = 0, plain = false } = {}) {
+      small = plain;
       wanted.lens = much > 0 ? 1 : 0;
       if (at) focus.value = at;
       if (much) blur.value = much * 0.012;
@@ -196,7 +198,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
       murk.value = under.value ? 0.2 : 0.007;
       dust.value = under.value ? 0 : sky.uDust.value; // (under water the shafts are engine/underwater.js's)
       for (const [name, u] of Object.entries(amount)) {
-        const to = name === 'air' && dust.value * sunLight.intensity === 0 ? 0 : wanted[name];
+        const to = name === 'air' && dust.value * sunLight.intensity === 0 || (name === 'bounce' && small) ? 0 : wanted[name];
         if (name === 'lens') u.value = to; // (the chapters open and close it softly themselves)
         else if (u.value !== to) u.value = to > u.value ? Math.min(to, u.value + dt * 2.5) : Math.max(to, u.value - dt * 2.5);
         for (const node of running[name]) node.autoUpdate = u.value > 0 || fresh > 0;

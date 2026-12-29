@@ -96,7 +96,7 @@ async function createParis(tale, origin, hero) {
     return mesh;
   };
   const grid = (n, k, f) => Array.from({ length: n + 1 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => f(i / n, j / k)));
-  const velvet = look(0x0a1448, KIND.cloth, { extra: 0.12 }), wine = look(0x2e0812, KIND.cloth, { extra: 0.9 }), wood = look(0x24473a, KIND.wood, { extra: 0.1 }), panel = look(0x32604e, KIND.wood, { extra: 0.1 }), gilt = look(0xd0a04a, KIND.metal, { extra: 0.15 }), stone = look(0x8d8578, KIND.plaster), marble = look(0xb9b2a6, KIND.plain, { extra: 0.9 });
+  const velvet = look(0x070d30, KIND.cloth, { extra: 0.12 }), wine = look(0x2e0812, KIND.cloth, { extra: 0.9 }), wood = look(0x24473a, KIND.wood, { extra: 0.1 }), panel = look(0x32604e, KIND.wood, { extra: 0.1 }), gilt = look(0xd0a04a, KIND.metal, { extra: 0.15 }), stone = look(0x8d8578, KIND.plaster), marble = look(0xb9b2a6, KIND.plain, { extra: 0.9 });
 
   make((m) => {
     // The desk in the window: marble, on it steps of dark velvet, a curtain of velvet behind
@@ -275,12 +275,15 @@ async function createParis(tale, origin, hero) {
     const sett = p.xz.mul(vec2(7, 9)).toVar(), g = fract(vec2(sett.x.add(fract(floor(sett.y).mul(0.5))), sett.y)).toVar(), stones = smoothstep(0.0, 0.16, min(min(g.x, g.x.oneMinus()), min(g.y, g.y.oneMinus())));
     const n = tableNoise(p.xz.mul(1.3)).toVar(), fine = tableNoise(p.xz.mul(17)).toVar(), trodden = smoothstep(2.4, 0.7, abs(p.x.add(0.1))).mul(smoothstep(0.1, 0.34, p.z)).mul(smoothstep(2.2, 1.2, p.z)), snow = smoothstep(0.6, 0.76, n.x.add(fine.y.mul(0.24)).add(smoothstep(1.4, 3.4, p.z).mul(0.1)).add(smoothstep(0.24, 0.1, p.z).mul(0.36)).sub(trodden.mul(0.5))).toVar(); // (where people stop it has melted)
     const base = mix(vec3(0.05, 0.055, 0.066).mul(hash2D(vec2(floor(f.x), row2)).mul(0.5).add(0.75)), vec3(0.045, 0.045, 0.05), step(0, kerb)).mul(joint.mul(0.6).oneMinus());
-    ground.colorNode = mix(base, vec3(0.5, 0.55, 0.66), snow.mul(0.9));
+    const fire = smoothstep(1.75, 0.45, abs(p.x)).mul(smoothstep(2.9, 0.7, p.z)).mul(u.glow).mul(0.8); // (under the window's light the blue of the evening hardly counts)
+    ground.colorNode = mix(base, vec3(0.5, 0.55, 0.66), snow.mul(0.9)).mul(mix(vec3(1), vec3(1.0, 0.62, 0.3), fire));
     ground.emissiveNode = Fn(() => {
       const v = normalize(p.sub(eyeLocal)).toVar(), r = vec3(v.x.add(fine.x.sub(0.5).mul(0.05)).add(joint.mul(0.1)), v.y.negate(), v.z.add(fine.z.sub(0.5).mul(0.03))).toVar(), t = p.z.div(r.z.negate().max(0.02)), h = p.add(r.mul(t)).toVar(), blur = t.mul(0.12).add(0.05).toVar();
       const w = smoothstep(blur.negate(), blur, h.x.sub(PANE.x[0])).mul(smoothstep(blur, blur.negate(), h.x.sub(PANE.x[1]))).mul(smoothstep(blur.mul(-2), blur.mul(2), h.y.sub(PANE.y[0]))).mul(smoothstep(blur.mul(2), blur.mul(-2), h.y.sub(PANE.y[1]))).mul(step(r.z, 0));
       const wet = snow.oneMinus().mul(mix(float(1), stones, step(0, kerb))).mul(float(1).sub(v.y.negate()).pow(2.2).mul(0.8).add(0.12)).mul(n.y.mul(0.8).add(0.35));
-      return vec3(1.0, 0.68, 0.38).mul(w).mul(smoothstep(0.6, 2.2, h.y).mul(0.8).add(0.35)).mul(u.glow).mul(wet).mul(2.1).add(vec3(0.055, 0.085, 0.15).mul(u.street).mul(wet)).add(vec3(1.0, 0.72, 0.4).mul(smoothstep(0.5, 0.02, length(p.xz.sub(vec2(1.5, 1.5)).mul(vec2(1.6, 0.42))))).mul(wet).mul(u.street).mul(0.3)); // (and the gas lamp)
+      // What falls through the glass lies before the shop as a warm patch, its edges soft
+      const patch = smoothstep(1.75, 0.45, abs(p.x)).mul(smoothstep(0.08, 0.42, p.z)).mul(smoothstep(2.9, 0.7, p.z)).mul(joint.mul(0.6).oneMinus()).mul(n.x.mul(0.5).add(fine.y.mul(0.35)).add(0.45)).mul(mix(float(0.2), float(0.42), snow));
+      return vec3(1.0, 0.44, 0.12).mul(patch).mul(u.glow).add(vec3(1.0, 0.68, 0.38).mul(w).mul(smoothstep(0.6, 2.2, h.y).mul(0.8).add(0.35)).mul(u.glow).mul(wet).mul(2.1)).add(vec3(0.055, 0.085, 0.15).mul(u.street).mul(wet)).add(vec3(1.0, 0.72, 0.4).mul(smoothstep(0.5, 0.02, length(p.xz.sub(vec2(1.5, 1.5)).mul(vec2(1.6, 0.42))))).mul(wet).mul(u.street).mul(0.3)); // (and the gas lamp)
     })();
     ground.roughnessNode = mix(float(0.42), float(0.9), snow);
     ground.lightsNode = outside;

@@ -102,6 +102,7 @@ export async function create(tale) {
   let here = 'room', ahead = true, started = false, frames = 0, taken = false;
   const show = (name) => {
     here = name;
+    if (doing) { bare(LATER[ready], false); doing = false; } // (nobody drew it in time)
     room.group.visible = crowd.group.visible = cover.mesh.visible = name === 'room';
     voyage.group.visible = name === 'voyage';
     paris.group.visible = paris.crowd.group.visible = name === 'paris';
@@ -348,14 +349,14 @@ export async function create(tale) {
   };
   const TIPS = [[-0.553, 0.128, -0.823], [-0.555, -0.794, 0.249]], shown = { at: HELD, fingers: [...TIPS[0]], thumb: [...TIPS[1]], pose: SHOWS.pose, anchor: SHOWS.at, scale: size / 1000 / SHOWS.size, quick: 0.12 };
   /** The way up to the window, in one movement: the distance shrinks by the same share in every second. k: 0 in the street .. 1 so near that the pearl fills the picture */
-  const lens = { focus: 1, blur: 0 }, sharp = (focus, blur) => { lens.focus = focus; lens.blur = blur; tale.lens(lens); }; // (computers only)
+  const lens = { focus: 1, blur: 0, plain: false }, sharp = (focus, blur, plain = false) => { lens.focus = focus; lens.blur = blur; lens.plain = plain; tale.lens(lens); }; // (computers only)
   const window2 = (k) => {
-    const s = k * k * k * (k * (6 * k - 15) + 10), from = upright() ? 4.3 : 3.3, near3 = paris.radius * 26, d = from * (near3 / from) ** s, off2 = clamp((d - near3) / (from - near3)) ** 0.8;
-    cam.a.copy(at).add(spare.set(0.02 * off2, (upright() ? 0.12 : 0.1) * off2, 0));
+    const s = k * k * k * (k * (6 * k - 15) + 10), from = upright() ? 4.3 : 3.9, near3 = paris.radius * 26, d = from * (near3 / from) ** s, off2 = clamp((d - near3) / (from - near3)) ** 0.8;
+    cam.a.copy(at).add(spare.set(0.02 * off2, (upright() ? 0.12 : 0.2) * off2, 0));
     way.set(mix(-0.2, 0.17, off2), mix(0.1, 0.12, off2), 1).normalize();
     cam.p.copy(cam.a).addScaledVector(way, d);
     cam.fov = mix(upright() ? 17 : 14, upright() ? 48 : 42, off2 ** 0.35 * (1 - (1 - off2) ** 6));
-    sharp(d, mix(0.25, 0.6, s));
+    sharp(d, mix(0.25, 0.6, s), true); // (behind the glass every light is mine already)
   };
   /** Late in the afternoon in January: the sun stands low over the sea, south of west */
   const winterSun = () => {
