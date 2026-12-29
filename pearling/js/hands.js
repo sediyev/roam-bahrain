@@ -29,6 +29,7 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t *
 // --- Bones: joints of the left hand, stretched out (m) ------------------------------------------------------------------------
 
 const NAMES = ['thumb', 'index', 'middle', 'ring', 'little'];
+const HALF = [0.26, 0.46, -0.42];
 const CHAIN = (() => {
   const finger = (x, y, z, aside, lengths, radii) => {
     const way = V(Math.sin(aside), -0.03, Math.cos(aside)).normalize(), joints = [V(x, y, z)];
@@ -44,6 +45,11 @@ const CHAIN = (() => {
   ];
 })();
 const FOREARM = 0.255;
+// The thumb is modelled half way over to the fingers, between the open hand and the pinch, so that no pose has to carry it far: modelled flat at the
+// side, as the poses count it, the skin at its root folded into itself whenever the hand closed. OVER is that half way, and AWAY takes it off again
+const OVER = new THREE.Quaternion().setFromEuler(new THREE.Euler(...HALF)), AWAY = OVER.clone().invert(), ROOT = CHAIN[0].joints[0];
+const over = (p) => p.sub(ROOT).applyQuaternion(OVER).add(ROOT), BEND = CHAIN[0].joints[3].clone().sub(CHAIN[0].joints[1]).normalize().cross(V(0.8, -0.52, 0.1)).normalize().applyQuaternion(OVER);
+for (const j of CHAIN[0].joints.slice(1)) over(j);
 /** Bones by number: 0 forearm, 1 its turning half, 2 hand, then three to a finger */
 const bone = (finger, k) => 3 + finger * 3 + k;
 
@@ -82,16 +88,16 @@ const PALM = [
   rod(V(0.021, -0.008, 0.014), V(0.031, -0.0085, 0.062), 0.0125, 0.011, 0.014),
   // Between the knuckles the skin reaches a little farther out, and from the thumb to the forefinger: the webs
   ...[1, 2, 3].map((f) => rod(mid(CHAIN[f].joints[0], CHAIN[f].joints[1], 0.36), mid(CHAIN[f + 1].joints[0], CHAIN[f + 1].joints[1], 0.39), 0.0058, 0.0058, 0.012)),
-  rod(V(-0.039, -0.009, 0.05), V(-0.029, -0.003, 0.077), 0.0065, 0.0075, 0.02)
+  rod(over(V(-0.039, -0.009, 0.05)), V(-0.029, -0.003, 0.077), 0.0065, 0.0075, 0.02)
 ];
 const SINEWS = knuckleOf.map((j, i) => rod(V(wristOf[i].x * 0.8, 0.0155, 0.012), V(j.x, j.y + 0.0112, j.z - 0.008), 0.0014, 0.0018, 0.0055));
 // Veins over the back of a hand that works
 const VEINS = [[-0.021, 0.074, -0.012, 0.045], [0.002, 0.077, -0.004, 0.05], [-0.012, 0.045, -0.004, 0.018], [-0.004, 0.05, -0.004, 0.018], [0.021, 0.072, 0.0115, 0.044], [0.0115, 0.044, 0.012, 0.012]].map(([x, z, u, w]) => rod(V(x, 0.0163 - Math.abs(x) * 0.12, z), V(u, 0.0172 - Math.abs(u) * 0.08, w), 0.0009, 0.0011, 0.0036));
 const KNUCKLES = knuckleOf.map((j) => [j.x, j.y + 0.0045, j.z + 0.001]);
 // Each finger: three lengths, the joints a little thicker than what is between them, and flesh on the inside of each length
-const FINGERS = CHAIN.map(({ joints, radii }) => [0, 1, 2].map((k) => {
-  const a = joints[k], b = joints[k + 1], end = k === 2 ? b.clone().addScaledVector(b.clone().sub(a).normalize(), -radii[3]) : b, r = radii[k + 1], m = mid(a, end, k === 2 ? 0.62 : 0.5);
-  return { rod: rod(a, end, radii[k], r * (k === 2 ? 1.08 : 1), 0.0016), joint: k ? radii[k] * 1.05 : 0, pad: [m.x, m.y - r * 0.3, m.z], fat: [r * 1.01, r * 0.9, k === 2 ? 0.0095 : 0.0135] };
+const FINGERS = CHAIN.map(({ joints, radii }, f) => [0, 1, 2].map((k) => {
+  const a = joints[k], b = joints[k + 1], end = k === 2 ? b.clone().addScaledVector(b.clone().sub(a).normalize(), -radii[3]) : b, r = radii[k + 1], m = mid(a, end, k === 2 ? 0.62 : 0.5).add(f ? V(0, -r * 0.3, 0) : V(0, -r * 0.3, 0).applyQuaternion(OVER));
+  return { rod: rod(a, end, radii[k], r * (k === 2 ? 1.08 : 1), 0.0016), joint: k ? radii[k] * 1.05 : 0, pad: m.toArray(), fat: [r * 1.01, r * 0.9, k === 2 ? 0.0095 : 0.0135] };
 }));
 
 let young = false; // whether the hand being worked out has a smooth back
@@ -119,6 +125,9 @@ function flesh(x, y, z) {
   if (z < -0.012) return palm;
   let all = palm;
   for (let f = 0; f < 5; f++) {
+    // (a finger too far off to melt with anything here needs no closer look: most of the time went there)
+    const { joints } = CHAIN[f];
+    if (Math.min(limb(x, y, z, joints[0], joints[1], 0.016, 0.014), limb(x, y, z, joints[1], joints[3], 0.016, 0.014)) > palm + 0.02) continue;
     let e = 1;
     for (const { rod: c, joint, pad, fat } of FINGERS[f]) {
       e = melt(e, limb(x, y, z, c.a, c.b, c.ra, c.rb), c.k);
@@ -131,7 +140,7 @@ function flesh(x, y, z) {
   }
   return all;
 }
-const ULNA = [0.0185, 0.0095, -0.014], ELBOW = [0.012, 0.027, -0.258], BALL = [-0.0265, -0.0125, 0.041];
+const ULNA = [0.0185, 0.0095, -0.014], ELBOW = [0.012, 0.027, -0.258], BALL = over(V(-0.0265, -0.0125, 0.041)).toArray();
 
 // --- Skin: one vertex in every cell the surface passes through ------------------------------------------------------------------
 
@@ -235,10 +244,25 @@ const WHO = {
 const _made = {};
 /** Vertices of the skin, the nails and the finger caps of the left hand: position, normal, tone, what they are, which bones move them */
 function handParts(who) {
+  if (!_made[who]) for (const _ of stages(who)); // (all at once, when nobody has prepared it)
   young = WHO[who].smooth;
-  if (_made[who]) return _made[who];
-  const TONE = WHO[who].tone;
-  const cell = PHONE ? 0.0042 : 0.0034, { position, quads } = refine(flesh, skinOf(flesh, spread(-0.092, 0.062, cell), spread(-0.05, 0.05, cell), planes(cell))), index = [];
+  return _made[who];
+}
+/** The same in pieces while a chapter loads: `step` is awaited between them, HAND_STEPS times */
+async function prepareHand(who, step) {
+  if (_made[who]) return;
+  for (const _ of stages(who)) await step();
+}
+const HAND_STEPS = 5;
+function* stages(who) {
+  const again = () => { young = WHO[who].smooth; }, TONE = WHO[who].tone, cell = PHONE ? 0.0042 : 0.0034;
+  again();
+  const rough = skinOf(flesh, spread(-0.092, 0.062, cell), spread(-0.075, 0.05, cell), planes(cell));
+  yield;
+  again();
+  const { position, quads } = refine(flesh, rough), index = [];
+  yield;
+  again();
   for (let i = 0; i < quads.length; i += 4) {
     // (cut across the shorter way, so that the folds stay round)
     const [a, b, c, d] = [quads[i], quads[i + 1], quads[i + 2], quads[i + 3]], far = (p, q) => (position[p * 3] - position[q * 3]) ** 2 + (position[p * 3 + 1] - position[q * 3 + 1]) ** 2 + (position[p * 3 + 2] - position[q * 3 + 2]) ** 2;
@@ -247,6 +271,7 @@ function handParts(who) {
   const n = position.length / 3, out = { position: new Float32Array(position), normal: new Float32Array(n * 3), tone: new Float32Array(n * 3), more: new Float32Array(n * 4), where: new Float32Array(n * 3), bones: new Uint16Array(n * 4), weights: new Float32Array(n * 4), index };
   const pull = new Float32Array(n * 18), c = new THREE.Color(), e = 0.0007, p = V(0, 0, 0), way = V(0, 0, 0);
   for (let v = 0; v < n; v++) {
+    if (v === n >> 1) { yield; again(); }
     const x = position[v * 3], y = position[v * 3 + 1], z = position[v * 3 + 2];
     const normal = [flesh(x + e, y, z) - flesh(x - e, y, z), flesh(x, y + e, z) - flesh(x, y - e, z), flesh(x, y, z + e) - flesh(x, y, z - e)], l = Math.hypot(...normal) || 1;
     for (let k = 0; k < 3; k++) out.normal[v * 3 + k] = normal[k] / l;
@@ -278,7 +303,9 @@ function handParts(who) {
     // Where on its finger it is: across it, and along it in lengths (0 the knuckle, 1 and 2 the joints, 3 the tip), one number that runs on without a
     // break, so that the folds over the joints can be drawn sharp whatever the triangles do
     const long = CHAIN[finger].joints[near].distanceTo(CHAIN[finger].joints[near + 1]), a = CHAIN[finger].joints[near], b = CHAIN[finger].joints[near + 1];
-    out.where.set([z < 0 ? -1 : near + along / long, (x - lerp(a.x, b.x, clamp(along / long))) * (finger ? 1 : 0.8) + (finger ? 0 : (y - lerp(a.y, b.y, clamp(along / long))) * 0.5), long], v * 3);
+    way.set(x, y, z).sub(a).addScaledVector(p.subVectors(b, a), -clamp(along / long));
+    if (!finger) way.applyQuaternion(AWAY);
+    out.where.set([z < 0 ? -1 : near + along / long, finger ? way.x : way.x * 0.8 + way.y * 0.5, long], v * 3);
     const mine = near ? smooth(0.0045, 0.0012, best) : 0;
     if (z > -0.012 && z < 0.09 && (finger || !near)) {
       const [root, next] = CHAIN[0].joints, way = next.distanceTo(root), on = ((x - root.x) * (next.x - root.x) + (y - root.y) * (next.y - root.y) + (z - root.z) * (next.z - root.z)) / way;
@@ -298,23 +325,25 @@ function handParts(who) {
     c.toArray(out.tone, v * 3);
     out.more.set([mine, inside, 0, Math.abs(normal[1] / l)], v * 4);
   }
+  yield;
   soften(pull, position, quads);
+  yield;
   for (let v = 0; v < n; v++) {
     const best = Array.from({ length: 18 }, (_, b) => [b, pull[v * 18 + b]]).sort((a, b) => b[1] - a[1]).slice(0, 4), sum = best.reduce((s, [, k]) => s + k, 0) || 1;
     best.forEach(([b, k], i) => { out.bones[v * 4 + i] = b; out.weights[v * 4 + i] = k / sum; });
   }
-  return (_made[who] = out);
+  _made[who] = out;
 }
 
 /** Where one bone's skin meets another's the pull of both runs over a few millimetres. In the web between thumb and forefinger it runs over
  *  centimetres: with less the skin there turned inside out as soon as the thumb came over to the fingers, and looked torn */
 function soften(pull, position, quads) {
-  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.037, -0.006, 0.065);
+  const n = position.length / 3, near = Array.from({ length: n }, () => []), web = V(-0.034, -0.012, 0.066);
   for (let i = 0; i < quads.length; i += 4) for (let k = 0; k < 4; k++) near[quads[i + k]].push(quads[i + (k + 1) % 4], quads[i + (k + 3) % 4]);
   const rounds = Uint8Array.from({ length: n }, (_, v) => {
     const [x, y, z] = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]], thumb = pull[v * 18 + 4] + pull[v * 18 + 5];
     const some = z > -0.02 && z < 0.082 && thumb < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0, last = pull[v * 18 + 5] + pull[v * 18 + 8];
-    return last > 0.5 ? some : Math.max(some, 175 * clamp((0.045 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
+    return last > 0.5 ? some : Math.max(some, 300 * clamp((0.06 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
   });
   const list = Uint32Array.from({ length: n }, (_, v) => v).sort((a, b) => rounds[b] - rounds[a]), next = new Float32Array(pull);
   for (let round = 0, count = n; round < rounds[list[0]]; round++) {
@@ -335,7 +364,7 @@ function furnish(caps, TONE) {
     const a = joints[2], b = joints[3], z = b.clone().sub(a), length = z.length(), rand = mulberry32(f * 13 + 5);
     z.normalize();
     // The way the nail looks: up for the fingers, up and outwards for the thumb
-    const up = f ? V(0, 1, 0) : V(-0.62, 0.62, -0.2);
+    const up = f ? V(0, 1, 0) : V(-0.62, 0.62, -0.2).applyQuaternion(OVER);
     up.addScaledVector(z, -up.dot(z)).normalize();
     const x = up.clone().cross(z), b2 = bone(f, 2);
     const part = { position: [], normal: [], tone: [], more: [], bone: b2, index: [] };
@@ -555,7 +584,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
       place(b, joints[k], k ? joints[k - 1] : V(0, 0, 0));
     }
     // The axis its joints bend round: across the finger, and for the thumb so that its tip comes over to the palm
-    const way = joints[3].clone().sub(joints[1]).normalize(), to = f ? V(0, -1, 0) : V(0.8, -0.52, 0.1), axis = way.cross(to).normalize();
+    const axis = f ? joints[3].clone().sub(joints[1]).cross(V(0, -1, 0)).normalize() : BEND;
     rests.push(V(axis.x * 1, axis.y * flip, axis.z * flip));
   });
   const mesh = new THREE.SkinnedMesh(geometryOf(flip, caps, who), skinMaterial());
@@ -583,7 +612,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
       const v = now[name], axis = rests[f];
       const root = bones[bone(f, 0)], k = f ? 1 : 3;
       if (f) root.quaternion.setFromAxisAngle(axis, v[1]).premultiply(_q.setFromAxisAngle(_p.set(0, 1, 0), v[0] * flip));
-      else root.quaternion.setFromEuler(_e.set(v[0], v[1] * flip, v[2] * flip));
+      else root.quaternion.setFromEuler(_e.set(v[0], v[1] * flip, v[2] * flip)).multiply(_q.set(AWAY.x, AWAY.y * flip, AWAY.z * flip, AWAY.w));
       bones[bone(f, 1)].quaternion.setFromAxisAngle(axis, v[f ? 2 : 3]);
       bones[bone(f, 2)].quaternion.setFromAxisAngle(axis, v[f ? 3 : 4]);
     });
@@ -664,4 +693,4 @@ function demo({ heightAt }) {
   return { group, hands };
 }
 
-export { createHand, POSES, soaked, demo, skinOf };
+export { createHand, prepareHand, HAND_STEPS, stages, POSES, soaked, demo, skinOf };
