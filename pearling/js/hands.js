@@ -313,16 +313,17 @@ function soften(pull, position, quads) {
   const rounds = Uint8Array.from({ length: n }, (_, v) => {
     const [x, y, z] = [position[v * 3], position[v * 3 + 1], position[v * 3 + 2]], thumb = pull[v * 18 + 4] + pull[v * 18 + 5];
     const some = z > -0.02 && z < 0.082 && thumb < 0.5 && x < 0.02 ? 9 : z > -0.04 ? 2 : 0, last = pull[v * 18 + 5] + pull[v * 18 + 8];
-    return last > 0.5 ? some : Math.max(some, 250 * clamp((0.045 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
+    return last > 0.5 ? some : Math.max(some, 175 * clamp((0.045 - Math.hypot(x - web.x, y - web.y, z - web.z)) / 0.015));
   });
   const list = Uint32Array.from({ length: n }, (_, v) => v).sort((a, b) => rounds[b] - rounds[a]), next = new Float32Array(pull);
   for (let round = 0, count = n; round < rounds[list[0]]; round++) {
+    const first = round < 16 ? 0 : 2, last = round < 16 ? 18 : 10, much = round < 16 ? 0.6 : 0.85; // (later on only the hand, the thumb and the next two fingers)
     while (count && rounds[list[count - 1]] <= round) count--;
     for (let i = 0; i < count; i++) {
       const v = list[i], to = near[v];
-      for (let b = 0; b < 18; b++) { let s = 0; for (const u of to) s += pull[u * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * 0.4 + s / to.length * 0.6; }
+      for (let b = first; b < last; b++) { let s = 0; for (let k = 0; k < to.length; k++) s += pull[to[k] * 18 + b]; next[v * 18 + b] = pull[v * 18 + b] * (1 - much) + s / to.length * much; }
     }
-    for (let i = 0; i < count; i++) for (let b = list[i] * 18, end = b + 18; b < end; b++) pull[b] = next[b];
+    for (let i = 0; i < count; i++) for (let b = first; b < last; b++) pull[list[i] * 18 + b] = next[list[i] * 18 + b];
   }
 }
 
