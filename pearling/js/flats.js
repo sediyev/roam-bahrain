@@ -409,7 +409,7 @@ function silhouettes(objects, sand) {
       // Ripples lie across the line of sight, and seem the closer together the farther away they are
       const across = at.x.mul(0.725).add(at.y.mul(0.689)), rows = tableNoise(vec2(across.mul(1.6).add(time.mul(0.13)), run.mul(5.2).add(time.mul(0.21)))).x.mul(0.62).add(tableNoise(vec2(across.mul(4.3), run.mul(17).sub(time.mul(0.33)))).y.mul(0.38));
       const gone = far.mul(0.36).add(-0.06), broken = smoothstep(gone.sub(0.1), gone.add(0.14), rows);
-      return film.mul(m.a).mul(glass).mul(broken).mul(far.mul(-0.2).add(1)).mul(1.15).clamp(0, 0.86);
+      return film.mul(m.a).mul(glass).mul(broken).mul(far.mul(-0.2).add(1)).mul(rows.mul(0.9).add(0.72)).clamp(0, 0.86);
     })();
     if (!PHONE) mat.mrtNode = mrt({ normal: cameraViewMatrix.transformDirection(vec3(0, 1, 0)) });
     return mat;
