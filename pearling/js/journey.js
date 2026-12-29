@@ -73,7 +73,7 @@ const CHAPTERS = [
 // How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
 // have to be right against each other: the bar goes by them
 const PARTS = { ground: [900], town: [900, 2100], souq: [4000] };
-const PICTURES = [0.8, 0.25, 0.2, 0.2]; // of `draw`; the first ones take long: the graphics card gets to know every material
+const PICTURES = [0.6, 0.55, 0.45, 0.45]; // of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most
 
 class Journey {
   constructor(stage) {
