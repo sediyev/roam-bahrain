@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu';
 import { Sky } from './engine/sky.js';
 import { createRenderPath } from './engine/picture.js';
 import { spared } from './revive.js';
-import { listen, readScreen } from './check.js';
+import { Pulse, listen, readScreen } from './check.js';
 
 // Renderer, camera, sky and picture: what the walk (main.js) and the studio (tests/studio.html) have in common
 
@@ -156,9 +156,35 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   addEventListener('resize', fit);
   fit();
   const { queue } = renderer.backend.device ?? {};
-  let asked = null;
-  return {
-    renderer, scene, camera, sky, path, setHour, mixHours, pace,
+  let asked = null, ration = null;
+  const pulse = new Pulse(renderer, (why) => stage.ended?.(why));
+  pulse.over = !PHONE;
+  // Phones, behind the cover: only so many things to a picture that need a program the graphics chip does not know yet
+  const met = new Set(), waiting = new Set();
+  const wary = (object, from, eye, geometry, material, ...rest) => {
+    if (from === scene) {
+      const key = `${material.uuid} ${object.isInstancedMesh ? 'i' : ''}${object.isSkinnedMesh ? 's' : ''} ${Object.keys(geometry.attributes)} ${rest[3]}`;
+      if (!met.has(key)) {
+        if (ration < 1) { waiting.add(key); return; }
+        ration--;
+        met.add(key);
+        waiting.delete(key);
+      }
+    }
+    renderer.renderObject(object, from, eye, geometry, material, ...rest);
+  };
+  const stage = {
+    renderer, scene, camera, sky, path, setHour, mixHours, pace, pulse,
+    /** Called once with a reason when no picture reaches the screen any more */
+    ended: null,
+    /** The next picture shows no more than `share` of the things that wait for their first picture (0: none of them, and they are counted), null: everything */
+    portion(share) {
+      ration = share === null ? null : Math.ceil(waiting.size * share);
+      renderer.setRenderObjectFunction(share === null ? null : wary);
+      if (share === null) { met.clear(); waiting.clear(); }
+    },
+    /** The graphics chip has done what it was asked for */
+    async rest() { let late; await Promise.race([queue?.onSubmittedWorkDone().catch(() => {}), new Promise((done) => { late = setTimeout(done, 5000); })]); clearTimeout(late); },
     /** Behind the cover the first pictures are drawn small: the graphics card gets to know every material all the same, and has far fewer points to fill */
     sketch(on) { const to = on ? 0.3 : 1; if (to !== draft) { draft = to; size(); } },
     /** How bright the next picture is as it stands on the screen, 0 .. 1 */
@@ -172,13 +198,22 @@ async function createStage(container, { hour = 'dawn' } = {}) {
         last = now;
         elapsed += dt;
         step(dt, elapsed);
-        sky.update();
-        path.render(dt);
+        try {
+          sky.update();
+          path.render(dt);
+        } catch (error) {
+          if (!PHONE) throw error;
+          if (!pulse.over) console.error(error);
+          pulse.fault(error);
+          return;
+        }
+        pulse.beat(dt);
         if (asked) { const { resolve, reject } = asked; asked = null; readScreen(renderer).then(resolve, reject); }
         if (PHONE && queue && ++count % 10 === 0) { const sent = performance.now(); queue.onSubmittedWorkDone().then(() => pace.busy(performance.now() - sent), () => {}); }
       });
     }
   };
+  return stage;
 }
 
 export { createStage, Pace, PHONE };

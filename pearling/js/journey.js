@@ -14,6 +14,7 @@ import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 import { check, report } from './check.js';
 import { PHONE } from './stage.js';
+import { finer } from './revive.js';
 
 // One pearling season in ten chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
@@ -92,7 +93,9 @@ const CHAPTERS = [
 // How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
 // have to be right against each other: the bar goes by them
 const PARTS = { folk: [600, 400, 30, 300, 270, 30], diver: [370, 330, 310, 260, 410, 120], woman: [260, 390, 230, 290, 340, 100], ground: [900], town: [900, 2100], souq: [4000] };
-const PICTURES = [0.6, 0.55, 0.45, 0.45]; // of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most
+// The first pictures, of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most. On phones there
+// are more of them, with a few new materials each, and each waits until the one before is done: Safari ends all graphics where one piece of work takes 3 s
+const PORTIONS = 8, PICTURES = PHONE ? [0.25, ...Array(PORTIONS).fill(0.2), 0.3, 0.2, 0.2] : [0.6, 0.55, 0.45, 0.45];
 
 class Journey {
   constructor(stage) {
@@ -200,8 +203,10 @@ class Journey {
       this.held = !quiet; // (it stands still behind its page)
       for (let i = 0; i < PICTURES.length; i++) {
         stage.sketch?.(i < PICTURES.length - 1);
+        if (PHONE) stage.portion?.(i > PORTIONS ? null : i && 1 / (PORTIONS + 1 - i));
         await this.step('Drawing the first picture');
         await new Promise((resolve) => { this.drawn = resolve; });
+        if (PHONE) await stage.rest?.();
       }
       if (PHONE) await this.step('Getting used to the light');
       const bright = !PHONE || await check(stage, chapter.id);
@@ -218,7 +223,7 @@ class Journey {
       setTimeout(() => CHAPTERS[CHAPTERS.indexOf(chapter) + 1]?.load().catch(() => {}), 4000);
       if (quiet && this.behindCover) this.dark = !bright; else if (!bright || (this.report && quiet)) this.tell(!bright);
       await hud.dim(0, 1);
-    } finally { this.going = false; this.steps = null; stage.sketch?.(false); }
+    } finally { this.going = false; this.steps = null; stage.sketch?.(false); stage.portion?.(null); }
   }
 
   /** What was found out about the graphics of this device (js/check.js) */
@@ -314,14 +319,15 @@ class Journey {
   }
 
   async menu() {
-    const { sound } = this, silent = !sound.muted && this.tale.input.touch ? 'If you hear nothing, look at the silent switch of your phone. ' : '';
+    const { sound } = this, silent = !sound.muted && this.tale.input.touch ? 'If you hear nothing, look at the silent switch of your phone. ' : '', more = PHONE && finer.offered;
     const id = await this.tale.hud.page({
-      over: 'One season', title: 'Chapters', list: true, small: silent + (this.stage.pace?.says() || ''),
-      choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id]), [`What is known (${NOTES.length} pages)`, 'library'], [sound.muted ? 'Turn the sound on' : 'Turn the sound off', 'sound']]
+      over: 'One season', title: 'Chapters', list: true, small: silent + (more ? 'The finer picture has shadows of people and smoother edges. Where a phone cannot do it, the page goes back by itself. ' : '') + (this.stage.pace?.says() || ''),
+      choices: [['Back', null], ...CHAPTERS.map((c, i) => [`${i + 1}. ${c.title}`, c.id]), [`What is known (${NOTES.length} pages)`, 'library'], [sound.muted ? 'Turn the sound on' : 'Turn the sound off', 'sound'], ...(more ? [[finer.on ? 'Back to the lighter picture' : 'Try the finer picture', 'finer']] : [])]
     });
     if (!id) return;
     if (id === 'library') return this.library();
     if (id === 'sound') return sound.mute(!sound.muted);
+    if (id === 'finer') return finer.set(!finer.on, this.at?.id);
     if (id === 'souq') this.start();
     this.go(id).catch((error) => this.wrong(error));
   }

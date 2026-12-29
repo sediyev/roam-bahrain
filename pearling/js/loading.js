@@ -79,15 +79,17 @@ const breathe = () => new Promise((resolve) => {
 
 const SAYS = {
   'no-webgpu': 'This needs a browser with WebGPU: a recent Chrome or Edge, or Safari on iOS 26. Inside another app, open it in the browser itself.',
-  lost: 'The graphics of this device stopped.',
+  lost: 'The graphics of this device stopped. A screenshot of this page shows why.',
   other: 'Something went wrong while loading. The connection may have been lost.'
 };
-/** Says over everything why it does not go on, and lets one try again. chapter: the one to begin with then */
-function stop(why, chapter = '') {
+/** Says over everything why it does not go on, and lets one try again. chapter: the one to begin with then; details: what helps to find the reason */
+function stop(why, chapter = '', details = '') {
   const { classList } = document.body, again = document.getElementById('again');
   classList.remove('ready', 'begun');
   classList.add('failed');
   document.querySelector('#cover .words').textContent = SAYS[why] || SAYS.other;
+  document.getElementById('why').textContent = details;
+  document.getElementById('why').hidden = !details;
   again.hidden = why === 'no-webgpu';
   again.onclick = () => {
     const to = new URL(location.href);

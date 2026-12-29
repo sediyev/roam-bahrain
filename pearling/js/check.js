@@ -1,5 +1,5 @@
 import { DataUtils } from 'three/webgpu';
-import { doWithout, spared } from './revive.js';
+import { doWithout, spared, stops } from './revive.js';
 
 // Phones: is what stands on the screen as bright as it ought to be? An iPhone showed a dark picture where the same page was bright everywhere it
 // had been tried. So before a chapter begins a few points of its first picture are read back, once with a shadow map in which there is nothing and once without.
@@ -14,12 +14,16 @@ const KEPT = 'pearling:measured';
 // How bright the first picture of each chapter is on a phone held upright, 0 .. 1 (tests/bright.cjs)
 const BRIGHT = { souq: 0.52, crossing: 0.58, sail: 0.61, bank: 0.49, shells: 0.48, spring: 0.53, women: 0.48, home: 0.48, sale: 0.49, buyer: 0.34 };
 
-const complaints = [];
+const complaints = [], built = []; // (the last programs the graphics chip was asked for: where it stops, one of them may be the reason)
 const note = (text) => { if (complaints.length < 6 && !complaints.includes(text)) complaints.push(text); };
 
 /** Keeps what the graphics complain about */
 function listen(device) {
   device?.addEventListener?.('uncapturederror', ({ error }) => note(error.message));
+  if (device) {
+    const make = device.createRenderPipeline;
+    device.createRenderPipeline = (what) => { const from = performance.now(), made = make.call(device, what); built.push([what.label || '?', from, Math.round(performance.now() - from)]); return made; };
+  }
   const { error } = console;
   console.error = (...words) => { note(words.map((w) => w?.message ?? String(w)).join(' ')); error.apply(console, words); };
 }
@@ -33,10 +37,53 @@ async function readScreen(renderer) {
   await buffer.mapAsync(GPUMapMode.READ);
   const points = new Uint8Array(buffer.getMappedRange());
   const many = points.length / 4;
-  let sum = 0;
-  for (let i = 0; i < points.length; i += 4) sum += (points[i] + points[i + 2]) * 0.2 + points[i + 1] * 0.6;
+  let sum = 0, there = 0;
+  for (let i = 0; i < points.length; i += 4) { sum += (points[i] + points[i + 2]) * 0.2 + points[i + 1] * 0.6; there += points[i + 3]; }
   buffer.destroy();
+  if (!there) throw new Error('nothing on the screen');
   return sum / many / 255;
+}
+
+/** What was going on, for whoever looks for the reason */
+function doing() {
+  const now = performance.now();
+  return `${Math.round(now / 1000)} s after the start, ${built.length} programs, the last: ${built.slice(-3).map(([name, at, ms]) => `${name} (${((now - at) / 1000).toFixed(1)} s ago, ${ms} ms)`).join(', ')}`;
+}
+
+/**
+ * Phones: does a picture still reach the screen? Where the program that draws has ended, Safari may leave the page waiting for the word of it,
+ * and everything goes on but the picture: buttons on an empty page. So every other second a few points are read back from the canvas. A
+ * picture is never see-through; where nothing was drawn, the canvas is. ended(why) is called once.
+ */
+class Pulse {
+  constructor(renderer, ended) { Object.assign(this, { renderer, ended, over: false, empty: 0, failed: 0, wrong: 0, wait: 0, asked: false, pictures: 0 }); }
+
+  end(why) { if (this.over) return; this.over = true; this.ended(why); }
+
+  /** The drawing itself went wrong */
+  fault(error) { if (++this.wrong > 5) this.end(`drawing fails: ${error?.message || error}`); }
+
+  /** After each picture, dt s after the one before */
+  beat(dt) {
+    if (this.over || document.hidden) return;
+    this.wait += dt;
+    this.pictures++;
+    if (this.asked) { if (this.wait > 7 && this.pictures > 60) this.end('no answer from the graphics'); return; }
+    if (this.wait < 2 && this.empty + this.failed === 0) return;
+    this.wait = this.pictures = 0;
+    this.asked = true;
+    this.look().then((there) => { this.failed = 0; if (there) this.empty = 0; else if (++this.empty > 2) this.end('the screen stays empty'); }, (error) => { if (++this.failed > 2) this.end(`the screen cannot be read: ${error.message}`); }).finally(() => { this.asked = false; });
+  }
+
+  async look() {
+    const { device, context } = this.renderer.backend, screen = context.getCurrentTexture(), many = Math.min(64, screen.width), buffer = device.createBuffer({ size: many * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), encoder = device.createCommandEncoder();
+    encoder.copyTextureToBuffer({ texture: screen, origin: [(screen.width - many) >> 1, screen.height >> 1] }, { buffer }, [many, 1]);
+    device.queue.submit([encoder.finish()]);
+    await buffer.mapAsync(GPUMapMode.READ);
+    const there = new Uint32Array(buffer.getMappedRange()).some((v) => v >>> 24);
+    buffer.destroy();
+    return there;
+  }
 }
 
 /** The scene's light before it is graded, on average, and how many of its points are no numbers: where the screen is dark this tells on which side the fault is */
@@ -89,9 +136,10 @@ function report(stage) {
     `Screen ${innerWidth} x ${innerHeight}, ${devicePixelRatio} points; drawn ${width} x ${height}, ${samples} samples${globalThis.GPUTextureUsage?.TRANSIENT_ATTACHMENT ? ', kept off memory' : ''}`,
     `Step ${spared()}; shadow map ${renderer.shadowMap.enabled ? (stage.sky.near?.held === 0 ? 'taken away' : 'in use') : 'off'}. ${pace.says()}`,
     ...kept(),
+    ...stops().map(({ at, step, chapter, why, doing: what }) => `Stopped ${Math.round((Date.now() - at) / 1000)} s ago in ${chapter}, step ${step}: ${why}. ${what}`),
     `The device has: ${[...(device?.features ?? [])].join(', ')}`,
     ...(complaints.length ? complaints.map((c) => `Complaint: ${c.slice(0, 600)}`) : ['No complaints'])
   ];
 }
 
-export { check, listen, readScreen, report };
+export { Pulse, check, doing, listen, readScreen, report };

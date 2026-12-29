@@ -2,17 +2,21 @@
 // iPhone in Roam Bahrain. The page starts again by itself in the chapter where it was, and is content with less from then on:
 // 1: without the shadow map (engine/near-shadow.js), 2: besides, without smoothed edges and with fewer points.
 //
+// What runs on Apple's phones begins at 2, as an iPhone lost its graphics with all of it: Safari ends the program that draws where a piece of work takes
+// it 3 s, and does not always tell the page. Whoever wants more asks for it in the menu (finer), and gets it for as long as that goes well.
+//
 // The browser says nothing when it closes a page. So the page writes down every few seconds that it is alive, and takes that back when it is
 // left or put aside. Whoever finds such a note at the start knows that the page before did not end by itself.
 
-const SPARED = 'pearling:spared', ALIVE = 'pearling:alive';
-const MOST = 2, FRESH = 15 * 60, SHORT = 25; // the last step; s for which a note counts; s after which it was not the start that failed
+const SPARED = 'pearling:spared', ALIVE = 'pearling:alive', FINER = 'pearling:finer', STOPS = 'pearling:stops';
+const MOST = 2, FRESH = 15 * 60; // the last step; s for which a note counts
+const APPLE = matchMedia('(pointer: coarse)').matches && /^Apple/.test(navigator.vendor);
 
 const read = (name) => { try { return JSON.parse(localStorage.getItem(name)); } catch { return null; } };
 const write = (name, what) => { try { if (what === null) localStorage.removeItem(name); else localStorage.setItem(name, JSON.stringify(what)); } catch { /* (nothing may be kept) */ } };
 
-let level = Math.min(MOST, Number(read(SPARED)) || 0);
-const less = (to = level + 1) => { level = Math.min(MOST, to); write(SPARED, level); };
+let level = APPLE && !read(FINER) ? MOST : Math.min(MOST, Number(read(SPARED)) || 0);
+const less = (to = APPLE ? MOST : level + 1) => { level = Math.min(MOST, to); write(SPARED, level); if (APPLE) write(FINER, null); };
 
 const note = read(ALIVE), died = note && (Date.now() - note.at) / 1000 < FRESH ? note : null;
 write(ALIVE, null);
@@ -22,6 +26,21 @@ if (died) less();
 const spared = () => level;
 /** The chapter in which the page before was closed, or null */
 const stoppedIn = died?.chapter ?? null;
+
+/** Every time the graphics stopped, the last ones first forgotten: { at, step, chapter, why, doing } */
+const stops = () => read(STOPS) || [];
+/** Did they stop just now, so that this page is a new beginning? */
+const again = () => stops().some(({ at }) => Date.now() - at < 60000);
+
+/** For the menu: null where everything is shown already and nothing went wrong, else whether there is more to have */
+const finer = { get offered() { return APPLE || level > 0; }, get on() { return level === 0; }, set(on, chapter) { write(FINER, on || null); write(SPARED, on ? 0 : MOST); reopen(chapter); } };
+
+function reopen(chapter) {
+  write(ALIVE, null);
+  const to = new URL(location.href);
+  if (chapter) to.searchParams.set('chapter', chapter);
+  if (to.href === location.href) location.reload(); else location.replace(to);
+}
 
 /** Keeps the note. where() is the chapter one is in, or on the way to */
 function keepNote(where) {
@@ -39,27 +58,21 @@ function doWithout(to, chapter, again) {
   less(to);
   if (!again) return true;
   if (Number(read(SPARED)) !== level) return false;
-  write(ALIVE, null);
-  const at = new URL(location.href);
-  if (chapter) at.searchParams.set('chapter', chapter);
-  if (at.href === location.href) location.reload(); else location.replace(at);
+  reopen(chapter);
   return true;
 }
 
 /** The graphics stopped. Starts again in this chapter by itself; false: that was tried, and there is nothing left to do without */
-function startAgain(chapter) {
+function startAgain(chapter, why = '', doing = '') {
+  const before = stops(), tried = before.some(({ at, step, away }) => step === MOST && !away && (Date.now() - at) / 1000 < FRESH);
+  write(STOPS, [...before, { at: Date.now(), step: level, chapter, away: document.hidden, why: String(why).slice(0, 300), doing: String(doing).slice(0, 300) }].slice(-5));
   // (a page put aside may lose its graphics to another app: that is not its fault)
-  if (level === MOST && performance.now() < SHORT * 1000) return false;
+  if (level === MOST && tried && !document.hidden) return false;
   if (!document.hidden) less();
-  const go = () => {
-    if (document.hidden) return;
-    const to = new URL(location.href);
-    if (chapter) to.searchParams.set('chapter', chapter);
-    if (to.href === location.href) location.reload(); else location.replace(to);
-  };
+  const go = () => { if (!document.hidden) reopen(chapter); };
   document.addEventListener('visibilitychange', go);
   go();
   return true;
 }
 
-export { doWithout, keepNote, spared, startAgain, stoppedIn };
+export { again, doWithout, finer, keepNote, spared, startAgain, stoppedIn, stops };

@@ -14,6 +14,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 #cover p { margin: 0.6rem 1.5rem 0; }
 #cover button { margin-top: 1.4rem; min-width: 11rem; }
 #cover .honest { max-width: 34rem; font-size: 14px; opacity: 0.7; margin-top: 2.2rem; }
+#cover #why { max-width: min(34rem, 90vw); max-height: 42vh; overflow-y: auto; font-size: 12px; line-height: 1.35; text-align: left; white-space: pre-line; overflow-wrap: anywhere; opacity: 0.85; }
+.failed #cover:has(#why:not([hidden])) :is(.honest, #credits) { display: none; }
 #cover .start { display: grid; justify-items: center; align-content: start; min-height: 8rem; margin-top: 1.4rem; }
 #cover .start button { margin-top: 0.9rem; }
 .loading { width: min(20rem, 76vw); color: var(--brass); }
