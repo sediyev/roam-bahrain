@@ -118,7 +118,7 @@ const TIME_PRESETS = {
     id: 'evening', sunDir: skyDirection(4.6, 283), lightColor: 0xffa85c, lightIntensity: 4.3,
     hemiSky: 0xd0bbb0, hemiGround: 0xd2a076, hemiIntensity: 0.86, skyHorizon: 0xe6bd94,
     fogColor: 0xd6b490, fogDensity: 0.0004, envIntensity: 0.56, bounce: 0.46, mieCoefficient: 0.007, skyExposure: 0.34,
-    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x2a4a88, glowHorizon: 0x928478,
+    skyTint: 0xffe07c, nightFactor: 0, lamps: 0.7, glowZenith: 0x2a4a88, glowHorizon: 0x928478,
     cirrus: 0.13, bands: 0.26, cloudLit: 0xff9850, cloudShade: 0x6a7090, cloudLight: 1.05, dust: 0.0022, glare: 0.72, puffs: 0.95
   },
   afterglow: { // ten minutes after it: no sunlight any more, only the sky in the west

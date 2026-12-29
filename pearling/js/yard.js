@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu';
+import { lights } from 'three/tsl';
 import { KIND, Masonry, look, lerp, meshOf, outlineCollider, boxRing, roundCollider } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
 import { periodMaterial } from './engine/surfaces.js';
@@ -17,7 +18,7 @@ import { BABY } from './toddler.js';
 // how much of the lantern reaches what stands still is worked out once and painted into it, for computers and phones alike.
 
 const TAU = Math.PI * 2, AWAY = { x: 40, z: 900 };
-const LANTERN = [-0.78, 0.47, 0.98], TRAY = [0, 0, 0], EMBERS = [-2.75, 0.16, -1.15];
+const LANTERN = [-0.68, 0.47, 0.74], TRAY = [0, 0, 0], EMBERS = [-2.75, 0.16, -1.15];
 const SEATS = { he: [0.98, 0.16, -1.5], wife: [-0.98, -0.16, 1.2], daughter: [0.52, -0.72, 0.2], old: [-0.32, -0.98, 0.35] };
 const DOOR = { x: 3.35, z: 0.9 }, CHILD = { x: 0.16, z: 1.42, turn: 0.1 };
 // What keeps the lantern's light from the ground and the walls: balls [x, y, z, radius]
@@ -111,8 +112,8 @@ export function createYard(sky) {
   frame.add(house);
   // The little one lies on his side before them, his face to the lamp
   const cover = new Masonry({ x: 0, z: 0 }), LIES = { x: CHILD.x + 0.42, z: CHILD.z - 0.03, turn: -Math.PI / 2 + CHILD.turn };
-  bedding(cover, { how: 'side', size: BABY.scale * 1.12, tint: 0x5f6a72, cushion: 0x8b4a35, seed: 21 });
-  const bed = Object.assign(meshOf(cover, material, 'Bed'), { castShadow: false, receiveShadow: false }), tint = bed.geometry.attributes.aTint, where = bed.geometry.attributes.position, _w = new THREE.Vector3();
+  bedding(cover, { how: 'side', size: BABY.scale * 1.12, tint: 0x948a7a, cushion: 0x8b4a35, seed: 21 });
+  const bed = Object.assign(meshOf(cover, periodMaterial({ own: true }), 'Bed'), { castShadow: false, receiveShadow: false }), tint = bed.geometry.attributes.aTint, where = bed.geometry.attributes.position, _w = new THREE.Vector3();
   bed.position.set(LIES.x, 0, LIES.z);
   bed.rotation.y = LIES.turn - Math.PI / 2;
   bed.updateMatrix();
@@ -130,11 +131,19 @@ export function createYard(sky) {
   daughter.other = he;
   old.other = he;
   const fires = new Fires({ fires: 2, lamps: 2, sparks: 6, smoke: 10 }), at3 = ([x, y, z]) => new THREE.Vector3(AWAY.x + x, y, AWAY.z + z);
-  const lamp = fires.add({ at: at3(LANTERN), high: 0.02, tongues: 0, smokes: 0, strong: 1, lamp: 5.6 }), embers = fires.add({ at: at3(EMBERS), high: 0.07, wide: 0.1, tongues: 5, smokes: 0.5, strong: 0.5, lamp: 1.1 });
+  const lamp = fires.add({ at: at3(LANTERN), high: 0.02, tongues: 0, smokes: 0, strong: 1, lamp: 6.6 }), embers = fires.add({ at: at3(EMBERS), high: 0.07, wide: 0.1, tongues: 5, smokes: 0.5, strong: 0.5, lamp: 1.1 });
   fires.lamps[0].fire = lamp;
   fires.lamps[1].fire = embers;
   fires.wind.set(0.08, 0, 0.03);
-  fires.shine([material, ...new Set(crowd.group.children.map((o) => o.material))].filter((m) => m?.isMeshStandardNodeMaterial), sky.sunLight, sky.hemiLight);
+  fires.shine([material, bed.material, ...new Set(crowd.group.children.map((o) => o.material))].filter((m) => m?.isMeshStandardNodeMaterial), sky.sunLight, sky.hemiLight);
+  // What rice, tray and mat throw back into the faces round them, and on the child who sleeps before them
+  const back = [[0xffa866, 3, 5, [0.1, 0.52, 0.34]], [0xffa05a, 2.1, 2.3, [-0.1, 0.62, 2.25]]].map(([color, strong, far, p]) => {
+    const light = new THREE.PointLight(color, strong, far, 2);
+    light.position.copy(at3(p));
+    light.updateMatrixWorld();
+    return light;
+  }), all = lights([sky.sunLight, sky.hemiLight, ...fires.lamps.map((l) => l.light), ...back]);
+  for (const m of [bed.material, ...new Set(crowd.group.children.map((o) => o.material))]) if (m?.isMeshStandardNodeMaterial) m.lightsNode = all;
   // What he has kept for her: the two halves of a big shell, tied together
   const m = new Masonry({ x: 0, z: 0 });
   goods.keepsake(m, { x: 0, y: 0, z: 0 }, { seed: 3 });
@@ -176,7 +185,7 @@ export function createYard(sky) {
       }
       fires.update(dt, t);
     },
-    dispose() { fires.dark(); material.dispose(); }
+    dispose() { fires.dark(); material.dispose(); bed.material.dispose(); }
   };
 }
 
