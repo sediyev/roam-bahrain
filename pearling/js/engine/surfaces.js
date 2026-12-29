@@ -64,7 +64,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
         const far = smoothstep(0.004, 0.02, wide).toVar(), tone = mix(lime.w, wave.w.mul(0.3), far).toVar(); // (from afar the small tile would be seen to come again)
         // How far the render has gone: more near the foot, where salt damp rises, and under the parapet
         const foot = up.add(blotch.z.sub(0.5).mul(1.3)).add(grain.z.sub(0.5).mul(0.5)).add(lime.w.mul(0.3)).toVar(), damp = smoothstep(1.0, 0.05, foot).toVar();
-        const gone = age.add(damp.mul(0.13)).add(wave.z.sub(0.5).mul(0.13)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();
+        const gone = age.add(damp.mul(extra.mul(0.12).add(0.12))).add(wave.z.sub(0.5).mul(0.13)).add(lime.z.sub(0.5).mul(0.03)).add(lime.w.mul(0.05)).sub(mix(float(0.93), float(0.6), extra)).toVar();
         const soft = max(wide.mul(0.16), 0.0032).toVar(), step3 = (from) => smoothstep(soft.negate(), soft, gone.add(from)).toVar();
         bare.assign(step3(0));
         const thin = step3(0.034).toVar(), rise = (from) => { const q = gone.add(from).div(soft).toVar(); return max(float(1.0).sub(q.mul(q)), 0.0).mul(0.75).div(soft); };
@@ -81,7 +81,7 @@ function periodMaterial({ moving = false, own = false } = {}) {
         coat.assign(mix(wash, under, thin.mul(0.7)));
         coat.assign(mix(coat, coat.mul(color(0xa8906c)), rain.min(1.0).mul(0.75)));
         // The colour of the street climbs the foot of a wall, and what splashes there; the damp leaves a rim of salt where it ends
-        coat.assign(mix(coat, coat.mul(color(0xb8a78d)), smoothstep(0.8, 0.0, foot).mul(0.8)));
+        coat.assign(mix(coat, coat.mul(color(0xab9674)), smoothstep(1.0, -0.1, foot).mul(0.95)));
         coat.assign(mix(coat, color(0xe9e2d2), smoothstep(0.09, 0.0, abs(foot.sub(0.82))).mul(smoothstep(0.4, 0.8, grain.y)).mul(smoothstep(0.35, 0.9, shade)).mul(0.34)));
         // Dust lies in the hollows, the ridges are rubbed pale. The broken edge of the render shows its white inside
         coat.mulAssign(mix(smoothstep(0.2, 0.62, lime.z), float(0.75), far).mul(0.16).add(0.87));
