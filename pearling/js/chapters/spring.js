@@ -94,7 +94,7 @@ export async function create(tale) {
   frame.add(inJar);
   group.add(ladle.group, stream.group, skins.mesh);
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
-  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; h.above.scale.z = 1.5; h.above.position.z += 0.07; } // (long enough that its end never comes into the picture, and pushed well into the forearm, so that no step shows at the elbow)
+  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; }
   await tale.step('Looking for the spring');
   const spring = await createSpring({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, bubbles, dust, shoals, press } = spring;
   group.add(spring.group);
@@ -132,15 +132,13 @@ export async function create(tale) {
     put(hand, a.copy(at).addScaledVector(u, 0.036).addScaledVector(f, -0.083), q, k);
   };
   const inView = (x, y, z, out) => out.set(x, y, z).applyQuaternion(camera.quaternion).add(camera.position);
-  const AHEAD = V(0, 0, -1);
   /** The elbow at a place in the view, and from there the upper arm back to the shoulder: a bent arm */
   const elbow = (hand, x, y, z, roll = 0) => {
     const s = hand.side < 0 ? 1 : -1;
     hand.group.updateMatrixWorld();
     hand.elbow(inView(x * s, y, z, corner), roll);
     hand.group.updateMatrixWorld(true);
-    hand.above.parent.worldToLocal(inView((x + 0.12) * s, y - 0.17, z + 0.36, corner)).sub(hand.above.position).normalize();
-    hand.above.quaternion.setFromUnitVectors(AHEAD, corner);
+    hand.shoulder(inView((x + 0.12) * s, y - 0.17, z + 0.36, corner), 2);
   };
   /** A hand laid flat against something at `at`, out: away from it */
   const palm = (hand, at, out, fingers, k) => {

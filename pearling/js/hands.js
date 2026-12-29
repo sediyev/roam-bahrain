@@ -287,7 +287,7 @@ function* stages(who) {
     const w = [];
     let after = 0;
     if (z < 0.0) {
-      const turn = smooth(-0.19, -0.09, z), hand = smooth(-0.024, 0.006, z);
+      const turn = smooth(-0.19, -0.09, z), hand = smooth(-0.05, 0.012, z); // (a wrist bends over a hand's thickness, not in a line)
       w.push([0, (1 - turn) * (1 - hand)], [1, turn * (1 - hand)], [2, hand]);
     } else {
       const { joints } = CHAIN[finger], length = joints[near].distanceTo(joints[near + 1]), first = finger ? 0.0105 : 0.02;
@@ -639,6 +639,36 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
       group.worldToLocal(_p).normalize();
       this.wrist(-Math.asin(clamp(_p.y, -1, 1)), Math.atan2(_p.x * flip, -_p.z), roll);
     },
+    /**
+     * Bends the arm at the elbow, so that it goes on from there to a place in the world, such as the shoulder; long: how many times as long as it is
+     * (so that its end never comes into the picture). It bends as a hose does, over a hand's breadth: there is no joint that could come apart
+     */
+    shoulder(at, long = 1) {
+      const own = above.userData.rest ? above.geometry : (above.geometry = (above.userData.rest = above.geometry).clone()), { position, normal } = own.attributes, rest = above.userData.rest.attributes;
+      above.frustumCulled = false;
+      fore.worldToLocal(_way.copy(at));
+      _way.z -= BENT[0];
+      _way.normalize();
+      _axis.set(_way.y, -_way.x, 0); // (across both: -z x way)
+      const sine = _axis.length(), all = Math.min(1.5, Math.atan2(sine, -_way.z));
+      if (sine > 1e-6) _axis.divideScalar(sine); else _axis.set(1, 0, 0);
+      _middle.set(0, 0, 0);
+      for (let i = 0, was = rest.position.getZ(0); i < position.count; i++) {
+        const z = rest.position.getZ(i);
+        if (i % (SIDES + 1) === 0) {
+          const step = was - z;
+          _q.setFromAxisAngle(_axis, all * smooth(...BENT, (was + z) / 2));
+          _middle.add(_p.set(0, 0, i ? -step * (z < BENT[1] ? long : 1) : z).applyQuaternion(_q));
+          _q.setFromAxisAngle(_axis, all * smooth(...BENT, z));
+          was = z;
+        }
+        _p.set(rest.position.getX(i), rest.position.getY(i), 0).applyQuaternion(_q).add(_middle);
+        position.setXYZ(i, _p.x, _p.y, _p.z);
+        _p.fromBufferAttribute(rest.normal, i).applyQuaternion(_q);
+        normal.setXYZ(i, _p.x, _p.y, _p.z);
+      }
+      position.needsUpdate = normal.needsUpdate = true;
+    },
     /** Where the tip of a finger is ('thumb', 'index' ... or 'palm'), in the world */
     at(name, out = new THREE.Vector3()) {
       const f = NAMES.indexOf(name);
@@ -647,7 +677,7 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
       return bones[bone(f, 2)].localToWorld(out.set((b.x - a.x) * flip, b.y - a.y, b.z - a.z));
     },
     /** The meshes themselves go with the chapter's group */
-    dispose() { mesh.skeleton.dispose(); }
+    dispose() { mesh.skeleton.dispose(); if (above?.userData.rest) above.geometry.dispose(); }
   };
   set();
   mesh.userData.hand = it;
@@ -655,7 +685,8 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
   return it;
 }
 
-const _upper = {};
+const _upper = {}, SIDES = 24, BENT = [-0.276, -0.372]; // where along the arm the elbow begins and ends to bend
+const _way = new THREE.Vector3(), _axis = new THREE.Vector3(), _middle = new THREE.Vector3();
 /** The arm above the elbow, along -z */
 function upperArm(who, flip, skin) {
   const name = who + flip;
@@ -663,8 +694,8 @@ function upperArm(who, flip, skin) {
   const TONE = WHO[who].tone;
   // z, half width, half depth, how much of the skin of the forearm there is in it, how far it lies above that. It comes out of the forearm as a copy of its skin, knob of the elbow and all, and only
   // then becomes round: wherever the two cut each other they lean the same way, or light would break along a seam
-  const rows = [[-0.236, 0, 0, 1, -0.0009], [-0.25, 0, 0, 1, -0.0007], [-0.258, 0, 0, 1, 0.0009], [-0.268, 0, 0, 1, 0.002], [-0.28, 0.04, 0.0384, 0.85, 0.0022], [-0.302, 0.0403, 0.0398, 0], [-0.332, 0.0412, 0.0428, 0], [-0.375, 0.0432, 0.0472, 0], [-0.445, 0.0456, 0.0505, 0], [-0.515, 0.0468, 0.052, 0], [-0.555, 0.043, 0.048, 0]];
-  const sides = 24, position = [], tone = [], more = [], index = [], lean = [];
+  const rows = [[-0.236, 0, 0, 1, -0.0009], [-0.25, 0, 0, 1, -0.0007], [-0.258, 0, 0, 1, 0.0009], [-0.268, 0, 0, 1, 0.002], [-0.28, 0.04, 0.0384, 0.85, 0.0022], [-0.291, 0.0402, 0.0391, 0.4, 0.0011], [-0.302, 0.0403, 0.0398, 0], [-0.317, 0.0407, 0.0412, 0], [-0.332, 0.0412, 0.0428, 0], [-0.352, 0.0421, 0.0449, 0], [-0.375, 0.0432, 0.0472, 0], [-0.445, 0.0456, 0.0505, 0], [-0.515, 0.0468, 0.052, 0], [-0.555, 0.043, 0.048, 0]];
+  const sides = SIDES, position = [], tone = [], more = [], index = [], lean = [];
   const { position: at, normal } = skin.attributes, around = skin.index, corner = [V(), V(), V()], bent = [V(), V(), V()], ray = new THREE.Ray(), hit = V(), own = V();
   const under = (z, a) => {
     let far = 0;
