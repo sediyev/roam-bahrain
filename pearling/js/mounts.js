@@ -425,9 +425,9 @@ export function createMount(kind = 'donkey', { heightAt, seed = 11, ...o } = {})
     send(beast);
     if (spots) { spots.begin(); spots.add(beast, heightAt); spots.end(); }
   };
-  // Astride, the knees wide and a little forward, the legs hanging down the flanks; the rein in the left hand, the other on the thigh
+  // Astride, the knees wide, bent and drawn up a little, as one rides without stirrups on a high pad; the rein in the left hand, the other on the thigh
   const ASTRIDE = {
-    pelvis: [0.1, 0], tilt: -0.06, chest: 0.05, feet: [[0.255, -0.68, 0.16, 0], [0.255, -0.68, 0.16, 0]], knee: [0.75, 0.25, 1], hands: [[0.03, 0.2, 0.36], [0.19, 0.09, 0.24]], elbow: [0.9, -0.55, -0.5], head: 0
+    pelvis: [0.1, 0], tilt: -0.06, chest: 0.05, feet: [[0.25, -0.54, 0.15, 0], [0.25, -0.555, 0.17, 0]], knee: [0.7, 0.35, 1], hands: [[0.03, 0.2, 0.36], [0.19, 0.09, 0.24]], elbow: [0.9, -0.55, -0.5], head: 0
   };
   const still = JSON.parse(JSON.stringify(ASTRIDE));
 
@@ -451,9 +451,9 @@ export function createMount(kind = 'donkey', { heightAt, seed = 11, ...o } = {})
       const { trot, canter, go, clock, slope, rock, lean, groundY } = beast, T = trot * (1 - canter), P = Math.PI * 2, height = _seat.y - groundY, a = ASTRIDE;
       seated = seated ? seated + (height - seated) * near(dt, 0.11) : height;
       const y = _seat.y + clamp(seated - height, 0, 0.022) * T, sway = Math.sin(P * clock) * go;
-      a.tilt = still.tilt + slope * -0.35 + rock * 0.4 + T * 0.03 + canter * 0.08;
-      a.chest = still.chest + slope * -0.6 + T * 0.05 + canter * (0.16 + 0.07 * Math.sin(P * (clock - 0.3))) + go * 0.02 * Math.sin(2 * P * clock);
-      const bounce = T * 0.012 * Math.sin(2 * P * (clock + 0.1)), swing = go * (0.012 + 0.02 * T + 0.045 * canter);
+      a.tilt = still.tilt + slope * -0.35 + rock * 0.4 + T * 0.03 + canter * 0.08 + go * (1 - T) * 0.035 * Math.sin(2 * P * (clock - 0.12)); // (in the walk the hips are pushed forward with each step of the hind legs, and the back gives)
+      a.chest = still.chest + slope * -0.6 + T * 0.05 + canter * (0.16 + 0.07 * Math.sin(P * (clock - 0.3))) + go * 0.03 * Math.sin(2 * P * (clock - 0.02));
+      const bounce = T * 0.012 * Math.sin(2 * P * (clock + 0.1)), swing = go * (0.022 + 0.012 * T + 0.035 * canter);
       for (let i = 0; i < 2; i++) {
         const foot = a.feet[i], hand = a.hands[i], f = still.feet[i], h = still.hands[i];
         foot[0] = f[0] + Math.abs(bounce) * 0.6;

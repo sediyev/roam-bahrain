@@ -96,19 +96,6 @@ export function layDown(p, there, turn, how, clock) {
 /** How much a chest has risen, 0.98 .. 1.02 */
 export const rise = (time, how, x) => 1 + 0.022 * Math.sin(time * BREATH[how] + x * 9);
 
-/** Lids that are shut, for a sleeper seen from near: a thin shell on each ball, under the lids of the face, which leave a slit; and the lashes. In the measures of a head at rest */
-function shutEyes(material, skin, { wide = 0, age = 0 }) {
-  const m = new Masonry({ x: 0, z: 0 }), lid = look(skin, KIND.plain, { extra: 0.3 }), lash = look(0x1c120d, KIND.plain, { extra: 0.1 }), grown = 1 + 0.24 * clamp(-age), r = 0.0122 * grown + (PHONE ? 0.0015 : 0.00045); // (the coarser balls of the phones stand out farther)
-  for (const e of [1, -1]) {
-    const x0 = e * 0.0315 * (1 + 0.045 * wide * grown), on = (a, up, k = 1) => [x0 + Math.sin(a) * Math.cos(up) * r * k, 1.627 + Math.sin(up) * r * k, 0.0652 + Math.cos(a) * Math.cos(up) * r * k];
-    // (it takes the light nearly as flat as the cheek beside it, so that no ball stands out)
-    const at = Array.from({ length: 11 }, (_, i) => Array.from({ length: 15 }, (_, j) => { const a = (j / 7 - 1) * 1.55, up = 1.25 - i * 0.25; return m.vertex(on(a, up), [Math.sin(a) * 0.45 + e * 0.25, Math.sin(up) * 0.45, 0.5 + 0.4 * Math.cos(a)], lid, a * r, up * r); }));
-    for (let i = 0; i < 10; i++) for (let j = 0; j < 14; j++) { const [a, b, c, d] = [at[i][j], at[i][j + 1], at[i + 1][j + 1], at[i + 1][j]]; m.triangle(a, d, c); m.triangle(a, c, b); }
-    m.tube(Array.from({ length: 13 }, (_, i) => { const t = i / 6 - 1; return on(t * 1.2, -0.42 + 0.34 * t * t, 1.015); }), (t) => 0.0008 * Math.sin(Math.PI * clamp(t, 0.12, 0.88)), 4, lash);
-  }
-  return Object.assign(meshOf(m, material, 'Lids'), { frustumCulled: false });
-}
-
 /** girl and boy: people (js/people.js) who lie down as long as `on(true)`; at(x, y, z) gives a place in the world */
 export function createSleepers(material, girl, boy, at) {
   // The boy in front, on his side; behind him his sister on her back; their heads to the hut
@@ -124,7 +111,7 @@ export function createSleepers(material, girl, boy, at) {
     group.add(o);
     return o;
   });
-  const lids = [shutEyes(material, 0x8f6446, { wide: 0.4 }), shutEyes(material, 0xb0835f, { wide: 1.6, age: -1 })], onHead = (o, { rig }) => {
+  const onHead = (o, { rig }) => {
     o.quaternion.copy(rig.headQ);
     o.scale.setScalar(rig.s * rig.headScale);
     o.position.set(0, -1.52, 0.012).multiplyScalar(rig.s * rig.headScale).applyQuaternion(rig.headQ).add(rig.headAt);
@@ -132,12 +119,12 @@ export function createSleepers(material, girl, boy, at) {
   const was = PLACES.map(({ p }) => p.update), time = () => clock;
   let clock = 0;
   return {
-    group, worn: [plaits, ...lids], boy: PLACES[1],
+    group, worn: [plaits], boy: PLACES[1],
     /** How high the sheet over the boy is raised just now */
     get lift() { return rise(clock, 'side', at(PLACES[1].x, 0, 0).x); },
     on(yes) {
       group.visible = yes;
-      for (const o of [plaits, ...lids]) o.visible = yes;
+      plaits.visible = yes;
       PLACES.forEach(({ p, x, z, how }, i) => {
         p.update = was[i];
         // (a girl takes off her hood to sleep)
@@ -150,7 +137,6 @@ export function createSleepers(material, girl, boy, at) {
       clock += dt;
       covers.forEach((o, i) => { o.scale.y = rise(clock, PLACES[i].how, at(PLACES[i].x, 0, 0).x); });
       onHead(plaits, girl);
-      PLACES.forEach(({ p }, i) => onHead(lids[i], p));
     }
   };
 }
