@@ -57,24 +57,25 @@ const keep = (line) => { try { localStorage.setItem(KEPT, JSON.stringify([...kep
 async function check(stage, chapter) {
   if (!stage.measure) return true; // (tests/player.cjs draws nothing)
   const { near } = stage.sky, wanted = BRIGHT[chapter], turned = innerWidth > innerHeight ? 0.7 : 1;
-  let map = null, bare = 0, light = '';
+  let map = null, before = 1, bare = 0, light = '';
   // (a device that does not answer must not keep anybody from beginning)
   const answer = async (what) => { let late; try { return await Promise.race([what, new Promise((_, reject) => { late = setTimeout(() => reject(new Error('no answer')), PATIENCE); })]); } finally { clearTimeout(late); } }, look = () => answer(stage.measure());
   stage.sketch(true);
   try {
     if (near?.wanted && near.held === null) {
-      near.held = 1;
+      // (before and after: some chapters still change in their first pictures)
+      near.held = 0;
       near.empty = true;
-      await look();
+      before = await look();
+      near.held = 1;
       map = await look();
       near.held = 0;
-      await look();
     }
     bare = await look();
     if (bare < wanted * DARK * turned || new URLSearchParams(location.search).has('report')) light = `, ${await answer(readScene(stage.renderer, stage.path.scenePass.renderTarget))}`;
   } catch (error) { note(`not measured: ${error.message}`); return true; } finally { stage.sketch(false); if (near?.empty) { near.held = null; near.empty = false; } }
-  const shaded = map !== null && map < bare * SHADE, dark = bare < wanted * DARK * turned;
-  keep(`${chapter}, step ${spared()}: ${map === null ? '' : `${map.toFixed(3)} with an empty shadow map, `}${bare.toFixed(3)} without, ${wanted.toFixed(2)} expected${light}`);
+  const shaded = map !== null && map < Math.min(before, bare) * SHADE, dark = bare < wanted * DARK * turned;
+  keep(`${chapter}, step ${spared()}: ${map === null ? '' : `${before.toFixed(3)} and ${map.toFixed(3)} with an empty shadow map, `}${bare.toFixed(3)} without, ${wanted.toFixed(2)} expected${light}`);
   if (dark && doWithout(2, chapter, true)) return new Promise(() => {});
   if (shaded) { near.held = 0; doWithout(1); }
   return !dark;
