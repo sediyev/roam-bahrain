@@ -8,6 +8,7 @@ import { PLACES } from './shore-1902.js';
 import { plots } from './plots.js';
 import { createDrifts } from './ground.js';
 import { LANE } from './way.js';
+import { PHONE } from './stage.js';
 
 // The lane from the souq by the Siyadi shops down to the boats, and the town around it.
 //
@@ -152,9 +153,10 @@ function parcels(ring, rand) {
 
 /** The rest of the town, simply: everything on today's outlines that does not stand in the way of the lane */
 function createTown(outlines) {
-  const material = periodMaterial(), group = new THREE.Group(), colliders = [], cells = new Map(), rand = mulberry32(5);
+  const material = periodMaterial(), group = new THREE.Group(), colliders = [], cells = new Map(), rand = mulberry32(5), feet = [], trim = new Masonry({ x: 20, z: 0 });
   group.name = 'Town';
   const xs = LANE.map((p) => p[0]);
+  trim.casting = false;
   const free = (ring, c) => {
     if (c.x > Math.min(...xs) - 12 && c.x < 125 && c.z > -100 && c.z < 60) {
       for (const p of [...ring, c]) for (let s = 0; s <= 119; s += 4) if (near2(p, lane.at(s)) < (s < 14 ? 13 : 8.5)) return false;
@@ -175,8 +177,10 @@ function createTown(outlines) {
     const size = away < 260 ? 130 : 520, key = `${away < 260 ? 'n' : 'f'}${Math.floor(c.x / size)},${Math.floor(c.z / size)}`;
     if (!cells.has(key)) cells.set(key, new Masonry({ x: (Math.floor(c.x / size) + 0.5) * size, z: (Math.floor(c.z / size) + 0.5) * size }));
     const m = cells.get(key);
-    m.casting = away < 130;
-    const collider = plainHouse(m, ring, i + 1, heightAt, away);
+    m.casting = away < 88; // (a whole cell of the town throws shadows or none: those further in fall on nothing one sees)
+    // The row that looks at the beach is seen from near by: doors, stairs, niches, washing; one of its houses has a wind tower
+    const beach = c.x < 40 && c.z > -64 && c.z < 58 && inland(c.x, c.z) < (PHONE ? 33 : 37) && ring.length === 4;
+    const collider = plainHouse(m, ring, i + 1, heightAt, away, { beach, tower: beach && Math.hypot(c.x + 7, c.z + 38) < 2, colliders, feet, trim });
     if (away < 150) colliders.push(collider);
     if (rand() < 0.006 && away > 60) windTower(m, c.x, c.z, 0.3, collider.maxY - 0.6, look(LIME[i % 6], KIND.plaster, { extra: 0.5 }), { half: 1.3, height: 4.6, rand });
   };
@@ -191,6 +195,8 @@ function createTown(outlines) {
     }
   }
   for (const [key, m] of cells) group.add(meshOf(m, material, `Town_${key}`));
+  if (trim.index.length) group.add(meshOf(trim, material, 'TownTrim'));
+  if (feet.length) group.add(createDrifts(feet, heightAt, 9, { much: 3, every: PHONE ? 1.4 : 0.8 }));
   group.add(farLandmarks(material));
   return { group, colliders };
 }

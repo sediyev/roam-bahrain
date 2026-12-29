@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  abs, attribute, cameraViewMatrix, color, cos, dFdx, dFdy, dot, float, floor, Fn, fract, If, length, max, mix, normalize, normalWorldGeometry,
+  abs, asin, attribute, cameraViewMatrix, clamp, color, cos, dFdx, dFdy, dot, exp, float, floor, Fn, fract, If, length, max, mix, normalize, normalWorldGeometry,
   positionWorld, sin, smoothstep, step, vec2, vec3, vec4
 } from 'three/tsl';
 import { skyUniforms, tableCell, tableNoise } from './engine/shading.js';
@@ -9,7 +9,7 @@ import { mulberry32 } from './engine/random.js';
 import { under } from './covers.js';
 import { heightAt as landAt } from './land.js';
 import { LANE } from './way.js';
-import { LAP, lapAt, raysAt, tide } from './sea.js';
+import { LAP, lapPhase, raysAt, tide } from './sea.js';
 import { PHONE } from './stage.js';
 
 // The ground: lanes of trodden sand and crushed shell, the beach, and the sand under the shallows
@@ -30,7 +30,7 @@ function laneAt(x, z) {
 /** A grid over the land around `centre`, its cells small near by and growing outwards; heights: another land than that of land.js */
 function gridGeometry(rings, centre, heightAt) {
   const axis = [0];
-  let at = 0, step = PHONE ? 1.3 : 0.8;
+  let at = 0, step = PHONE ? 1.6 : 0.8;
   while (at < rings) {
     if (at > 70) step *= PHONE ? 1.2 : 1.13;
     at += step;
@@ -88,8 +88,9 @@ function groundMaterial() {
   const grit = Fn(() => { const out = vec4(0).toVar(); If(near.greaterThan(0.01), () => { out.assign(lay(4.6, 1.3, 0.2).mul(vec4(near, near, 1, near))); }); return out; })().toVar();
   // The sea comes up this far and leaves the sand dark; higher up lies the line of weed and broken shell of the last spring tide
   const rise = y.sub(tide).toVar(), uneven = patch.x.sub(0.5).mul(0.1).add(broad.y.sub(0.5).mul(0.16)).toVar();
-  const reach = lapAt(xz, rise.mul(-14)).mul(LAP).toVar(); // (the beach falls 1 in 14 or so)
-  const film = smoothstep(0.05, 0.0, rise.sub(reach.max(0).mul(0.6)).add(uneven.mul(0.16))).toVar(); // where the last wave has just run back: it shines
+  // Where the last wave has just run back the sand shines, and dulls again within a few seconds. (The beach falls 1 in 14 or so.) since: s since the water left this height
+  const runs = lapPhase(xz, rise.mul(-14)).toVar(), high = rise.add(uneven.mul(0.1)).div(LAP).toVar(), since = fract(runs.sub(Math.PI).add(asin(clamp(high, -1, 1))).div(Math.PI * 2)).mul(Math.PI * 2 / 0.9);
+  const film = max(exp(since.mul(-0.55)).mul(smoothstep(1.04, 0.94, high)), smoothstep(0.02, 0.0, rise)).toVar();
   const wet = smoothstep(0.2, 0.09, rise.add(uneven.mul(0.7))).toVar(), damp = smoothstep(0.52, 0.12, rise.add(uneven).add(dents.z.sub(0.5).mul(0.1))).toVar();
   const strand = tableNoise(xz.mul(5.1).add(patch.zw.mul(3.0))).toVar(), hair = tableNoise(xz.mul(13.0).add(strand.xy.mul(2.2))).toVar();
   const lineAt = (h, w) => smoothstep(w, 0.0, abs(rise.sub(h).add(patch.y.sub(0.5).mul(0.24)).add(broad.x.sub(0.5).mul(0.2))));
@@ -102,6 +103,10 @@ function groundMaterial() {
   const loose = max(smoothstep(0.95, 1.7, beside).mul(inLane), float(1.0).sub(open).mul(1.6).min(1.0)).toVar();
   const metres = mix(xz.yx, place.xy, step(0.5, inLane)).toVar(); // (feet point along the lane, or along the shore)
 
+  // People go where others went before: paths over the beach, and hardly a step beside them
+  // (the way along the shore above the weed, the place before the lane, and paths that wander between)
+  const shoreWay = smoothstep(0.26, 0.08, abs(rise.sub(0.78).add(broad.w.sub(0.5).mul(0.5)))).mul(0.85), square = exp(dot(xz.sub(vec2(-13, 1)), xz.sub(vec2(-13, 1))).mul(-0.008)).mul(0.8);
+  const trodden = max(max(inLane.mul(0.8), max(shoreWay, square)).mul(patch.x.mul(0.7).add(0.62)).min(1), smoothstep(0.15, 0.04, abs(tableNoise(xz.mul(vec2(0.115, 0.05)).add(3.7)).x.sub(0.5))).mul(smoothstep(0.25, 0.5, patch.x.mul(0.5).add(broad.z.mul(0.5))))).toVar();
   // Feet and hooves: x how deep the sand is pressed there, y z its slope along the ground
   const tread = Fn(() => {
     const out = vec3(0.0).toVar();
@@ -114,9 +119,9 @@ function groundMaterial() {
           const l = vec2(o.x.mul(cs).add(o.y.mul(sn)), o.y.mul(cs).sub(o.x.mul(sn))).div(size).toVar();
           l.y.assign(l.y.div(float(1.0).add(sin(l.x.mul(2.6).add(0.5)).mul(0.16)))); // (the heel narrower than the ball)
           const l2 = l.mul(l).toVar(), d = dot(l2, l2).sqrt().sqrt(); // (blunt at both ends)
-          return smoothstep(1.06, 0.76, d).sub(smoothstep(0.95, 1.2, d).mul(smoothstep(1.75, 1.25, d)).mul(0.26));
+          return smoothstep(1.25, 0.3, d); // (a shallow dent with soft sides: one lit, one in the shade)
         };
-        const e = 0.012, h = foot(q).toVar(), old = smoothstep(0.32, 0.9, who.w).mul(more.z.mul(0.5).add(0.5)).toVar();
+        const e = 0.012, h = foot(q).toVar(), old = smoothstep(0.32, 0.9, who.w).mul(more.z.mul(0.5).add(0.5)).mul(trodden).toVar();
         out.addAssign(vec3(h, foot(q.add(vec2(e, 0))).sub(h).div(e), foot(q.add(vec2(0, e))).sub(h).div(e)).mul(old));
       }
       out.mulAssign(step2.mul(beaten.mul(-0.35).add(1.0)).mul(float(1.0).sub(max(wet.mul(0.8), damp.mul(0.45)))));
@@ -152,7 +157,8 @@ function groundMaterial() {
     c.assign(mix(c, c.mul(color(0xb09a7c)), dung.mul(0.5)));
     c.mulAssign(swept.x.sub(0.5).mul(inLane).mul(0.2).add(patch.z.sub(0.5).mul(0.14)).add(heaps.w.mul(0.34)).add(dents.w.mul(0.5)).add(grit.w.mul(0.7)).add(1.0));
     c.mulAssign(smoothstep(0.12, 0.6, dents.z).mul(0.2).add(0.84).mul(smoothstep(0.2, 0.6, heaps.z).mul(0.12).add(0.9))); // (less light in the hollows)
-    c.mulAssign(float(1.0).sub(tread.x.mul(mix(float(0.2), float(0.3), town)))); // (and in a footprint, a pale rim round it)
+    c.mulAssign(float(1.0).sub(tread.x.mul(0.27)));
+    c.mulAssign(trodden.mul(float(1.0).sub(inLane)).mul(0.07).add(1.0)); // (a path is beaten paler)
     c.mulAssign(float(1.0).sub(bits.y.mul(0.5)));
     c.assign(mix(c, mix(color(0x857a68), color(0xe4dac6), step(0.45, bits.z)), bits.x.mul(0.85)));
     c.assign(mix(c, mix(color(0x8a6f42), color(0xdcc68c), patch.w), bits.w.mul(0.75)));
@@ -176,12 +182,12 @@ function groundMaterial() {
     If(mid.greaterThan(0.01), () => {
       const flat = float(1.0).sub(wet.mul(0.72)).sub(film.mul(0.18)).toVar(), much = mid.mul(flat).toVar(), slope = dents.xy.mul(0.85).add(heaps.xy.mul(0.8)).add(grit.xy.mul(0.4)).toVar();
       // The wind draws ripples on dry sand that nobody treads, and the water on what it covers
-      const dry = smoothstep(0.52, 0.68, patch.w.mul(0.5).add(broad.w.mul(0.5))).mul(float(1.0).sub(town)).mul(float(1.0).sub(damp)).toVar(), below = smoothstep(-0.04, -0.2, rise).toVar();
+      const dry = smoothstep(0.42, 0.6, patch.w.mul(0.5).add(broad.w.mul(0.5))).mul(float(1.0).sub(max(town.mul(0.55), max(inLane, trodden)))).mul(float(1.0).sub(damp)).toVar(), below = smoothstep(-0.04, -0.2, rise).toVar();
       const bend = tableNoise(xz.mul(0.61)).toVar(), dir = vec2(0.93, 0.37), phase = xz.dot(dir).mul(58.0).add(bend.x.mul(21.0)).add(bend.y.mul(11.0)).add(patch.x.mul(15.0)).toVar(), seen = smoothstep(0.05, 0.014, wide);
       slope.addAssign(dir.mul(cos(phase).add(cos(phase.mul(2.0).add(0.7)).mul(0.4))).mul(max(dry, below.mul(0.6))).mul(bend.z.mul(0.6).add(0.4)).mul(seen).mul(0.24).div(flat));
       slope.addAssign(vec2(strand.x.sub(0.5), hair.y.sub(0.5)).mul(wrack).mul(1.4));
       // From along and across the lane back to east and south (over the few metres of a street its way hardly changes)
-      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(-0.024);
+      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(-0.06);
       slope.addAssign(vec2(way.x.mul(t.x).add(way.y.mul(mix(float(1.0), float(-1.0), step(0.5, inLane))).mul(t.y)), way.y.mul(t.x).add(way.x.mul(t.y))));
       slope.mulAssign(much);
       n.assign(normalize(n.sub(vec3(slope.x, 0, slope.y))));
@@ -192,15 +198,16 @@ function groundMaterial() {
 }
 
 /** Sand blown against the foot of a wall and trodden into the corner, for lines [[x, z] ...] whose open side is on the left: drifts(lines, y(x, z)) */
-function createDrifts(lines, heightAt, seed = 5) {
+function createDrifts(lines, heightAt, seed = 5, { much = 1, every = 0.55 } = {}) {
   const rand = mulberry32(seed), position = [], normal = [], place = [], index = [];
   for (const line of lines) {
     let before = -1;
     for (let i = 0; i + 1 < line.length; i++) {
-      const [a, b] = [line[i], line[i + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(l / 0.55)), nx = (b[1] - a[1]) / l, nz = (a[0] - b[0]) / l;
+      const [a, b] = [line[i], line[i + 1]], l = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(l / every)), nx = (b[1] - a[1]) / l, nz = (a[0] - b[0]) / l;
       for (let k = 0; k <= n; k++) {
-        const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, high = 0.035 + 0.1 * rand() * rand(), wide = 0.2 + 0.26 * rand(), first = position.length / 3;
-        for (const [out, up, open] of [[-0.03, high, 0.42], [wide * 0.4, high * 0.42, 0.74], [wide, 0.004, 1]]) {
+        const x = a[0] + (b[0] - a[0]) * k / n, z = a[1] + (b[1] - a[1]) * k / n, ends = Math.min(1, Math.min(k, n - k) * l / n / 1.3), heaped = much > 1 ? ends * Math.max(0, 0.5 + 0.5 * Math.sin(x * 0.9 + z * 0.7 + Math.sin(x * 0.37 - z * 0.53) * 2.2)) ** 2 * (much - 1) : 0; // (the wind heaps it here and leaves it out there)
+        const high = 0.035 + 0.1 * rand() * rand() + 0.24 * heaped, wide = 0.2 + 0.26 * rand() + 1.1 * heaped, first = position.length / 3;
+        for (const [out, up, open] of [[-0.03, high, 0.42], [wide * 0.4, high * 0.42, 0.8], [wide, 0.004, 1]]) {
           const X = x + nx * out, Z = z + nz * out, [s, side, w] = laneAt(X, Z), tilt = open < 1 ? high / wide * 0.9 : 0, m = Math.hypot(1, tilt);
           position.push(X, heightAt(X, Z) + up, Z);
           normal.push(nx * tilt / m, 1 / m, nz * tilt / m);
