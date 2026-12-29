@@ -7,7 +7,7 @@ best pearl to Paris.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: the first version and four chapters more.** The whole season can be played, with sound and with 34
+**State: ten chapters.** The whole season can be played, with sound and with 34
 history cards.
 
 | Chapter | `?chapter=` | What one does |
