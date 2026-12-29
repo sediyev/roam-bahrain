@@ -1173,6 +1173,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
         const over = bone(select(pos.x.greaterThan(0.0), float(LIMB.upperArm[0]), float(LIMB.upperArm[1]))), lies = smoothstep(0.03, 0.22, abs(pos.x)).mul(smoothstep(1.5, 1.42, pos.y)).mul(0.5);
         outP.assign(mix(outP, place(over, p), lies));
         outN.assign(normalize(mix(outN, qrot(over[0], n), lies)));
+        outP.addAssign(outN.mul(smoothstep(1.49, 1.42, pos.y)).mul(0.007)); // (clear of the gold on the dress)
       });
       foldAt.assign(length(extra.xy).sub(1.02).mul(8.0).mul(P.SCARF).mul(look.is.head(HEADWEAR.HUNG)).mul(smoothstep(1.7, 1.55, pos.y)).mul(1.25));
       // What this person does not wear or show lies folded away to a point
@@ -2808,7 +2809,7 @@ class PersonRig {
     const calm = 0.1 * Math.sin(t * 0.21 + this.seed * 1.7), speaks = mood === 'talk' || (!mood && this.speaking > 0.35);
     // (somebody who talks moves his lips a little and closes them between the words)
     const voice = Math.max(0, 0.4 * Math.sin(t * 9.1 + this.seed) + 0.3 * Math.sin(t * 14.7) + 0.45 * Math.sin(t * 1.9 + this.seed * 3));
-    const smile = mood === 'smile' ? 0.95 + calm : mood === 'worry' ? -0.45 : mood === 'sing' ? 0.3 : 0.22 + calm;
+    const smile = mood === 'smile' ? 0.95 + calm : mood === 'worry' ? -0.45 : mood === 'sing' ? 0.3 : 0.22 + calm + 0.45 * Math.max(0, -p[LIVE.age]); // (a small child looks content when nothing is the matter)
     const worry = mood === 'worry' ? 1 : mood === 'call' ? 0.55 : mood === 'sing' ? 0.45 : 0.06 * Math.sin(t * 0.33 + this.seed);
     const open = mood === 'sing' ? 0.38 + 0.3 * Math.sin(t * 2.1 + this.seed * 0.7) + 0.16 * Math.sin(t * 5.3) : mood === 'call' ? 0.72 + 0.25 * Math.sin(t * 3.7 + this.seed) : speaks ? 0.3 * voice : 0;
     p[LIVE.smile] += (smile - p[LIVE.smile]) * k;
