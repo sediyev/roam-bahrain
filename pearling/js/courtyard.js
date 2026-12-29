@@ -380,7 +380,7 @@ export async function createCourtyard(sky, step) {
   fires.shine([material, ...people].filter((m) => m?.isMeshStandardNodeMaterial), sky.sunLight, sky.hemiLight);
   group.name = 'Courtyard';
   frame.add(blanket);
-  group.add(frame, crowd.group, fires.group, bangles.mesh, sleepers.plaits, dish);
+  group.add(frame, crowd.group, fires.group, bangles.mesh, ...sleepers.worn, dish);
   const ring = (x, z, w, d, h) => outlineCollider(boxRing(AWAY.x + x, AWAY.z + z, 0, w, d), -1, h);
   const colliders = [ring(WALL + 0.21, -2.3, 0.21, 2.3, 2.45), ring(WALL + 0.21, 3.2, 0.21, 2.2, 2.45), ring(WALL + 0.21, DOOR, 0.21, 0.6, 2.45), ring(-1.15, -3.35, 2.4, 1.25, 2.2), ring(2.7, -4.05, 1.3, 0.14, 2.0), ring(-4.72, -2.75, 0.12, 1.4, 1.75), ring(-4.78, 2.68, 0.12, 2.4, 1.75), ring(-0.4, 5.1, 4.4, 0.14, 1.8)];
   return {

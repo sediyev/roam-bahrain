@@ -31,7 +31,7 @@ export function reach(p, i, at, out) {
 
 /** What lies on the ground of her dress when she sits for him: soft folds that run from the lap over the knees and out, a sewn hem with a border. x to her left, z ahead */
 export function createSkirt(material) {
-  const m = new Masonry({ x: 0, z: 0 }), n = PHONE ? 60 : 150, cloth = look(0x4b2626, KIND.cloth, { extra: 0.3, glow: 0.08 }), gold = look(0x7d5c2c, KIND.cloth, { extra: 0.2, glow: 0.04 }), dark = look(0x2a1616, KIND.cloth, { extra: 0.3 });
+  const m = new Masonry({ x: 0, z: 0 }), n = PHONE ? 100 : 150, cloth = look(0x4b2626, KIND.cloth, { extra: 0.3, glow: PHONE ? 0 : 0.08 }), gold = look(0x7d5c2c, KIND.cloth, { extra: 0.2, glow: 0.04 }), dark = look(0x2a1616, KIND.cloth, { extra: 0.3 });
   // (thighs and shins under it: from, to, how thick)
   const limbs = [1, -1].flatMap((e) => [[e * 0.08, 0.13, 0.0, e * 0.29, 0.115, 0.25, 0.085], [e * 0.29, 0.1, 0.25, -e * 0.02, 0.06, 0.36, 0.06]]);
   const under = (x, z) => limbs.reduce((h, [ax, ay, az, bx, by, bz, r]) => { const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)), d = Math.hypot(x - ax - dx * t, z - az - dz * t) / r; return Math.max(h, (lerp(ay, by, t) + r * 0.8) / (1 + (d * 0.72) ** 3.4)); }, 0);
@@ -40,7 +40,7 @@ export function createSkirt(material) {
     const fold = (0.5 + 0.5 * Math.sin(a * 13 + 1.5 * Math.sin(a * 3 + 0.7) + t * 1.6)) ** 1.7 + 0.45 * (0.5 + 0.5 * Math.sin(a * 23 + 2 * Math.sin(a * 5) - t * 2.3)) ** 2, y = under(x, z) * (1 - clamp((t - 0.86) / 0.14) ** 2) + fold * 0.033 * span(0.2, 0.7, t) * (1 - 0.45 * span(0.8, 1, t)) + 0.13 * (1 - span(0, 0.45, t)) + 0.006;
     return [x, y + off, z];
   };
-  const ring = (t, off = 0, k = 1) => Array.from({ length: n + 1 }, (_, j) => { const p = point(-(j % n) / n * 6.2832, t, off); return [p[0] * k, p[1], p[2] * k]; }), rows = PHONE ? 14 : 34;
+  const ring = (t, off = 0, k = 1) => Array.from({ length: n + 1 }, (_, j) => { const p = point(-(j % n) / n * 6.2832, t, off); return [p[0] * k, p[1], p[2] * k]; }), rows = PHONE ? 24 : 34;
   m.skin(Array.from({ length: rows + 1 }, (_, i) => ring(1 - i / rows * 1)), cloth, { both: true, closed: true });
   m.skin([ring(1, -0.006, 0.99), ring(1, -0.002, 1.006), ring(1, 0.003, 1.006), ring(0.992, 0.0045), ring(0.974, 0.0035)], gold, { both: true, closed: true });
   for (const t of [0.962, 0.948]) m.skin([ring(t, 0.0028), ring(t - 0.007, 0.0028)], t > 0.955 ? dark : gold, { both: true, closed: true });

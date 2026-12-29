@@ -134,6 +134,8 @@ function breadMaterial(film, { lies = false } = {}) {
     col.assign(mix(vec3(0.035, 0.028, 0.024), col, lies ? float(1) : max(see, smoothstep(0.02, 0.1, H))));
     // (what is baked and dry on the tray has no sun behind it: its own warm brown)
     if (lies) col.mulAssign(mix(vec3(1.08, 0.88, 0.62), vec3(0.8, 0.52, 0.28), smoothstep(0.8, 0.97, q.length())));
+    // (nothing throws a shadow on it in the version for phones: held up it takes in less light there)
+    if (PHONE && !lies) col.mulAssign(mix(vec3(1), vec3(0.8, 0.69, 0.55), smoothstep(0.02, 0.2, H)));
     const shade = PHONE ? smoothstep(0.62, 0.14, q.sub(hand.xy).length()).mul(hand.z).mul(0.62).oneMinus() : float(1);
     return vec3(col).mul(shade);
   })().toVar();
