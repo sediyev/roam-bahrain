@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, normalLocal, normalView, normalize, positionGeometry, property,
+  Fn, If, attribute, cameraWorldMatrix, clamp, color, dot, float, floor, fract, fwidth, max, min, mix, modelWorldMatrixInverse, mrt, normalLocal, normalView, normalize, positionGeometry, property,
   sin, smoothstep, time, uniform, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { BOATS, HELM, RIGS, RUDDER, YARD_SLING, boatGeometry, deckHeight, hullProfile, railAt, rudderGeometry, wheelGeometry, yardGeometry, yardSag } from './boats.js';
@@ -107,7 +107,12 @@ function clothMaterial() {
     const edge = min(min(uv.x, uv.x.oneMinus()).mul(size.x), uv.y.oneMinus().mul(size.y)), rope = smoothstep(max(px, py).add(0.036), 0.03, edge).mul(sail).toVar();
     base.assign(mix(base, color(0x82693f).mul(sin(metres.x.add(metres.y).mul(120)).mul(0.2).add(0.9)), rope));
     const weave = tableNoise(metres.mul(vec2(150, 60))).x.sub(0.5).mul(smoothstep(0.012, 0.003, wide));
-    base.mulAssign(weave.mul(0.22).add(1));
+    // (hand spun yarn is thick in one place and thin in the next: streaks a finger wide along both ways of the weave, and they show most against the light)
+    const yarn = tableNoise(metres.mul(vec2(46, 1.3)).add(own.x)).x.add(tableNoise(metres.mul(vec2(1.1, 41)).add(own.x)).y).sub(1).mul(smoothstep(0.034, 0.008, wide)).mul(sail).toVar();
+    base.mulAssign(weave.mul(0.22).add(yarn.mul(0.3)).add(1));
+    // Two rows of stitches hold every seam
+    const stitch = smoothstep(0.004, 0.002, beside.sub(0.016).abs()).mul(smoothstep(0.42, 0.48, fract(metres.y.mul(46)))).mul(smoothstep(0.006, 0.002, wide)).mul(sail);
+    base.mulAssign(stitch.mul(-0.4).add(1));
     // (what comes through is warmer, and less of it where the cloth lies double)
     through.assign(base.mul(color(0xffe7bd)).mul(double.mul(-0.5).add(1)).mul(rope.oneMinus()).mul(mix(float(0.62), float(0.5), own.y)));
     return base;
@@ -311,6 +316,9 @@ class Ropes {
 }
 const _turn = Float32Array.from({ length: RING * 2 }, (_, i) => (i % 2 ? Math.sin : Math.cos)(-(i >> 1) / SIDES * Math.PI * 2));
 
+/** For what floats in the air and is no surface: engine/fine.js would else take its way of facing for that of what lies behind, and shade it dark */
+const airy = (mat) => { if (!PHONE) mat.mrtNode = mrt({ normal: vec4(0), matter: vec4(0) }); return mat; };
+
 /** Water thrown up by the bow: soft drops that fly and fall by themselves once they are thrown. Everything in the boat's metres */
 class Spray {
   constructor(count = PHONE ? 60 : 130) {
@@ -324,7 +332,7 @@ class Spray {
     geometry.instanceCount = count;
     this.clock = uniform(0);
     this.bright = uniform(1); // (of the day: water thrown up in the dusk does not shine)
-    const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+    const from = attribute('aFrom', 'vec4'), flies = attribute('aFlies', 'vec4'), mat = airy(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     mat.name = 'Spray'; // (light added to what is behind: ordinary blending left dark squares round the drops where edges are smoothed)
     const age = this.clock.sub(from.w), life = flies.w.mul(0.55).add(0.6), t = clamp(age.div(life), 0, 1);
     const wide = mix(float(0.07), float(0.3), t.sqrt()).mul(flies.w.mul(0.8).add(0.5)).mul(t.lessThan(1).select(1, 0));
@@ -354,6 +362,41 @@ class Spray {
 
   update(dt) {
     this.clock.value += dt;
+  }
+}
+
+/** The thin sheet of water that curls away on both sides of the stem where it dips: whole at the hull, torn into drops at its edge. In the boat's metres */
+class Curl {
+  constructor(beams) {
+    const across = PHONE ? 12 : 26, up = PHONE ? 5 : 9, position = [], index = [];
+    for (const e of [1, -1]) {
+      const first = position.length / 3;
+      for (let j = 0; j <= up; j++) for (let i = 0; i <= across; i++) position.push(i / across, j / up, e);
+      for (let j = 0; j < up; j++) for (let i = 0; i < across; i++) { const a = first + j * (across + 1) + i, c = a + across + 1; index.push(a, a + 1, c, a + 1, c + 1, c); }
+    }
+    const geometry = new THREE.BufferGeometry(), force = (this.force = uniform(0)), low = (this.low = uniform(0)), speed = (this.speed = uniform(0)), clock = (this.clock = uniform(0));
+    this.bright = uniform(1);
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(position, 3));
+    geometry.setIndex(index);
+    const mat = airy(new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: THREE.DoubleSide })), g = positionGeometry, at = varying(g, 'vCurlAt');
+    mat.name = 'Curl';
+    // Every line from the hull to the edge is the way of the water that left there one after the other: v tells how long ago
+    mat.positionNode = Fn(() => {
+      const n = tableNoise(vec2(g.x.mul(1.3).sub(clock.mul(0.5)).add(g.y.mul(0.2)), g.z.mul(3).add(clock.mul(0.23)))), s = force.mul(g.x.oneMinus().pow(0.6)).mul(n.x.mul(0.9).add(0.55)).toVar(), t = g.y.mul(0.5).mul(s.mul(0.35).add(0.65)).toVar();
+      const ripple = n.y.sub(0.5).mul(0.22).mul(g.y);
+      return vec3(float(5.62).sub(g.x.mul(2.3)).sub(speed.mul(0.42).mul(t)), low.add(0.03).add(s.mul(2.7).add(0.35).mul(t)).sub(t.mul(t).mul(4.9)).add(ripple.mul(s)), g.z.mul(mix(float(beams[0]), float(beams[1]), g.x).mul(0.93).add(s.mul(1.9).add(0.7).mul(t)).add(ripple)));
+    })();
+    // (white in threads that run with the water, clear between them)
+    const run = vec2(at.x.mul(5).add(at.z.mul(3)), at.y.mul(1.1).sub(clock.mul(1.9))), threads = smoothstep(0.4, 0.72, tableNoise(run.mul(vec2(4.6, 0.7)).add(9)).x).toVar();
+    mat.colorNode = skyUniforms.uSunColor.mul(0.26).add(vec3(0.48, 0.52, 0.54)).mul(threads.mul(0.75).add(0.7)).mul(this.bright);
+    mat.opacityNode = Fn(() => {
+      const veins = tableNoise(run.mul(vec2(1.7, 0.6))).x, drops = tableNoise(run.mul(vec2(5.3, 4.1))).y, n = veins.mul(0.5).add(drops.mul(0.5)).toVar();
+      const torn = at.y.mul(0.42).add(at.x.mul(0.12)).add(0.08), film = smoothstep(torn, torn.add(0.2), n);
+      return film.mul(threads.mul(0.75).add(0.22)).mul(at.y.oneMinus().sqrt()).mul(smoothstep(1, 0.7, at.x)).mul(smoothstep(0.03, 0.35, force)).mul(0.9);
+    })();
+    this.mesh = new THREE.Mesh(geometry, mat);
+    Object.assign(this.mesh, { name: 'Curl', frustumCulled: false, renderOrder: 7 });
+    this.mesh.userData.force = force;
   }
 }
 
@@ -419,8 +462,8 @@ function setSail(vessel, part, material) {
   wheel.position.set(...HELM);
   rudder.matrixAutoUpdate = false;
   const foot = V(RUDDER[0][0], RUDDER[0][1], 0), post = V(RUDDER[3][0] - RUDDER[0][0], RUDDER[3][1] - RUDDER[0][1], 0).normalize();
-  const cloth = new Sails(3, 66, 24), ropes = new Ropes(24, material), spray = new Spray(), sailing = new Sailing(), trail = new Trail(vessel);
-  frame.add(cloth.mesh, ropes.mesh, spray.mesh);
+  const cloth = new Sails(3, 66, 24), ropes = new Ropes(24, material), spray = new Spray(), curl = new Curl([railAt('sambuk', 5.3)[2], railAt('sambuk', 3.6)[2]]), sailing = new Sailing(), trail = new Trail(vessel);
+  frame.add(cloth.mesh, ropes.mesh, spray.mesh, curl.mesh);
 
   // Where the ropes are made fast
   const topOf = ({ head, foot: f }) => { const l = Math.hypot(head[0] - f[0], head[1] - f[1]); return V(head[0] - (head[0] - f[0]) / l * 0.4, head[1] - (head[1] - f[1]) / l * 0.4, 0); };
@@ -471,6 +514,10 @@ function setSail(vessel, part, material) {
     const at = 5.6, under = sea.heightAt(vessel.x + c * at, vessel.z + s * at) - (vessel.heave + Math.sin(vessel.pitch) * at), falls = (under - dip) / Math.max(dt, 1e-3);
     dip = under;
     const v = vessel.speed, hit = Math.max(0, falls - 0.3) * (v > 1 ? 1 : 0), much = Math.min(PHONE ? 46 : 80, (PHONE ? 7 : 14) * Math.max(0, v - 1.6) + hit * 90), all = much * dt;
+    const force = Math.min(1.25, 0.1 * Math.max(0, v - 1.4) + hit * 1.5);
+    curl.force.value = Math.max(force, curl.force.value * Math.exp(-dt / 0.5));
+    curl.low.value += (Math.min(0.5, under * 0.7) - curl.low.value) * near(dt, 0.15);
+    curl.speed.value = v;
     for (let n = Math.floor(all + Math.random()) + Math.floor(Math.random() * Math.min(1, all) + 0.5) * Math.floor(hit * 5); n-- > 0;) {
       const e = Math.random() < 0.5 ? 1 : -1, r = Math.random(), k = 0.5 + Math.min(1.5, hit * 1.9); // (a low curl all the time, a burst where she comes down)
       spray.throw(5.3 - r * 1.5, under * 0.6 + 0.12, e * (beamAt[0] + (beamAt[1] - beamAt[0]) * r + 0.1), -v * 0.5 + Math.random() * 1.1, (1.2 + Math.random() * 1.7) * k, e * (0.9 + Math.random() * 1.7) * k, Math.random() * Math.min(1, 0.12 + hit));
@@ -523,7 +570,7 @@ function setSail(vessel, part, material) {
     // The tail of the halyard, which the man there keeps hold of
     ropes.draw(hung.set(-1.86, 1.75, 0.02), slack.set(-2.12, 1.02, 0.03), 0, 0.017);
     ropes.end();
-    if (camera) spray.update(dt);
+    if (camera) { spray.update(dt); curl.clock.value = spray.clock.value; curl.bright.value = spray.bright.value; }
   };
 }
 
