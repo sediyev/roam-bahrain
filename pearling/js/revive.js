@@ -33,15 +33,17 @@ function keepNote(where) {
   return () => { clearInterval(timer); document.removeEventListener('visibilitychange', seen); write(ALIVE, null); };
 }
 
-/** The picture is too dark (check.js): step `to` from now on. again: at once, in this chapter */
+/** The picture is too dark (check.js): step `to` from now on. again: at once, in this chapter. false: that was so already, or nothing may be kept, and it would start again for ever */
 function doWithout(to, chapter, again) {
-  if (to <= level) return;
+  if (to <= level) return false;
   less(to);
-  if (!again) return;
+  if (!again) return true;
+  if (Number(read(SPARED)) !== level) return false;
   write(ALIVE, null);
   const at = new URL(location.href);
   if (chapter) at.searchParams.set('chapter', chapter);
   if (at.href === location.href) location.reload(); else location.replace(at);
+  return true;
 }
 
 /** The graphics stopped. Starts again in this chapter by itself; false: that was tried, and there is nothing left to do without */

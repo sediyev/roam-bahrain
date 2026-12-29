@@ -172,7 +172,7 @@ class Journey {
       let ready;
       const wait = new Promise((resolve, reject) => { ready = resolve; this.failed = reject; });
       const read = quiet ? null : hud.page({ ...chapter, choices: [['Go on', true]], wait, bar, solid: true });
-      this.steps = new Steps(bar, [...needs.flatMap((name) => (this.built[name] ? [] : PARTS[name])), ...chapter.make, ...PICTURES.map((k) => k * chapter.draw)], quiet && !this.begun ? FETCHED + 0.04 : 0);
+      this.steps = new Steps(bar, [...needs.flatMap((name) => (this.built[name] ? [] : PARTS[name])), ...chapter.make, ...PICTURES.map((k) => k * chapter.draw), PHONE ? 0.5 * chapter.draw : 0], quiet && !this.begun ? FETCHED + 0.04 : 0);
       this.begun = true;
       const parts = {};
       for (const name of needs) {
@@ -203,6 +203,7 @@ class Journey {
         await this.step('Drawing the first picture');
         await new Promise((resolve) => { this.drawn = resolve; });
       }
+      if (PHONE) await this.step('Getting used to the light');
       const bright = !PHONE || await check(stage, chapter.id);
       await bar?.done();
       ready();

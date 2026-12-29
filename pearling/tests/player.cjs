@@ -4,6 +4,7 @@
 async function play({ journey, renderer }, { last, thumbs = false, limit = 420, enter = () => {}, step = () => {}, leave = () => {}, wrong = () => {} }) {
   const { input, hud, walker, camera } = journey.tale, STEP = 1 / 20, dir = camera.position.clone(), to = camera.position.clone();
   renderer.setAnimationLoop(null);
+  journey.stage.measure = null; // (js/check.js would wait for a picture)
   const rest = (ms = 0) => new Promise((r) => setTimeout(r, ms)), hear = hud.say;
   let id = null, time = 0, asked = 0, offered = 0, heard = [], pages = 0;
   hud.say = function (text, s) { heard.push(text); hear.call(this, text, s); };

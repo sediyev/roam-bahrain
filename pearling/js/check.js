@@ -9,6 +9,7 @@ import { doWithout, spared } from './revive.js';
 
 const ROWS = 24; // of the screen are read back
 const SHADE = 0.96, DARK = 0.45; // shares: what an empty shadow map leaves of the light at least, and a chapter's picture against BRIGHT
+const PATIENCE = 6000; // ms for one picture and its answer
 const KEPT = 'pearling:measured';
 // How bright the first picture of each chapter is on a phone held upright, 0 .. 1 (tests/bright.cjs)
 const BRIGHT = { souq: 0.52, crossing: 0.58, sail: 0.61, bank: 0.49, shells: 0.48, spring: 0.53, women: 0.48, home: 0.48, sale: 0.49, buyer: 0.34 };
@@ -54,24 +55,27 @@ const keep = (line) => { try { localStorage.setItem(KEPT, JSON.stringify([...kep
 
 /** Before a chapter begins. Resolves with false if its picture is too dark and nothing helped */
 async function check(stage, chapter) {
+  if (!stage.measure) return true; // (tests/player.cjs draws nothing)
   const { near } = stage.sky, wanted = BRIGHT[chapter], turned = innerWidth > innerHeight ? 0.7 : 1;
   let map = null, bare = 0, light = '';
+  // (a device that does not answer must not keep anybody from beginning)
+  const answer = async (what) => { let late; try { return await Promise.race([what, new Promise((_, reject) => { late = setTimeout(() => reject(new Error('no answer')), PATIENCE); })]); } finally { clearTimeout(late); } }, look = () => answer(stage.measure());
   stage.sketch(true);
   try {
     if (near?.wanted && near.held === null) {
       near.held = 1;
       near.empty = true;
-      await stage.measure();
-      map = await stage.measure();
+      await look();
+      map = await look();
       near.held = 0;
-      await stage.measure();
+      await look();
     }
-    bare = await stage.measure();
-    if (bare < wanted * DARK * turned || new URLSearchParams(location.search).has('report')) light = `, ${await readScene(stage.renderer, stage.path.scenePass.renderTarget)}`;
+    bare = await look();
+    if (bare < wanted * DARK * turned || new URLSearchParams(location.search).has('report')) light = `, ${await answer(readScene(stage.renderer, stage.path.scenePass.renderTarget))}`;
   } catch (error) { note(`not measured: ${error.message}`); return true; } finally { stage.sketch(false); if (near?.empty) { near.held = null; near.empty = false; } }
   const shaded = map !== null && map < bare * SHADE, dark = bare < wanted * DARK * turned;
   keep(`${chapter}, step ${spared()}: ${map === null ? '' : `${map.toFixed(3)} with an empty shadow map, `}${bare.toFixed(3)} without, ${wanted.toFixed(2)} expected${light}`);
-  if (dark && spared() < 2) { doWithout(2, chapter, true); return new Promise(() => {}); }
+  if (dark && doWithout(2, chapter, true)) return new Promise(() => {});
   if (shaded) { near.held = 0; doWithout(1); }
   return !dark;
 }
