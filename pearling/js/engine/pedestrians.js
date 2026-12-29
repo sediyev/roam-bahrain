@@ -7,6 +7,7 @@ import {
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { mulberry32, prand } from './random.js';
 import { skyUniforms } from './shading.js';
+import { steady } from './underwater.js';
 import { EYE, KIND, LIVE_KEYS, FACE_KEYS, FACE_ROWS, SKIN, eyeColour, faceNodes, faceOf, faceTile, headGeometries, lipMask, overSkin, shapeFace } from './head.js';
 
 // The people of the walk: one skinned mesh that is anybody (its head is modelled in head.js), drawn in one instanced draw per level of detail, with 15-bone
@@ -1708,6 +1709,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
   }
 
   mat.colorNode = Fn(() => {
+    steady.assign(0.75); // (under water the net of light plays only faintly on people)
     // Through one thickness of cotton (a hem, a sleeve, the headcloth) comes most, through wool next to nothing; skin glows red
     const thin = fPart(PART.ROBE).mul(smoothstep(0.15, 0.75, along)).mul(0.36).add(fPart(PART.SLEEVE).mul(0.26)).add(fPart(PART.SCARF).mul(smoothstep(1.6, 1.4, q.y)).mul(0.34))
       .add(fPart(PART.TAIL).mul(0.4)).add(fPart(PART.SHAYLA).mul(0.2)).add(fPart(PART.CLOAK).mul(0.12)).add(0.05);
@@ -2817,7 +2819,7 @@ class PersonRig {
       const ankle = this.limb(LIMB.thigh[i], LIMB.shin[i], _hip, _target, THIGH * s, SHIN * s, _pole, _front);
       // (a foot tucked under lies on its outer edge, the toes to the other side)
       if (lies) this.basis(_v2.set(0, 0.45, 1).applyQuaternion(_qRoot), _front.set(-side, 0.05, -0.25).applyQuaternion(_qRoot), _qa);
-      else qY(_qa, yaw + side * 0.22);
+      else { qY(_qa, yaw + side * 0.22); if (posture.point) _qa.multiply(qX(_q, posture.point)); } // (whoever swims points the toes, rad down)
       this.writeFoot(i, ankle, _qa, 0);
       if (this.manner === 'talk' && this.busyHand(i)) continue;
       const [hx, hy, hz] = hands[i], still = 0.006 * Math.sin(this.time * 0.8 + i * 2 + this.seed);

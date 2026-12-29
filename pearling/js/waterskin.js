@@ -1,11 +1,13 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, abs, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, fract, fwidth, length, max, min, mix, normalize, normalGeometry, positionGeometry, positionWorld, pow, sin, smoothstep, step, uniform, uv, varying, vec2, vec3, vec4
+  Fn, abs, atan, attribute, cameraPosition, cameraViewMatrix, cos, cross, dot, float, fract, fwidth, length, max, min, mix, normalize, normalGeometry, positionGeometry, positionWorld, pow, sin, smoothstep, step, uniform, uv, varying, vec2, vec3, vec4
 } from 'three/tsl';
 import { Growth, facing, flatless, relief, tone } from './bank.js';
+import { HIDE, hideAt, leaned, steepAt } from './hide.js';
+import { soaked } from './hands.js';
 import { tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
-import { water } from './engine/underwater.js';
+import { steady, water } from './engine/underwater.js';
 import { PHONE } from './stage.js';
 
 // What sweet water is carried in: the skin of a goat, sewn up and greased, its legs tied off and its neck the mouth (Arabic: qirba); the ladle
@@ -24,14 +26,14 @@ const profile = (v) => { let i = 0; while (i < PROFILE.length - 2 && v > PROFILE
 const BOW = (() => { const n = 60, out = [[0, 0, 0]]; let y = 0, z = 0; for (let i = 1; i <= n; i++) { const v = i / n, turn = 2.5 * smooth(0.16, 0.95, v), l = LONG * 0.94 / n; y += Math.cos(turn) * l; z += Math.sin(turn) * l; out.push([y, z, turn]); } return (along) => out[Math.min(n, Math.max(0, Math.round(along / LONG * n)))]; })();
 
 function skinGeometry() {
-  const full = new Growth(), limp = new Growth(), rows = many(30, 20), columns = many(34, 20), hide = tone(0xffffff), far = [];
+  const full = new Growth(), limp = new Growth(), rows = many(66, 26), columns = many(64, 26), hide = tone(0xffffff), far = [];
   const wet = (u, v) => hide.map((c) => c * (0.8 + 0.3 * smooth(0.08, 0.4, v)));
   full.sheet(rows, columns, (u, v) => {
-    const [r, y] = profile(v), a = -u * TAU, tuck = 0.13 * Math.cos(a * 8 + 1) * Math.exp(-(((v - 0.2) / 0.1) ** 2)) + 0.07 * Math.cos(a * 11) * smooth(0.86, 0.97, v), k = r * (1 + tuck + 0.035 * Math.sin(a * 2 + v * 5) + 0.02 * Math.sin(a * 5 - v * 9));
+    const [r, y] = profile(v), a = -u * TAU, tuck = 0.13 * Math.cos(a * 8 + 1) * Math.exp(-(((v - 0.2) / 0.1) ** 2)) + 0.07 * Math.cos(a * 11) * smooth(0.86, 0.97, v), drawn = 0.02 * Math.exp(-(((v - 0.33) / 0.05) ** 2) - 4 * (1 - Math.abs(Math.cos(a)))) + 0.02 * Math.exp(-(((v - 0.85) / 0.05) ** 2) - 4 * (1 - Math.abs(Math.cos(a)))), k = r * (1 + tuck + 0.035 * Math.sin(a * 2 + v * 5) + 0.02 * Math.sin(a * 5 - v * 9)) + drawn;
     return [Math.cos(a) * k, y, Math.sin(a) * k * 0.93];
   }, { tint: wet });
   limp.sheet(rows, columns, (u, v) => {
-    const [r, y] = profile(v), a = -u * TAU, [by, bz, turn] = BOW(y), x = Math.cos(a) * r * lerp(1, 1.22, smooth(0.15, 0.4, v)), flat = Math.sin(a) * r * lerp(0.93, 0.13, smooth(0.1, 0.32, v)) + smooth(0.16, 0.5, v) * (0.026 * Math.sin(x * 34 + v * 7) + 0.014 * Math.sin(v * 24 + x * 11));
+    const [r, y] = profile(v), a = -u * TAU, [by, bz, turn] = BOW(y), x = Math.cos(a) * r * lerp(1, 1.22, smooth(0.15, 0.4, v)), flat = Math.sin(a) * r * lerp(0.93, 0.2, smooth(0.1, 0.32, v)) + smooth(0.16, 0.5, v) * (0.022 * Math.sin(x * 29 + v * 6) + 0.012 * Math.sin(v * 19 + x * 11) + 0.005 * Math.sin(x * 61 - v * 13) + 0.003 * Math.sin(x * 37 + v * 43));
     return [x, by - flat * Math.sin(turn), bz + flat * Math.cos(turn)];
   }, { tint: wet });
   for (let k = 0; k < full.position.length / 3; k++) far.push(Math.floor(k / (columns + 1)) / rows);
@@ -39,17 +41,17 @@ function skinGeometry() {
   const cord = tone(0x9a7c4c);
   for (const [v, a, l, up] of [[0.33, 0.35, 0.075, -0.5], [0.33, Math.PI - 0.35, 0.075, -0.5], [0.85, 0.3, 0.07, 0.9], [0.85, Math.PI - 0.3, 0.07, 0.9]]) {
     const [r, y] = profile(v), out = (t, s, k, g) => {
-      const at = Math.min(5, Math.floor(t * 6)), C = [0.036, 0.026, 0.0145, 0.0125, 0.02, 0.022, 0.001], c = lerp(C[at], C[at + 1], t * 6 - at), d = -0.03 + t * l * 1.25, b = s * TAU, wide = c * (1 + 0.12 * Math.cos(b * 4)), base = g ? [Math.cos(a) * r * 0.97, y, Math.sin(a) * r * 0.9] : [Math.cos(a) * r * 1.15, BOW(y)[0], BOW(y)[1]];
+      const at = Math.min(5, Math.floor(t * 6)), C = [0.04, 0.027, 0.0145, 0.0125, 0.021, 0.019, 0.001], q0 = t * 6 - at, c = lerp(C[at], C[at + 1], at === 5 ? 1 - Math.sqrt(1 - q0 * q0) : q0 * q0 * (3 - 2 * q0)), d = -0.03 + t * l * 1.25, b = s * TAU, wide = c * (1 + 0.09 * Math.cos(b * 5 + 1) * smooth(0.2, 0.4, t) + 0.04 * Math.sin(b * 2)), base = g ? [Math.cos(a) * r * 0.97, y, Math.sin(a) * r * 0.9] : [Math.cos(a) * r * 1.15, BOW(y)[0], BOW(y)[1]];
       const q = Math.hypot(1, up), w = [Math.cos(a) / q, up / q, Math.sin(a) / q], s1 = [-Math.sin(a), 0, Math.cos(a)], s2 = [w[1] * s1[2] - w[2] * s1[1], w[2] * s1[0] - w[0] * s1[2], w[0] * s1[1] - w[1] * s1[0]];
       return [0, 1, 2].map((i) => base[i] + w[i] * d + (s1[i] * Math.cos(b) + s2[i] * Math.sin(b)) * wide * k);
     };
-    for (const g of [full, limp]) g.sheet(6, many(9, 7), (u, t) => out(t, u, 1, g === full), { tint: () => hide.map((c) => c * 0.75) });
+    for (const g of [full, limp]) g.sheet(many(18, 12), many(16, 11), (u, t) => out(t, u, 1, g === full), { tint: () => hide.map((c) => c * 0.75) });
     // (tied off with cord)
-    for (const g of [full, limp]) for (const t of [0.42, 0.5]) g.sheet(3, many(9, 7), (u, k) => { const w = -k * TAU, p = out(t + 0.05 * Math.sin(w), u, 1 + 0.28 * (0.5 + 0.5 * Math.cos(w)), g === full); return p; }, { tint: cord, sway: () => 1 });
+    for (const g of [full, limp]) for (const t of [0.42, 0.5]) g.sheet(many(5, 3), many(16, 11), (u, k) => { const w = -k * TAU, p = out(t + 0.05 * Math.sin(w), u, 1 + 0.28 * (0.5 + 0.5 * Math.cos(w)), g === full); return p; }, { tint: cord, sway: () => 1 });
     while (far.length < full.position.length / 3) far.push(v);
   }
   // A cord round the neck, and the loop it is carried by
-  for (const g of [full, limp]) for (const y of [0.044, 0.053]) g.sheet(4, many(14, 10), (u, t) => { const a = -u * TAU, b = t * TAU; return [Math.cos(a) * (0.0275 + 0.005 * Math.cos(b)), y + 0.005 * Math.sin(b), Math.sin(a) * (0.0275 + 0.005 * Math.cos(b))]; }, { tint: cord, sway: () => 1 });
+  for (const g of [full, limp]) for (const y of [0.044, 0.053]) g.sheet(many(6, 4), many(20, 12), (u, t) => { const a = -u * TAU, b = t * TAU; return [Math.cos(a) * (0.0275 + 0.005 * Math.cos(b)), y + 0.005 * Math.sin(b), Math.sin(a) * (0.0275 + 0.005 * Math.cos(b))]; }, { tint: cord, sway: () => 1 });
   while (far.length < full.position.length / 3) far.push(0.08);
   const normals = [full, limp].map((g) => {
     const o = g.geometry(), n = o.attributes.normal, p = o.attributes.position, seen = new Map();
@@ -90,26 +92,33 @@ function createSkins(max) {
     return byQ(turn, p.mul(at.w)).add(at.xyz);
   })();
   const N = varying(byQ(turn, normalize(mix(attribute('aLimpNormal', 'vec3'), normalGeometry, fill)))), G = varying(positionGeometry), full = varying(fill), paint = varying(tint), one = varying(state.z), along = varying(far);
+  // Round it and along it. (The pattern meets itself where the seam is)
+  const cordy = step(0.5, paint.w), limp = float(1).sub(full).toVar(), round = vec2(atan(G.x, G.z.negate()).mul(0.12), G.y).add(one.mul(0.31)).toVar(), hair = hideAt(HIDE.goat, round).toVar(), steep = steepAt(hair, round, 1), wear = hideAt(HIDE.goat, vec2(round.y, round.x).mul(0.31).add(0.4)).toVar();
   const leather = Fn(() => {
     const p = G.toVar(), a = vec2(p.x.add(p.z.mul(0.7)), p.y).add(one.mul(3.1)).toVar(), px = fwidth(p.x).add(fwidth(p.y)).add(fwidth(p.z)).toVar(), near = smoothstep(0.006, 0.001, px).toVar();
-    const cloud = tableNoise(a.mul(9)).toVar(), blot = tableNoise(a.mul(31).add(cloud.xy)).toVar(), grain = tableNoise(a.mul(260)).toVar(), wrinkle = tableNoise(vec2(a.x.mul(55).add(blot.x.mul(2)), a.y.mul(17))).toVar();
-    const folds = smoothstep(0.12, 0, abs(wrinkle.x.sub(0.5).add(blot.y.sub(0.5).mul(0.5)))).mul(mix(0.8, 0.22, full)).mul(cloud.z.mul(0.8).add(0.3)).toVar();
+    const cloud = tableNoise(a.mul(9)).toVar(), wrinkle = tableNoise(vec2(a.x.mul(36).add(cloud.x.mul(3)), a.y.mul(13))).toVar();
+    // Wrinkles run along an empty skin; as it swells they are pulled flat, all but a few at the neck and by the legs
+    const folds = smoothstep(0.16, 0, abs(wrinkle.x.sub(0.5).add(cloud.y.sub(0.5).mul(0.5)))).mul(limp.max(smoothstep(0.34, 0.12, along).mul(0.6)).mul(0.9).add(0.04)).toVar();
     // The seam down its belly, sewn with a thong
-    const cordy = step(0.5, paint.w), line = abs(p.x.add(cloud.x.sub(0.5).mul(0.01))).add(step(0, p.z).oneMinus()), seam = smoothstep(0.004, 0.0015, line).mul(near).mul(step(0.1, along)), stitch = smoothstep(0.013, 0.008, line).mul(step(0.55, fract(p.y.mul(75)))).mul(near).mul(step(0.1, along));
-    const c = mix(vec3(0.09, 0.041, 0.019), vec3(0.32, 0.158, 0.072), smoothstep(0.15, 0.85, cloud.y.mul(0.5).add(blot.x.mul(0.5)))).toVar();
-    c.assign(mix(c, vec3(0.32, 0.2, 0.11), smoothstep(0.62, 0.8, blot.z).mul(0.4)));
-    c.mulAssign(float(1).sub(folds.mul(0.45)));
-    c.assign(mix(c, vec3(0.3, 0.19, 0.09), stitch.mul(0.8)));
+    const line = abs(p.x.add(cloud.x.sub(0.5).mul(0.008))).add(step(0, p.z).oneMinus()), on = near.mul(step(0.1, along)).mul(cordy.oneMinus()), seam = smoothstep(0.0045, 0.001, line).mul(on), beat = fract(p.y.mul(72)), stitch = smoothstep(0.012, 0.009, line).mul(smoothstep(0.42, 0.52, beat)).mul(smoothstep(0.98, 0.88, beat)).mul(on);
+    // A pied goat's: brown, nearly black in places, one or two pale ones; hairs of another colour stand between
+    const c = mix(vec3(0.15, 0.082, 0.045), vec3(0.4, 0.245, 0.135), smoothstep(0.25, 0.75, cloud.y.mul(0.6).add(wear.w.mul(0.4)))).toVar();
+    c.assign(mix(c, vec3(0.055, 0.036, 0.027), smoothstep(0.56, 0.66, cloud.x.add(wear.w.sub(0.5).mul(0.3))).mul(0.8)));
+    c.assign(mix(c, vec3(0.56, 0.46, 0.33), smoothstep(0.64, 0.71, cloud.z.add(wear.w.sub(0.5).mul(0.3))).mul(0.6)));
+    c.mulAssign(hair.w.sub(0.5).mul(1.7).add(1).max(0.25));
+    c.mulAssign(float(1).sub(folds.mul(0.5)));
+    c.assign(mix(c, vec3(0.42, 0.3, 0.17), stitch.mul(0.85)));
     c.mulAssign(float(1).sub(seam.mul(0.8)));
-    c.assign(mix(c.mul(paint.xyz), paint.xyz.mul(blot.x.mul(0.6).add(0.7)), cordy));
-    return vec4(c, folds.mul(-0.0018).add(grain.x.mul(0.0004)).add(stitch.mul(0.0012)).sub(seam.mul(0.002)).add(blot.y.mul(0.002)));
+    c.assign(mix(c.mul(paint.xyz), paint.xyz.mul(wrinkle.y.mul(0.5).add(0.75)).mul(sin(p.y.mul(900).add(atan(p.x, p.z).mul(9))).mul(0.18).add(0.9)), cordy));
+    return vec4(c, folds.mul(-0.0026).add(stitch.mul(0.0011)).sub(seam.mul(0.0018)));
   })().toVar();
   const seen = step(0, dot(N, cameraPosition.sub(positionWorld))).mul(2).sub(1); // (one also looks into the neck: there it is -1)
-  mat.colorNode = leather.xyz.mul(seen.mul(0.35).add(0.65));
-  mat.normalNode = relief(leather.w, 0.7, cameraViewMatrix.transformDirection(normalize(N)).mul(seen));
-  mat.roughness = 0.62;
-  mat.clearcoat = 0.16; // (greased, and wet)
-  mat.clearcoatRoughness = 0.3;
+  mat.colorNode = Fn(() => { steady.assign(0.45); return leather.xyz.mul(seen.mul(0.35).add(0.65)); })();
+  const deep = limp.mul(1.6).add(1).mul(cordy.oneMinus()).toVar();
+  mat.normalNode = leaned(steep[0].mul(deep).add(leather.w.dFdx()), steep[1].mul(deep).add(leather.w.dFdy()), cameraViewMatrix.transformDirection(normalize(N)).mul(seen), 0.75);
+  mat.roughnessNode = float(0.66).sub(hair.z.sub(0.5).mul(0.2));
+  mat.clearcoatNode = mix(0.55, 0.16, soaked).mul(cordy.oneMinus()); // (greased, and wet: out of the water it shines)
+  mat.clearcoatRoughnessNode = float(0.24);
   const mesh = new THREE.Mesh(g, mat);
   mesh.name = 'Skins';
   mesh.frustumCulled = false;

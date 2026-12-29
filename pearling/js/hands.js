@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { Fn, abs, attribute, color, dot, float, fwidth, mix, normalWorld, positionGeometry, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl';
 import { bumpNormal, skyUniforms, tableNoise } from './engine/shading.js';
 import { mulberry32 } from './engine/random.js';
+import { steady } from './engine/underwater.js';
 import { PHONE } from './stage.js';
 
 // The visitor's own hands: a diver's, brown and lean, with leather stalls on the fingers (khabat) against the sharp shells; or those of a
@@ -454,6 +455,7 @@ function skinMaterial() {
   })().mul(leather.oneMinus()).mul(nail.oneMinus()).toVar();
   const seam = smoothstep(0.02, 0.008, abs(more.y.sub(0.22))).mul(leather);
   mat.colorNode = Fn(() => {
+    steady.assign(0.92); // (under water the net of light plays only faintly on skin)
     const skin = tone.mul(broad.y.sub(0.5).mul(0.34).add(pores.x.sub(0.5).mul(0.22)).add(1)).mul(folds.mul(0.26).oneMinus()).mul(mix(vec3(1), vec3(0.62, 0.52, 0.47), lines.mul(0.68))).toVar();
     // Knuckles and fingertips have more blood in them
     skin.mulAssign(mix(vec3(1), vec3(1.07, 0.97, 0.93), broad.z));

@@ -1298,7 +1298,8 @@ function hullProfile(type) {
 
 const RIGS = Object.fromEntries(Object.entries(TYPES).map(([type, { rigs }]) => [type, rigs]));
 const railAt = (type, x) => { const { hull } = TYPES[type], y = hull.rail(x); return [x, y, hull.inside(x, y)]; };
-export { FLAG_AT, HELM, RIGS, RUDDER, YARD_SLING, flagPole, hullProfile, railAt, rudderGeometry, sailingGeometry, wheelGeometry, yardGeometry, yardSag };
+const hullOf = (type) => TYPES[type].hull; // the planking itself, for whoever sees it from below
+export { FLAG_AT, HELM, hullOf, RIGS, RUDDER, YARD_SLING, flagPole, hullProfile, railAt, rudderGeometry, sailingGeometry, wheelGeometry, yardGeometry, yardSag };
 
 /** Length and beam at the water line (m), for vessel.js */
 export const BOATS = { sambuk: { length: 11.4, beam: 3.5 }, jalbut: { length: 8.9, beam: 2.4 }, batil: { length: 12, beam: 3.2 }, mashuwah: { length: 5, beam: 1.4 } };

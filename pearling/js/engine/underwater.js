@@ -32,6 +32,8 @@ const abyss = shared(new THREE.Color(0.008, 0.11, 0.17)), side = shared(new THRE
 
 /** A material may say how much of the flicker it lets go (0 .. 1), as rough hide does: assign it where its colour is worked out */
 const steady = property('float', 'steady');
+/** And m by which the net of light lies elsewhere on it, as on a bottom seen through water that shimmers (js/spring.js) */
+const swims = property('vec2', 'swims');
 
 let _net = null;
 /**
@@ -40,13 +42,14 @@ let _net = null;
  */
 function netTexture() {
   if (_net) return _net;
-  const N = 256, M = 720, data = new Uint8Array(N * N * 4), turn = new Float32Array(1024).map((_, i) => Math.sin(i / 1024 * Math.PI * 2));
+  const N = 256, M = 768, data = new Uint8Array(N * N * 4), turn = new Float32Array(4096).map((_, i) => Math.sin(i / 4096 * Math.PI * 2));
   let seed = 71;
   const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let channel = 0; channel < 2; channel++) {
-    const waves = Array.from({ length: 15 }, () => {
-      const k = 2.5 + 8 * rand() ** 1.3, way = rand() * Math.PI * 2, x = Math.round(Math.cos(way) * k), y = Math.round(Math.sin(way) * k), l = Math.hypot(x, y) || 1;
-      return { x, y, from: Math.floor(rand() * 1024), a: 0.052 / l ** 1.35 }; // (how far a crest bends the light aside, in tiles)
+    // (long low waves: the light is just drawn together to a line where it lands. Steeper ones fold it over itself, into plates with straight edges)
+    const waves = Array.from({ length: 12 }, () => {
+      const k = 1.6 + 5 * rand() ** 1.3, way = rand() * Math.PI * 2, x = Math.round(Math.cos(way) * k), y = Math.round(Math.sin(way) * k), l = Math.hypot(x, y) || 1;
+      return { x, y, from: Math.floor(rand() * 4096), a: 0.021 / l }; // (how far a crest bends the light aside, in tiles)
     });
     const sum = new Float32Array(N * N);
     for (let j = 0; j < M; j++) {
@@ -54,7 +57,7 @@ function netTexture() {
         const u = i / M, v = j / M;
         let x = u, y = v;
         for (const w of waves) {
-          const s = turn[Math.floor((w.x * u + w.y * v + 64) * 1024 + w.from) & 1023] * w.a;
+          const s = turn[Math.floor((w.x * u + w.y * v + 64) * 4096 + w.from) & 4095] * w.a;
           x += s * w.x;
           y += s * w.y;
         }
@@ -81,10 +84,12 @@ function netTexture() {
 
 /** The net of light at p (m on the surface, where the sun's rays that end there came in); blur: levels of the mipmaps. About 1 in the mean */
 const net = (p, blur, tile = 1) => {
-  const q = p.sub(water.stream), t = water.clock;
+  const o = p.sub(water.stream).div(tile), t = water.clock;
+  // Thin curved lines round soft dark cells: one net, which wavers and is brighter where the lines of the other cross it
+  const q = o.add(vec2(sin(o.y.mul(1.9).add(o.x.mul(0.7)).add(t.mul(0.9))), sin(o.x.mul(2.1).sub(o.y.mul(0.6)).sub(t.mul(0.8)))).mul(0.1)).mul(tile).toVar();
   const a = texture(netTexture(), q.div(3.1 * tile).add(vec2(0.021, 0.034).mul(t).div(tile))).level(blur).r;
   const b = texture(netTexture(), vec2(q.x.mul(0.6).sub(q.y.mul(0.8)), q.x.mul(0.8).add(q.y.mul(0.6))).div(4.3 * tile).add(vec2(-0.027, 0.016).mul(t).div(tile))).level(blur).g;
-  return min(a, b).mul(5.6);
+  return a.mul(b.min(0.38).mul(2.6).add(0.35)).mul(4.7);
 };
 
 /** Where the sunlight that reaches a point under water has passed the surface */
@@ -138,8 +143,10 @@ function throughWater(air, dist, dir) {
     const sharp = clamp(deep.mul(0.085).add(dist.mul(0.045)), 0.0, 3.0), sky = smoothstep(-0.55, 0.85, up).toVar();
     // (close under the surface it also runs over what stands upright: a boat's side, a man at his rope)
     const shallow = exp(deep.mul(-0.5)).mul(float(1).sub(abs(normalWorldGeometry.y))).toVar(); // (the plain normal: a rough one would tear the net)
-    const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1).mul(float(1).sub(steady))).toVar();
-    const lit = output.rgb.mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
+    const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)).add(swims), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1).mul(float(1).sub(steady))).toVar();
+    // (on skin the low sun draws no hard edges down here: it comes from all over the surface, and wraps round an arm)
+    const wrapped = diffuseColor.rgb.mul(beam).mul(pow(dot(normalWorld, water.sun).mul(0.5).add(0.5), 1.6)).mul(0.95);
+    const lit = mix(output.rgb, wrapped, steady.mul(0.8)).mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
     // Light comes from all sides down here, most of it from above, and a little is thrown back by the sand
     lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(0.8));
     // What is near and turns away from the eye takes on the water's own light: the soft rim on an arm, a rope, a shell
@@ -152,4 +159,4 @@ function throughWater(air, dist, dir) {
 
 const setUnder = (on) => { under.value = on ? 1 : 0; };
 
-export { netTexture, setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry, loss, sink, abyss, side, above, beam, steady };
+export { netTexture, setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry, loss, sink, abyss, side, above, beam, steady, swims };

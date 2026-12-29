@@ -141,8 +141,8 @@ const NOTES = [
   {
     id: 'skins', chapter: 'spring', title: 'Water for a pearling boat', when: between(3, 30),
     text: ['On the reef of Khor Fasht, about seven miles north-west of the main island, a spring comes up three feet under the sea at low tide. As much as 700 gallons were taken from it in a day, and “pearl divers make use of the spring in the pearling season”. Such a spring is called a kaukab, a star. In a rough sea it is hard to find.',
-      'The navigator Ahmad ibn Majid wrote about the year 1500 that a man can dive into the salt sea with a skin and fill it with sweet water. A book of travels of 1829 tells of a spring in three fathoms that gushes up through the sand. How the men share the work here is imagined.'],
-    source: 'J. G. Lorimer, Gazetteer of the Persian Gulf, 1908. The Persian Gulf Pilot, 1920. Ibn Majid as quoted in Bahrain today.'
+      'The navigator Ahmad ibn Majid wrote about the year 1500 that a man can dive into the salt sea with a skin and fill it with sweet water. The traveller J. S. Buckingham told in 1829 of one in three fathoms, where the water “gushes up through the sand of the bottom with great force”. The marks by which the captain finds the place, who drinks first and how the men share the work are imagined here.'],
+    source: 'J. G. Lorimer, Gazetteer of the Persian Gulf, 1908. The Persian Gulf Pilot, 1920. J. S. Buckingham, Travels in Assyria, Media, and Persia, 1829, p. 457. Ibn Majid as quoted in Bahrain today.'
   },
   {
     id: 'twoseas', chapter: 'spring', title: 'Two seas', when: ({ hud }) => /again/.test(hud.shown.act || ''),
