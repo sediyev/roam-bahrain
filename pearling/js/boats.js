@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { KIND, Masonry, boxRing, lerp, look, outlineCollider, pt, ringOf } from './engine/shapes.js';
 import { mulberry32 } from './engine/random.js';
+import { PHONE } from './stage.js';
 
 // The pearling boats off the beach and on it: sambuk, batil, jalbut and the little mashuwah.
 //
@@ -227,14 +228,16 @@ const rope = (m, a, b, { sag = 0, r = 0.014, n = sag ? 7 : 1, sides = 4, s = ROP
   return [p[0], p[1] - sag * 4 * t * (1 - t), p[2]];
 }), r, sides, s, { caps: false });
 
+let aboard = 1; // how much rounder everything is made aboard the boat one sails on oneself, where one sits an arm's length away
 /** Rope coiled down on the deck */
 function coil(m, [x, y, z], r, turns, rand, s = ROPE) {
-  const n = turns * 9, start = rand() * 6;
+  const per = aboard > 1 ? (PHONE ? 14 : 26) : 9, n = turns * per, start = rand() * 6;
   m.tube(range(n + 1, (i) => {
-    const a = start + i / 9 * Math.PI * 2, q = r * (1 - 0.16 * (i / 9 % 2)) * (1 + 0.05 * Math.sin(a * 0.5 + start));
-    return [x + Math.cos(a) * q, y + 0.018 + 0.024 * i / 9 + 0.008 * Math.sin(a * 1.7), z + Math.sin(a) * q * 0.9];
-  }), 0.018, 4, s);
+    const t = i / per, a = start + t * Math.PI * 2, q = r * (1 - 0.16 * (t % 2)) * (1 + 0.05 * Math.sin(a * 0.5 + start));
+    return [x + Math.cos(a) * q, y + 0.018 + 0.024 * t + 0.008 * Math.sin(a * 1.7), z + Math.sin(a) * q * 0.9];
+  }), 0.018, aboard > 1 ? (PHONE ? 5 : 8) : 4, s);
 }
+const sides = (n) => Math.round(n * (PHONE ? 1 : aboard));
 
 /** Turns of rope round a spar: one or two are a rope, more a band whose corded surface shows them */
 function lashing(m, at, way, r, turns, s = ROPE) {
@@ -244,8 +247,10 @@ function lashing(m, at, way, r, turns, s = ROPE) {
     m.tube(range(Math.round(turns * 7) + 1, (i) => round(i / 7 * Math.PI * 2, r, (i / 7 - turns / 2) * 0.034)), 0.015, 3, s, { caps: false });
     return;
   }
-  const P = [-0.5, 0, 0.5].map((e) => range(9, (k) => round(k / 8 * Math.PI * 2, r + (e ? 0 : 0.016), e * turns * 0.036)));
-  surface(m, P, P.map(() => range(9, (k) => add(round(k / 8 * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [i * turns / 2, j / 8 * r * 6]);
+  // (round a mast it needs more sides than round a yard, and must stand clear of the wood on the flats between its corners, or the mast looks through it in patches)
+  const big = r > 0.12, n = !PHONE ? (big ? 14 : 8) : big || aboard > 1 ? 8 : 6, out = big ? r / Math.cos(Math.PI / n) + 0.004 : r, rows = big && !PHONE ? [[-0.5, -0.03], [-0.47, 0], [0, 0.01], [0.47, 0], [0.5, -0.03]] : [[-0.5, 0], [0, 0.016], [0.5, 0]];
+  const P = rows.map(([e, lift]) => range(n + 1, (k) => round(k / n * Math.PI * 2, out + lift, e * turns * 0.036)));
+  surface(m, P, P.map(() => range(n + 1, (k) => add(round(k / n * Math.PI * 2, 1, 0), at, -1))), s, (i, j) => [(rows[i][0] + 0.5) * turns, j / n * r * 6]);
 }
 
 /** A pulley block */
@@ -534,18 +539,20 @@ function oars(m, hull, count, x0, x1, rand) {
 const GEAR = {
   jar: (m, x, y, z) => {
     const form = [[0.1, 0], [0.2, 0.16], [0.23, 0.3], [0.17, 0.46], [0.08, 0.54], [0.1, 0.6], [0.07, 0.6]];
-    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), 11, CLAY, { ribs: 1.4 });
+    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), sides(11), CLAY, { ribs: 1.4 });
   },
   cask: (m, x, y, z) => {
     const form = [[0.24, 0], [0.29, 0.2], [0.3, 0.35], [0.26, 0.62], [0.23, 0.62], [0.22, 0.5]];
-    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), 14, wood(0x6a4c31, 0.35), { ribs: 14, hard: true });
-    for (const h of [0.12, 0.5]) m.lathe(x, z, [[0.292, y + h - 0.02], [0.3, y + h], [0.29, y + h + 0.03]], 14, IRON, { ribs: 2 });
-    m.lathe(x, z, [[0.01, y + 0.5], [0.23, y + 0.5]], 14, look(0x2c3a38, KIND.plain, { extra: 1 }), { inside: true });
+    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), sides(14), wood(0x6a4c31, 0.35), { ribs: 14, hard: true });
+    for (const h of [0.12, 0.5]) m.lathe(x, z, [[0.292, y + h - 0.02], [0.3, y + h], [0.29, y + h + 0.03]], sides(14), IRON, { ribs: 2 });
+    m.lathe(x, z, [[0.01, y + 0.5], [0.23, y + 0.5]], sides(14), look(0x2c3a38, KIND.plain, { extra: 1 }), { inside: true });
   },
   basket: (m, x, y, z) => {
     const form = [[0.17, 0], [0.24, 0.12], [0.25, 0.26], [0.22, 0.27], [0.21, 0.2]];
-    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), 11, look(0xa08350, KIND.basket, { extra: 0.15 }), { ribs: 1.5 });
-    m.lathe(x, z, [[0.215, y + 0.2], [0.1, y + 0.25], [0.01, y + 0.26]], 9, look(0x4b2b1a, KIND.plain, { extra: 0.5 }));
+    m.lathe(x, z, form.map(([r, h]) => [r, y + h]), sides(11), look(0xa08350, KIND.basket, { extra: 0.15 }), { ribs: 1.5 });
+    // (a plait sewn round the rim)
+    if (aboard > 1) { const n = sides(12); m.tube(range(n + 1, (i) => [x + Math.cos(i / n * Math.PI * 2) * 0.238, y + 0.268 + 0.006 * Math.sin(i * 1.9), z + Math.sin(i / n * Math.PI * 2) * 0.238]), 0.017, PHONE ? 4 : 7, look(0xb0945e, KIND.rope), { caps: false }); }
+    m.lathe(x, z, [[0.215, y + 0.2], [0.1, y + 0.25], [0.01, y + 0.26]], sides(9), look(0x4b2b1a, KIND.plain, { extra: 0.5 }));
   },
   mat: (m, x, y, z, a) => {
     const c = Math.cos(a) * 0.8, d = Math.sin(a) * 0.8;
@@ -554,11 +561,11 @@ const GEAR = {
     for (const e of [1, -1]) m.tube(range(40, (i) => { const b = i / 39 * Math.PI * 7, r = 0.012 + 0.071 * i / 39, w = Math.cos(b) * r; return [x + c * 1.006 * e - w * Math.sin(a), y + 0.09 + Math.sin(b) * r, z + d * 1.006 * e + w * Math.cos(a)]; }), 0.0042, 4, MAT);
   },
   stone: (m, x, y, z) => {
-    m.lathe(x, z, [[0.01, y], [0.08, y + 0.02], [0.09, y + 0.1], [0.05, y + 0.2], [0.01, y + 0.22]], 7, look(0x8c8474, KIND.plain, { extra: 0.55 }));
+    m.lathe(x, z, [[0.01, y], [0.08, y + 0.02], [0.09, y + 0.1], [0.05, y + 0.2], [0.01, y + 0.22]], sides(7), look(0x8c8474, KIND.plain, { extra: 0.55 }));
   },
-  sack: (m, x, y, z, a) => m.skin(range(8, (i) => range(17, (j) => {
+  sack: (m, x, y, z, a) => m.skin(range(8, (i) => range(sides(16) + 1, (j) => {
     // (tied up at one end, pressed flat by its weight, its seams drawn in)
-    const b = j / 16 * Math.PI * 2, r = [0.23, 0.29, 0.305, 0.29, 0.25, 0.18, 0.09, 0.01][i] * (1 + 0.045 * Math.sin(b * 3 + a * 5) + 0.03 * Math.sin(b * 7 + i));
+    const b = j / sides(16) * Math.PI * 2, r = [0.23, 0.29, 0.305, 0.29, 0.25, 0.18, 0.09, 0.01][i] * (1 + 0.045 * Math.sin(b * 3 + a * 5) + 0.03 * Math.sin(b * 7 + i));
     const u = Math.cos(b) * r * 1.35, w = -Math.sin(b) * r * (1 - 0.18 * Math.cos(b)), up = [0, 0.05, 0.11, 0.18, 0.235, 0.275, 0.295, 0.3][i];
     return [x + u * Math.cos(a) - w * Math.sin(a), y + up * (1 + 0.1 * Math.sin(b * 2 + a)), z + u * Math.sin(a) + w * Math.cos(a)];
   })), look(0xb09c74, KIND.cloth, { extra: 0.95 }), { closed: true }),
@@ -1024,12 +1031,13 @@ function heads(m, fine) {
 // --- The fleet --------------------------------------------------------------------------------------------------------------------
 
 const cache = new Map();
-/** The two geometries of a boat, one to walk up to and one for the distance: { near, far } */
-function geometryOf(type, set, variant, anchored) {
-  const id = [type, set, variant, anchored].join();
+/** The two geometries of a boat, one to walk up to and one for the distance: { near, far }. own: one stands on it, among its ropes and baskets */
+function geometryOf(type, set, variant, anchored, own = false) {
+  const id = [type, set, variant, anchored, own].join();
   if (!cache.has(id)) {
     const make = (fine) => {
       const m = new Masonry({ x: 0, z: 0 });
+      aboard = fine && own ? 2 : 1;
       TYPES[type].build(m, TYPES[type], { set, variant, anchored }, mulberry32(variant * 77 + type.length * 13 + 5), fine);
       return m.geometry();
     };

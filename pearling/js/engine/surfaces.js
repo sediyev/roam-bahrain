@@ -6,6 +6,7 @@ import {
 import { filteredPulse, skyUniforms, tableCell, tableNoise } from './shading.js';
 import { GRAIN, SLOPE, TILE, grainAt, grainTexture } from './grain.js';
 import { KIND } from './shapes.js';
+import { PHONE } from '../stage.js';
 
 // The one material of everything built: walls, boats, mats, baskets. A vertex attribute tells them apart (KIND in
 // shapes.js), so that a whole street is a few draw calls and one shader:
@@ -60,7 +61,9 @@ function periodMaterial({ moving = false, own = false } = {}) {
     const slope = vec2(0.0).toVar(), lip = float(0.0).toVar(); // slope: metres up for each step along `at`; lip: the same along the edge of what has come off
     const is = (k) => kind.lessThan(k + 0.5);
     // A look into a tile of grain.js: at `q` in tiles, whose step for each of `at` is `k`. x y the slope for each step of `at`, z the height 0 .. 1, w the tone around 0
-    const look = (layer, q, k) => { const g = grainAt(layer, q, gx.mul(k), gy.mul(k)).toVar(); return vec4(g.xy.sub(128 / 255).mul(255 / 127 * SLOPE).mul(k).mul(vec2(...TILE[layer])), g.z, g.w.sub(128 / 255)); };
+    // (A telephone takes one sample per point: the fine lines of planks, looked up sharp, beat against the rows of points and turn into dots)
+    const blur = (layer) => (PHONE && layer === GRAIN.wood ? 1.8 : 1);
+    const look = (layer, q, k) => { const g = grainAt(layer, q, gx.mul(k).mul(blur(layer)), gy.mul(k).mul(blur(layer))).toVar(); return vec4(g.xy.sub(128 / 255).mul(255 / 127 * SLOPE).mul(k).mul(vec2(...TILE[layer])), g.z, g.w.sub(128 / 255)); };
     const lens = (layer, k = 1, off = 0) => { const [u, v] = TILE[layer]; return look(layer, lie.mul(vec2(k / u, k / v)).add(off), vec2(k / u, k / v)); };
 
     If(is(KIND.stone), () => {
@@ -214,12 +217,14 @@ function periodMaterial({ moving = false, own = false } = {}) {
       // Overhead: dark where two mats lie on each other or dirt has gathered, bright where one is worn, and the sky itself through the holes
       const fine = tableNoise(lie.mul(11.0)).z, thin = along.y.mul(0.34).add(grain.y.mul(0.33)).add(fine.mul(0.33)).toVar(), lifted = step(0.2, tint.w).mul(smoothstep(-0.2, -0.6, normal.y));
       through.assign(thin.mul(1.9).sub(0.16).mul(float(1.0).sub(stain.mul(0.55))).mul(mix(float(0.85), float(1.15).sub(hump.mul(hump).mul(0.75)), seen)));
-      // (whole strips are missing, so that no hole is round)
-      const lost = tableNoise(cell.mul(vec2(0.31, 0.12)).add(5.0)).toVar(), few = tableNoise(cell.mul(vec2(0.05, 0.21)).add(90.0)).toVar();
-      const slit = smoothstep(0.735, 0.765, lost.x.mul(0.42).add(few.y.mul(0.34)).add(thin.mul(0.24)).add(extra.mul(0.045)));
+      // Where it has torn, each strip has broken at another place: they stick out into the hole at all lengths, and thin towards their ends
+      const torn = tableNoise(at.mul(vec2(1.5, 0.62)).add(5.0)).x.mul(0.56).add(tableNoise(at.mul(vec2(4.3, 2.1)).add(90.0)).y.mul(0.28)).add(tableNoise(at.mul(vec2(11.0, 7.0)).add(40.0)).z.mul(0.16)).add(extra.mul(0.03)).toVar(), TORN = 0.735;
+      const frays = smoothstep(TORN - 0.09, TORN + 0.05, torn).toVar(), gone = (own, off) => smoothstep(TORN - 0.012, TORN + 0.012, torn.add(own.sub(0.5).mul(0.17)).add(off.sub(0.55).max(0).mul(frays).mul(0.34)));
+      const slit = gone(tableCell(vec2(cell.x, 31.0)).x, q.x).mul(gone(tableCell(vec2(cell.y, 77.0)).y, q.y)).toVar();
       const hole = slit.max(step(0.9, who.z).mul(smoothstep(0.66, 0.92, q.x)).mul(smoothstep(0.66, 0.92, q.y)).mul(smoothstep(0.4, 0.6, thin)).mul(seen)).mul(lifted);
+      albedo.mulAssign(frays.mul(-0.3).add(1)); // (single strips against the sky are dark)
       albedo.mulAssign(float(1.0).sub(hole));
-      light.assign(skyUniforms.uHorizon.mul(vec3(0.72, 0.86, 1.04)).mul(hole).mul(0.85));
+      light.assign(skyUniforms.uHorizon.mul(vec3(0.66, 0.84, 1.06)).mul(hole).mul(0.6));
     }).ElseIf(is(KIND.thatch), () => {
       const f = at.x.mul(15.0).add(tableNoise(vec2(at.x.mul(2.0), at.y.mul(0.9))).x.mul(1.4)).toVar(), side = fract(f).mul(2.0).sub(1.0).toVar(), rib = abs(side);
       const seen = smoothstep(0.6, 0.2, px.x.mul(15.0)).toVar(), who = tableCell(vec2(floor(f), 2.0)).toVar();

@@ -58,7 +58,7 @@ export async function create(tale) {
   // and small heaps before the others
   cast.slice(1).forEach(({ x, z, facing }, i) => {
     const at = [x + Math.sin(facing) * 0.52, z + Math.cos(facing) * 0.52];
-    frame.add(shellHeap(heapAt(9, at, 0.13, 0.05, 20 + i), { half: i % 2 === 0 }));
+    frame.add(shellHeap(heapAt(9, at, 0.13, 0.05, 20 + i), { half: i % 2 === 0, far: true }));
   });
 
   // One's hands with the shell and the knife, seen from above: x to the right, z towards oneself (js/opening.js)

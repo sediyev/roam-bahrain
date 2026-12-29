@@ -43,7 +43,6 @@ const CHAIN = (() => {
     finger(0.03, -0.001, 0.08, 0.15, [0.034, 0.021, 0.0195], [0.0088, 0.0073, 0.0063, 0.0048])
   ];
 })();
-const FOREARM = 0.255;
 /** Bones by number: 0 forearm, 1 its turning half, 2 hand, then three to a finger */
 const bone = (finger, k) => 3 + finger * 3 + k;
 
@@ -569,9 +568,9 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
   group.add(mesh);
   let above = null;
   if (upper) {
-    above = new THREE.Mesh(upperArm(who), skinMaterial());
+    above = new THREE.Mesh(upperArm(who, flip, mesh.geometry), skinMaterial());
     above.name = 'UpperArm';
-    above.position.z = -FOREARM;
+    above.castShadow = above.receiveShadow = true;
     fore.add(above);
   }
 
@@ -625,14 +624,35 @@ function createHand(side, { who = 'diver', caps = who === 'diver', upper = false
 
 const _upper = {};
 /** The arm above the elbow, along -z */
-function upperArm(who) {
-  if (_upper[who]) return _upper[who];
+function upperArm(who, flip, skin) {
+  const name = who + flip;
+  if (_upper[name]) return _upper[name];
   const TONE = WHO[who].tone;
-  const rows = [[0.02, 0.02], [0.004, 0.0305], [-0.016, 0.0362], [-0.04, 0.0402], [-0.075, 0.0432], [-0.12, 0.0465], [-0.19, 0.049], [-0.26, 0.05], [-0.3, 0.046]], sides = 24, position = [], tone = [], more = [], index = [];
-  rows.forEach(([z, r], i) => {
+  // z, half width, half depth, how much of the skin of the forearm there is in it, how far it lies above that. It comes out of the forearm as a copy of its skin, knob of the elbow and all, and only
+  // then becomes round: wherever the two cut each other they lean the same way, or light would break along a seam
+  const rows = [[-0.236, 0, 0, 1, -0.0009], [-0.25, 0, 0, 1, -0.0007], [-0.258, 0, 0, 1, 0.0009], [-0.268, 0, 0, 1, 0.002], [-0.28, 0.04, 0.0384, 0.85, 0.0022], [-0.302, 0.0403, 0.0398, 0], [-0.332, 0.0412, 0.0428, 0], [-0.375, 0.0432, 0.0472, 0], [-0.445, 0.0456, 0.0505, 0], [-0.515, 0.0468, 0.052, 0], [-0.555, 0.043, 0.048, 0]];
+  const sides = 24, position = [], tone = [], more = [], index = [], lean = [];
+  const { position: at, normal } = skin.attributes, around = skin.index, corner = [V(), V(), V()], bent = [V(), V(), V()], ray = new THREE.Ray(), hit = V(), own = V();
+  const under = (z, a) => {
+    let far = 0;
+    ray.origin.set(0, 0, z);
+    ray.direction.set(Math.cos(a), Math.sin(a), 0);
+    for (let i = 0; i < around.count; i += 3) {
+      corner.forEach((c, k) => c.fromBufferAttribute(at, around.getX(i + k)));
+      if (Math.min(corner[0].z, corner[1].z, corner[2].z) > z || Math.max(corner[0].z, corner[1].z, corner[2].z) < z || !ray.intersectTriangle(...corner, false, hit)) continue;
+      const r = Math.hypot(hit.x, hit.y);
+      if (r <= far) continue;
+      far = r;
+      bent.forEach((n, k) => n.fromBufferAttribute(normal, around.getX(i + k)));
+      THREE.Triangle.getInterpolation(hit, ...corner, ...bent, own);
+    }
+    return far;
+  };
+  rows.forEach(([z, w, d, copy, lift = 0], i) => {
     for (let j = 0; j <= sides; j++) {
-      const a = j / sides * Math.PI * 2;
-      position.push(Math.cos(a) * r * 0.94, Math.sin(a) * r * 1.04, z);
+      const a = j / sides * Math.PI * 2, round = 1 / Math.hypot(Math.cos(a) / (w || 0.04), Math.sin(a) / (d || 0.037)), r = lerp(round, (copy && under(z, a)) || round, copy) + lift;
+      position.push(Math.cos(a) * r, Math.sin(a) * r, z);
+      lean.push([copy, own.x, own.y, own.z]);
       tone.push(TONE.back.r, TONE.back.g, TONE.back.b);
       more.push(0, 0, 0, 0);
       if (i && j < sides) { const p = (i - 1) * (sides + 1) + j, q = p + sides + 1; index.push(p, q, p + 1, p + 1, q, q + 1); }
@@ -645,7 +665,8 @@ function upperArm(who) {
   g.setAttribute('aWhere', new THREE.Float32BufferAttribute(new Array(position.length / 3 * 4).fill(0).map((_, i) => (i % 4 === 0 ? -1 : i % 4 === 3 ? 1 : 0)), 4));
   g.setIndex(index);
   g.computeVertexNormals();
-  return (_upper[who] = g);
+  lean.forEach(([copy, x, y, z], i) => { if (copy) { hit.fromBufferAttribute(g.attributes.normal, i).lerp(own.set(x, y, z), copy).normalize(); g.attributes.normal.setXYZ(i, hit.x, hit.y, hit.z); } });
+  return (_upper[name] = g);
 }
 
 /** Both hands in every pose, for tests/studio.html?show=hands */

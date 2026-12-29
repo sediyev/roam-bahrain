@@ -250,7 +250,7 @@ function createOyster({ seed = 1 } = {}) {
   if (!made.has(kind)) made.set(kind, [valve(n, m, DEPTH[0], kind + 11), valve(n, m, DEPTH[1], kind + 11)]);
   const [upper, lower] = made.get(kind).map((g) => new THREE.Mesh(g, mat));
   lower.scale.y = -1;
-  for (const o of [upper, lower]) { o.castShadow = o.receiveShadow = true; o.name = 'Valve'; }
+  for (const o of [upper, lower]) { o.castShadow = o.receiveShadow = true; o.name = 'Valve'; o.userData.held = true; }
   // The dark band along the hinge that holds the two together
   const band = new THREE.Mesh(new THREE.CapsuleGeometry(0.0011, 0.029, 4, 10, 6).rotateZ(Math.PI / 2).scale(1, 0.42, 1), hinge());
   band.position.set(0.004, 0, 0.0002);
@@ -281,8 +281,8 @@ function crookedKnife() {
 }
 
 /** Many closed shells in a heap, as one mesh: places [{ x, y, z, turn, tip, seed, size }] */
-function shellHeap(places, { half = false } = {}) {
-  const forms = [1, 2, 3].map((seed) => DEPTH.map((d) => valve(PHONE ? 18 : 30, PHONE ? 6 : 10, d, seed))), M = new THREE.Matrix4(), E = new THREE.Euler(), Q = new THREE.Quaternion(), N = new THREE.Matrix3();
+function shellHeap(places, { half = false, far = false } = {}) { // (far: one that nobody sees from close by)
+  const forms = [1, 2, 3].map((seed) => DEPTH.map((d) => valve(...(far ? (PHONE ? [14, 4] : [16, 5]) : PHONE ? [18, 6] : [26, 8]), d, seed))), M = new THREE.Matrix4(), E = new THREE.Euler(), Q = new THREE.Quaternion(), N = new THREE.Matrix3();
   const position = [], normal = [], face = [], index = [], v = new THREE.Vector3();
   places.forEach(({ x, y, z, turn = 0, tip = 0, lean = 0, size = 1 }, k) => {
     const [up, low] = forms[k % 3];

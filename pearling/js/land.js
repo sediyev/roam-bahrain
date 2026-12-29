@@ -71,7 +71,7 @@ function heightAtDistance(d, x, z) {
   const flat = smooth(140, 420, x + z * 0.25);
   const west = -0.055 * Math.min(-d, 14) - 0.028 * Math.min(Math.max(-d - 14, 0), 70) - 1.6 * smooth(60, 420, -d);
   const east = -0.5 * smooth(0, 30, -d) - 2.4 * smooth(330, 620, -d);
-  return (west + (east - west) * flat) + swell(x * 0.4, z * 0.4) * 0.1 * smooth(0, 25, -d) - 0.03;
+  return (west + (east - west) * flat) + swell(x * 0.4, z * 0.4) * 0.1 * smooth(0, 25, -d) - 0.03 + 0.0553 * Math.exp(d / 2.4); // (so that it meets the land without a step: one of 5 cm drew every water's edge as a staircase over the cells of the ground)
 }
 const heightAt = (x, z) => heightAtDistance(inland(x, z), x, z);
 
