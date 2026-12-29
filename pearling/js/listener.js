@@ -67,8 +67,8 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
   loose.castShadow = loose.receiveShadow = true;
   loose.frustumCulled = false;
 
-  // The tips of her fingers round the edge of the shell, and her thumb before its hinge: the hand itself stands behind it. In the metres of the
-  // shell as she holds it: x to the back of her head, y out of the hollow, z up
+  // The tips of her fingers round the edge of the shell; the hand itself, with its thumb, carries it from below. In the metres of the shell as she
+  // holds it: x to the back of her head, y out of the hollow, z up
   const skin = new THREE.MeshStandardNodeMaterial({ color: 0xa5704f, roughness: 0.62 }), fingers = new THREE.Group();
   skin.name = 'Fingers';
   const finger = (points, r) => {
@@ -81,7 +81,6 @@ function createListener({ x, z, facing, floor, sun, heightAt, material }) {
     fingers.add(mesh);
   };
   for (const [a, long] of [[1.4, 0.94], [1.08, 1], [0.76, 0.97], [0.46, 0.86]]) { const c = Math.cos(a), s = Math.sin(a), at2 = (r, y) => [c * r * long + (1 - long) * 0.02, y, 0.046 + s * r]; finger([at2(0.012, -0.022), at2(0.036, -0.019), at2(0.0495, -0.006), at2(0.0465, 0.0055), at2(0.034, 0.0082)], 0.0074); }
-  finger([[0.026, -0.022, -0.026], [0.012, -0.004, -0.017], [0.0, 0.01, -0.003], [-0.006, 0.0125, 0.012], [-0.009, 0.0105, 0.021]], 0.0072);
 
   // Wet sand mirrors her: the same body upside down, drawn only where the sand hides it, a dark shape that breaks up away from her feet
   const mirrored = new THREE.Group(), shade = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, depthFunc: THREE.GreaterDepth, fog: false });
