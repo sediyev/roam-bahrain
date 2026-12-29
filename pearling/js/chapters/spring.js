@@ -561,7 +561,7 @@ export async function create(tale) {
       inJar.scale.setScalar(JAR.h * (level > 0.8 ? lerp(0.235, 0.137, (level - 0.8) / 0.15) : level > 0.2 ? 0.27 : lerp(0.15, 0.27, level * 5)));
       still.userData.stir.value = runs ? 1 : 0.16;
     } else {
-      ladle.group.visible = inJar.visible = false;
+      ladle.group.visible = false; // (what stands in the jar is drawn on: put away and fetched back it would have to be built once more, in the middle of the story)
       stream.set(a, a, 0, 0);
       mine.air = his.air = 0;
       mine.size = 1; his.size = 1;
@@ -685,7 +685,7 @@ export async function create(tale) {
     spring.below.visible = showing;
     // (the first four pictures get to know the materials in turn: all at once the bar would stand still)
     if (warm > 0) for (let i = 0; i < spring.below.children.length; i++) spring.below.children[i].visible = i < (4 - warm) * 4;
-    keel.visible = showing;
+    keel.visible = warm > 0 || under; // (above the water the boat's own planks are enough)
     splash.group.visible = warm > 0 || stage === 'blows' || onDeck;
     // (the shadows close by and the light that is thrown back are worked out for the air: in water they draw pale rims round everything)
     if (inWater !== under) { inWater = under; const { fine } = tale.stage.path; fine?.set('contact', !under); fine?.set('bounce', !under); }

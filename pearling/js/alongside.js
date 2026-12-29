@@ -206,8 +206,8 @@ function createSplash() {
   run.name = 'Curtain';
   const strand = tableNoise(vec2(wetness.x.mul(15), wetness.y.mul(0.9).sub(T3.mul(1.1)))).x.mul(0.55).add(tableNoise(vec2(wetness.x.mul(47), wetness.y.mul(2.6).sub(T3.mul(2.1)))).y.mul(0.45)).toVar(), hangs = smoothstep(mix(float(0.22), 0.62, wetness.y), mix(float(0.5), 0.74, wetness.y), strand.add(wetness.z.sub(1).mul(0.3))).toVar();
   const seen2 = varying(normalize(positionWorld.sub(cameraPosition))), lit2 = pow(max(dot(seen2, sun), 0), 3);
-  run.colorNode = mix(vec3(0.15, 0.2, 0.2), vec3(0.72, 0.66, 0.55), smoothstep(0.5, 0.8, strand)).add(vec3(2.2, 1.6, 0.9).mul(lit2));
-  run.opacityNode = hangs.mul(smoothstep(0, 0.12, wetness.z)).mul(smoothstep(1, 0.7, wetness.y)).mul(mix(float(0.26), 0.72, smoothstep(0.52, 0.78, strand)));
+  run.colorNode = mix(vec3(0.15, 0.2, 0.2), vec3(0.6, 0.57, 0.5), smoothstep(0.5, 0.8, strand)).add(vec3(2.2, 1.6, 0.9).mul(lit2));
+  run.opacityNode = hangs.mul(smoothstep(0, 0.12, wetness.z)).mul(smoothstep(1, 0.7, wetness.y)).mul(mix(float(0.24), 0.58, smoothstep(0.52, 0.78, strand)));
   flatless(run);
   const curtain = new THREE.Mesh(sheets, run);
   curtain.name = 'Curtain';

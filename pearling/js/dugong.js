@@ -283,7 +283,7 @@ function hideMaterial() {
   mat.normalNode = leaned(across[0], across[1], cameraViewMatrix.transformDirection(normalize(N)), 0.8);
   mat.roughnessNode = mix(mix(mix(float(0.66), float(0.2), wetness), 0.8, hair), mix(float(0.08), 0.5, ball.w), eyes);
   // (out of the water its outline burns: the low sun in the film of water that runs over the edge)
-  mat.emissiveNode = vec3(1.5, 1.15, 0.72).mul(pow(float(1).sub(abs(dot(normalize(N), normalize(cameraPosition.sub(positionWorld))))), 3.5)).mul(wetness).mul(0.9);
+  mat.emissiveNode = vec3(1.5, 1.15, 0.72).mul(pow(float(1).sub(abs(dot(normalize(N), normalize(cameraPosition.sub(positionWorld))))), 3.5)).mul(wetness).mul(0.42);
   return mat;
 }
 
