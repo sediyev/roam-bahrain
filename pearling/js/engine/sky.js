@@ -97,14 +97,14 @@ const TIME_PRESETS = {
     hemiSky: 0xecdccc, hemiGround: 0xdfc6a2, hemiIntensity: 0.95, skyHorizon: 0xdfdcd2,
     fogColor: 0xd3d2c9, fogDensity: 0.0003, envIntensity: 0.5, bounce: 0.55, mieCoefficient: 0.006, skyExposure: 0.15,
     skyTint: 0xfff6e2, nightFactor: 0, lamps: 0, glowZenith: 0x6c7d8e, glowHorizon: 0xb0a596,
-    cirrus: 0.4, bands: 0.25, cloudLit: 0xfff2e0, cloudShade: 0xcfd2d2, cloudLight: 1.9, dust: 0.0018, glare: 1.15, puffs: 0.5
+    cirrus: 0.22, bands: 0.25, cloudLit: 0xfff2e0, cloudShade: 0xcfd2d2, cloudLight: 1.9, dust: 0.0018, glare: 1.15, puffs: 0.65
   },
   noon: { // the hour when nobody walks in the sun who need not
     id: 'noon', sunDir: skyDirection(80, 150), lightColor: 0xfff4e4, lightIntensity: 7.5,
     hemiSky: 0xfde8d0, hemiGround: 0xe8d2b4, hemiIntensity: 1.35, skyHorizon: 0xd6dde0,
     fogColor: 0xccd4d8, fogDensity: 0.00032, envIntensity: 0.42, bounce: 0.58, mieCoefficient: 0.01, skyExposure: 0.107,
     skyTint: 0xffffff, nightFactor: 0, lamps: 0, glowZenith: 0x737d82, glowHorizon: 0xaca8a6,
-    cirrus: 0.36, bands: 0.2, cloudLit: 0xffffff, cloudShade: 0xdfe2e4, cloudLight: 2.7, dust: 0.0014, glare: 1.8, puffs: 0.3
+    cirrus: 0.22, bands: 0.2, cloudLit: 0xffffff, cloudShade: 0xdfe2e4, cloudLight: 2.7, dust: 0.0014, glare: 1.8, puffs: 0.3
   },
   dusk: { // the sun low over Manama, across the harbour
     id: 'dusk', sunDir: skyDirection(7, 287), lightColor: 0xffb469, lightIntensity: 5.3,
