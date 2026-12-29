@@ -1802,7 +1802,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
     const babe = smoothstep(0.55, 1.0, fLive.age.negate()).toVar(), front1 = normalize(vec2(q.x, q.z.add(0.01))).y;
     // (it lies from a whorl at the crown down to all sides, dense up there and hardly any over the temples)
     const wisp = atan(q.x.sub(0.008), q.z.add(0.04)).mul(230 / (2 * Math.PI)).add(q.y.mul(40.0)).add(cropped.mul(3.0)).toVar(), wisps = mix(float(0.5), wave(wisp).mul(0.6).add(wave(wisp.mul(2.0)).mul(0.4)), smoothstep(0.8, 0.25, fwidth(wisp))).toVar();
-    const down = smoothstep(-0.018, 0.04, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.088).add(1.6)).add(wisps.sub(0.5).mul(0.012))).mul(mix(0.5, 1.0, smoothstep(1.66, 1.735, q.y.sub(q.z.mul(0.3))))).mul(wisps.mul(0.5).add(0.62)).min(0.96).mul(float(1.0).sub(fLook.scarfed));
+    const down = smoothstep(-0.018, 0.04, q.y.sub(smoothstep(-0.1, 1.1, front1).mul(0.08).add(1.6)).add(wisps.sub(0.5).mul(0.012))).mul(mix(0.68, 1.0, smoothstep(1.66, 1.735, q.y.sub(q.z.mul(0.3))))).mul(wisps.mul(0.5).add(0.68)).min(0.96).mul(float(1.0).sub(fLook.scarfed));
     hairy.assign(mix(hairy, down, babe));
     const col = skin.mul(1.08).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
     // Blood under light skin reddens it, sun and its lack show on dark skin as lighter and darker; the brow stays paler under a cloth

@@ -255,7 +255,7 @@ function headRows(detail, lean) {
   const crease = rows.findIndex((r) => r.line === 1), pouch = rows.findIndex((r) => r.line === 6);
   rows.forEach((row, i) => row.forEach((v) => {
     if (v.p.z < 0.045) return;
-    const over = smooth(1.35, 0.9, Math.abs(across(v.p.x)));
+    const over = smooth(1.12, 0.95, Math.abs(across(v.p.x))); // (beyond the corners of the eye nothing turns, or the wet inside of a lid would show there)
     if (i >= crease && i <= rim + 1) v.lidU = over * smooth(crease, rim, i);
     if (i >= low - 1 && i <= pouch) v.lidL = over * smooth(pouch, low, i);
     const x = Math.abs(v.p.x), corner = smooth(0.012, MOUTH.half, x), near = smooth(0.05, 0.026, x);
