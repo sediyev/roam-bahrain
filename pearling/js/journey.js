@@ -47,25 +47,25 @@ const CHAPTERS = [
       'The helmsman gives you the wheel until the open sea.']
   },
   {
-    id: 'bank', hour: 'noon', parts: [], words: 'Dropping the anchor', make: [1300, 1400, 300, 1000], draw: 6000, load: () => import('./chapters/bank.js'), over: 'July, on the pearl bank', title: 'Eight fathoms',
+    id: 'bank', hour: 'noon', parts: [], hands: 'diver', words: 'Dropping the anchor', make: [1300, 1400, 300, 1000], draw: 6000, load: () => import('./chapters/bank.js'), over: 'July, on the pearl bank', title: 'Eight fathoms',
     text: ['The boat has lain at anchor for weeks, out of sight of land. You dive from an hour after sunrise to an hour before sunset, on a few dates and coffee.',
       'A stone takes you down. Your partner, the saib, holds the other rope and never takes his eyes off it.'],
     small: 'Eight fathoms, about 15 metres, was an ordinary depth. Most dives lasted 40 to 75 seconds, up to fifty of them a day.'
   },
   {
-    id: 'shells', hour: 'dawn', parts: [], words: 'Spreading the mat', make: [250, 450, 200], draw: 4500, load: () => import('./chapters/shells.js'), over: 'The next morning', title: 'Opening the shells',
+    id: 'shells', hour: 'dawn', parts: [], hands: 'diver', words: 'Spreading the mat', make: [250, 450, 200], draw: 4500, load: () => import('./chapters/shells.js'), over: 'The next morning', title: 'Opening the shells',
     text: ['The shells have lain on deck overnight. Before the diving starts everybody opens a share of them, in two rows, with a crooked knife.',
       'The captain sits high at the stern and watches every hand.'],
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'spring', hour: 'noon', parts: [], words: 'Looking for the marks', make: [300, 450, 2500, 2100], draw: 28000, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
+    id: 'spring', hour: 'noon', parts: [], hands: 'diver', words: 'Looking for the marks', make: [300, 450, 2500, 2100], draw: 28000, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
     text: ['It has not rained since spring, and the water jars on board are empty. The captain has left the bank for a day.',
       'He knows a place where the sea bed gives sweet water. Two men go down for it with skins, and you are one of them.'],
     small: 'Three fathoms, about five and a half metres. Nobody needs a stone to go down here.'
   },
   {
-    id: 'women', hour: 'dawn', parts: ['town'], words: 'Spreading the mats', make: [1000, 850, 1700, 1400], draw: 11000, load: () => import('./chapters/women.js'), over: 'July, in Muharraq', title: 'The town of the women',
+    id: 'women', hour: 'dawn', parts: ['town'], hands: 'woman', words: 'Spreading the mats', make: [1000, 850, 1700, 1400], draw: 11000, load: () => import('./chapters/women.js'), over: 'July, in Muharraq', title: 'The town of the women',
     text: ['Nearly every man who can work is out on the pearl banks. In the lanes there are women, children and the old.',
       'You are now the diver’s wife. You have a daughter, a son who cannot walk yet, and a sack of rice.']
   },
@@ -81,7 +81,7 @@ const CHAPTERS = [
       'In the souq your captain is about to sell what the boat has found.']
   },
   {
-    id: 'buyer', hour: 'morning', parts: ['ground'], words: 'Hanging the scales', make: [330, 550, 100, 500, 2000, 430, 150, 210, 220, 1200], draw: 9500, load: () => import('./chapters/buyer.js'), over: 'October 1912', title: 'The buyer from Paris',
+    id: 'buyer', hour: 'morning', parts: ['ground'], hands: 'woman', words: 'Hanging the scales', make: [330, 550, 100, 500, 2000, 430, 150, 210, 220, 1200], draw: 9500, load: () => import('./chapters/buyer.js'), over: 'October 1912', title: 'The buyer from Paris',
     text: ['The divers have been paid. Their pearls lie in the upper room of a merchant, in a red cloth.',
       'You are his clerk now, a young man with good eyes. Today somebody is coming who has travelled three weeks to see them.']
   }
@@ -89,7 +89,7 @@ const CHAPTERS = [
 
 // How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
 // have to be right against each other: the bar goes by them
-const PARTS = { folk: [600, 400, 30, 300, 270, 30], ground: [900], town: [900, 2100], souq: [4000] };
+const PARTS = { folk: [600, 400, 30, 300, 270, 30], diver: [370, 330, 310, 260, 410, 120], woman: [260, 390, 230, 290, 340, 100], ground: [900], town: [900, 2100], souq: [4000] };
 const PICTURES = [0.6, 0.55, 0.45, 0.45]; // of `draw`; none of them is short: the graphics card gets to know every material, and the second brings the most
 
 class Journey {
@@ -105,6 +105,8 @@ class Journey {
     this.tale = {
       stage, scene, camera, renderer, sky, sea, walker, input, hud, record: null,
       folk: () => this.part('folk', async () => { await (await import('./people.js')).preparePeople(() => this.step('Dressing the people')); return { group: new THREE.Group() }; }),
+      diver: () => this.part('diver', async () => { await (await import('./hands.js')).prepareHand('diver', () => this.step('Rubbing the hands warm')); return { group: new THREE.Group() }; }),
+      woman: () => this.part('woman', async () => { await (await import('./hands.js')).prepareHand('woman', () => this.step('Rubbing the hands warm')); return { group: new THREE.Group() }; }),
       ground: () => this.part('ground', async () => { const group = createGround(); group.add(createStrand()); return { group }; }),
       town: () => this.part('town', async () => {
         const lane = createLane();
@@ -160,7 +162,7 @@ class Journey {
   async go(id, { quiet = false } = {}) {
     if (this.going) return;
     this.going = true;
-    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0], bar = quiet ? cover : new Bar(), needs = ['folk', ...chapter.parts];
+    const { tale, stage } = this, { hud, scene } = tale, chapter = CHAPTERS.find((c) => c.id === id) || CHAPTERS[0], bar = quiet ? cover : new Bar(), needs = ['folk', ...(chapter.hands ? [chapter.hands] : []), ...chapter.parts]; // (hands: whose hands one sees as one's own)
     this.wanted = chapter.id;
     try {
       await hud.dim(1, this.at ? 0.8 : 0);
@@ -172,7 +174,7 @@ class Journey {
       this.begun = true;
       const parts = {};
       for (const name of needs) {
-        if (!this.built[name]) await this.step({ folk: 'Dressing the people', ground: 'Laying out the shore', town: 'Drawing the lanes', souq: 'Filling the shops' }[name]);
+        if (!this.built[name]) await this.step({ folk: 'Dressing the people', diver: 'Rubbing the hands warm', woman: 'Rubbing the hands warm', ground: 'Laying out the shore', town: 'Drawing the lanes', souq: 'Filling the shops' }[name]);
         parts[name] = await tale[name]();
       }
       await this.step(chapter.words);

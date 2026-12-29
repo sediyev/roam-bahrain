@@ -7,7 +7,7 @@ best pearl to Paris.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: the first version and four chapters more.** The whole season can be played, with sound and with 34
+**State: ten chapters.** The whole season can be played, with sound and with 34
 history cards.
 
 | Chapter | `?chapter=` | What one does |
@@ -33,8 +33,9 @@ python3 -m http.server 8000 --directory pearling
 
 Then open http://localhost:8000. `?chapter=bank` starts at that chapter, `?hour=noon` changes the time of day (dawn, morning, noon, evening or dusk).
 On phones and tablets the shade of the houses is worked out once (`js/engine/shade.js`), and one small shadow map takes people, animals and
-boats close by (`js/engine/near-shadow.js`). With larger ones an iPhone 17 gave up in Roam Bahrain: where the graphics stop once, the phone
-remembers it and does without from then on; `?flat` leaves the map out by hand. How much of the sky a lane sees, and how much sun is thrown
+boats close by (`js/engine/near-shadow.js`). With larger ones an iPhone 17 gave up in Roam Bahrain: where the graphics stop, or the
+browser closes the page, it starts again by itself in the same chapter and does without the map from then on, and after a second time also
+without smoothed edges (`js/revive.js`, `tests/revive.cjs`); `?flat` leaves the map out by hand. How much of the sky a lane sees, and how much sun is thrown
 back into its shade, is worked out once for all devices (`js/engine/daylight.js`). `?light` shows a computer the same. Computers get three shadow maps (`js/engine/cascades.js`), light thrown
 back into the shade, dust in the sun and a lens (`js/engine/fine.js`). Where a device cannot keep up, a computer first leaves these out one
 after the other, then the picture gets less sharp by steps, and a phone that has time to spare gets it sharper (`Pace` in `js/stage.js`);
@@ -130,6 +131,7 @@ Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India 
 - `node tests/files.mjs [--write]` checks the list of files in `index.html` that are fetched ahead
 - `node tests/touch.cjs` begins as on a phone, with real touches: cover, first page, both thumbs, the menu
 - `node tests/buttons.cjs [chapter]` presses the buttons with real touches and checks on seven sizes of screen that nothing lies over anything else
+- `node tests/revive.cjs` makes the browser fail on purpose, first its graphics, then the whole page: it has to be back in the same chapter by itself, with less to do.
 - `node tests/loading.cjs [cover | broken | later | nogpu | a chapter]` watches the bar with files that come slowly or not at all: it may not go back nor stand still.
   `--measure souq` shows how long each step takes; `make` and `draw` in `js/journey.js` are set by it
 - `node tests/walk.cjs` walks into walls and into the sea
