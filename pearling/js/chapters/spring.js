@@ -79,7 +79,7 @@ export async function create(tale) {
   frame.add(inJar);
   group.add(ladle.group, stream.group, skins.mesh);
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
-  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; }
+  for (const h of hands) { group.add(h.group); h.mesh.castShadow = h.above.castShadow = false; h.above.scale.z = 1.5; } // (long enough that its end never comes into the picture)
   await tale.step('Looking for the spring');
   const spring = await createSpring({ sky, hull: { x: 0, z: 0, length: 11.4, beam: 3.7 } }), { ropes, bubbles, dust, shoals, press } = spring;
   group.add(spring.group);

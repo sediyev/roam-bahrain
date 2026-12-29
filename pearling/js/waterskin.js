@@ -144,7 +144,7 @@ function stillMaterial() {
   const wave = tableNoise(p.mul(13).add(vec2(t.mul(1.1), t.mul(-0.7)))).x.add(tableNoise(p.mul(31).sub(vec2(t.mul(1.9), t.mul(1.3)))).y.mul(0.5)).mul(stir).mul(0.02);
   // Clear to the bottom, over which the light runs in bright threads
   const v = tableNoise(p.mul(21).add(vec2(t.mul(0.5), t.mul(-0.36)))).toVar(), w = tableNoise(p.mul(34).add(v.xy.mul(0.8)).sub(vec2(t.mul(0.31), t.mul(0.44)))).toVar(), thread = smoothstep(0.13, 0, abs(v.x.sub(0.5))).add(smoothstep(0.1, 0, abs(w.y.sub(0.5))).mul(0.7));
-  mat.colorNode = mix(vec3(0.095, 0.057, 0.031), vec3(0.3, 0.2, 0.115), thread.mul(0.42).min(1));
+  mat.colorNode = mix(vec3(0.075, 0.06, 0.044), vec3(0.42, 0.37, 0.27), thread.mul(0.42).min(1));
   mat.normalNode = relief(wave, 0.6);
   mat.userData.stir = stir;
   return mat;
