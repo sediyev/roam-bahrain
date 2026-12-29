@@ -125,8 +125,9 @@ function periodMaterial({ moving = false, own = false } = {}) {
         // The mortar stands high in places, so that only the heads of the stones look out of it, and is washed out in others
         const level = whose.z.mul(0.42).add(grain.y.mul(0.24)).add(0.1).sub(extra.mul(0.2)).toVar(), joint = smoothstep(0.05, -0.05, s.z.sub(level)).toVar(), clay = s.w.sub(0.5).toVar();
         const stone = mix(color(0x7d7467), color(0xcdc0a3), s.w.mul(1.3).add(whose.x.sub(0.5).mul(0.5)).add(0.5).clamp(0, 1)).mul(mix(vec3(0.97, 1.0, 1.0), vec3(1.05, 0.98, 0.87), whose.y)).toVar();
+        const head = stone.toVar();
         stone.mulAssign(smoothstep(-0.12, 0.3, s.z.sub(level.min(0.24))).mul(0.6).add(0.4)); // (little light gets between the stones)
-        stone.assign(mix(stone, color(0xb9a88c).mul(whose.w.mul(0.3).add(0.74)).mul(clay.mul(0.16).add(1.08)).mul(smoothstep(0.0, 0.3, level.add(s.z.mul(0.3))).mul(0.4).add(0.6)), joint));
+        stone.assign(mix(stone, color(0xb9a88c).mul(whose.w.mul(0.3).add(0.74)).mul(clay.mul(0.16).add(1.08)).mul(smoothstep(0.0, 0.3, level.add(s.z.mul(0.3))).mul(0.4).add(0.6)).min(head.mul(0.66)), joint)); // (it lies deeper than their heads: never brighter than they are)
         albedo.assign(mix(albedo, stone.mul(hidden.mul(-0.5).add(1.0)), bare));
         slope.assign(mix(slope, s.xy.mul(joint.mul(-0.75).add(1.0)), bare));
         rough.assign(mix(rough, float(0.95), bare));

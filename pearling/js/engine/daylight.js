@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { AnalyticLightNode } from 'three/webgpu';
-import { Fn, float, max, min, mix, normalWorld, positionWorld, renderGroup, smoothstep, texture, uniform, vec3, vec4 } from 'three/tsl';
+import { PHONE } from '../stage.js';
+import { Fn, float, max, min, mix, normalWorld, normalWorldGeometry, positionWorld, renderGroup, smoothstep, texture, uniform, vec3, vec4 } from 'three/tsl';
 
 // The light in the shade. In a lane one sees only a strip of the sky, under the mats hardly any, and what fills the shade there comes from
 // the patches of sun on the ground and from fronts that stand in it: warm, from below or from one side. The sky's own light is the same
@@ -32,9 +33,11 @@ class Daylight {
     this.back = this.sun.mul(seen.y);
     /** The sunlight that is thrown back to here */
     this.thrown = Fn(() => {
-      const at = seen.toVar(), way = vec3(at.z.sub(0.5).mul(2), -0.55, at.w.sub(0.5).mul(2)), from = max(normalWorld.dot(way), 0);
-      // (what looks up sees little of it)
-      return this.sun.mul(at.y).mul(from.mul(1.3).add(smoothstep(0.9, -0.1, normalWorld.y).mul(0.38)).add(0.03));
+      // (the flanks of the joints in a floor or a bench lie hidden behind the stones beside them: there the light asks for the way of the whole surface)
+      const n = mix(normalWorld, normalWorldGeometry, smoothstep(0.5, 0.92, normalWorldGeometry.y).mul(0.8)).toVar();
+      const at = seen.toVar(), way = vec3(at.z.sub(0.5).mul(2), -0.55, at.w.sub(0.5).mul(2)), from = max(n.dot(way), 0);
+      // (what looks up sees little of it but, in a narrow lane, the fronts and the lit undersides of the mats above it)
+      return this.sun.mul(at.y).mul(from.mul(1.3).add(smoothstep(0.9, -0.1, n.y).mul(0.38)).add(mix(PHONE ? 0.08 : 0.25, 0.03, smoothstep(0, 0.6, at.x))));
     })();
     this.eye = 1;
     this.fresh = true;
