@@ -23,11 +23,13 @@ import {
   atan,
   floor,
   fract,
-  fwidth,
+  dFdx,
+  dFdy,
   min,
   pow,
   select,
   smoothstep,
+  sqrt,
   time,
   vec2,
   renderGroup
@@ -86,9 +88,9 @@ const TIME_PRESETS = {
   sunrise: { // a quarter of an hour after sunrise in July, over the wet flats (chapters/women.js)
     id: 'sunrise', sunDir: skyDirection(4.2, 67), lightColor: 0xffa35c, lightIntensity: 4.2,
     hemiSky: 0xc4b6ba, hemiGround: 0xcf9f7c, hemiIntensity: 0.84, skyHorizon: 0xe8bd98,
-    fogColor: 0xd8b496, fogDensity: 0.0011, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
+    fogColor: 0xd8b496, fogDensity: 0.0008, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
     skyTint: 0xffdf96, nightFactor: 0, lamps: 0.3, glowZenith: 0x40568e, glowHorizon: 0xb08676,
-    cirrus: 0.26, bands: 0.4, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0042, glare: 0.8, puffs: 0.5
+    cirrus: 0.26, bands: 0.4, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0024, glare: 0.72, puffs: 0.5
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 7.2,
@@ -116,7 +118,7 @@ const TIME_PRESETS = {
     id: 'evening', sunDir: skyDirection(4.6, 283), lightColor: 0xffa85c, lightIntensity: 4.3,
     hemiSky: 0xd0bbb0, hemiGround: 0xd2a076, hemiIntensity: 0.86, skyHorizon: 0xe6bd94,
     fogColor: 0xd6b490, fogDensity: 0.0004, envIntensity: 0.56, bounce: 0.46, mieCoefficient: 0.007, skyExposure: 0.34,
-    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x2a4a88, glowHorizon: 0x848876,
+    skyTint: 0xffdc84, nightFactor: 0, lamps: 0.7, glowZenith: 0x2a4a88, glowHorizon: 0x928478,
     cirrus: 0.13, bands: 0.26, cloudLit: 0xff9850, cloudShade: 0x6a7090, cloudLight: 1.05, dust: 0.0022, glare: 0.72, puffs: 0.95
   },
   afterglow: { // ten minutes after it: no sunlight any more, only the sky in the west
@@ -190,9 +192,12 @@ function blendStates(a, b, t, out) {
 const stars = (dir) => {
   const flat = abs(dir.x).add(abs(dir.y)).add(abs(dir.z)), p = dir.xz.div(flat).mul(64.0).toVar(), sum = vec3(0).toVar();
   for (const [shift, much] of [[0, 1], [37.4, 0.4]]) {
-    const q = p.mul(shift ? 1.9 : 1).add(shift), cell = floor(q), h = tableCell(cell).toVar(), off = length(fract(q).sub(h.xy.mul(0.7).add(0.15))), wide = max(fwidth(q.x), 0.05).toVar();
-    const bright = pow(h.z, 16.0).mul(4.0).add(0.02).mul(min(float(0.0085).div(wide.mul(wide)), 3.0)), shimmer = tableNoise(vec2(time.mul(1.7).add(h.x.mul(50.0)), h.y.mul(90.0))).x.mul(0.5).add(0.75);
-    sum.addAssign(mix(vec3(1.0, 0.82, 0.62), vec3(0.7, 0.84, 1.0), h.w).mul(smoothstep(wide.mul(1.3), 0.0, off)).mul(bright).mul(shimmer).mul(much));
+    const q = p.mul(shift ? 1.9 : 1).add(shift).toVar(), h = tableCell(floor(q)).toVar(), off = fract(q).sub(h.xy.mul(0.7).add(0.15)).toVar();
+    // (counted in points of the picture, so that they are round and small wherever they stand)
+    const a = dFdx(q).toVar(), b = dFdy(q).toVar(), size = max(abs(a.x.mul(b.y).sub(a.y.mul(b.x))), 1e-6).toVar(), far = length(vec2(off.x.mul(b.y).sub(off.y.mul(b.x)), a.x.mul(off.y).sub(a.y.mul(off.x)))).div(size);
+    const large = pow(h.z, 22.0).toVar(), round = large.mul(0.9).add(1.3).max(float(0.04).div(sqrt(size)));
+    const bright = large.mul(4.5).add(0.035).mul(min(float(0.004).div(size), 3.0)), shimmer = tableNoise(vec2(time.mul(1.7).add(h.x.mul(50.0)), h.y.mul(90.0))).x.mul(0.5).add(0.75);
+    sum.addAssign(mix(vec3(1.0, 0.82, 0.62), vec3(0.7, 0.84, 1.0), h.w).mul(smoothstep(round, 0.0, far)).mul(bright).mul(shimmer).mul(much));
   }
   const over = dot(dir, vec3(0.42, 0.55, 0.72)), milk = exp(over.mul(over).mul(-26.0)).mul(tableNoise(p.mul(0.09)).x.mul(0.6).add(tableNoise(p.mul(0.27)).y.mul(0.5)));
   return sum.add(vec3(0.05, 0.058, 0.08).mul(milk)).mul(smoothstep(0.02, 0.3, dir.y));
