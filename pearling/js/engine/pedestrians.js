@@ -1637,7 +1637,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       const lash = step(KIND.BROW - 0.25, floor(vRound)).mul(step(floor(vRound), KIND.LASH + 0.25)); // (the brows of an old man turn grey last)
       out.assign(mix(unpackColor(fLook.hair), min(unpackColor(fLook.hair), vec3(0.03, 0.022, 0.017)), lash.mul(0.8)).mul(fract(vRound).mul(0.9).add(0.62)));
     }).ElseIf(part.greaterThan(PART.EYE - 0.5), () => {
-      out.assign(mix(eyeColour(q, fLive.gazeYaw, fLive.gazePitch, flag('soft'), fine).colour, vec3(0.62, 0.54, 0.41), step(0.3, vRound)));
+      out.assign(mix(eyeColour(q, fLive.gazeYaw, fLive.gazePitch, flag('soft'), smoothstep(0.0008, 0.00045, fwY)).colour, vec3(0.62, 0.54, 0.41), step(0.3, vRound)));
     }).Else(() => {
       // Cloaks: loose wool, a man's worked along the edges and round the neck in gold and scarlet thread
       const col = unpackColor(fLook.cloak).toVar(), outside = step(-0.0001, vRound).toVar();
@@ -1671,10 +1671,12 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
 
   // The skin of a face, its lips, the shadow of a beard under the hairs, and what lies inside lids and mouth
   function paintFace(skin) {
-    const { is, flag } = fLook, hair = unpackColor(fLook.hair).toVar(), fine = smoothstep(0.004, 0.0015, max(fwidth(q.y), 0.0004)).toVar();
+    const { is, flag } = fLook, hair = unpackColor(fLook.hair).toVar();
     const hairline = hairlineNode(normalize(vec2(q.x, q.z.add(0.01))).y), soft = flag('soft').toVar();
     const cropped = cloth.z.sub(0.75).mul(5.0).add(cloth.w.sub(0.5).mul(0.6)).add(0.45).clamp(0.0, 1.0).toVar(); // (no two places alike)
     const hairy = smoothstep(hairline.sub(0.005), hairline.add(0.007), q.y.add(cropped.sub(0.3).mul(0.007))).mul(float(1.0).sub(fLook.scarfed)).toVar();
+    // (the strands of a beard go where they are finer than the points of the screen)
+    const strandAt = atan(q.x, q.z.max(0.001)).mul(31.0).add(q.y.mul(46.0)).add(cropped.mul(1.4)).toVar(), shown = smoothstep(0.45, 0.2, fwidth(strandAt)).toVar();
     const col = skin.mul(1.12).toVar(), u = abs(q.x).toVar(), blood = cloth.w.sub(0.5).toVar();
     // Blood under light skin reddens it, sun and its lack show on dark skin as lighter and darker; the brow stays paler under a cloth
     const light = smoothstep(0.03, 0.3, skin.y).toVar();
@@ -1696,7 +1698,7 @@ function createPersonMaterial(pose, detail = 1, shade = false, last = 0, lean = 
       const ragged = cropped.sub(0.3).mul(0.012).add(cloth.z.sub(0.75).mul(0.01)), jawLine = mix(1.569, 1.6015, smoothstep(0.03, 0.068, u)).add(ragged);
       const jaw = smoothstep(jawLine.add(0.007), jawLine.sub(0.012), q.y).mul(float(1.0).sub(lips)).mul(is.beard(BEARD.MOUSTACHE).oneMinus());
       const lipY = q.y.add(u.mul(u).mul(9.0)).add(ragged.mul(0.5)), moustache = smoothstep(1.565, 1.5695, lipY).mul(smoothstep(1.5815, 1.5755, lipY)).mul(smoothstep(0.036, 0.028, u)).mul(front).mul(lips.oneMinus());
-      const strands = mix(float(0.5), wave(atan(q.x, q.z).mul(31.0).add(q.y.mul(46.0)).add(cropped.mul(1.4))), fine).toVar();
+      const strands = mix(float(0.5), wave(strandAt), shown).toVar();
       const amount = max(jaw, moustache).mul(mix(strands.mul(0.2).add(0.76), mix(0.16, 0.42, cropped), is.beard(BEARD.STUBBLE))).mul(is.beard(BEARD.NONE).oneMinus());
       col.assign(mix(col, hair.mul(strands.mul(0.6).add(0.55)), amount));
       col.assign(mix(col, min(hair, vec3(0.03, 0.022, 0.017)), brow.mul(lean ? mix(0.95, 0.85, soft) : mix(0.62, 0.5, soft)).mul(cropped.mul(0.5).add(0.7)).min(1.0)));

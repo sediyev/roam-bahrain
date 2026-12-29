@@ -58,7 +58,7 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 5500, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
+    id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 8000, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal, and every boat has turned for home.',
       'You are the diver’s wife. You have not seen him since May, and nobody could send word.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
@@ -78,7 +78,7 @@ const CHAPTERS = [
 // How long the steps take, one tale.step() after the other, in ms on a slow phone (measured by tests/loading.cjs --measure). They only
 // have to be right against each other: the bar goes by them
 const PARTS = { ground: [900], town: [900, 2100], souq: [4000] };
-const PICTURES = [0.6, 0.2, 0.1, 0.1]; // the first ones take long: the graphics card gets to know every material
+const PICTURES = [0.8, 0.25, 0.2, 0.2]; // of `draw`; the first ones take long: the graphics card gets to know every material
 
 class Journey {
   constructor(stage) {

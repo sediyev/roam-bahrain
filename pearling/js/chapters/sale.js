@@ -249,8 +249,8 @@ export async function create(tale) {
           camera.updateProjectionMatrix();
           LENS.focus = tall ? 3.9 : 3.5; // (the round about the tray; the yard behind them is soft)
           LENS.blur = 0.4;
-          tale.lens(LENS);
-        }
+        } else LENS.blur = 0; // (on foot everything is sharp: the room's lens was left as it was)
+        tale.lens(LENS);
         return;
       }
       if (LENS.blur) { LENS.blur = 0; tale.lens(LENS); }

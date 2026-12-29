@@ -39,11 +39,11 @@ import { fsr1 } from 'three/addons/tsl/display/FSR1Node.js';
 // (sRGB ~130), so that the materials' physical albedos read true (weathered asphalt a dark grey, concrete a light one).
 const BLOOM_SCALE = 0.35; // of the CSS pixels, so that the glow is as wide on every screen
 const LOOKS = {
-  dawn: { exposure: 1.0, contrast: 1.05, saturation: 1.00, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
+  dawn: { exposure: 1.02, contrast: 1.11, saturation: 1.00, balance: [1.025, 1.00, 0.975], bloom: 0.26, threshold: 1.20 },
   morning: { exposure: 0.66, contrast: 1.06, saturation: 1.05, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.3 },
   noon: { exposure: 0.42, contrast: 1.06, saturation: 1.05, balance: [1.010, 1.00, 0.985], bloom: 0.16, threshold: 1.45 },
-  dusk: { exposure: 1.10, contrast: 1.05, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.22, threshold: 1.35 },
-  evening: { exposure: 1.02, contrast: 1.05, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.45 },
+  dusk: { exposure: 1.10, contrast: 1.09, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.22, threshold: 1.35 },
+  evening: { exposure: 1.02, contrast: 1.08, saturation: 1.00, balance: [1.015, 1.00, 0.985], bloom: 0.2, threshold: 1.45 },
   afterglow: { exposure: 1.42, contrast: 1.04, saturation: 1.00, balance: [1.020, 1.00, 0.990], bloom: 0.3, threshold: 1.10 },
   night: { exposure: 1.5, contrast: 1.04, saturation: 1.02, balance: [1.010, 1.00, 1.000], bloom: 0.3, threshold: 1.05 }
 };
@@ -54,15 +54,15 @@ const LOOKS = {
 // all three together, which keeps the hue. The ACES curve that was here before turned skin, sand and cotton yellow.
 const FOOT = 1.6, LOW = 0.26, STRAIGHT = 0.4, BRIGHTER = 1.25, HUE = 0.3;
 const curve = Fn(([x]) => {
-  const l0 = (1 - LOW) * STRAIGHT, high = LOW + l0, foot = pow(x.div(LOW), vec3(FOOT)).mul(LOW), top = float(1).sub(exp(x.sub(high).mul(-1 / (1 - high))).mul(1 - high));
-  const w = smoothstep(vec3(0), vec3(LOW), x), over = step(vec3(high), x);
+  const l0 = (1 - LOW) * STRAIGHT, high = LOW + l0, foot = pow(x.div(LOW), vec4(FOOT)).mul(LOW), top = float(1).sub(exp(x.sub(high).mul(-1 / (1 - high))).mul(1 - high));
+  const w = smoothstep(vec4(0), vec4(LOW), x), over = step(vec4(high), x);
   return foot.mul(w.oneMinus()).add(x.mul(w.sub(over))).add(top.mul(over));
-}).setLayout({ name: 'filmCurve', type: 'vec3', inputs: [{ name: 'x', type: 'vec3' }] });
+}).setLayout({ name: 'filmCurve', type: 'vec4', inputs: [{ name: 'x', type: 'vec4' }] });
 /** The three layers of the film take a little of each other's light: a pure red or blue does not stay a flat patch */
 const LAYERS = mat3(vec3(0.92, 0.03, 0.02), vec3(0.06, 0.94, 0.08), vec3(0.02, 0.03, 0.90));
 const print = (light) => {
-  const c = LAYERS.mul(light).mul(BRIGHTER).toVar(), peak = max(max(max(c.r, c.g), c.b), 1e-5).toVar();
-  return clamp(mix(curve(c), c.div(peak).mul(curve(vec3(peak))), HUE), 0, 1);
+  const c = LAYERS.mul(light).mul(BRIGHTER).toVar(), peak = max(max(max(c.r, c.g), c.b), 1e-5).toVar(), shown = curve(vec4(c, peak)).toVar();
+  return clamp(mix(shown.rgb, c.mul(shown.a.div(peak)), HUE), 0, 1);
 };
 
 /** The final pass: bloom, colour, the curve of the film and its grain. `sceneColor`: the scene's light */

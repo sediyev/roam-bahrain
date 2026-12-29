@@ -363,8 +363,8 @@ function eyes(part, bone, detail) {
 }
 
 /** Hairs, each one narrow triangle: over the beard and its edge, the lip, the brows, the lids, and along the hairline of who goes bare-headed */
-function hairs(part, bone, detail, hairline, lean) {
-  const m = new Patch(part, bone), random = mulberry32(77), many = detail > 1 ? (lean ? 0.7 : 1) : 0.16, thick = detail > 1 ? 1 : 2;
+function hairs(part, bone, detail, hairline) {
+  const m = new Patch(part, bone), random = mulberry32(77), many = detail > 1 ? 1 : 0.16, thick = detail > 1 ? 1 : 2;
   const hair = (root, way, long, wide, kind, { lidU = 0, lidL = 0, bend = null, rank = random() } = {}) => {
     const n = slope(root, 0.001, new THREE.Vector3()), across = new THREE.Vector3().crossVectors(way, n).normalize().multiplyScalar(wide * 0.5 * thick);
     const tip = root.clone().addScaledVector(way, long), jaw = kind < 2 ? jawShare(root.x, root.y, root.z) : 0;
@@ -394,8 +394,7 @@ function hairs(part, bone, detail, hairline, lean) {
     way.set(x * 34 + (random() - 0.5) * 0.4, -1, 0.28 + random() * 0.2).normalize();
     hair(root, way, 0.005 + random() * 0.0055 + 0.003 * k, 0.0008, KIND.MOUSTACHE);
   }
-  // (hairs as fine as those of the brows and lids flicker on a phone, which draws no edges smooth: there they are only painted)
-  if (!lean) for (const side of [1, -1]) {
+  for (const side of [1, -1]) {
     for (let i = 0; i < 130 * many * (detail > 1 ? 1 : 1.3); i++) {
       const k = random(), off = random() * 2 - 1, x = lerp(0.0115, 0.0515, k), y = browAt(k) + off * 0.0044 * (1 - 0.68 * k);
       spot(Math.atan2(side * x, lerp(0.099, 0.082, k)), y, root);
@@ -435,7 +434,8 @@ function overSkin(a, y, out) {
 function headGeometries(detail, { PART, bone, hairline, lean = false }) {
   const skin = skinPatch(headRows(detail, lean), PART.HEAD, bone);
   ears(skin, detail);
-  return detail ? [skin, eyes(PART.EYE, bone, detail), hairs(PART.STRAND, bone, detail, hairline, lean)].map((m) => m.geometry()) : [skin.geometry()];
+  // (single hairs are finer than a phone's points, which draws no edges smooth: they would only be loose dots, so there hair is painted)
+  return detail ? [skin, eyes(PART.EYE, bone, detail), ...(lean ? [] : [hairs(PART.STRAND, bone, detail, hairline)])].map((m) => m.geometry()) : [skin.geometry()];
 }
 
 // ============================================================================
@@ -616,7 +616,8 @@ function eyeColour(q, yaw, pitch, soft, fine) {
   const ring = smoothstep(0.34, 0.5, off), rays = sin(d.x.sub(look.x).atan(d.y.sub(look.y)).mul(23.0)).mul(0.14).mul(fine).add(1.0);
   const brown = mix(vec3(0.05, 0.028, 0.016), vec3(0.017, 0.01, 0.007), ring).mul(rays);
   const white = mix(vec3(0.47, 0.425, 0.385), vec3(0.38, 0.27, 0.215), smoothstep(0.65, 1.25, abs(d.x)).mul(0.35));
-  return { colour: mix(white, mix(brown, vec3(0.004), pupil), iris), iris };
+  // (the lid and the brow shade the upper half of the ball)
+  return { colour: mix(white, mix(brown, vec3(0.004), pupil), iris).mul(smoothstep(0.5, -0.2, d.y).mul(0.5).add(0.5)), iris };
 }
 
 export { overSkin, EYE, MOUTH, SKIN, KIND, FACE_KEYS, LIVE_KEYS, FACE_ROWS, faceOf, faceNodes, shapeFace, headGeometries, faceTile, lipMask, eyeColour };

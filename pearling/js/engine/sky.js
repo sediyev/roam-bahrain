@@ -75,7 +75,7 @@ const TIME_PRESETS = {
     hemiSky: 0xd9cdc4, hemiGround: 0xd8b48a, hemiIntensity: 1.15, skyHorizon: 0xe9cdaa,
     fogColor: 0xdcc3a4, fogDensity: 0.00042, envIntensity: 0.6, bounce: 0.5, mieCoefficient: 0.0065, skyExposure: 0.25,
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80,
-    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0032, glare: 0.75
+    cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0021, glare: 0.75
   },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
@@ -96,7 +96,7 @@ const TIME_PRESETS = {
     hemiSky: 0xdcc8b6, hemiGround: 0xd8a878, hemiIntensity: 1.3, skyHorizon: 0xe6c6a2,
     fogColor: 0xd9bd9c, fogDensity: 0.0004, envIntensity: 0.58, bounce: 0.5, mieCoefficient: 0.006, skyExposure: 0.3,
     skyTint: 0xffe48a, nightFactor: 0, lamps: 0.6, glowZenith: 0x646f92, glowHorizon: 0xb09078,
-    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0036, glare: 0.7
+    cirrus: 0.6, bands: 0.7, cloudLit: 0xffb878, cloudShade: 0x9d8c94, cloudLight: 1.3, dust: 0.0026, glare: 0.7
   },
   // The evening of the return in the middle of August: the sun goes down a little north of west (declination 14°)
   evening: { // half an hour before sunset
@@ -210,6 +210,7 @@ class Sky {
     // origin to its far end; it renders at the far plane whatever its size)
     this.sky = new SkyMesh();
     this.sky.scale.setScalar(200000);
+    this.sky.renderOrder = 2; // (after all that is solid: what of it is hidden is not worked out)
     this.sky.rayleigh.value = RAYLEIGH;
     this.sky.mieDirectionalG.value = MIE_DIRECTIONAL_G;
     this.sky.mieColor.value.setRGB(...DUST_COLOR);
@@ -299,21 +300,24 @@ class Sky {
    * they are brightest around the sun, and after it has set they are the last thing it reaches.
    */
   clouds(dir, sky) {
-    const { uCloud, uCloudLit, uCloudShade, uCloudSun } = this, up = max(dir.y, 0.0), out = vec3(sky).toVar(), sun = max(dot(dir, uCloudSun), 0.0).toVar();
-    const near = pow(sun, 5.0).mul(0.75).add(pow(sun, 40.0).mul(0.8)), lit = mix(uCloudShade, uCloudLit, min(near.add(0.12), 1.0)).mul(uCloud.z).mul(near.mul(0.9).add(0.55)).toVar();
-    // Streaks, seen from below as on a flat ceiling; the wind up there has combed them
-    const p = dir.xz.div(up.add(0.14)), a = vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).add(vec2(time.mul(0.0016), 3.7)).toVar();
-    const bend = tableNoise(a.mul(vec2(0.55, 0.8))).toVar(), b = a.add(bend.xy.sub(0.5).mul(vec2(0.6, 0.9))).toVar();
-    const fine = tableNoise(b.mul(vec2(1.3, 4.6))).x.mul(0.46).add(tableNoise(b.mul(vec2(3.1, 14.0)).add(bend.zw)).y.mul(0.32)).add(tableNoise(b.mul(vec2(8.0, 37.0)).add(bend.xy.mul(3.0))).z.mul(0.22));
-    const where = smoothstep(0.36, 0.78, bend.z.mul(0.55).add(tableNoise(a.mul(0.31).add(11.0)).w.mul(0.6)));
-    const streaks = smoothstep(0.34, 0.86, fine.add(where.mul(0.26)).sub(0.06)).mul(where).mul(smoothstep(0.05, 0.3, up)).mul(uCloud.x).toVar();
-    // Bands: long along the horizon, thin upwards, each with a frayed edge
-    const low = vec2(dir.x.mul(2.3).add(dir.z.mul(1.3)), dir.z.mul(2.3).sub(dir.x.mul(1.3))), wave = tableNoise(low.mul(1.4)).x.sub(0.5).mul(0.035), rise = up.add(wave).toVar();
-    const strata = tableNoise(vec2(low.x.mul(1.1), rise.mul(26.0))).x.mul(0.5).add(tableNoise(vec2(low.y.mul(1.6).add(40.0), rise.mul(47.0))).y.mul(0.3)).add(tableNoise(vec2(low.x.sub(low.y).mul(6.0), rise.mul(118.0))).z.mul(0.2));
-    const layers = smoothstep(0.5, 0.78, strata).mul(smoothstep(0.018, 0.07, up)).mul(smoothstep(0.42, 0.12, up)).mul(uCloud.y);
-    // A veil lets the sky behind it through; what is thicker and turned away from the light is darker than the sky around it
-    out.assign(mix(out, lit.add(out.mul(0.55)), streaks.mul(0.62)));
-    out.assign(mix(out, lit.mul(0.85).add(out.mul(0.42)), layers.mul(0.72)));
+    const { uCloud, uCloudLit, uCloudShade, uCloudSun } = this, up = max(dir.y, 0.0), out = vec3(sky).toVar();
+    If(up.greaterThan(0.018), () => {
+      const sun = max(dot(dir, uCloudSun), 0.0).toVar();
+      const near = pow(sun, 5.0).mul(0.75).add(pow(sun, 40.0).mul(0.8)), lit = mix(uCloudShade, uCloudLit, min(near.add(0.12), 1.0)).mul(uCloud.z).mul(near.mul(0.9).add(0.55)).toVar();
+      // Streaks, seen from below as on a flat ceiling; the wind up there has combed them
+      const p = dir.xz.div(up.add(0.14)), a = vec2(p.x.mul(0.83).add(p.y.mul(0.56)), p.y.mul(0.83).sub(p.x.mul(0.56))).add(vec2(time.mul(0.0016), 3.7)).toVar();
+      const bend = tableNoise(a.mul(vec2(0.55, 0.8))).toVar(), b = a.add(bend.xy.sub(0.5).mul(vec2(0.6, 0.9))).toVar();
+      const fine = tableNoise(b.mul(vec2(1.3, 4.6))).x.mul(0.46).add(tableNoise(b.mul(vec2(3.1, 14.0)).add(bend.zw)).y.mul(0.32)).add(tableNoise(b.mul(vec2(8.0, 37.0)).add(bend.xy.mul(3.0))).z.mul(0.22));
+      const where = smoothstep(0.36, 0.78, bend.z.mul(0.55).add(tableNoise(a.mul(0.31).add(11.0)).w.mul(0.6)));
+      const streaks = smoothstep(0.34, 0.86, fine.add(where.mul(0.26)).sub(0.06)).mul(where).mul(smoothstep(0.05, 0.3, up)).mul(uCloud.x).toVar();
+      // Bands: long along the horizon, thin upwards, each with a frayed edge
+      const low = vec2(dir.x.mul(2.3).add(dir.z.mul(1.3)), dir.z.mul(2.3).sub(dir.x.mul(1.3))), wave = tableNoise(low.mul(1.4)).x.sub(0.5).mul(0.035), rise = up.add(wave).toVar();
+      const strata = tableNoise(vec2(low.x.mul(1.1), rise.mul(26.0))).x.mul(0.5).add(tableNoise(vec2(low.y.mul(1.6).add(40.0), rise.mul(47.0))).y.mul(0.3)).add(tableNoise(vec2(low.x.sub(low.y).mul(6.0), rise.mul(118.0))).z.mul(0.2));
+      const layers = smoothstep(0.5, 0.78, strata).mul(smoothstep(0.018, 0.07, up)).mul(smoothstep(0.42, 0.12, up)).mul(uCloud.y);
+      // A veil lets the sky behind it through; what is thicker and turned away from the light is darker than the sky around it
+      out.assign(mix(out, lit.add(out.mul(0.55)), streaks.mul(0.62)));
+      out.assign(mix(out, lit.mul(0.85).add(out.mul(0.42)), layers.mul(0.72)));
+    });
     return out;
   }
 

@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  Fn, If, cameraPosition, clamp, cos, cross, dFdx, dFdy, depthToViewZ, diffuseColor, dot, exp, float, floor, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sign, sin, smoothstep,
+  Fn, If, cameraPosition, clamp, cos, cross, dFdx, dFdy, depthToViewZ, diffuseColor, dot, exp, float, floor, fract, getViewPosition, interleavedGradientNoise, length, max, min, mix, mrt, negateOnBackSide, normalView, normalViewGeometry, normalize, output, pow, rtt, screenCoordinate, sign, sin, smoothstep,
   sqrt, uniform, uv, vec2, vec3, vec4
 } from 'three/tsl';
 import { ssgi } from 'three/addons/tsl/display/SSGINode.js';
@@ -29,8 +29,9 @@ function createFine({ renderer, camera, scenePass, sky }) {
   // Transparent decals blend into these by their alpha, so that the surface underneath keeps its own. (In the last number stands how much
   // of the sun does not arrive: so what one sees through water or smoke blends into it as well, and counts as in the shade)
   const matter = Fn((_, builder) => vec4(clamp(diffuseColor.rgb, 0, 1), builder.material.transparent ? output.a : clamp(sunArrives.oneMinus(), 0, 1)))();
-  // (which way it faces with only a third of its grain and prints: a footprint is no valley that takes away the sky)
-  const layers = mrt({ output, normal: normalize(mix(normalViewGeometry, normalView, 0.35)), matter });
+  // (which way it faces with only a third of its grain and prints: a footprint is no valley that takes away the sky; and towards the eye
+  // where one sees the back of it, as in a room or under a mat, which would else count as covered)
+  const layers = mrt({ output, normal: normalize(mix(negateOnBackSide(normalViewGeometry), normalView, 0.35)), matter });
   layers.setBlendMode('normal', new THREE.BlendMode(THREE.MaterialBlending));
   layers.setBlendMode('matter', new THREE.BlendMode(THREE.MaterialBlending));
   scenePass.setMRT(layers);
@@ -49,7 +50,7 @@ function createFine({ renderer, camera, scenePass, sky }) {
   const gi = ssgi(light, depth, normal, camera);
   gi.sliceCount.value = 2;
   gi.stepCount.value = 8;
-  gi.radius.value = 9;
+  gi.radius.value = 9; // (a share of the picture, not metres: 9 is about a quarter of its width)
   gi.expFactor.value = 1.6;
   gi.thickness.value = 1.2;
   gi.giIntensity.value = 6.5;
