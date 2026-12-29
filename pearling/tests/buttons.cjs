@@ -1,6 +1,6 @@
 // The controls one sees on a phone: whether real fingers work them, and whether anything lies over anything else on small and large screens.
 //
-//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells, home or sale]
+//     node pearling/tests/buttons.cjs [chapter: souq, crossing, sail, bank, shells, women, home or sale]
 const { open } = require('./browser.cjs');
 
 const SIZES = [[320, 568], [360, 640], [390, 844], [430, 932], [667, 375], [844, 390], [820, 1180]];
@@ -93,6 +93,14 @@ async function main() {
     a = await state();
     want(/^1 /.test(a.count), `one tap does not bring a shell; "${a.count}"`);
     await page.evaluate(() => window.stage.journey.tale.hud.breath(0.6));
+  }
+  if (chapter === 'women') {
+    await pass(3);
+    want(/Look/.test((await state()).act), 'no button to look into the sack');
+    await press('act');
+    await pass(2);
+    a = await state();
+    want(/Count/.test(a.act), `one tap does not open it; "${a.act}"`);
   }
   if (chapter === 'shells') { await pass(1); want(/Open/.test((await state()).act), 'no button to open a shell'); }
 

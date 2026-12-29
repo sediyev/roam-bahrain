@@ -12,7 +12,7 @@ import { Bar, FETCHED, Steps, breathe, cover } from './loading.js';
 import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 
-// One pearling season in seven chapters. This file leads from one to the next; what happens in them is in js/chapters/.
+// One pearling season in eight chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
 // A chapter is a module with `create(tale)`, which builds its place and returns
 //
@@ -56,6 +56,11 @@ const CHAPTERS = [
     text: ['The shells have lain on deck overnight. Before the diving starts everybody opens a share of them, in two rows, with a crooked knife.',
       'The captain sits high at the stern and watches every hand.'],
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
+  },
+  {
+    id: 'women', hour: 'dawn', parts: ['town'], words: 'Spreading the mats', make: [1000, 850, 1700, 1400], draw: 11000, load: () => import('./chapters/women.js'), over: 'July, in Muharraq', title: 'The town of the women',
+    text: ['Nearly every man who can work is out on the pearl banks. In the lanes there are women, children and the old.',
+      'You are now the diver’s wife. You have a daughter, a son who cannot walk yet, and a sack of rice.']
   },
   {
     id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 8000, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',

@@ -531,9 +531,12 @@ class Splashes {
     const n = Math.round(drops * Math.min(1, deep / 0.05));
     for (let i = 0; i < n; i++) {
       const d = this.drop[this.nextDrop++ % DROPS], a = rand() * TAU, out = 0.3 + rand() * 1.1 * much;
-      Object.assign(d, { t: 0, long: 0.35 + rand() * 0.3, x: x + Math.cos(a) * 0.05, y: tide.value + 0.01, z: z + Math.sin(a) * 0.05, vx: vx * 0.45 + Math.cos(a) * out, vz: vz * 0.45 + Math.sin(a) * out, vy: 0.8 + rand() * 1.9 * much, r: 0.006 + rand() * rand() * 0.012 });
+      Object.assign(d, { t: 0, long: 0.35 + rand() * 0.3, x: x + Math.cos(a) * 0.05, y: tide.value + 0.01, z: z + Math.sin(a) * 0.05, vx: vx * 0.45 + Math.cos(a) * out, vz: vz * 0.45 + Math.sin(a) * out, vy: 0.8 + rand() * 1.9 * much, r: 0.006 + rand() * rand() * 0.012, ring: 0 });
     }
   }
+
+  /** A drop that falls from a wet jar, and the small ring where it lands */
+  drip(x, y, z, vx, vz) { Object.assign(this.drop[this.nextDrop++ % DROPS], { t: 0, long: 2, x, y, z, vx, vz, vy: 0, r: 0.0042, ring: 0.09 }); }
 
   update(dt) {
     this.ring.forEach((r, i) => {
@@ -549,7 +552,7 @@ class Splashes {
       d.x += d.vx * dt;
       d.y += d.vy * dt;
       d.z += d.vz * dt;
-      if (d.y < tide.value) d.t = 1;
+      if (d.y < tide.value) { d.t = 1; if (d.ring) this.step(d.x, d.z, 0, 0, d.ring); }
       this.drops.setMatrixAt(i, _m.makeScale(d.r, d.r * (1 + Math.abs(d.vy) * 0.6), d.r).setPosition(d.x, d.y, d.z));
     });
     this.rings.instanceMatrix.needsUpdate = this.drops.instanceMatrix.needsUpdate = this.ages.needsUpdate = true;

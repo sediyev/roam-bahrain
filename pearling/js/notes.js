@@ -139,10 +139,22 @@ const NOTES = [
     source: LORIMER
   },
   {
-    id: 'women', chapter: 'home', title: 'The town of the women', when: ({ hud }, t) => t > 5 && /beach|branch/.test(hud.shown.goal || ''),
+    id: 'credit', chapter: 'women', title: 'Rice on credit', when: between(3, 26),
+    text: ['When the season begins, a diver’s family is lent rice, so that there is something to eat while he is away. In the captain’s book it is written down at about half as much again as it costs in the market.',
+      'How much a family got, and for how long it had to last, no book says. The six stones in this yard are made up.'],
+    source: 'Harrison, 1924.'
+  },
+  {
+    id: 'women', chapter: 'women', title: 'A summer without men', when: ({ hud }) => /steady/.test(hud.shown.goal || ''),
     text: ['For four months nearly every man who can work is at sea. The women keep house and family going by themselves, and many bake bread or catch fish to earn something.',
-      'The books of the time say much about the boats and hardly a word about this. It comes from what people remembered and told later.'],
-    source: 'News of Bahrain, Bahrain’s Pearl-Diving Legacy: Stories of Life Beneath the Sea.'
+      'The books of the time say much about the boats and hardly a word about this. It comes from what people remembered and told later. The women on the wet sand, their way and their spring are imagined after it.'],
+    source: 'News of Bahrain, Bahrain’s Pearl-Diving Legacy: Stories of Life Beneath the Sea. Springs on the flats: Lorimer, 1908.'
+  },
+  {
+    id: 'bread', chapter: 'women', title: 'Bread as thin as paper', when: ({ hud }) => /Spread|Lift it off/.test(hud.shown.act || ''),
+    text: ['A doctor who lived in Bahrain describes round breads almost half a metre across and hardly thicker than blotting paper. Bread like it is still made on a hot iron plate in the Gulf. It is called ragag.',
+      'Fish was the only food that Bahrain had of its own in plenty. It was caught in fences of palm ribs that fall dry with the tide. Whether a diver’s wife baked and sold just so in 1912 is a guess.'],
+    source: 'Harrison, 1924; Lorimer, 1908.'
   },
   {
     id: 'rite', chapter: 'home', title: 'Repent, O sea', when: ({ hud }) => /fire|water/.test(hud.shown.goal || ''),

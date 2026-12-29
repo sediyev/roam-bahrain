@@ -3,6 +3,7 @@ import { smoothstep, uv } from 'three/tsl';
 import { PersonCrowd, PersonRig } from './engine/pedestrians.js';
 import { prand } from './engine/random.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
+import { waterJar } from './jar.js';
 import { PHONE } from './stage.js';
 
 // The people of Muharraq on the morning the boats go out: who stands, sits, talks and walks where. How they look and move is
@@ -87,11 +88,7 @@ const LOADS = {
       m.tube(round, 0.009, 5, rope, { caps: false });
     }
   },
-  jar(m) {
-    const s = look(0xb07a55, KIND.clay, { extra: 0.45 });
-    m.lathe(0, 0, [[0.03, 0], [0.09, 0.015], [0.155, 0.12], [0.175, 0.21], [0.15, 0.31], [0.08, 0.375], [0.062, 0.41], [0.082, 0.445],
-      [0.07, 0.45], [0.055, 0.42]], 20, s);
-  },
+  jar: (m) => waterJar(m, PHONE ? 20 : 36),
   staff(m) {
     m.tube([[0, 0, 0], [0.006, 0.4, 0.004], [-0.004, 0.8, 0], [0.002, 1.2, 0.006]], (t) => 0.011 + 0.004 * t, 7,
       look(0x6b4f33, KIND.pole, { extra: 0.4 }));
@@ -111,7 +108,7 @@ class Person {
     this.time = prand(role.seed, 90) * 40;
     this.other = null; // whom somebody talking talks to
     // What a chapter may ask of them while it runs: a mood of the face ('smile', 'worry', 'sing', 'call', 'talk'; null: as it comes), a point
-    // { x, y, z } their eyes and then their head turn to (null: whom they talk to, or a stranger), and how far up their clothes are wet (0..1 of their size)
+    // { x, y, z, heed: how much of it the head does } their eyes and then their head turn to (null: whom they talk to, or a stranger), and how far up their clothes are wet (0..1 of their size)
     this.mood = role.mood || null;
     this.gaze = null;
     this.wet = role.wet || 0;
@@ -207,7 +204,7 @@ class Person {
     }
     if (this.gaze) {
       at = this.gaze;
-      heed = 0.92;
+      heed = this.gaze.heed ?? 0.92;
     }
     // (children are the first to smile at who comes)
     rig.mood = this.mood || (stranger && (role.outfit === 'girl' || role.outfit === 'boy') ? 'smile' : null);

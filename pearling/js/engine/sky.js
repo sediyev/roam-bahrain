@@ -77,6 +77,13 @@ const TIME_PRESETS = {
     skyTint: 0xffeab4, nightFactor: 0, lamps: 0.0, glowZenith: 0x66789c, glowHorizon: 0xb89a80,
     cirrus: 0.55, bands: 0.5, cloudLit: 0xffd9a8, cloudShade: 0xa89a98, cloudLight: 1.25, dust: 0.0021, glare: 0.75
   },
+  sunrise: { // a quarter of an hour after sunrise in July, over the wet flats (chapters/women.js)
+    id: 'sunrise', sunDir: skyDirection(4.2, 67), lightColor: 0xffa35c, lightIntensity: 3.6,
+    hemiSky: 0xc4b6ba, hemiGround: 0xcf9f7c, hemiIntensity: 1.1, skyHorizon: 0xe8bd98,
+    fogColor: 0xd8b496, fogDensity: 0.0011, envIntensity: 0.6, bounce: 0.4, mieCoefficient: 0.0075, skyExposure: 0.36,
+    skyTint: 0xffdf96, nightFactor: 0, lamps: 0.3, glowZenith: 0x56668f, glowHorizon: 0xb8887a,
+    cirrus: 0.5, bands: 0.6, cloudLit: 0xffb27a, cloudShade: 0x94869a, cloudLight: 1.1, dust: 0.0042, glare: 0.8
+  },
   morning: { // three hours after sunrise, a breeze from the land
     id: 'morning', sunDir: skyDirection(36, 86), lightColor: 0xffe6c4, lightIntensity: 6.6,
     hemiSky: 0xecdccc, hemiGround: 0xdfc6a2, hemiIntensity: 1.2, skyHorizon: 0xdfdcd2,
@@ -249,7 +256,7 @@ class Sky {
       // that still has a colour, and only the sun itself is brighter, in the colour of its light (SkyMesh's is white however low it stands)
       const seen = this.clouds(dir, finalSky).toVar(), peak = max(max(max(seen.r, seen.g), seen.b), 1e-4).toVar(), above = max(peak.div(this.uGlare).sub(1.0), 0.0);
       seen.mulAssign(select(above.greaterThan(0.0), this.uGlare.mul(float(1.0).add(float(0.75).mul(float(1.0).sub(exp(above.div(-0.75)))))).div(peak), 1.0));
-      return vec4(seen.add(this.uDisc.mul(smoothstep(0.99990, 0.99996, dot(dir, this.uCloudSun))).mul(smoothstep(-0.002, 0.002, dir.y)).mul(this.sky.showSunDisc)), float(1.0));
+      return vec4(seen.add(this.uDisc.mul(this.disc(dot(dir, this.uCloudSun))).mul(smoothstep(-0.002, 0.002, dir.y)).mul(this.sky.showSunDisc)), float(1.0));
     })();
 
     this.scene.add(this.sky);
@@ -292,6 +299,12 @@ class Sky {
     this.uShine = uniform(DUST_SHINE).setGroup(renderGroup);
     this.uDust = uniform(TIME_PRESETS.dawn.dust).setGroup(renderGroup); // (what feet, hooves and the land breeze keep in the air: for each metre at the ground)
     if (this.envRenderTarget) this.scene.fogNode = this.createAerialFogNode();
+  }
+
+  /** The sun itself: sharp when it stands high, and low over the horizon, through all the dust there, larger and with an edge that melts into its glow */
+  disc(near) {
+    const low = smoothstep(0.2, 0.05, this.uCloudSun.y);
+    return mix(smoothstep(0.99990, 0.99996, near), pow(smoothstep(0.99925, 0.99994, near), 2.2).mul(0.85), low);
   }
 
   /**

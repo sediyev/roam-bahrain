@@ -158,9 +158,11 @@ export async function create(tale) {
     hud.say('The lamp is lit. They have waited with the meal.', 4.5);
   };
   const TELLS = [
-    [1.2, 'Rice and fish, and tonight there is enough. The little one is asleep. In May he could not walk yet.', 6.5],
-    [16.4, 'It holds no pearl. It is only beautiful, and she does not let go of it again.', 5.5],
-    [22.6, 'Nobody asks about the book tonight.', 3.6]
+    [1.2, 'Rice and fish, and tonight there is enough. The little one is asleep.', 5],
+    // (what she did with the bread in July: chapters/women.js)
+    [6.8, record.home?.annas ? 'She sold bread in the lane all summer. The rice lasted until today.' : record.home ? 'The rice was gone two weeks ago. The neighbours shared theirs.' : 'She has counted the weeks with stones.', 4.6],
+    [19.6, 'It holds no pearl. It is only beautiful, and she does not let go of it again.', 5.5],
+    [25.8, 'Nobody asks about the book tonight.', 3.6]
   ];
   const atHome = (dt) => {
     if (step === 'yard') {
@@ -176,12 +178,12 @@ export async function create(tale) {
     } else if (step === 'meal') {
       if (said < TELLS.length && t > TELLS[said][0]) { hud.say(TELLS[said][1], TELLS[said][2]); said++; }
       // Until he opens his bundle the evening stands still
-      if (!sits && t > 8.2) {
-        t = 8.2;
+      if (!sits && t > 11.4) {
+        t = 11.4;
         hud.offer('Open the bundle', 'bundle');
-        if (input.acted()) { sits = 1; hud.offer(''); yard.give(); hud.say('Among his things is a shell he has kept since June. It is for her.', 5.6); tale.sound?.cue('cloth'); t = 10.4; }
+        if (input.acted()) { sits = 1; hud.offer(''); yard.give(); hud.say('Among his things is a shell he has kept since June. It is for her.', 5.6); tale.sound?.cue('cloth'); t = 13.6; }
       }
-      if (t > 25.8) { step = 'over'; hud.dim(1, 1.4); t = 0; }
+      if (t > 29) { step = 'over'; hud.dim(1, 1.4); t = 0; }
     } else if (step === 'over' && t > 1.5 && !dusk) { dusk = 1; hud.dim(0, 0.8); finish(); }
   };
   const finish = async () => {

@@ -96,6 +96,18 @@ async function prepare() {
       if (every(t, dt, 14, 3.5)) sound.cue('pearl');
       if (every(t, dt, 7, 5)) sound.cue('shell');
     }],
+    women: ['dawn', (t, dt, tale) => {
+      // The yard, the wet sand, the fire, and at the end the voice of the neighbour
+      const { sound, stand } = tale, flat = t > 15 && t < 34, fire = { x: 1, y: 0.2, z: 0 };
+      stand(0, 0, 0, 1.0);
+      sound.set('wind', flat ? 0.28 : 0.08); sound.set('gulls', flat ? 0.5 : 0.12); sound.set('water', flat ? 0.12 : 0); sound.set('fire', t > 34 && t < 48 ? 0.55 : 0, { at: fire }); sound.set('lullaby', t > 48 ? 0.6 : 0, { at: { x: 6, y: 1.2, z: -5 } });
+      if (t < 12 && every(t, dt, 2, 3)) sound.cue('grain', { strength: 0.7 });
+      if (every(t, dt, 90, 16)) sound.cue('pour', { at: fire });
+      if (flat && every(t, dt, 0.62, 20)) sound.cue('step', { on: 'water', strength: 0.5 });
+      if (flat && every(t, dt, 4, 22)) sound.cue('splash', { strength: 0.4 });
+      if (t > 34 && every(t, dt, 6, 36)) sound.cue('hiss', { strength: 0.35 }), sound.cue('cloth', { strength: 0.35 });
+      if (every(t, dt, 90, 50)) sound.cue('coin');
+    }],
     home: ['evening', (t, dt, tale) => {
       // Down the lane to the beach, the song and the fire, and from half the time on the boats with the men at theirs
       const { sound, stand, lane } = tale, k = Math.min(1, t / 14), p = lane.at(22 - 20 * k), near = { x: p.x - 9 * (1 - k) - 3, y: 1.4, z: p.z + 2 }, ships = Math.max(0, Math.min(1, (t - 30) / 20));
@@ -198,7 +210,7 @@ async function main() {
   }
 
   if (does('scenes')) {
-    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
+    for (const [id, seconds, more] of [['souq', 60], ['crossing', 60], ['sail', 60], ['bank', 60], ['shells', 40], ['women', 60], ['home', 60], ['sale', 44], ...(folder ? [['sail', 60, { leader: true }]] : [])]) {
       const m = await page.evaluate(async ([id, seconds, more, write]) => {
         const { data, memory, counts, shots, each } = await play(id, seconds, more), [a, b] = data.map(look);
         return { memory, most: Math.max(...counts), shots, each, top: Math.max(a.top, b.top), mean: Math.max(Math.abs(a.mean), Math.abs(b.mean)), jump: Math.max(a.jump, b.jump), bad: a.bad + b.bad, loud: loudness(data), data: write ? data.map(packed) : null };
@@ -218,7 +230,7 @@ async function main() {
     // in what comes out is one of the fading, and not a wave that happens to break just then
     const edge = await page.evaluate(async () => {
       const out = {};
-      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['women', 'home'], ['fire', 'home'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank']]) {
+      for (const [name, id] of [['sea', 'souq'], ['wind', 'souq'], ['souq', 'souq'], ['song', 'sail'], ['women', 'home'], ['lullaby', 'women'], ['fire', 'home'], ['water', 'sail'], ['wind', 'sail'], ['sail', 'sail'], ['under', 'bank']]) {
         const offline = new OfflineAudioContext(2, 9 * 48000, 48000), tale = taleOf(), sound = new Sound({ camera: tale.camera, context: offline });
         sound.scene({ id, hour: 'noon' });
         await sound.ready();
@@ -288,7 +300,7 @@ async function main() {
     await page.waitForTimeout(500);
     check((await now()).state === 'running', 'not back when seen again');
     // Chapter after chapter: long sounds of the last one are let go
-    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
+    const held = await page.evaluate(async () => { const out = []; for (const id of ['crossing', 'sail', 'bank', 'shells', 'women', 'home', 'sale']) { sound.clear(); sound.scene({ id, hour: PLAYS[id][0] }); await sound.ready(); out.push(`${id} ${(sound.memory / 1048576).toFixed(1)}`); if (sound.memory > 25 * 1048576) out.push('TOO MUCH'); await new Promise((r) => setTimeout(r, 300)); } return out; });
     console.log(`MB held on the way through: ${held.join(', ')}`);
     check(!held.includes('TOO MUCH'), 'more than 25 MB');
     // Without a worker: in pieces between two pictures
