@@ -107,22 +107,23 @@ function groundMaterial() {
   // (the way along the shore above the weed, the place before the lane, and paths that wander between)
   const shoreWay = smoothstep(0.26, 0.08, abs(rise.sub(0.78).add(broad.w.sub(0.5).mul(0.5)))).mul(0.85), square = exp(dot(xz.sub(vec2(-13, 1)), xz.sub(vec2(-13, 1))).mul(-0.008)).mul(0.8);
   const trodden = max(max(inLane.mul(0.8), max(shoreWay, square)).mul(patch.x.mul(0.7).add(0.62)).min(1), smoothstep(0.15, 0.04, abs(tableNoise(xz.mul(vec2(0.115, 0.05)).add(3.7)).x.sub(0.5))).mul(smoothstep(0.25, 0.5, patch.x.mul(0.5).add(broad.z.mul(0.5))))).toVar();
-  // Feet and hooves: x how deep the sand is pressed there, y z its slope along the ground
+  // Feet and hooves: x how deep the sand is pressed there, y z its slope along the ground. On the beach the sand is dry and runs: shallow prints with a low rim on one side only, and few beside the paths
+  const beach = float(1.0).sub(max(inLane, town)).toVar(), walked = mix(max(trodden, town.mul(0.5)), smoothstep(0.2, 0.7, trodden), beach).toVar();
   const tread = Fn(() => {
     const out = vec3(0.0).toVar();
     If(step2.greaterThan(0.01), () => {
       for (const [long, across, turn, sx, sy] of [[0.46, 0.3, 0.0, 0.0, 0.0], [0.39, 0.34, 0.5, 0.31, 0.17]]) {
         const p = vec2(metres.x.div(long).add(sx), metres.y.div(across).add(sy)).toVar(), c = floor(p).toVar(), who = tableCell(c.add(turn * 50 + 3)).toVar(), more = tableCell(c.add(turn * 80 + 97)).toVar();
         const q = fract(p).sub(0.5).sub(who.xy.sub(0.5).mul(vec2(0.34, 0.44))).mul(vec2(long, across)).toVar(), a = who.z.sub(0.5).mul(1.1).add(turn), cs = cos(a).toVar(), sn = sin(a).toVar();
-        const hoof = step(0.74, more.x), size = mix(vec2(0.118, 0.043), vec2(0.056, 0.05), hoof).mul(more.y.mul(0.3).add(0.85)).toVar();
+        const hoof = step(0.74, more.x), size = mix(vec2(0.118, 0.043), vec2(0.056, 0.05), hoof).mul(more.y.mul(0.3).add(0.85)).toVar(), push = more.w.mul(6.283).toVar(), at = vec2(cos(push), sin(push)).toVar();
         const foot = (o) => {
           const l = vec2(o.x.mul(cs).add(o.y.mul(sn)), o.y.mul(cs).sub(o.x.mul(sn))).div(size).toVar();
           l.y.assign(l.y.div(float(1.0).add(sin(l.x.mul(2.6).add(0.5)).mul(0.16)))); // (the heel narrower than the ball)
           const l2 = l.mul(l).toVar(), d = dot(l2, l2).sqrt().sqrt().toVar(); // (blunt at both ends)
           // (what is pressed down there stands as a soft rim around it, and in the middle of a hoof the sand comes up again)
-          return smoothstep(1.12, 0.5, d).sub(smoothstep(1.05, 1.32, d).mul(smoothstep(2.0, 1.4, d)).mul(0.42)).sub(smoothstep(0.6, 0.15, length(l.add(vec2(0.25, 0)))).mul(hoof).mul(0.45));
+          return smoothstep(1.12, mix(float(0.5), float(0.25), beach), d).sub(smoothstep(1.05, 1.32, d).mul(smoothstep(2.0, 1.4, d)).mul(mix(float(0.42), smoothstep(-0.1, 0.9, l.dot(at).div(d)).mul(0.21), beach))).sub(smoothstep(0.6, 0.15, length(l.add(vec2(0.25, 0)))).mul(hoof).mul(0.45));
         };
-        const e = 0.012, h = foot(q).toVar(), old = smoothstep(0.2, 0.7, who.w).mul(more.z.mul(0.6).add(0.4)).mul(max(trodden, town.mul(0.5))).toVar();
+        const e = 0.012, h = foot(q).toVar(), old = smoothstep(beach.mul(0.2).add(0.2), beach.mul(0.2).add(0.7), who.w).mul(more.z.mul(0.6).add(0.4)).mul(walked).toVar();
         out.addAssign(vec3(h, foot(q.add(vec2(e, 0))).sub(h).div(e), foot(q.add(vec2(0, e))).sub(h).div(e)).mul(old));
       }
       out.mulAssign(step2.mul(beaten.mul(-0.4).add(1.0)).mul(float(1.0).sub(max(wet.mul(0.8), damp.mul(0.45)))));
@@ -232,7 +233,7 @@ function groundMaterial() {
       slope.addAssign(dir.mul(cos(phase).add(cos(phase.mul(2.0).add(0.7)).mul(0.4))).mul(max(dry, below.mul(0.6))).mul(bend.z.mul(0.6).add(0.4)).mul(seen).mul(0.24).div(flat));
       slope.addAssign(vec2(strand.x.sub(0.5), hair.y.sub(0.5)).mul(wrack).mul(1.4));
       // From along and across the lane back to east and south (over the few metres of a street its way hardly changes)
-      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(-0.05);
+      const way = mix(vec2(0.0, 1.0), vec2(0.975, -0.222), step(0.5, inLane)), t = tread.yz.mul(beach.mul(0.012).sub(0.05));
       slope.addAssign(vec2(way.x.mul(t.x).add(way.y.mul(mix(float(1.0), float(-1.0), step(0.5, inLane))).mul(t.y)), way.y.mul(t.x).add(way.x.mul(t.y))));
       slope.mulAssign(much);
       n.assign(normalize(n.sub(vec3(slope.x, 0, slope.y))));
