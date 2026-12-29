@@ -529,6 +529,17 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed }) {
   turn(q, null, float(HINGE.y), float(HINGE.z), jaw.mul(F.open.max(0.0)).mul(0.3));
   // Ears lie flat under a headcloth
   q.x.assign(mix(q.x, min(q.x, 0.0765), ear.mul(scarfed)));
+  // A child of one year (age below 0): the skull is large already, the face under it small and low, the eyes nearly as large as they will ever be
+  const babe = F.age.negate().clamp(0.0, 1.0).toVar();
+  If(babe.greaterThan(0.01), () => {
+    const e = q.sub(eye).toVar(), low = float(EYE.y).sub(q.y).toVar(), high = smoothstep(1.632, 1.7, q.y).toVar();
+    q.addAssign(e.mul(max(ball, exp(dot(e, e).div(-0.0006)))).mul(babe).mul(0.24));
+    const nose = vec3(q.x, q.y.sub(1.598), 0.0).div(vec3(0.013, 0.017, 1.0)).toVar(); // (hardly any of it yet)
+    q.z.subAssign(exp(dot(nose, nose).negate()).mul(smoothstep(0.07, 0.1, q.z)).mul(babe).mul(0.0095));
+    q.y.addAssign(babe.mul(low.clamp(0.0, 0.09).mul(0.2).add(smoothstep(1.645, 1.75, q.y).mul(0.017))));
+    q.x.mulAssign(babe.mul(high).mul(0.11).add(1.0));
+    q.z.addAssign(babe.mul(high.mul(smoothstep(0.03, -0.06, q.z)).mul(-0.011).add(exp(q.y.sub(1.69).div(0.026).mul(q.y.sub(1.69).div(0.026)).negate()).mul(smoothstep(0.02, 0.06, q.z)).mul(0.008))));
+  });
   p.assign(vec3(q.x.mul(s), q.y, q.z));
 }
 
