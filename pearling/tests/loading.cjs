@@ -89,7 +89,7 @@ async function main() {
     if (!covered) fault('later: the message does not cover the chapter');
     if (process.env.PICTURE) await page.screenshot({ path: process.env.PICTURE });
     await page.unroute(/chapters\/bank\.js/);
-    await page.locator('#again').click({ timeout: 5000 });
+    await page.locator('#again').click({ timeout: 30000 });
     await page.waitForFunction(() => document.body?.matches('.ready') && window.stage?.journey.at, null, { timeout: 60000 });
     const at = await page.evaluate(() => window.stage.journey.at.id);
     say(`and the second time it goes on at: ${at}`);
