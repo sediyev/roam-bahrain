@@ -115,14 +115,14 @@ function plumeMesh() {
 
 /** Grains of sand that dance in the mouth of the spring, and the haze of the finest ones over it. All in the vertex shader */
 function dancingSand() {
-  const count = many(620, 230), g = quads(count, 'aSeed', (i, k) => prand(i, k, 77)), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
+  const count = many(1000, 300), g = quads(count, 'aSeed', (i, k) => prand(i, k, 77)), mat = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, fog: false });
   mat.name = 'DancingSand';
   const seed = attribute('aSeed', 'vec4'), fog = step(0.93, seed.w), life = seed.z.mul(0.9).add(0.55).mul(mix(1, 2.6, fog)), beat = water.clock.div(life).add(seed.x.mul(17)), at = fract(beat).toVar('grainT'), turn = beat.sub(at).mul(2.399).add(seed.y.mul(TAU));
   // Each is thrown up with the water, falls out of it at the side, and slides back down into the mouth
   const up = pow(seed.w.mul(1.07).min(1), 3).mul(0.3).add(0.045).mul(strength), high = at.mul(float(1).sub(at)).mul(4).mul(up), out = sqrt(seed.x).mul(0.1).add(at.mul(0.17).mul(seed.y.mul(0.8).add(0.3))).add(high.mul(0.16));
   const wave = vec2(sin(water.clock.mul(7).add(seed.z.mul(40))), cos(water.clock.mul(6.1).add(seed.x.mul(50)))).mul(high.mul(0.09));
   const rim = smoothstep(0.1, 0.5, out).mul(0.09), middle = vec3(cos(turn).mul(out).add(wave.x), rim.add(high).sub(0.03).add(fog.mul(0.05)), sin(turn).mul(out).add(wave.y)).add(vec3(VENT.x, VENT.y, VENT.z)).toVar('grainAt');
-  const size = mix(seed.z.mul(0.0026).add(0.0019), seed.z.mul(0.07).add(0.06), fog);
+  const size = mix(seed.z.mul(0.0017).add(0.0011), seed.z.mul(0.07).add(0.06), fog);
   mat.positionNode = middle.add(facing(positionGeometry.xy.mul(size).mul(2)));
   const shown = varying(mix(smoothstep(0, 0.06, at).mul(smoothstep(1, 0.9, at)), sin(at.mul(Math.PI)).mul(0.16), fog)), tint = varying(mix(color(0x8c7a55), color(0xfff3d4), seed.y.mul(seed.y).max(fog.mul(0.5)))), soft = varying(fog), r = length(uv().sub(0.5)).mul(2);
   mat.colorNode = Fn(() => { const way = positionWorld.sub(cameraPosition).toVar(), d = length(way).toVar(); return veil(haze(tint.mul(1.15), d, way.div(max(d, 0.01)))); })();

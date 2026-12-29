@@ -85,7 +85,7 @@ export async function create(tale) {
   // --- The state of things
   const eye = V(), before = V(), speed = V(), cow = { at: V(0, -60, 0), turn: new THREE.Quaternion(), size: 1, beat: 0, hard: 0.2, head: 0, look: 0, flap: [0, 0], sweep: [0, 0], arch: 0, breath: 0, x: 0, z: 0, heading: 0, nose: 0, tip: 0 }, calf = { ...cow, at: V(0, -60, 0), turn: new THREE.Quaternion(), size: 0.56, flap: [0, 0], sweep: [0, 0] };
   const mine = { at: V(), turn: new THREE.Quaternion(), fill: 0, shake: 0, size: 1 }, his = { at: V(), turn: new THREE.Quaternion(), fill: 0, shake: 0, size: 1 }, spare = { at: V(), turn: new THREE.Quaternion(), fill: 0, size: 1, air: 1 };
-  let stage = 'wait', t = 0, yaw = 0, pitch = 0, roll = 0, silent = 9, fov = 0, onDeck = true, dive = 0, breath = 1, down = 0, filled = 0, holding = false, held = 0, idle = 0, warm = 3, sun = 0, heart = 0, scarce = 0, puff = 2, cut = 0, next = null, near = 0, told = 0, stream0 = 0, mud = 0, full = 0, sips = 0, stirred = 0, push = 0;
+  let stage = 'wait', t = 0, yaw = 0, pitch = 0, roll = 0, silent = 9, fov = 0, onDeck = true, dive = 0, breath = 1, down = 0, filled = 0, holding = false, held = 0, idle = 0, warm = 4, sun = 0, heart = 0, scarce = 0, puff = 2, cut = 0, next = null, near = 0, told = 0, stream0 = 0, mud = 0, full = 0, sips = 0, stirred = 0, push = 0;
   const scoop = { at: V(), turn: new THREE.Quaternion(), full: 0.3, by: 0 }; // the ladle, in the boat's metres; by: 0 in one's own hand, 1 in the old man's
 
   // Scratch
@@ -178,7 +178,7 @@ export async function create(tale) {
   const WAY = new THREE.CatmullRomCurve3([V(-8.6, 0, 9.3), V(-6.4, 0, 9.0), V(-4.2, 0, 8.3), V(-2.2, 0, 7.9), V(-0.6, 0, 7.45), V(0.22, 0, 7.12)]);
   const OUT = new THREE.CatmullRomCurve3([V(0.22, VENT.y + 0.66, 7.12), V(1.1, VENT.y + 1.0, 6.2), V(2.1, VENT.y + 1.7, 5.2), V(3.6, VENT.y + 2.7, 4.8), V(5.2, VENT.y + 3.9, 5.4), V(6.6, -0.62, 6.6)]);
   const cows = (dt, elapsed) => {
-    const seen = ['meets', 'follows', 'along', 'blows'].includes(stage) || warm > 0;
+    const seen = ['meets', 'follows', 'along', 'blows'].includes(stage) || (warm > 0 && warm < 3);
     herd.mesh.visible = seen;
     if (!seen) { press[0].value.y = press[1].value.y = 99; shoals.press.set(0, -99, 0); return; }
     wetness.value = stage === 'blows' ? 1 : 0;
@@ -231,7 +231,6 @@ export async function create(tale) {
     } else if (stage === 'blows') {
       // Two snouts come out of the water, blow, and go under again
       for (const [o, i] of [[cow, 0], [calf, 1]]) {
-        // (across the view from left to right, the calf on the far side)
         // (across the view from left to right, the calf on the far side); as they go down they turn away, and their tails stand over the water
         const T = t - i * 0.55, rise = span(0.1, 1.0, T), roll2 = span(2.4, 4.0, T), x = 6.2 + i * 0.75 - T * 0.32, z = 5.35 - i * 0.05 + T * 0.42, y = sea.heightAt(x, z);
         o.heading = -0.65 + 1.25 * span(2.2, 3.8, T); o.head = -0.06; o.look = 0; o.arch = 0.6 * roll2; o.hard = lerp(0.35, 0.12, roll2); o.beat -= dt * 2; o.tip = 0; o.flap[0] = o.flap[1] = 0.1; o.sweep[0] = o.sweep[1] = 0;
@@ -409,7 +408,7 @@ export async function create(tale) {
         // (what goes into the skin does not shimmer over it)
         spring.strength.value += ((stage === 'fills' && held > 0 ? 0.3 : 1) - spring.strength.value) * toward(dt, 0.5);
         // Beside the spring as long as nobody holds it there; the fuller it is, the more it stands up
-        a.set(lerp(NECK.x + 0.24, NECK.x, push), NECK.y + lerp(0.1, 0, push) + 0.006 * Math.sin(elapsed * 11) * push, lerp(NECK.z - 0.16, NECK.z, push));
+        a.set(lerp(NECK.x - 0.16, NECK.x, push), NECK.y + lerp(0.03, 0, push) + 0.006 * Math.sin(elapsed * 11) * push, lerp(NECK.z - 0.2, NECK.z, push));
         if (stage === 'ties') { a.x += 0.2; a.z -= 0.2; a.y += 0.12 + 0.02 * Math.sin(elapsed * 1.3); }
         // (while the sea cows are there one has forgotten it: it floats at one's side)
         else if (stage !== 'fills') inView(0.5, -0.85, -0.5, a);
@@ -495,6 +494,8 @@ export async function create(tale) {
     water.clock.value = elapsed;
     setUnder(showing);
     spring.below.visible = showing;
+    // (the first four pictures get to know the materials in turn: all at once the bar would stand still)
+    if (warm > 0) for (let i = 0; i < spring.below.children.length; i++) spring.below.children[i].visible = i < (4 - warm) * 4;
     sea.mesh.visible = sky.sky.visible = warm > 0 || !under;
     const near2 = wet && !under ? 0.11 : 0.08;
     if (camera.near !== near2) { camera.near = near2; camera.updateProjectionMatrix(); }
@@ -565,7 +566,7 @@ export async function create(tale) {
       stage = 'last';
       this.update(0.016, 1);
       before.copy(camera.position);
-      warm = 3;
+      warm = 4;
       t = 0;
     },
     begin() { to('last'); },
@@ -698,7 +699,7 @@ export async function create(tale) {
         if (t > 5.2) to('along');
       } else if (stage === 'blows') {
         eye.lerp(a.set(3.0, water.level.value + 0.24, 5.0), toward(dt, 0.4));
-        guide(dt, lookAt(a.set(cow.at.x, 0.12, cow.at.z).addScaledVector(b.set(Math.sin(cow.heading), 0, Math.cos(cow.heading)), lerp(0.4, -1.0, span(2.2, 3.4, t)))).yaw, aim.pitch - 0.02, 0.4, 0.8);
+        guide(dt, lookAt(a.set(cow.at.x, 0.12, cow.at.z).addScaledVector(b.set(Math.sin(cow.heading), 0, Math.cos(cow.heading)), lerp(0.4, -0.55, span(1.9, 3.1, t)))).yaw, aim.pitch - 0.02, 0.3, 0.8);
         wantFov -= 10 * span(0, 1.2, t);
         for (const [i, at] of [[1, 0.85], [2, 1.4]]) if (t > at) once(i, () => { const o = i === 1 ? cow : calf; tale.sound?.cue('blow', { at: o.at, strength: i === 1 ? 1 : 0.6 }); a.set(0, 0.02, 1.24).multiplyScalar(o.size).applyQuaternion(o.turn).add(o.at); breathe(a, i === 1 ? 26 : 14); });
         if (t > 2.2) once(3, () => say('She breathes out beside you, and her calf after her. Then the sea closes over them.', 6));

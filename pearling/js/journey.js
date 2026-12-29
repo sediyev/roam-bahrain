@@ -58,7 +58,7 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
-    id: 'spring', hour: 'noon', parts: [], words: 'Looking for the marks', make: [300, 450, 2500, 2100], draw: 7000, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
+    id: 'spring', hour: 'noon', parts: [], words: 'Looking for the marks', make: [300, 450, 2500, 2100], draw: 28000, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
     text: ['It has not rained since spring, and the water jars on board are empty. The captain has left the bank for a day.',
       'He knows a place where the sea bed gives sweet water. Two men go down for it with skins, and you are one of them.'],
     small: 'Three fathoms, about five and a half metres. Nobody needs a stone to go down here.'

@@ -73,7 +73,7 @@ function flesh(X, y, z) {
   let d = 1;
   if (z < 1.2) {
     const [a, u, l, m] = trunkAt(z), b = y > m ? u : l, k = Math.sqrt((x / a) ** 2 + ((y - m) / b) ** 2);
-    d = Math.max((k - 1) * Math.min(a, b), z - 1.07);
+    d = Math.max((k - 1) * Math.min(a, b), z - 1.07, -1.13 - z);
   }
   if (z < -0.4) {
     d = melt(d, limb(x, y, z, [0, 0.128, -0.45], [0, 0.045, -1.08], 0.012, 0.008), 0.05); // the ridges over and under the root of the tail
