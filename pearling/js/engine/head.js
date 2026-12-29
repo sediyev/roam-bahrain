@@ -537,7 +537,8 @@ function shapeFace(p, n, F, { lids, jaw, ball, ear, scarfed, inner }) {
   const babe = F.age.negate().clamp(0.0, 1.0).toVar();
   If(babe.greaterThan(0.01), () => {
     const e = q.sub(eye).toVar(), low = float(EYE.y).sub(q.y).toVar(), high = smoothstep(1.632, 1.7, q.y).toVar();
-    q.addAssign(e.mul(max(ball, exp(dot(e, e).div(-0.0006)))).mul(babe).mul(0.24));
+    // (the teeth belong to the same part as the eyes, but they stay behind the lips)
+    q.addAssign(e.mul(max(ball.mul(smoothstep(1.585, 1.6, at.y)), exp(dot(e, e).div(-0.0006)))).mul(babe).mul(0.24));
     const nose = vec3(q.x, q.y.sub(1.598), 0.0).div(vec3(0.013, 0.017, 1.0)).toVar(); // (hardly any of it yet)
     q.z.subAssign(exp(dot(nose, nose).negate()).mul(smoothstep(0.07, 0.1, q.z)).mul(babe).mul(0.0095));
     q.y.addAssign(babe.mul(low.clamp(0.0, 0.09).mul(0.2).add(smoothstep(1.645, 1.75, q.y).mul(0.017))));
