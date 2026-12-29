@@ -112,7 +112,7 @@ function createSkins(max) {
     c.assign(mix(c.mul(paint.xyz), paint.xyz.mul(wrinkle.y.mul(0.5).add(0.75)).mul(sin(p.y.mul(900).add(atan(p.x, p.z).mul(9))).mul(0.18).add(0.9)), cordy));
     return vec4(c, folds.mul(-0.0026).add(stitch.mul(0.0011)).sub(seam.mul(0.0018)));
   })().toVar();
-  const seen = step(0, dot(N, cameraPosition.sub(positionWorld))).mul(2).sub(1); // (one also looks into the neck: there it is -1)
+  const seen = step(-0.35, dot(normalize(N), normalize(cameraPosition.sub(positionWorld)))).mul(2).sub(1); // (one also looks into the neck: there it is -1. The outline, where the rounded normal just turns away, is still the outside)
   mat.colorNode = Fn(() => { steady.assign(0.45); return leather.xyz.mul(seen.mul(0.35).add(0.65)); })();
   const deep = limp.mul(1.6).add(1).mul(cordy.oneMinus()).toVar();
   mat.normalNode = leaned(steep[0].mul(deep).add(leather.w.dFdx()), steep[1].mul(deep).add(leather.w.dFdy()), cameraViewMatrix.transformDirection(normalize(N)).mul(seen), 0.75);

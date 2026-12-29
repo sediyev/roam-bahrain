@@ -76,6 +76,7 @@ export async function create(tale) {
   const MOUTH = V(JAR.x, floor + JAR.up + JAR.h, JAR.z); // of the jar
   const wood = plainMaterial(), still = stillMaterial(), ladle = createLadle(wood, still), stream = createStream(), skins = createSkins(4);
   const inJar = new THREE.Mesh(new THREE.CircleGeometry(1, 40).rotateX(-Math.PI / 2), still);
+  inJar.frustumCulled = false;
   frame.add(inJar);
   group.add(ladle.group, stream.group, skins.mesh);
   const right = createHand(-1, { upper: true }), left = createHand(1, { upper: true }), hands = [right, left];
@@ -87,6 +88,7 @@ export async function create(tale) {
   frame.add(keel);
   // (whoever floats head down shows the inside of his waistband: something of its cloth must be there)
   const waist = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12).scale(0.156, 0.05, 0.12), waistMaterial());
+  peg.frustumCulled = waist.frustumCulled = false;
   group.add(splash.group, peg, waist);
   await tale.step('Waiting for the sea cows');
   const herd = createDugongs(2);
@@ -613,6 +615,7 @@ export async function create(tale) {
     peg.visible = !onDeck && stage !== 'plunges' && !swimmer.hidden;
     if (peg.visible) { world(swimmer.rig.headAt.x, swimmer.rig.headAt.y, swimmer.rig.headAt.z, peg.position); peg.quaternion.copy(frame.getWorldQuaternion(q)).multiply(swimmer.rig.headQ); peg.scale.setScalar(swimmer.rig.s); }
     waist.visible = peg.visible;
+    if (warm > 0) peg.visible = waist.visible = inJar.visible = true; // (so that nothing has to be built later on)
     // (bone 0 of the pose is the pelvis: rotation, place, size)
     if (waist.visible) { const o = swimmer.rig.pose; q2.set(o[0], o[1], o[2], o[3]); V0.set(0, 1.04, -0.004).multiplyScalar(o[7]).applyQuaternion(q2); world(V0.x + o[4], V0.y + o[5], V0.z + o[6], waist.position); waist.quaternion.copy(frame.getWorldQuaternion(q)).multiply(q2); }
     if (!ownRope) ropes.set(0, mine.at, mine.at, null, 0);
