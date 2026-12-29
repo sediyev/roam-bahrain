@@ -174,6 +174,35 @@ const NATURE = {
     }
   },
 
+  // A spring in the sea bed, heard under water: the water presses out of the ground, and the sand it lifts rustles like silk
+  well: {
+    seconds: 11, loop: true, rms: 0.1,
+    *make(tape, rand) {
+      const slow = wander(rand, 11, 0.7), fast = wander(rand, 11, 0.16), A = tape.filter(210, 1.1), B = tape.filter(95, 1.6), C = tape.filter(2600, 0.7), D = tape.filter(1300);
+      let k = 0;
+      yield* tape.bed((t, w) => {
+        if ((k++ & 63) === 0) { A.tune(170 + 120 * slow(t), 1.1); C.tune(2100 + 1500 * fast(t), 0.7); }
+        return A.run(w).band * (0.5 + 0.4 * fast(t)) + B.run(w).low * 0.4 + D.run(C.run(w).low).high * 0.16 * (0.3 + 0.9 * fast(t) * slow(t));
+      });
+      for (let i = 0; i < 70; i++) { tape.bubble(rand() * 11, rand.pitch(160, 520), 0.09 * rand() ** 2, 0.15); if (i % 16 === 15) yield; }
+    }
+  },
+
+  // Water that runs out of a skin into a jar of clay: the stream, and the hollow voice of the jar round it
+  stream: {
+    seconds: 11, loop: true, rms: 0.12,
+    *make(tape, rand) {
+      const wave = wander(rand, 11, 0.21), slow = wander(rand, 11, 1.1), F = tape.filter(1900, 0.6), G = tape.filter(420), H = tape.filter(330, 7), I = tape.filter(690, 6);
+      let k = 0;
+      yield* tape.bed((t, w) => {
+        if ((k++ & 63) === 0) { F.tune(1500 + 1300 * wave(t), 0.6); H.tune(300 + 60 * slow(t), 7); I.tune(650 + 130 * slow(t), 6); }
+        const x = F.run(w).low;
+        return G.run(x).high * (0.08 + 0.14 * wave(t)) + (H.run(x).band * 0.5 + I.run(x).band * 0.3) * (0.4 + 0.6 * wave(t));
+      });
+      for (let i = 0; i < 760; i++) { const at = rand() * 11; tape.bubble(at, rand.pitch(380, 1900), 0.3 * rand() ** 3 * (0.4 + wave(at)), rand.of(0, 0.3)); if ((i & 31) === 31) yield; }
+    }
+  },
+
   bubbles: {
     seconds: 2.4, n: 4, rms: 0.13,
     *make(tape, rand) {
@@ -280,6 +309,20 @@ const NATURE = {
         yield;
       }
       yield* tape.echo([[0.06, 0.06], [0.13, 0.05]], 1500);
+    }
+  },
+
+  // A sea cow comes up: a short hard breath out through a wet nose, and a longer one in
+  blow: {
+    seconds: 2.1, n: 2, rms: 0.15,
+    *make(tape, rand) {
+      tape.burst(0, 0.28, { attack: 0.02, hold: 0.05, decay: 0.12, lo: 160, hi: 1400, hi2: 500 });
+      tape.burst(0.08, 0.95, { attack: 0.018, hold: rand.of(0.14, 0.2), decay: 0.16, lo: 420, hi: 3400, hi2: 1300, grains: 900 });
+      yield;
+      tape.burst(0.62, 0.34, { attack: 0.16, hold: rand.of(0.24, 0.34), decay: 0.2, lo: 300, hi: 1500, hi2: 2100 });
+      yield;
+      drops(tape, rand, 0.2, 26, 1.5, 0.07, 500, 2300);
+      yield* tape.echo([[0.05, 0.05]], 1800);
     }
   },
 

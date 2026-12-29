@@ -12,7 +12,7 @@ import { Bar, FETCHED, Steps, breathe, cover } from './loading.js';
 import { Pad } from './pad.js';
 import { Sound } from './sound.js';
 
-// One pearling season in eight chapters. This file leads from one to the next; what happens in them is in js/chapters/.
+// One pearling season in ten chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
 // A chapter is a module with `create(tale)`, which builds its place and returns
 //
@@ -58,6 +58,12 @@ const CHAPTERS = [
     small: 'The pearls belong to the whole boat. Who finds a good one gets a small reward.'
   },
   {
+    id: 'spring', hour: 'noon', parts: [], words: 'Looking for the marks', make: [300, 450, 2500, 2100], draw: 28000, load: () => import('./chapters/spring.js'), over: 'Late July 1912', title: 'Sweet water under the sea',
+    text: ['It has not rained since spring, and the water jars on board are empty. The captain has left the bank for a day.',
+      'He knows a place where the sea bed gives sweet water. Two men go down for it with skins, and you are one of them.'],
+    small: 'Three fathoms, about five and a half metres. Nobody needs a stone to go down here.'
+  },
+  {
     id: 'women', hour: 'dawn', parts: ['town'], words: 'Spreading the mats', make: [1000, 850, 1700, 1400], draw: 11000, load: () => import('./chapters/women.js'), over: 'July, in Muharraq', title: 'The town of the women',
     text: ['Nearly every man who can work is out on the pearl banks. In the lanes there are women, children and the old.',
       'You are now the diver’s wife. You have a daughter, a son who cannot walk yet, and a sack of rice.']
@@ -65,7 +71,7 @@ const CHAPTERS = [
   {
     id: 'home', hour: 'evening', parts: ['ground', 'town'], words: 'Calling the women', make: [100, 300, 600, 1500], draw: 8000, load: () => import('./chapters/home.js'), over: 'August 1912', title: 'The day the fleet comes home',
     text: ['Ramadan is near, and nobody dives in the fast. The admiral has hoisted his signal, and every boat has turned for home.',
-      'You are the diver’s wife. You have not seen him since May, and nobody could send word.'],
+      'You are still the diver’s wife. You have not seen him since May, and nobody could send word.'],
     small: 'In 1912 the fast began in the middle of August. In other years the great dive went on until the middle of September.'
   },
   {
@@ -96,7 +102,7 @@ class Journey {
     this.at = null; // the chapter that runs: { ...CHAPTERS[i], group, update ... }
     this.free = { on: false }; // (the pictures of tests/look.cjs place the camera themselves)
     this.tale = {
-      scene, camera, renderer, sky, sea, walker, input, hud, record: null,
+      stage, scene, camera, renderer, sky, sea, walker, input, hud, record: null,
       ground: () => this.part('ground', async () => ({ group: createGround() })),
       town: () => this.part('town', async () => {
         const lane = createLane();

@@ -103,6 +103,25 @@ async function main() {
     want(/Count/.test(a.act), `one tap does not open it; "${a.act}"`);
   }
   if (chapter === 'shells') { await pass(1); want(/Open/.test((await state()).act), 'no button to open a shell'); }
+  if (chapter === 'spring') {
+    await pass(4);
+    want(/Give/.test((await state()).act), 'no button to give the last water away');
+    await press('act');
+    await pass(14);
+    want(/Take/.test((await state()).act), 'no button to take the skin');
+    await press('act');
+    await pass(1);
+    want(/Jump/.test((await state()).act), 'no button to jump');
+    await press('act');
+    // (between two places the picture goes dark for a moment, in real time)
+    for (let i = 0; i < 40 && !/Swim/.test((await state()).act); i++) { await pass(0.5); await page.waitForTimeout(100); }
+    want(/Swim/.test((await state()).act), 'no button to swim down');
+    await pass(15);
+    want(/Hold/.test((await state()).act), 'no button to hold the skin over the spring');
+    await press('act', 7);
+    a = await state();
+    want(/Tie/.test(a.act), `a finger held on the button does not fill the skin: "${a.act}"`);
+  }
 
   // Everything at once, with long lines, on every size of screen
   for (const [width, height] of SIZES) {

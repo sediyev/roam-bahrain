@@ -1,6 +1,6 @@
 import * as THREE from 'three/webgpu';
 import {
-  If, abs, cameraPosition, clamp, diffuseColor, dot, exp, float, length, max, min, mix, normalWorld, normalWorldGeometry, output, positionView, positionWorld, pow, renderGroup,
+  If, abs, cameraPosition, clamp, diffuseColor, dot, exp, float, length, max, min, mix, normalWorld, normalWorldGeometry, output, positionView, positionWorld, pow, property, renderGroup,
   screenUV, sin, smoothstep, texture, uniform, vec2, vec3
 } from 'three/tsl';
 import { PHONE } from '../stage.js';
@@ -29,6 +29,9 @@ const water = {
 const loss = shared(new THREE.Vector3(0.24, 0.108, 0.092)), sink = shared(new THREE.Vector3(0.084, 0.036, 0.024));
 // The water's own light: looking down, straight ahead, up, and towards the sun
 const abyss = shared(new THREE.Color(0.008, 0.11, 0.17)), side = shared(new THREE.Color(0.045, 0.44, 0.56)), above = shared(new THREE.Color(0.11, 0.6, 0.74)), beam = shared(new THREE.Color(0.85, 1.5, 1.45));
+
+/** A material may say how much of the flicker it lets go (0 .. 1), as rough hide does: assign it where its colour is worked out */
+const steady = property('float', 'steady');
 
 let _net = null;
 /**
@@ -135,7 +138,7 @@ function throughWater(air, dist, dir) {
     const sharp = clamp(deep.mul(0.085).add(dist.mul(0.045)), 0.0, 3.0), sky = smoothstep(-0.55, 0.85, up).toVar();
     // (close under the surface it also runs over what stands upright: a boat's side, a man at his rope)
     const shallow = exp(deep.mul(-0.5)).mul(float(1).sub(abs(normalWorldGeometry.y))).toVar(); // (the plain normal: a rough one would tear the net)
-    const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1)).toVar();
+    const flicker = mix(float(1), net(entry(positionWorld).add(vec2(deep.mul(shallow).mul(1.6), 0)), sharp), smoothstep(0.05, 1.2, deep).mul(sky.mul(0.6).add(0.28)).mul(exp(deep.mul(-0.03))).add(shallow.mul(0.55)).min(1).mul(float(1).sub(steady))).toVar();
     const lit = output.rgb.mul(day).mul(flicker).mul(sky.mul(0.86).add(0.14).add(shallow.mul(0.5))).toVar();
     // Light comes from all sides down here, most of it from above, and a little is thrown back by the sand
     lit.addAssign(diffuseColor.rgb.mul(mix(abyss, mix(side, above.mul(1.35), max(up, 0)).add(vec3(0.07, 0.02, 0.0)), smoothstep(-0.8, 0.3, up))).mul(day).mul(flicker.mul(0.35).add(0.65)).mul(0.8));
@@ -149,4 +152,4 @@ function throughWater(air, dist, dir) {
 
 const setUnder = (on) => { under.value = on ? 1 : 0; };
 
-export { netTexture, setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry };
+export { netTexture, setUnder, under, throughWater, water, waterLight, haze, veil, wet, net, entry, loss, sink, abyss, side, above, beam, steady };
