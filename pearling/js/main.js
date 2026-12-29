@@ -13,7 +13,7 @@ async function begin() {
   cover.to(FETCHED + 0.04, 0.5, 'Waiting for the light');
   await breathe();
   // ?chapter=sail goes there at once, and so does a phone whose browser closed the page there
-  const wanted = query.get('chapter') || (PHONE && stoppedIn);
+  const wanted = query.get('chapter') || (PHONE && stoppedIn) || (query.has('report') && 'souq'); // (?report: what js/check.js found out)
   const where = () => (wanted || document.body.classList.contains('begun') ? journey?.wanted || wanted : null), forget = PHONE ? keepNote(where) : () => {};
   const stage = await createStage($('view'), { hour: 'dawn' });
   journey = new Journey(stage);
@@ -23,6 +23,7 @@ async function begin() {
     if (!PHONE || !startAgain(where())) stop('lost', where());
   });
   journey.wrong = failed;
+  journey.report = query.has('report');
   journey.hour = query.get('hour'); // (?hour=noon: another time of day than the chapter's)
   window.stage = { ...stage, journey, tale: journey.tale, free: journey.free };
   stage.run((dt, elapsed) => journey.update(dt, elapsed));

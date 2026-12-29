@@ -32,11 +32,20 @@ class NearShadow extends SunLightShadow {
     this.autoUpdate = false;
     this.every = 1; // 2: only for each second picture; 0: not at all (engine/stage.js, where a phone cannot keep up)
     this.count = 0;
+    this.wanted = false;
+    this.held = null; // 1 or 0: there, or left out, whatever else is wanted (js/check.js)
+    this.empty = false; // nothing throws a shadow: then nothing may get darker by it (js/check.js)
   }
 
   /** Before each picture. wanted: is there a sun at all? It fades in and out, and costs nothing while it is out */
   tick(wanted) {
+    this.wanted = wanted;
     const { strength } = this, to = wanted && this.every ? 1 : 0;
+    if (this.held !== null) {
+      strength.value = this.held;
+      this.needsUpdate = this.held > 0;
+      return;
+    }
     strength.value = this.fresh > 0 ? 1 : to > strength.value ? Math.min(1, strength.value + 0.06) : Math.max(to, strength.value - 0.06);
     this.needsUpdate = this.fresh > 0 || (strength.value > 0 && ++this.count % Math.max(1, this.every) === 0);
     if (!this.needsUpdate) this.drawn.calls = this.drawn.triangles = 0;
@@ -92,7 +101,7 @@ class NearShadowNode extends SunShadowNode {
   getShadowRenderObjectFunction(renderer, shadow) {
     const draw = super.getShadowRenderObjectFunction(renderer, shadow), { drawn } = shadow;
     return (this._draw ||= (object, scene, camera, geometry, ...rest) => {
-      if (!object.castShadow || !light(object)) return;
+      if (shadow.empty || !object.castShadow || !light(object)) return;
       drawn.calls++;
       drawn.triangles += (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3 * (object.count ?? 1);
       draw(object, scene, camera, geometry, ...rest);

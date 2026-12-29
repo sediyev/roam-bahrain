@@ -86,7 +86,7 @@ body:not(.thumbs) #side::after { content: 'Q'; font-size: 12px; opacity: 0.65; }
 #page h2 { margin: 0 0 0.6rem; font-weight: 400; font-size: clamp(1.8rem, 5.5vw, 2.7rem); line-height: 1.15; text-wrap: balance; }
 #page p { margin: 0 0 0.8rem; font-size: 18px; }
 #page .over { color: var(--brass); margin-bottom: 0.2rem; font-size: 16px; }
-#page .small { font-size: 14px; opacity: 0.72; }
+#page .small { font-size: 14px; opacity: 0.72; white-space: pre-line; overflow-wrap: anywhere; }
 #page table { width: 100%; border-collapse: collapse; margin: 0.4rem 0 1rem; font-size: 17px; }
 #page th { text-align: left; font-weight: 400; padding: 0.35rem 1rem 0.35rem 0; }
 #page td { text-align: right; padding: 0.35rem 0; font-variant-numeric: tabular-nums; white-space: nowrap; }

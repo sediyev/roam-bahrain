@@ -12,6 +12,8 @@ import { NOTES, Notes } from './notes.js';
 import { Bar, FETCHED, Steps, breathe, cover } from './loading.js';
 import { Pad } from './pad.js';
 import { Sound } from './sound.js';
+import { check, report } from './check.js';
+import { PHONE } from './stage.js';
 
 // One pearling season in ten chapters. This file leads from one to the next; what happens in them is in js/chapters/.
 //
@@ -201,6 +203,7 @@ class Journey {
         await this.step('Drawing the first picture');
         await new Promise((resolve) => { this.drawn = resolve; });
       }
+      const bright = !PHONE || await check(stage, chapter.id);
       await bar?.done();
       ready();
       await read;
@@ -212,13 +215,25 @@ class Journey {
       stage.pace?.reset();
       // What comes next is fetched while there is time
       setTimeout(() => CHAPTERS[CHAPTERS.indexOf(chapter) + 1]?.load().catch(() => {}), 4000);
+      if (quiet && this.behindCover) this.dark = !bright; else if (!bright || (this.report && quiet)) this.tell(!bright);
       await hud.dim(0, 1);
     } finally { this.going = false; this.steps = null; stage.sketch?.(false); }
+  }
+
+  /** What was found out about the graphics of this device (js/check.js) */
+  async tell(dark) {
+    this.still = true;
+    await this.tale.hud.page({
+      over: 'About this device', title: dark ? 'The picture is too dark here' : 'Report',
+      text: [dark ? 'Something in the graphics does not work on this device. A screenshot of this page shows what it is.' : 'What the graphics of this device do.'], small: report(this.stage).join('\n')
+    });
+    this.still = false;
   }
 
   /** The first chapter's page, once the visitor begins */
   async open() {
     const { hud, input } = this.tale;
+    if (this.dark) await this.tell(true);
     await hud.page(this.at);
     this.held = false;
     input.settle();

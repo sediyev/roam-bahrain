@@ -12,7 +12,7 @@ const read = (name) => { try { return JSON.parse(localStorage.getItem(name)); } 
 const write = (name, what) => { try { if (what === null) localStorage.removeItem(name); else localStorage.setItem(name, JSON.stringify(what)); } catch { /* (nothing may be kept) */ } };
 
 let level = Math.min(MOST, Number(read(SPARED)) || 0);
-const less = () => { level = Math.min(MOST, level + 1); write(SPARED, level); };
+const less = (to = level + 1) => { level = Math.min(MOST, to); write(SPARED, level); };
 
 const note = read(ALIVE), died = note && (Date.now() - note.at) / 1000 < FRESH ? note : null;
 write(ALIVE, null);
@@ -33,6 +33,17 @@ function keepNote(where) {
   return () => { clearInterval(timer); document.removeEventListener('visibilitychange', seen); write(ALIVE, null); };
 }
 
+/** The picture is too dark (check.js): step `to` from now on. again: at once, in this chapter */
+function doWithout(to, chapter, again) {
+  if (to <= level) return;
+  less(to);
+  if (!again) return;
+  write(ALIVE, null);
+  const at = new URL(location.href);
+  if (chapter) at.searchParams.set('chapter', chapter);
+  if (at.href === location.href) location.reload(); else location.replace(at);
+}
+
 /** The graphics stopped. Starts again in this chapter by itself; false: that was tried, and there is nothing left to do without */
 function startAgain(chapter) {
   // (a page put aside may lose its graphics to another app: that is not its fault)
@@ -49,4 +60,4 @@ function startAgain(chapter) {
   return true;
 }
 
-export { keepNote, spared, startAgain, stoppedIn };
+export { doWithout, keepNote, spared, startAgain, stoppedIn };

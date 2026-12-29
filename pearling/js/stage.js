@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu';
 import { Sky } from './engine/sky.js';
 import { createRenderPath } from './engine/picture.js';
 import { spared } from './revive.js';
+import { listen, readScreen } from './check.js';
 
 // Renderer, camera, sky and picture: what the walk (main.js) and the studio (tests/studio.html) have in common
 
@@ -115,6 +116,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   renderer.shadowMap.enabled = mapped;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   await renderer.init();
+  listen(renderer.backend.device);
   container.appendChild(renderer.domElement);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(62, 1, 0.08, 9000);
   const fine = PHONE || query.has('plain') ? null : (await import('./engine/fine.js')).createFine;
@@ -154,10 +156,13 @@ async function createStage(container, { hour = 'dawn' } = {}) {
   addEventListener('resize', fit);
   fit();
   const { queue } = renderer.backend.device ?? {};
+  let asked = null;
   return {
     renderer, scene, camera, sky, path, setHour, mixHours, pace,
     /** Behind the cover the first pictures are drawn small: the graphics card gets to know every material all the same, and has far fewer points to fill */
     sketch(on) { const to = on ? 0.3 : 1; if (to !== draft) { draft = to; size(); } },
+    /** How bright the next picture is as it stands on the screen, 0 .. 1 */
+    measure() { return new Promise((resolve, reject) => { asked = { resolve, reject }; }); },
     /** Calls step(dt, elapsed) before every picture */
     run(step) {
       let last = performance.now(), elapsed = 0, count = 0;
@@ -169,6 +174,7 @@ async function createStage(container, { hour = 'dawn' } = {}) {
         step(dt, elapsed);
         sky.update();
         path.render(dt);
+        if (asked) { const { resolve, reject } = asked; asked = null; readScreen(renderer).then(resolve, reject); }
         if (PHONE && queue && ++count % 10 === 0) { const sent = performance.now(); queue.onSubmittedWorkDone().then(() => pace.busy(performance.now() - sent), () => {}); }
       });
     }
