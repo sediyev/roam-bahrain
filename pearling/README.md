@@ -7,7 +7,7 @@ best pearl to Paris.
 It is a separate work beside [Roam Bahrain](../README.md): everything it needs is in this folder, nothing outside it is changed or
 loaded, and it can be moved to a repository of its own as it is.
 
-**State: the first version and four chapters more.** The whole season can be played, with sound and with 32
+**State: the first version and four chapters more.** The whole season can be played, with sound and with 34
 history cards.
 
 | Chapter | `?chapter=` | What one does |
@@ -93,7 +93,7 @@ No real person is shown.
 
 ## History cards
 
-`js/notes.js` holds 32 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
+`js/notes.js` holds 34 short cards. One is offered by a small button when the visitor is near what it is about; the story stands still while
 it is read. The menu lists all of them. Each names its source: mostly Lorimer's *Gazetteer of the Persian Gulf* (1908 and 1915) and
 Harrison's *The Arab at Home* (1924), then the Persian Gulf Pilot (1920), India Office Records in the Qatar Digital Library, UNESCO (World Heritage List
 [1364](https://whc.unesco.org/en/list/1364), Intangible Heritage [01747](https://ich.unesco.org/en/RL/01747)),
