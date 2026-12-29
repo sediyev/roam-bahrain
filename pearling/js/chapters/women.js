@@ -161,7 +161,8 @@ export async function create(tale) {
     tale.shade(court.colliders, court.centre);
     for (const p of [wife, daughter, son]) { Object.assign(p, { hidden: true, gaze: null, mood: null }); p.rig.grip = null; }
     court.sleepers.on(false);
-    court.dish.visible = false;
+    court.dish.visible = court.blanket.visible = court.skirt.visible = false;
+    son.role.y = undefined;
     court.night.visible = false;
     court.house.castShadow = true;
     uYard.value = 0;
@@ -237,11 +238,13 @@ export async function create(tale) {
       bakery.right.group.visible = bakery.left.group.visible = true;
       bakery.stacked(2);
       // The two who wait for it
-      court.put(daughter, 0.6, 1.74, -Math.PI / 2 - 0.12, 'sits', [[0.12, 0.34, 0.4], [0.12, 0.34, 0.4]], 0.24, 0.06);
-      court.put(son, 0.36, 1.36, -Math.PI / 2 + 0.12, 'sits', [[0.2, 0.2, 0.42], [0.14, 0.26, 0.4]], 0.5, -0.1);
-      // (they look at the bread, the little one leaning over; she has a dish ready for it)
-      daughter.gaze = son.gaze = court.at(HEARTH.x + 0.05, 0.42, HEARTH.z);
-      son.mood = 'smile';
+      court.put(daughter, 0.44, 1.71, -Math.PI / 2 - 0.04, 'sits', [[0.15, 0.3, 0.38], [0.15, 0.3, 0.38]], 0.2, 0.06);
+      court.put(son, 0.4, 1.33, -Math.PI / 2 + 0.16, 'sits', [[0.2, 0.2, 0.36], [0.14, 0.26, 0.36]], 0.3, -0.04);
+      son.role.y = 0.13; // (on a folded blanket, to see what there is to see)
+      court.blanket.visible = true;
+      // (they look at the bread; when it is up in the light, at her; she has a dish ready for it)
+      daughter.gaze = court.at(HEARTH.x + 0.05, 0.42, HEARTH.z);
+      son.gaze = daughter.gaze.clone();
       court.dish.visible = true;
       court.burn(0.75);
       bakery.take();
@@ -263,11 +266,15 @@ export async function create(tale) {
       court.burn(0.12);
       court.put(wife, SPOTS.her.x, SPOTS.her.z, Math.PI - 0.95, 'sits');
       court.put(son, SPOTS.from.x, SPOTS.from.z, 0);
-      court.put(daughter, -3.75, -0.62, 1.05, 'sits', [[0.12, 0.26, 0.3], [0.1, 0.27, 0.32]], 0.2, 0.05);
+      court.put(daughter, -3.45, 0.14, 1.6, 'sits');
+      daughter.way = { ...stands, hands: [[0.1, 1.1, 0.24], [0.1, 1.08, 0.25]] };
       daughter.gaze = son.rig.headAt;
       daughter.mood = 'smile';
       court.bounce(MIDDLE.x + 1.6, 1.25, MIDDLE.z + 0.5, 1.1);
       steps.start(0.5);
+      court.skirt.visible = true;
+      court.skirt.position.set(SPOTS.her.x, 0, SPOTS.her.z);
+      court.skirt.rotation.y = Math.PI - 0.95;
       beside(0);
       to('steps');
     },
@@ -277,12 +284,16 @@ export async function create(tale) {
       court.night.visible = true;
       court.burn(0.3);
       court.dark(true);
-      court.put(wife, BEDSIDE.x, BEDSIDE.z, 1.25, 'sits', [[0.12, 0.25, 0.3], [0.2, 0.17, 0.7]], 0.5, 0.2);
-      from(2.25, 0.66, 0.42, 0.74, 0.34, -1.05, 50);
+      court.put(wife, BEDSIDE.x, BEDSIDE.z, 0.75, 'sits', [[0.14, 0.24, 0.27], [0.2, 0.17, 0.6]], 0.5, 0.2);
+      wife.rig.grip = [0.35, 0.08];
+      wife.gaze = court.at(1.78, 0.14, -1.24);
+      wife.gaze.heed = 0.9;
+      from(3.3, 0.95, -1.15, 1.3, 0.45, -1.27, 54);
       to('night');
     }
   };
-  const BEDSIDE = { x: 0.5, z: -1.14 };
+  const BEDSIDE = { x: 1.32, z: -1.55 };
+  const stands = { pelvis: [0.95, 0], tilt: 0.02, chest: 0.12, feet: [[0.1, 0, 0.03], [0.1, 0, -0.02]], knee: [0.12, 0, 1], elbow: [0.7, -0.6, -0.3], head: 0.12 };
   const squats = { pelvis: [0.215, -0.17], tilt: 0.36, chest: 0.52, feet: [[0.13, 0, 0.05], [0.13, 0, 0.02]], knee: [0.55, 1, 0.7], hands: [[0.12, 0.4, 0.46], [0.13, 0.2, 0.5]], elbow: [0.9, -0.3, 0], head: 0.15 };
 
   /** The camera beside the row: close to her at first, then far back, low over the water, with the whole row before the sun */
@@ -296,7 +307,7 @@ export async function create(tale) {
   const over = (slow) => {
     const s = bakery.stage, up = s === 'lifts' ? span(0.4, 1.4, bakery.t) * (1 - span(2.7, 3.5, bakery.t)) : 0, k = s === 'rubs' || s === 'bakes' ? 1 : 0;
     // (the baker looks along +x: her x is the yard's z, her z the yard's -x)
-    const P = (x, y, z) => [HEARTH.x - z, HEARTH.y + y, HEARTH.z + x], a = P(0.02, lerp(0.64 - 0.04 * k, 0.5, up), lerp(0.6 - 0.02 * k, 0.72, up)), b = P(-0.03, lerp(0.1 - 0.02 * k, 0.24, up), lerp(-0.26 + 0.05 * k, -0.2, up));
+    const P = (x, y, z) => [HEARTH.x - z, HEARTH.y + y, HEARTH.z + x], a = P(0.02, lerp(0.64 - 0.04 * k, 0.61, up), lerp(0.6 - 0.02 * k, 0.76, up)), b = P(-0.02, lerp(0.1 - 0.02 * k, 0.2, up), lerp(-0.26 + 0.05 * k, -0.24, up));
     from(...a, ...b, lerp(64 - 2 * k, 58, up), slow);
   };
 
@@ -372,6 +383,11 @@ export async function create(tale) {
         hud.offer('');
         // A thread of steam from the hot sheet
         if (bakery.t > 0.6 && bakery.t < 3.2 && Math.random() < dt * 22) court.fires.puff(_w.copy(at3).add({ x: 0.16 - 0.05 * Math.random(), y: 0.16 + bakery.height * 0.95, z: -0.03 + 0.05 * Math.sin(clock * 0.9) }), { steam: 1, dense: 0.17, wide: 0.014, all: 0.85, up: 0.3, lit: 0.1 });
+        for (const [p, late] of [[daughter, 0], [son, 0.35]]) {
+          const to = span(1.5 + late, 1.9 + late, bakery.t) * (1 - span(3.0, 3.3, bakery.t));
+          p.gaze.copy(_v.copy(court.at(HEARTH.x + 0.05, 0.36, HEARTH.z)).lerp(eye, to));
+          p.mood = bakery.t > 1.2 + late ? 'smile' : null;
+        }
         if (bakery.t > 1.0) once('thin', 'Thin as paper. Held up, it lets the sun through.', 4.5);
       } else if (s === 'laid') {
         if (bakery.t > 0.25) {
@@ -411,6 +427,9 @@ export async function create(tale) {
         if ((input.acted() && t > 1.8) || t > 9) { steps.go(); hud.offer(''); }
       }
       steps.update(dt);
+      // (his sister at the gate claps for him, faster when he has arrived)
+      const beat = steps.t > 5.6 ? 11 : 7.5, claps = steps.on ? span(0.6, 1.4, steps.t) : 0;
+      for (const h of daughter.way.hands) { h[0] = lerp(0.1, 0.012 + 0.085 * Math.abs(Math.sin(t * beat * 0.5)), claps); h[1] = lerp(1.0, 1.17, claps); }
       if (steps.t > 0.8) once('lets', 'He lets go.', 2.6);
       if (steps.t > 6.4) once('father', 'His first steps. His father does not know it yet.', 5);
       if (steps.t > 11.6) cut(scenes.night, 1.0);
@@ -420,10 +439,12 @@ export async function create(tale) {
       once('sings', 'Next door a neighbour sings until her children sleep.', 5);
       // She looks at the children, then up, and one looks where she looks
       const up = span(4.5, 10, t), looks = span(2.6, 5, t);
-      wife.way.head = lerp(0.34, -0.42, looks);
-      wife.way.chest = lerp(0.5, 0.36, looks);
-      reach(wife, 1, _w.copy(son.rig.headAt).add({ x: -0.055, y: 0.078 + 0.004 * Math.sin(t * 2.0), z: -0.02 }), wife.way.hands[1]); // (her hand lies on his hair)
-      from(2.25, 0.66, 0.42, 0.74, lerp(0.34, 2.7, up), -1.05, lerp(50, 62, up), 0.5);
+      wife.way.head = lerp(0.2, -0.3, looks);
+      wife.way.chest = lerp(0.42, 0.3, looks);
+      // (her hand lies on the sheet over his shoulder, and goes up and down with it)
+      reach(wife, 1, court.at(1.715, 0.268 * court.sleepers.lift, -1.02), wife.way.hands[1]);
+      wife.gaze.copy(court.at(lerp(1.78, -8, looks), lerp(0.14, 7, looks), lerp(-1.24, 2.5, looks)));
+      from(3.3, 0.95, -1.15, 1.3, lerp(0.45, 2.9, up), lerp(-1.27, -1.0, up), lerp(54, 62, up), 0.5);
       if (t > 7.5) once('stars', 'The same stars stand over the pearl bank.', 6);
       if (t > 11) hud.offer('Go on');
       if ((t > 11 && input.acted()) || t > 15) { to('over'); tale.next(); }
@@ -481,6 +502,7 @@ export async function create(tale) {
       ahead(true);
     },
     begin() { if (stage === 'wait') to('wake'); },
+    court,
     /** Straight to a part of the day, to look at it (tests) */
     jump(name) { ahead(false); if (name === 'walk') scenes.well(); if (name === 'count') scenes.wake(); scenes[name](); },
     /** Which arrow brings the jar upright again */

@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu';
 import { clamp, ease, lerp, near, span } from './bread.js';
 import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
+import { PHONE } from './stage.js';
 
 // The first steps: a child of a year, who has let go of what he held on to, and the hands he falls into. Nobody at one year walks as grown people
 // do: the legs are short and bowed, the feet flat and far apart, the arms up like a rope dancer's, and each step is a fall that the next one catches.
@@ -10,7 +11,7 @@ import { KIND, Masonry, look, meshOf } from './engine/shapes.js';
 /** What a child of one year is, for PersonRig.dress(): a big round head, no neck, short thick limbs, the little hair there is, a shirt to the knees */
 export const BABY = {
   outfit: 'boy', scale: 0.405, girth: 1.42, headScale: 1.98, sunk: 0.055,
-  wears: { head: 0, shaved: true, topColor: 0xcdbf9f, robeColor: 0xcdbf9f, robeHem: 0.43, robeWidth: 1.95, loose: 0.24, sleeve: 0.2, cuff: 0.092, wear: 0.45, skin: 0xb0835f },
+  wears: { head: 0, shaved: true, slit: false, topColor: 0xcdbf9f, robeColor: 0xcdbf9f, robeHem: 0.43, robeWidth: 1.95, loose: 0.24, sleeve: 0.2, cuff: 0.092, wear: 0.45, skin: 0xb0835f },
   face: { noseLong: -1.5, noseWide: 0.35, noseHigh: -1.6, lips: 0.35, wide: 1.6, jaw: -1.3, chin: -0.5, brow: -1.6, thin: -1.6, eyes: 1.6, mouthWide: -1.5, skull: 1.4, age: -1 }
 };
 /** Her dress in the evening: sleeves of a width that slides back to the elbow when she stretches out her arms */
@@ -26,6 +27,24 @@ export function reach(p, i, at, out) {
   out[1] = at.y / k;
   out[2] = (dx * s + dz * c) / k;
   return out;
+}
+
+/** What lies on the ground of her dress when she sits for him: soft folds that run from the lap over the knees and out, a sewn hem with a border. x to her left, z ahead */
+export function createSkirt(material) {
+  const m = new Masonry({ x: 0, z: 0 }), n = PHONE ? 60 : 150, cloth = look(0x4b2626, KIND.cloth, { extra: 0.3, glow: 0.08 }), gold = look(0x7d5c2c, KIND.cloth, { extra: 0.2, glow: 0.04 }), dark = look(0x2a1616, KIND.cloth, { extra: 0.3 });
+  // (thighs and shins under it: from, to, how thick)
+  const limbs = [1, -1].flatMap((e) => [[e * 0.08, 0.13, 0.0, e * 0.29, 0.115, 0.25, 0.085], [e * 0.29, 0.1, 0.25, -e * 0.02, 0.06, 0.36, 0.06]]);
+  const under = (x, z) => limbs.reduce((h, [ax, ay, az, bx, by, bz, r]) => { const dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)), d = Math.hypot(x - ax - dx * t, z - az - dz * t) / r; return Math.max(h, (lerp(ay, by, t) + r * 0.8) / (1 + (d * 0.72) ** 3.4)); }, 0);
+  const point = (a, t, off = 0) => {
+    const front = Math.cos(a), R = lerp(0.36, 0.53, (front + 1) / 2) + 0.07 * Math.sin(a) ** 2 + 0.016 * Math.sin(a * 5 + 1) + 0.012 * Math.sin(a * 11 + 2.2 * Math.sin(a * 3)), r = lerp(0.03, R, t), x = Math.sin(a) * r, z = Math.cos(a) * r;
+    const fold = (0.5 + 0.5 * Math.sin(a * 13 + 1.5 * Math.sin(a * 3 + 0.7) + t * 1.6)) ** 1.7 + 0.45 * (0.5 + 0.5 * Math.sin(a * 23 + 2 * Math.sin(a * 5) - t * 2.3)) ** 2, y = under(x, z) * (1 - clamp((t - 0.86) / 0.14) ** 2) + fold * 0.033 * span(0.2, 0.7, t) * (1 - 0.45 * span(0.8, 1, t)) + 0.13 * (1 - span(0, 0.45, t)) + 0.006;
+    return [x, y + off, z];
+  };
+  const ring = (t, off = 0, k = 1) => Array.from({ length: n + 1 }, (_, j) => { const p = point(-(j % n) / n * 6.2832, t, off); return [p[0] * k, p[1], p[2] * k]; }), rows = PHONE ? 14 : 34;
+  m.skin(Array.from({ length: rows + 1 }, (_, i) => ring(1 - i / rows * 1)), cloth, { both: true, closed: true });
+  m.skin([ring(1, -0.006, 0.99), ring(1, -0.002, 1.006), ring(1, 0.003, 1.006), ring(0.992, 0.0045), ring(0.974, 0.0035)], gold, { both: true, closed: true });
+  for (const t of [0.962, 0.948]) m.skin([ring(t, 0.0028), ring(t - 0.007, 0.0028)], t > 0.955 ? dark : gold, { both: true, closed: true });
+  return Object.assign(meshOf(m, material, 'Skirt'), { castShadow: true, receiveShadow: true, visible: false });
 }
 
 /** Thin bangles of silver and glass that go with an arm of somebody: they hang at the wrist and ride up when the arm is lifted */

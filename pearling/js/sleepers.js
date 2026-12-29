@@ -6,27 +6,47 @@ import { PHONE } from './stage.js';
 
 // Children asleep on a mat under the stars, a cotton sheet over them that rises and falls with their breath, the lamp on their cheeks.
 //
-// They lie along the x axis: the head at `at`, the feet towards +x, in the yard's metres.
+// The sheets are made with the neck at the origin and the feet towards +x.
 
-const TAU = Math.PI * 2, bump = (x, at, wide) => Math.exp(-(((x - at) / wide) ** 2));
+const TAU = Math.PI * 2;
 
-/** The sheet over somebody s times as big as a grown person: turned back over the chest, a knee drawn up under it, folds from one to the other */
-function sheet(m, at, s, tint, seed) {
-  const rand = mulberry32(seed), r = Array.from({ length: 12 }, () => rand() * TAU), long = 1.36 * s, n = PHONE ? 30 : 64, k = PHONE ? 22 : 44, y0 = 0.045;
-  const cloth = look(tint, KIND.cloth, { extra: 0.35, glow: 0.05 }), lining = look(0xb9ab90, KIND.cloth, { extra: 0.35, glow: 0.05 });
-  const point = (u, v, lift = 0) => {
-    // u: from the chest to beyond the feet, v: across, -1 .. 1 (to the south); the knee lies over to the south
-    const x = u * long, wide = lerp(0.36, 0.42, u) * s * 1.15, knee = bump(u, 0.46, 0.13), z = v * wide;
-    const rise = (0.225 - 0.09 * u) * s, body = Math.max(0, 1 - Math.abs(v * 1.55 + 0.05) ** 2.4) * (1 - clamp((u - 0.84) / 0.12) ** 2) + 0.55 * bump(u, 0.81, 0.045) * bump(v, -0.12, 0.3), bent = knee * bump(v, 0.32, 0.36);
-    // Folds: drawn from the shoulder to the knee, from the knee to the feet, and small ones where it lies on the mat
-    const pull = Math.sin((v * 7.5 - u * 9.0) + r[0]) * bump(u, 0.24, 0.17) + 0.8 * Math.sin((v * 9 + u * 13) + r[1]) * bump(u, 0.63, 0.14) + 0.5 * Math.sin(v * 17 - u * 21 + r[2]) * bump(u, 0.45, 0.4);
-    const edge = clamp((Math.abs(v) - 0.72) / 0.28), lies = edge * (0.5 + 0.5 * Math.sin(u * 31 + r[3] + (v > 0 ? 2 : 0))) * 0.05 * s + 0.004;
-    const y = y0 + body * rise + bent * 0.17 * s + 0.024 * s * pull * Math.min(1, body + bent + 0.25) * (1 - edge) + lies + 0.0035 * Math.sin(u * 47 + v * 29 + r[4]) + lift;
-    return [at.x + 0.27 * s + x, y, at.z + z + 0.035 * s * Math.sin(u * 9 + r[5]) + 0.012 * Math.sin(u * 27 + r[6]) * edge];
+// What lies under the sheet, from the neck to beyond the feet: [how far along, the middle, half as wide as it is at half its height, how high], in metres.
+// On the side: a shoulder, the waist, the hip, the knees drawn up in front (towards -z). On the back: chest, hands on the belly, one knee a little up, toes
+const ASIDE = [[-0.02, 0, 0.082, 0.2], [0.05, 0, 0.088, 0.242], [0.15, -0.004, 0.09, 0.208], [0.25, 0.004, 0.096, 0.222], [0.35, -0.052, 0.108, 0.172], [0.45, -0.07, 0.1, 0.13], [0.54, -0.01, 0.08, 0.108], [0.61, 0.012, 0.06, 0.1], [0.67, 0.012, 0.05, 0.045], [0.74, 0, 0.05, 0.002]];
+const ONBACK = [[-0.02, 0, 0.17, 0.2], [0.07, 0, 0.178, 0.212], [0.2, -0.01, 0.176, 0.206], [0.36, 0, 0.165, 0.182], [0.5, -0.015, 0.15, 0.182], [0.64, -0.03, 0.13, 0.2], [0.8, 0, 0.115, 0.136], [0.94, 0, 0.098, 0.156], [1.02, 0, 0.09, 0.07], [1.1, 0, 0.09, 0.002]];
+// Where the cloth is drawn tight: [from x, z, to x, z, how wide, how high] of the few large folds that run from there
+const PULLS = {
+  side: [[0.07, -0.03, 0.035, -0.27, 0.017, 0.02], [0.08, -0.04, 0.13, -0.27, 0.021, 0.027], [0.08, -0.02, 0.36, -0.12, 0.018, 0.023], [0.25, -0.02, 0.2, -0.27, 0.019, 0.022], [0.36, -0.09, 0.29, -0.28, 0.02, 0.026], [0.41, -0.1, 0.46, -0.28, 0.021, 0.026], [0.27, 0.02, 0.6, 0.0, 0.017, 0.011], [0.06, 0.03, 0.1, 0.27, 0.024, 0.016], [0.25, 0.03, 0.3, 0.27, 0.026, 0.016], [0.6, 0.0, 0.66, -0.26, 0.022, 0.012]],
+  back: [[0.05, -0.12, 0.14, -0.33, 0.026, 0.016], [0.06, 0.12, 0.12, 0.33, 0.026, 0.016], [0.1, -0.1, 0.58, -0.03, 0.026, 0.013], [0.1, 0.1, 0.5, 0.02, 0.024, 0.011], [0.62, -0.06, 0.52, -0.33, 0.028, 0.018], [0.65, -0.05, 0.76, -0.33, 0.028, 0.017], [0.66, 0, 0.92, 0.04, 0.022, 0.012], [0.94, 0.04, 0.86, 0.32, 0.026, 0.013], [0.4, 0.12, 0.42, 0.33, 0.028, 0.015]]
+};
+
+/** One cotton sheet over a sleeper who is k times as large as those above: its hem turned over below the chin, its sides tucked under */
+function sheet(m, k, how, tint, seed) {
+  const keys = how === 'side' ? ASIDE : ONBACK, rand = mulberry32(seed), r = Array.from({ length: 6 }, () => rand() * TAU), near = how === 'side' ? 0.265 : 0.34, long = keys[keys.length - 1][0] + 0.015, y0 = 0.038;
+  // (a curve through all of them, without a kink)
+  const body = (x) => { let i = 1; while (i < keys.length - 1 && keys[i][0] < x) i++; const at = (n) => keys[clamp(n, 0, keys.length - 1)], [o, a, b, c] = [at(i - 2), at(i - 1), at(i), at(i + 1)], w = b[0] - a[0], t = clamp((x - a[0]) / w); return a.map((v, n) => { const p = (b[n] - o[n]) / (b[0] - o[0]) * w, q = i === keys.length - 1 ? 0 : (c[n] - v) / (c[0] - a[0]) * w; return v + t * (p + t * (3 * (b[n] - v) - 2 * p - q + t * (2 * (v - b[n]) + p + q))); }); };
+  const high = (x, z) => {
+    const [, c, w, h] = body(x), q = Math.abs(z - c) / w, lies = h / (1 + q ** 3.3), edge = clamp((near - Math.abs(z)) / 0.03), end = clamp((long - x) / 0.03);
+    let y = lies;
+    for (const [ax, az, bx, bz, wide, much] of PULLS[how]) {
+      const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz), t = ((x - ax) * dx + (z - az) * dz) / (l * l), d = ((x - ax) * dz - (z - az) * dx) / l / (wide * lerp(0.7, 1.25, clamp(t)));
+      if (t > -0.1 && t < 1.15) y += much * Math.min(1, (t + 0.1) * 3.5) * Math.min(1, (1.15 - t) * 6) * (Math.exp(-d * d) - 0.45 * Math.exp(-((d - 1.75) ** 2)));
+    }
+    y += 0.0016 * Math.sin(x * 61 + z * 37 + r[0]) + 0.0012 * Math.sin(z * 83 - x * 29 + r[1]);
+    return Math.max(0.0035, y) * Math.sqrt(edge * (2 - edge)) * Math.sqrt(end * (2 - end));
   };
-  m.skin(Array.from({ length: n + 1 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => point(i / n, 1 - j / k * 2))).reverse(), cloth, { both: true });
-  // Turned back at the top: a hand's breadth of its other side
-  m.skin(Array.from({ length: 7 }, (_, i) => Array.from({ length: k + 1 }, (_, j) => { const t = i / 6, v = 1 - j / k * 2, p = point(0.012 + 0.1 * t, v * 0.985, 0.011 * Math.sin(Math.PI * Math.min(1, t * 1.15 + 0.12)) + 0.002); p[0] -= 0.012 * Math.sin(v * 8 + r[7]) * t; return p; })).reverse(), lining, { both: true });
+  // (off: so far above the cloth, along its own upright)
+  const point = (x, z, off = 0) => {
+    const e = 0.004, y = high(x, z), sx = (high(x + e, z) - y) / e, sz = (high(x, z + e) - y) / e, l = Math.hypot(sx, 1, sz);
+    return [(x - sx / l * off) * k, y0 + (y + off / l) * k, (z - sz / l * off + 0.004 * Math.sin(x * 11 + r[2])) * k];
+  };
+  const cloth = look(tint, KIND.cloth, { extra: 0.35, glow: 0.05 }), lining = look(0xb7a88c, KIND.cloth, { extra: 0.35, glow: 0.05 }), line = look(0x5b2a26, KIND.cloth, { extra: 0.35, glow: 0.04 });
+  const n = PHONE ? 34 : 92, w = PHONE ? 30 : 76, across = (j, count = w) => (1 - j / count * 2) * near, first = 0.0;
+  m.skin(Array.from({ length: n + 1 }, (_, i) => Array.from({ length: w + 1 }, (_, j) => point(lerp(first, long, i / n), across(j)))).reverse(), cloth, { both: true });
+  // The hem, turned over: a round edge towards the chin, a hand's breadth of the paler side with two woven lines, the edge of the cloth
+  const over = [[0.014, -0.002], [0.003, -0.0015], [-0.003, 0.002], [-0.0025, 0.0065], [0.004, 0.0095], [0.016, 0.0095], [0.032, 0.0085], [0.048, 0.0078], [0.062, 0.0074], [0.0665, 0.0062], [0.067, 0.0008]].map(([x, off]) => Array.from({ length: w + 1 }, (_, j) => point(first + x, across(j) * 0.997, off)));
+  m.skin(over.reverse(), lining, { both: true });
+  for (const x of [0.044, 0.053]) m.skin([[x + 0.0035, 0.0088], [x, 0.0089]].map(([a, off]) => Array.from({ length: w + 1 }, (_, j) => point(first + a, across(j) * 0.99, off))), line, { both: true });
 }
 
 /** Black hair combed to both sides of a parting, in the bind measures of engine/head.js, and two plaits: for a head that is bare otherwise */
@@ -47,51 +67,69 @@ function hair(m) {
   }
 }
 
-/** A pillow with the hollow a head has made in it */
-function pillow(m, at, s, tint, seed) {
-  const n = PHONE ? 18 : 32, P = (i, j) => { const u = i / n * 2 - 1, v = j / n * 2 - 1, full = Math.max(0, (1 - Math.abs(u) ** 3.4) * (1 - Math.abs(v) ** 3.4)) ** 0.5, hollow = Math.exp(-((u - 0.05) ** 2 * 3.2 + (v * 1.5) ** 2 * 1.3)); return [at.x - 0.03 * s + u * 0.2 * s * 1.2, 0.03 + (0.115 * full - 0.062 * hollow + 0.006 * Math.sin(u * 13 + v * 5 + seed) * full) * s * 1.25, at.z + v * 0.27 * s * 1.2]; };
+/** A pillow with the hollow a head has made in it; s: how large, x: where its middle is from the sleeper's neck */
+function pillow(m, x, s, tint, seed) {
+  const n = PHONE ? 18 : 34, P = (i, j) => { const u = i / n * 2 - 1, v = j / n * 2 - 1, full = Math.max(0, (1 - Math.abs(u) ** 3.4) * (1 - Math.abs(v) ** 3.4)) ** 0.5, hollow = Math.exp(-(u * u * 2.6 + v * v * 3.4)); return [x + u * 0.2 * s, 0.03 + (0.115 * full - 0.056 * hollow + (0.004 * Math.sin(u * 13 + v * 5 + seed) + 0.005 * Math.sin(Math.atan2(v, u) * 9 + seed) * Math.hypot(u, v)) * full) * s, v * 0.27 * s]; };
   m.skin(Array.from({ length: n + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => P(i, n - j))), look(tint, KIND.cloth, { extra: 0.4, glow: 0.04 }), { both: true });
 }
 
+/** What a sleeper lies on and under, for `meshOf`: the neck at the origin, the feet towards +x; on the side the face looks to -z */
+export function bedding(m, { how, size, tint, cushion, seed }) {
+  sheet(m, size / (how === 'side' ? 0.405 : 0.66), how, tint, seed);
+  pillow(m, how === 'side' ? -0.1 : -0.11, how === 'side' ? 0.62 : 0.76, cushion, seed);
+}
+
+const _at = new THREE.Vector3(), _hip = new THREE.Vector3(), BREATH = { side: 2.0, back: 1.55 };
+/** p (js/people.js) lies there asleep from now on, the feet towards `turn` (0: the south, a quarter: the east). clock() tells the time their breath goes by */
+export function layDown(p, there, turn, how, clock) {
+  const { rig } = p, k = rig.s, side = how === 'side';
+  Object.assign(p, { x: there.x, z: there.z, hidden: false, way: p.way || {}, gaze: null, mood: null });
+  p.update = (dt) => {
+    const breath = Math.sin(clock() * BREATH[how] + there.x * 9);
+    _at.set(there.x, side ? 0.126 : 0.134 + 0.002 * breath, there.z);
+    rig.lie(dt, _at, turn, side ? 1.42 : 0.16, side ? 0.0 : 0.34, [[0.08, 0.98, 0.1], [0.08, 0.98, 0.1]]);
+    // (their arms and legs are the sheet's affair: here they are drawn together in the breast and in the hip)
+    for (let b = 3; b < 15; b++) rig.writeBone(b, rig.headQ, _hip.set(there.x + Math.sin(turn) * (b < 7 ? 0.2 : 0.5) * k, _at.y, there.z + Math.cos(turn) * (b < 7 ? 0.2 : 0.5) * k), 1e-4);
+  };
+  return p;
+}
+/** How much a chest has risen, 0.98 .. 1.02 */
+export const rise = (time, how, x) => 1 + 0.022 * Math.sin(time * BREATH[how] + x * 9);
+
 /** girl and boy: people (js/people.js) who lie down as long as `on(true)`; at(x, y, z) gives a place in the world */
 export function createSleepers(material, girl, boy, at) {
-  const group = new THREE.Group(), PLACES = [{ p: girl, x: 0.86, z: -1.43, tint: 0x6f7f86, seed: 7 }, { p: boy, x: 0.94, z: -0.87, tint: 0x8c5444, seed: 21 }], locks = new Masonry({ x: 0, z: 0 });
+  // The boy in front, on his side; behind him his sister on her back; their heads to the hut
+  const group = new THREE.Group(), PLACES = [{ p: girl, x: 0.65, z: -0.82, how: 'back', tint: 0x55666f, cushion: 0x8b4a35, seed: 7 }, { p: boy, x: 1.72, z: -1.15, how: 'side', tint: 0x86493a, cushion: 0xa99778, seed: 21 }], locks = new Masonry({ x: 0, z: 0 });
   group.name = 'Asleep';
   hair(locks);
-  const plaits = Object.assign(meshOf(locks, material, 'Hair'), { castShadow: true, receiveShadow: true, frustumCulled: false }), covers = PLACES.map(({ p, x, z, tint, seed }) => {
-    const m = new Masonry({ x: 0, z: 0 }), k = p.rig.s;
-    sheet(m, { x: 0, z: 0 }, k, tint, seed);
-    pillow(m, { x: 0, z: 0 }, Math.max(0.56, k), seed === 7 ? 0x8b4a35 : 0xa99778, seed);
+  const plaits = Object.assign(meshOf(locks, material, 'Hair'), { castShadow: true, receiveShadow: true, frustumCulled: false }), covers = PLACES.map(({ p, x, z, ...more }) => {
+    const m = new Masonry({ x: 0, z: 0 });
+    bedding(m, { ...more, size: p.rig.s });
     const o = Object.assign(meshOf(m, material, 'Sheet'), { castShadow: true, receiveShadow: true });
     o.position.set(x, 0, z);
+    o.rotation.y = -Math.PI / 2;
     group.add(o);
     return o;
   });
-  const head = new THREE.Vector3(), was = PLACES.map(({ p }) => p.update);
+  const was = PLACES.map(({ p }) => p.update), time = () => clock;
   let clock = 0;
   return {
-    group, plaits,
+    group, plaits, boy: PLACES[1],
+    /** How high the sheet over the boy is raised just now */
+    get lift() { return rise(clock, 'side', at(PLACES[1].x, 0, 0).x); },
     on(yes) {
       group.visible = plaits.visible = yes;
-      PLACES.forEach(({ p, x, z }, i) => {
+      PLACES.forEach(({ p, x, z, how }, i) => {
         p.update = was[i];
         // (a girl takes off her hood to sleep)
         if (p === girl) p.rig.dress({ ...p.o, wears: yes ? { head: 0, shaved: true } : null });
-        if (!yes) return;
-        const small = p === boy, k = p.rig.s, there = at(x, 0, z);
-        Object.assign(p, { x: there.x, z: there.z, hidden: false, way: p.way || {}, gaze: null, mood: null });
-        // (asleep they are no longer asked where they look or sit)
-        p.update = (dt) => {
-          const breath = Math.sin(clock * (small ? 2.0 : 1.55) + i * 2);
-          head.set(there.x, 0.043 + (small ? 0.1 : 0.115) * k * 1.1 + 0.004 * breath, there.z);
-          p.rig.lie(dt, head, Math.PI / 2, small ? 0.5 : 0.22, small ? 0.45 : 0.62, small ? [[0.1, 1.06, 0.19], [0.36, 1.2, 0.04]] : [[0.06, 1.13, 0.2], [0.26, 1.0, 0.02]]);
-        };
+        if (yes) layDown(p, at(x, 0, z), 0, how, time);
       });
     },
     update(dt) {
       if (!group.visible) return;
       clock += dt;
-      covers.forEach((o, i) => { o.scale.y = 1 + 0.022 * Math.sin(clock * (i ? 2.0 : 1.55) + i * 2); });
+      covers.forEach((o, i) => { o.scale.y = rise(clock, PLACES[i].how, at(PLACES[i].x, 0, 0).x); });
       const { rig } = girl;
       plaits.quaternion.copy(rig.headQ);
       plaits.scale.setScalar(rig.s * rig.headScale);
