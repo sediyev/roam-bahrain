@@ -384,10 +384,21 @@ function mirror(object, material = null) {
   return images;
 }
 
+/** How the sand slopes at p because of ripple marks number i, as wetSand() draws them (their fading into the beach is left out) */
+const rippleAt = (p, i) => {
+  const [l, turn, tall] = RIPPLES[i], k = Math.PI * 2 / l, dir = vec2(Math.cos(turn), Math.sin(turn)), bend = tableNoise(p.mul(i ? 0.13 : 0.41).add(i * 17)).toVar(), patch = tableNoise(p.mul(0.093)).toVar();
+  const phase = dot(p, dir).mul(k).add(bend.x.sub(0.5).mul(i ? 8 : 34)).add(bend.y.sub(0.5).mul(i ? 3 : 16)).toVar();
+  const crest = tableNoise(vec2(dot(p, vec2(dir.y.negate(), dir.x)).div(l * 9), phase.div(Math.PI * 2 * 1.7))).x.mul(i ? 0.5 : 0.9).add(i ? 0.7 : 0.45);
+  const here = smoothstep(i ? 0.46 : 0.36, i ? 0.72 : 0.64, i ? patch.y : patch.z.mul(0.55).add(tableNoise(p.mul(0.021)).w.mul(0.45)).add(0.06)).mul(crest).mul(tall * k);
+  return dir.mul(cos(phase).add(cos(phase.mul(2).add(0.7)).mul(0.44)).mul(here));
+};
+
 /**
- * People against the light show in wet sand as one dark shape each, whole at the soles and broken up by the ripples more and more towards the
- * head. The first layer drawn puts its pixels out of reach of the next one, so that sleeves and folds do not show through each other;
- * `under`, to be drawn after them, gives the sand its depth back. Returns { images, under }
+ * People against the light show in wet sand as one dark shape each. It begins at the soles, whole and darkest there. A slope of the sand turns the
+ * mirrored ray aside, by the more the farther the sand is from who stands there: so the ripple marks that bend the light of the sun bend the
+ * shape as well (the long ones, in the vertices) and cut it into bands (the short ones, in the pixels). The first layer drawn puts its pixels
+ * out of reach of the next one, so that sleeves and folds do not show through each other; `under`, to be drawn after them, gives the sand its
+ * depth back. Returns { images, under }
  */
 function silhouettes(objects, sand) {
   const far = varyingProperty('float', 'vFar'), whole = new Map(), images = [];
@@ -396,20 +407,27 @@ function silhouettes(objects, sand) {
     mat.name = 'Silhouette';
     if (cloth.positionNode) mat.positionNode = cloth.positionNode;
     mat.vertexNode = Fn(() => {
-      const p = positionWorld.toVar(), y = min(surfaceAt(p.xz), tide.add(0.12)).toVar(), up = max(p.y.sub(y), 0).toVar(), to = normalize(p.xz.sub(cameraPosition.xz)).toVar();
-      const sway = sin(up.mul(17).sub(time.mul(2.1)).add(p.x)).mul(0.6).add(sin(up.mul(41).add(time.mul(3.3)).add(p.z.mul(2))).mul(0.4)).mul(up.mul(0.016).add(0.002));
-      far.assign(up);
-      return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(p.x.sub(to.y.mul(sway)), y.sub(up), p.z.add(to.x.mul(sway)), 1));
+      const p = positionWorld.toVar(), y = min(surfaceAt(p.xz), tide.add(0.12)).toVar(), real = max(p.y.sub(y), 0).toVar(), to = normalize(p.xz.sub(cameraPosition.xz)).toVar(), aside = vec2(to.y.negate(), to.x);
+      // (the dark under the hem reaches down to the feet: there one looks up into the robe)
+      const up = real.mul(smoothstep(0.0, 0.3, real).mul(0.9).add(0.1)).toVar(), eye = max(cameraPosition.y.sub(y), 0.05), at = mix(cameraPosition.xz, p.xz, eye.div(eye.add(up))).toVar(), away = length(p.xz.sub(at)).toVar();
+      const slope = rippleAt(at, 1).mul(0.55).add(vec2(sin(up.mul(17).sub(time.mul(2.1)).add(p.x)), sin(up.mul(23).add(time.mul(2.7)).add(p.z))).mul(0.006)).toVar();
+      far.assign(max(up.sub(dot(slope, to).mul(away).mul(1.5).mul(smoothstep(0.02, 0.5, up))), 0));
+      const q = p.xz.sub(aside.mul(dot(slope, aside).mul(away).mul(2)));
+      return cameraProjectionMatrix.mul(cameraViewMatrix).mul(vec4(q.x, y.sub(far).sub(0.004), q.y, 1));
     })();
     mat.depthNode = float(1);
-    mat.colorNode = vec3(0.075, 0.042, 0.038);
+    mat.colorNode = mix(vec3(0.09, 0.037, 0.025), vec3(0.25, 0.105, 0.05), smoothstep(0.05, 1.5, far));
     mat.opacityNode = Fn(() => {
-      const eye = max(cameraPosition.y.sub(tide), 0.05), at = mix(cameraPosition.xz, positionWorld.xz, eye.div(eye.add(far))).toVar(), run = length(at.sub(cameraPosition.xz)).toVar(), rise = eye.div(length(vec2(run, eye)));
-      const m = texture(bedMap(), mapAt(at)), film = smoothstep(-0.17, -0.05, tide.sub(m.r.add(FLAT))), glass = pow(rise.oneMinus(), 3);
-      // Ripples lie across the line of sight, and seem the closer together the farther away they are
-      const across = at.x.mul(0.725).add(at.y.mul(0.689)), rows = tableNoise(vec2(across.mul(1.6).add(time.mul(0.13)), run.mul(5.2).add(time.mul(0.21)))).x.mul(0.62).add(tableNoise(vec2(across.mul(4.3), run.mul(17).sub(time.mul(0.33)))).y.mul(0.38));
-      const gone = far.mul(0.36).add(-0.06), broken = smoothstep(gone.sub(0.1), gone.add(0.14), rows);
-      return film.mul(m.a).mul(glass).mul(broken).mul(far.mul(-0.2).add(1)).mul(rows.mul(0.9).add(0.72)).clamp(0, 0.86);
+      const eye = max(cameraPosition.y.sub(tide), 0.05), at = mix(cameraPosition.xz, positionWorld.xz, eye.div(eye.add(far))).toVar(), run = length(at.sub(cameraPosition.xz)).toVar(), rise = eye.div(length(vec2(run, eye))), away = length(positionWorld.xz.sub(at)).toVar();
+      const m = texture(bedMap(), mapAt(at)), film = smoothstep(-0.17, -0.05, tide.sub(m.r.add(FLAT))), to = normalize(at.sub(cameraPosition.xz)).toVar(), aside = vec2(to.y.negate(), to.x);
+      // Where there are no ripple marks the water still trembles, in rows across the line of sight that seem the closer together the farther away they are
+      const across = dot(at, aside), rows = tableNoise(vec2(across.mul(1.6).add(time.mul(0.13)), run.mul(5.2).add(time.mul(0.21)))).x.mul(0.6).add(tableNoise(vec2(across.mul(4.3), run.mul(17).sub(time.mul(0.33)))).y.mul(0.4)).sub(0.5).toVar();
+      const slope = rippleAt(at, 0).mul(smoothstep(17.0, 7.0, run)).mul(0.3).add(aside.mul(rows.mul(0.2))).add(to.mul(rows.mul(0.16))).toVar();
+      const sideways = dot(slope, aside).mul(away).mul(2).abs(), higher = far.add(dot(slope, to).mul(away).mul(2));
+      const seen = smoothstep(0.4, 0.03, sideways).mul(smoothstep(-0.16, 0.05, higher)).mul(smoothstep(2.1, 1.3, higher)).mul(0.92).add(smoothstep(0.9, 0.0, far).mul(0.08));
+      // (even from above it is dark at the soles, and it frays there instead of starting along a line)
+      const glass = mix(rise.mul(-1.25).add(1.2).clamp(0, 1), float(1), smoothstep(0.55, 0.0, far).mul(0.75)), start = smoothstep(-0.006, 0.022, far.add(rows.mul(0.035)));
+      return film.mul(m.a).mul(glass).mul(seen).mul(start).mul(mix(float(0.96), float(0.7), smoothstep(0.0, 1.3, far))).clamp(0, 0.95);
     })();
     if (!PHONE) mat.mrtNode = mrt({ normal: cameraViewMatrix.transformDirection(vec3(0, 1, 0)) });
     return mat;
